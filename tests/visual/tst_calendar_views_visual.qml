@@ -23,7 +23,7 @@ TestCase {
         const rows = [];
         for (const appearance of ["light", "dark"])
             for (const layout of ["wide", "compact", "rtl"])
-                for (const view of ["day", "week", "agenda", "search", "empty", "staged", "mail", "overflow"])
+                for (const view of ["day", "week", "agenda", "search", "empty", "staged", "mail", "update", "cancel", "overflow"])
                     rows.push({tag: appearance + "-" + layout + "-" + view, appearance, layout, view});
         return rows;
     }
@@ -49,12 +49,17 @@ TestCase {
                 events.push(window.event({key: "many-" + index, start: new Date(2026, 8, 21 + index % 7, 8 + Math.floor(index / 7) % 10),
                     end: new Date(2026, 8, 21 + index % 7, 9 + Math.floor(index / 7) % 10)}));
             window.calendar.events = events;
-        } else if (data.view === "mail") {
-            window.view.requestedMailEvent = window.mailEvent();
+        } else if (["mail", "update", "cancel"].includes(data.view)) {
+            const key = "a".repeat(64);
+            const existing = window.event({title: "Dinner with friends", location: "Garden Terrace", uid: "hs-mail-" + key});
+            window.view.requestedMailEvent = data.view === "mail" ? window.mailEvent()
+                : data.view === "cancel" ? {mailKey: key, action: "cancel", sequence: 3, invitationUid: "dinner@example.invalid"}
+                : window.mailEvent({action: "update", conflictCount: 1, sequence: 2});
             tryCompare(window.calendar, "reviewCount", 1);
-            window.calendar.finishMailReview();
+            window.calendar.finishMailReview(data.view === "mail" ? {} : existing);
             tryCompare(window.view.eventEditor, "opened", true);
             compare(window.calendar.saveCount, 0);
+            compare(window.calendar.deletedEvent, null);
         } else if (data.view === "staged") {
             window.view.timelineCalendar.proposeTimed(window.calendar.events[0], 1, 30, false);
             tryCompare(window.view.eventEditor, "opened", true);

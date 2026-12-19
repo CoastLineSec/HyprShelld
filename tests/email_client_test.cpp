@@ -1,4 +1,6 @@
 #include "email_client.h"
+#include "../src/application/mail_event_history.h"
+#include "../src/application/mail_event.h"
 
 #include <QDBusArgument>
 #include <QDBusConnectionInterface>
@@ -9,6 +11,7 @@
 #include <QTimeZone>
 #include <QFile>
 #include <QSignalSpy>
+#include <QJsonDocument>
 #include <QTemporaryDir>
 #include <QElapsedTimer>
 #include <QTest>
@@ -842,10 +845,13 @@ public slots:
 
 class EmailClientTest final : public QObject {
     Q_OBJECT
+    QTemporaryDir state_;
 
 private slots:
     void initTestCase()
     {
+        QVERIFY(state_.isValid());
+        QVERIFY(qputenv("XDG_STATE_HOME", QFile::encodeName(state_.path())));
         auto bus = QDBusConnection::sessionBus();
         QVERIFY(bus.isConnected());
         const auto names = bus.interface()->activatableServiceNames();
@@ -1812,6 +1818,73 @@ private slots:
         QCOMPARE(done.size(), 5);
         QVERIFY(!done.last().at(3).toString().isEmpty());
         QCOMPARE(runtime.draftCalls, 2);
+    }
+
+    void reviewedCalendarChangesNeedMatchingReferences()
+    {
+        FakeEmailRuntime runtime(imapSnapshot());
+        runtime.mailbox = cachedMailbox();
+        runtime.mailbox["filingFolders"] = QVariantMap{{profileId, filingChoices()}};
+        QVariantMap headers{{"sender", "dinner@example.test"}, {"subject", "Reservation canceled"},
+            {"messageId", "<cancel@example.test>"}, {"receivedAtUtcMs", 1725728376000LL}, {"sent", false},
+            {"to", QStringList{"guest@example.test"}}, {"cc", QStringList{}},
+            {"replyTo", QStringList{}}, {"references", QStringList{}}};
+        runtime.bodyOverrides = {{"replyHeaders", headers}, {"plainText", "Booking #AB-1234\nReservation canceled"}};
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        client.start();
+        QTRY_VERIFY(!client.busy() && client.messages().size() == 1);
+        client.selectMessage(messageId);
+        QTRY_COMPARE(client.reading().value("calendarSuggestion").toMap().value("action").toString(), "cancel");
+        client.selectMessage({});
+        headers["subject"] = "Your appointment was rescheduled";
+        runtime.bodyOverrides = {{"replyHeaders", headers},
+            {"plainText", "Booking #AB-1234\nNew date: January 15, 2027\nNew time: 7:00 PM"}};
+        client.selectMessage(messageId);
+        QTRY_COMPARE(client.reading().value("calendarSuggestion").toMap().value("action").toString(), "update");
+        QCOMPARE(runtime.draftCalls, 0);
+    }
+
+    void originalMailUsesSavedAccountAndMessage()
+    {
+        using namespace HyprShelld;
+        FakeEmailRuntime runtime(imapSnapshot());
+        runtime.mailbox = cachedMailbox();
+        runtime.mailbox["filingFolders"] = QVariantMap{{profileId, filingChoices()}};
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        runtime.nextMailbox = runtime.mailbox;
+        QSignalSpy opened(&client, &EmailClient::calendarMailReady);
+        client.start();
+        QTRY_VERIFY(!client.busy() && client.messages().size() == 1);
+        QString scope;
+        for (const auto &item : client.profiles())
+            if (item.toMap().value("profileId") == profileId)
+                scope = item.toMap().value("draftScope").toString();
+        QVERIFY(validMailKey(scope));
+        const auto key = QString(64, 'e');
+        const QVariantMap draft{{"mailKey", key}, {"mailRevision", "1725728376000"}};
+        QVERIFY(recordMailEvent(draft, true));
+        rememberMailSource(key, scope, inboxId, messageId, 1725728376000LL);
+        QVERIFY(!client.openCalendarMail(key));
+        QVERIFY(recordMailEvent(draft, false));
+        QVERIFY(staleMailChange(draft));
+        QVERIFY(client.openCalendarMail(key));
+        QTRY_COMPARE(opened.size(), 1);
+        QCOMPARE(opened.first(), QVariantList({profileId, inboxId, messageId}));
+        QVERIFY(recordMailEvent(draft, true));
+        rememberMailSource(key, QString(64, 'b'), inboxId, messageId, 1725728376000LL);
+        QVERIFY(recordMailEvent(draft, false));
+        QVERIFY(!client.openCalendarMail(key));
+        QVERIFY(recordMailEvent(draft, true));
+        QVERIFY(!client.openCalendarMail(QStringLiteral("../../invalid")));
+        const QVariantMap cancellation{{"mailKey", key}, {"invitationUid", ""},
+            {"action", "cancel"}, {"sequence", 0}, {"mailRevision", "1725728377000"}};
+        QVERIFY(validMailEvent(cancellation));
+        const auto wire = QJsonDocument::fromVariant(cancellation).toJson();
+        QVERIFY(validMailEvent(QJsonDocument::fromJson(wire).toVariant().toMap()));
+        QVERIFY(!staleMailChange(cancellation));
+        QVERIFY(personalCalendarFile(cancellation).isEmpty());
     }
 
     void localConfirmationSuggestion_data()

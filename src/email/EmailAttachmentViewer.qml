@@ -286,7 +286,10 @@ ShellAppDialog {
                     visible: viewer.calendarEligible && viewer.content.canAdd === true && !!viewer.store?.addCalendarEvent
                     enabled: visible && !viewer.loading && !viewer.saver.busy && !viewer.store.calendarBusy
                     highlighted: true
-                    text: viewer.content.external ? qsTr("Open in Default Calendar") : qsTr("Add to Calendar")
+                    text: viewer.content.action === "update" ? qsTr("Review Changes")
+                        : viewer.content.action === "cancel" ? qsTr("Review Cancellation")
+                        : viewer.store?.eventAdded ? qsTr("View Event")
+                        : viewer.content.external ? qsTr("Open in Default Calendar") : qsTr("Add to Calendar")
                     Layout.maximumWidth: invitation.availableWidth
                     implicitWidth: contentItem.implicitWidth + 2 * horizontalPadding + 2
                     Keys.onReturnPressed: event => { if (!event.isAutoRepeat) click(); }
@@ -294,7 +297,11 @@ ShellAppDialog {
                     onClicked: viewer.store.addCalendarEvent(viewer.file.id)
                 }
                 Detail {
-                    text: viewer.calendarEligible && viewer.content.canAdd
+                    text: viewer.calendarEligible && viewer.content.canAdd && viewer.content.action
+                        ? qsTr("Check the saved event before making changes. Opening it sends no reply.")
+                        : viewer.calendarEligible && viewer.content.canAdd && viewer.store?.eventAdded
+                        ? qsTr("Added to Calendar. Open to check the current event.")
+                        : viewer.calendarEligible && viewer.content.canAdd
                         ? (viewer.content.estimatedEnd ? qsTr("The end time is estimated. ") : "")
                           + qsTr("Review a personal copy. This does not send a reply.")
                         : viewer.day

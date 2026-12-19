@@ -444,6 +444,10 @@ EventResult projectEvent(ICalComponent *component, const QTimeZone &zone) {
         {QStringLiteral("editScope"), has(component, I_CAL_RECURRENCEID_PROPERTY) ? QStringLiteral("occurrence") : QStringLiteral("series")},
         {QStringLiteral("editable"), reason.isEmpty()}, {QStringLiteral("readOnlyReason"), reason}
     };
+    auto transparency = owned(i_cal_component_get_first_property(component, I_CAL_TRANSP_PROPERTY));
+    if (transparency && (i_cal_property_get_transp(transparency.get()) == I_CAL_TRANSP_TRANSPARENT
+        || i_cal_property_get_transp(transparency.get()) == I_CAL_TRANSP_TRANSPARENTNOCONFLICT))
+        result.event.insert(QStringLiteral("transparent"), true);
     return result;
 }
 

@@ -145,13 +145,18 @@ bool readSchedule(QString text, Confirmation &event, bool finish)
     return readClock(text, point) && (text.isEmpty() || readZone(text, point));
 }
 
+QString reservationCode(const QString &line)
+{
+    static const QRegularExpression reference(
+        uR"(\A(?:confirmation *: *|(?:confirmation|reservation|booking|appointment|ticket)(?: (?:number|no\.?|code|reference|id)(?: *[:#] *| )| *# *))([a-z0-9][a-z0-9-]{3,39})\z)"_s,
+        insensitive);
+    return reference.match(line).captured(1).toUpper();
+}
+
 bool readLine(const QString &line, Confirmation &event)
 {
     static const QRegularExpression field(
         uR"(\A(?:(?:event|appointment|reservation|delivery|departure|meeting|concert|show) )?(date(?: (?:and|&) time)?|time|window|when|time ?zone|start(?:s| date| time)?|end(?:s| date| time)?|check[ -]?in|check[ -]?out|depart(?:ure|s)|arriv(?:al|es)|location|venue|address|where|title|event|restaurant|hotel) *: *(.+)\z)"_s,
-        insensitive);
-    static const QRegularExpression reference(
-        uR"(\A(?:confirmation *: *|(?:confirmation|reservation|booking|appointment|ticket)(?: (?:number|no\.?|code|reference|id)(?: *[:#] *| )| *# *))([a-z0-9][a-z0-9-]{3,39})\z)"_s,
         insensitive);
     const auto label = field.match(line);
     if (label.hasMatch()) {
@@ -174,11 +179,8 @@ bool readLine(const QString &line, Confirmation &event)
         return readSchedule(value, event, key.startsWith(u"end") || key.startsWith(u"arriv"));
     }
 
-    const auto code = reference.match(line);
-    if (code.hasMatch())
-        return assign(event.reference, code.captured(1).toUpper());
     static const QRegularExpression inlineSchedule(
-        uR"(\b(?:confirmed|scheduled|booked) (?:on|for|at) (.+)\z)"_s, insensitive);
+        uR"(\b(?:confirmed|scheduled|booked|rescheduled|changed|moved) (?:on|for|at|to) (.+)\z)"_s, insensitive);
     const auto phrase = inlineSchedule.match(line);
     if (phrase.hasMatch())
         return readSchedule(phrase.captured(1), event, false);
@@ -189,6 +191,18 @@ bool readLine(const QString &line, Confirmation &event)
         uR"(\b(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}/\d{1,2}/\d{2,4}|\d{1,2}:\d{2}|\d{1,2} ?[ap]\.?m\b|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? \d{1,2}\b))"_s,
         insensitive);
     return !possibleTime.match(line).hasMatch() || readSchedule(line, event, false);
+}
+
+QString confirmationKey(const QString &sender, const Confirmation &event, const QByteArray &zoneId)
+{
+    const auto &start = event.start;
+    const auto normalize = [](const QString &text) { return text.simplified().toCaseFolded().toUtf8(); };
+    const auto identity = !event.reference.isEmpty() ? "ref:" + event.reference.toUtf8()
+        : "when:" + normalize(event.title) + '\0' + start.day.toString(Qt::ISODate).toLatin1() + '\0'
+            + start.time.toString(Qt::ISODate).toLatin1() + '\0' + zoneId + '\0' + normalize(event.location);
+    const auto key = QCryptographicHash::hash("confirmation\0"_ba + normalize(sender) + '\0' + identity,
+                                             QCryptographicHash::Sha256);
+    return QString::fromLatin1(key.toHex());
 }
 
 QVariantMap makeDraft(const QString &sender, const Confirmation &event, bool flight)
@@ -228,13 +242,8 @@ QVariantMap makeDraft(const QString &sender, const Confirmation &event, bool fli
         lastTime = last.time();
     }
 
-    const auto normalize = [](const QString &text) { return text.simplified().toCaseFolded().toUtf8(); };
-    const auto identity = !event.reference.isEmpty() ? "ref:" + event.reference.toUtf8()
-        : "when:" + normalize(event.title) + '\0' + start.day.toString(Qt::ISODate).toLatin1() + '\0'
-            + start.time.toString(Qt::ISODate).toLatin1() + '\0' + zone.id() + '\0' + normalize(event.location);
-    const auto key = QCryptographicHash::hash("confirmation\0"_ba + normalize(sender) + '\0' + identity,
-                                             QCryptographicHash::Sha256);
-    return {{u"mailKey"_s, QString::fromLatin1(key.toHex())}, {u"invitationUid"_s, QString{}},
+    const auto key = confirmationKey(sender, event, zone.id());
+    return {{u"mailKey"_s, key}, {u"invitationUid"_s, QString{}},
             {u"title"_s, event.title}, {u"location"_s, event.location}, {u"allDay"_s, allDay},
             {u"timeZone"_s, QString::fromUtf8(zone.id())}, {u"startDate"_s, start.day.toString(Qt::ISODate)},
             {u"endDate"_s, lastDay.toString(Qt::ISODate)},
@@ -242,9 +251,7 @@ QVariantMap makeDraft(const QString &sender, const Confirmation &event, bool fli
             {u"endTime"_s, allDay ? u"00:00"_s : lastTime.toString(u"HH:mm")}, {u"estimatedEnd"_s, estimated}};
 }
 
-} // namespace
-
-QVariantMap confirmationEvent(const QString &sender, const QString &subject, const QString &body)
+QVariantMap readConfirmation(const QString &sender, const QString &subject, const QString &body, bool change)
 {
     static const QRegularExpression reply(uR"(\A *(?:re|fwd?) *:)"_s, insensitive);
     if (!EmailIdentity::validAddress(sender) || subject.trimmed().isEmpty()
@@ -274,19 +281,55 @@ QVariantMap confirmationEvent(const QString &sender, const QString &subject, con
         uR"(\b(?:reservations?|bookings?|appointments?|meetings?|interviews?|flights?|concerts?|tickets?|showtime|hotel|check[ -]?in|dinner|lunch|delivery|webinar|event)\b)"_s,
         insensitive);
     static const QRegularExpression positive(uR"(\b(?:confirmed|confirmation|booked|scheduled)\b)"_s, insensitive);
-    static const QRegularExpression negative(
-        uR"(\b(?:cancell?ed|cancell?ation|reschedul(?:ed?|ing)|updated?|changed?|postponed|delayed|pending|unconfirmed|declined|(?:not|never|isn't|isn’t) (?:yet )?(?:confirmed|booked|scheduled)|awaiting confirmation|confirm (?:your|the)|please confirm|request received|verification code)\b)"_s,
+    static const QRegularExpression uncertain(
+        uR"(\b(?:pending|unconfirmed|declined|(?:not|never|isn't|isn’t|wasn't|wasn’t) (?:yet |been )?(?:confirmed|booked|scheduled|cancell?ed|rescheduled|changed|updated)|awaiting confirmation|confirm (?:your|the)|please confirm|request received|verification code)\b)"_s,
         insensitive);
+    static const QRegularExpression cancellation(uR"(\b(?:cancell?ed|cancell?ation)\b)"_s, insensitive);
+    static const QRegularExpression revision(uR"(\b(?:reschedul(?:ed?|ing)|updated?|changed?|postponed|delayed|moved)\b)"_s, insensitive);
     const auto text = subject + u'\n' + lines.join(u'\n');
     const auto headline = text.left(512);
-    if (!kind.match(headline).hasMatch() || !positive.match(headline).hasMatch() || negative.match(text).hasMatch())
+    if (!kind.match(headline).hasMatch() || uncertain.match(text).hasMatch())
         return {};
 
-    Confirmation event;
-    for (const auto &line : lines) {
-        if (!readLine(line, event))
+    const bool cancelled = cancellation.match(text).hasMatch();
+    const bool revised = revision.match(text).hasMatch();
+    if (change) {
+        // A request or possibility is not a notice of an actual change.
+        static const QRegularExpression conditional(
+            uR"(\b(?:if|may(?! \d)|might|could|request(?:ed)?|policy|proposed|possible|will be|can be|cannot be|never|not|no longer)\b|\?)"_s, insensitive);
+        static const QRegularExpression cancelNotice(
+            uR"(\bcancell?ed\b|(?:\A|\n)(?:(?:booking|reservation|appointment|meeting|event|flight|delivery) )?cancell?ation(?: confirmation| confirmed)?(?:\n|\z))"_s,
+            insensitive);
+        static const QRegularExpression updateNotice(
+            uR"(\b(?:rescheduled|updated|changed|moved|postponed|delayed|schedule change|time change)\b)"_s, insensitive);
+        if (cancelled == revised || conditional.match(headline).hasMatch()
+            || !(cancelled ? cancelNotice : updateNotice).match(headline).hasMatch())
             return {};
+    } else if (cancelled || revised || !positive.match(headline).hasMatch()) {
+        return {};
     }
+
+    Confirmation event;
+    static const QRegularExpression changedField(uR"(\A(?:new|updated|revised) (?=[^:]{1,24}:))"_s, insensitive);
+    for (auto line : lines) {
+        const auto code = reservationCode(line);
+        if (!code.isEmpty()) {
+            if (!assign(event.reference, code))
+                return {};
+        } else if (!cancelled) {
+            if (change)
+                line.remove(changedField);
+            if (!readLine(line, event))
+                return {};
+        }
+    }
+    // Changed times and titles can never serve as the identity of the old
+    // event. Bind a change to a labelled code from this sender or abstain.
+    if (change && event.reference.isEmpty())
+        return {};
+    if (cancelled)
+        return {{u"mailKey"_s, confirmationKey(sender, event, {})}, {u"invitationUid"_s, QString{}},
+                {u"action"_s, u"cancel"_s}, {u"sequence"_s, 0}};
     if (event.title.isEmpty())
         event.title = subject.simplified();
     if (!event.reference.isEmpty() && event.title.contains(event.reference, Qt::CaseInsensitive))
@@ -294,7 +337,24 @@ QVariantMap confirmationEvent(const QString &sender, const QString &subject, con
     if (event.title.isEmpty())
         return {};
     static const QRegularExpression flight(uR"(\bflights?\b)"_s, insensitive);
-    return makeDraft(sender, event, flight.match(headline).hasMatch());
+    auto draft = makeDraft(sender, event, flight.match(headline).hasMatch());
+    if (change && !draft.isEmpty()) {
+        draft.insert(u"action"_s, u"update"_s);
+        draft.insert(u"sequence"_s, 0);
+    }
+    return draft;
+}
+
+} // namespace
+
+QVariantMap confirmationEvent(const QString &sender, const QString &subject, const QString &body)
+{
+    return readConfirmation(sender, subject, body, false);
+}
+
+QVariantMap confirmationChange(const QString &sender, const QString &subject, const QString &body)
+{
+    return readConfirmation(sender, subject, body, true);
 }
 
 } // namespace HyprShelld

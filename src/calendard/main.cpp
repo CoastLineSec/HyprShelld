@@ -1,4 +1,10 @@
 #include "application_lifecycle.h"
+#include "application/session_bus_peer.h"
+#include "application/mail_event_history.h"
+#include <QDBusConnectionInterface>
+#include <QDBusReply>
+#include <QFutureWatcher>
+#include <QtConcurrentRun>
 #include "application_preferences.h"
 #include "accounts_handoff.h"
 #include "calendar/calendar_controller.h"
@@ -8,6 +14,34 @@
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
 #include <QTextStream>
+
+namespace {
+QString showOriginalMail(const QDBusConnection &bus, const QString &key)
+{
+    using namespace HyprShelld;
+    QString error;
+    if (!launchFirstPartyApplication(FirstPartyApplication::Emaild, bus, error))
+        return error;
+    QDeadlineTimer deadline(6000);
+    QString owner;
+    while (bus.interface() && !deadline.hasExpired()) {
+        owner = bus.interface()->serviceOwner(QString::fromLatin1(emaildBus)).value();
+        if (!owner.isEmpty())
+            break;
+        QThread::msleep(60);
+    }
+    if (!isSessionBusPeer(bus, owner, firstPartyApplicationDescriptor(FirstPartyApplication::Emaild).systemdUnit,
+                          HYPRSHELLD_EMAIL_PATH))
+        return QObject::tr("Could not verify Emaild. Check that it is enabled.");
+    auto call = QDBusMessage::createMethodCall(owner, QStringLiteral("/org/hyprshelld/EmailApp1/Launcher"),
+        QStringLiteral("org.hyprshelld.Email.Launcher"), QStringLiteral("OpenCalendarMail"));
+    call.setAutoStartService(false);
+    call << key;
+    const QDBusReply<bool> reply = bus.call(call, QDBus::Block, 12000);
+    return reply.isValid() && reply.value() ? QString{}
+        : QObject::tr("Cannot open the original email. Check account access and finish any open draft.");
+}
+}
 
 int main(int argc, char **argv)
 {
@@ -47,6 +81,21 @@ int main(int argc, char **argv)
     HyprShelld::AccountsClient accounts;
     HyprShelld::CalendarAccountsHandoff accountHandoff(&accounts, &calendar);
     calendar.setMutationsAllowed(false);
+    QObject::connect(&calendar, &HyprShelld::CalendarController::mailChangeCommitted, &calendar,
+        [&calendar](const QVariantMap &proposal, bool removed) {
+            if (!HyprShelld::recordMailEvent(proposal, removed))
+                calendar.mailLinkError(QObject::tr("The calendar changed, but the local email link could not be updated."));
+        });
+    auto *opening = new QFutureWatcher<QString>(&calendar);
+    QObject::connect(opening, &QFutureWatcher<QString>::finished, &calendar, [opening, &calendar] {
+        if (!opening->result().isEmpty())
+            calendar.mailLinkError(opening->result());
+    });
+    QObject::connect(&calendar, &HyprShelld::CalendarController::originalEmailRequested, &calendar,
+        [connection, opening](const QString &key) {
+            if (!opening->isRunning())
+                opening->setFuture(QtConcurrent::run(showOriginalMail, connection, key));
+        });
     HyprShelld::CalendarApplicationPreferences preferences(&availability);
     HyprShelld::CalendarApplicationLifecycle lifecycle(&availability);
     lifecycle.setBusyProbe([&] { return calendar.busy() || preferences.busy(); });

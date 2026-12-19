@@ -2,6 +2,7 @@
 #include "mailto_link.h"
 #include "email_attachment.h"
 #include "application/session_bus_peer.h"
+#include "application/mail_event_history.h"
 
 #include <QDBusConnectionInterface>
 #include <QDBusReply>
@@ -42,7 +43,10 @@ public:
                 if (!reply_)
                     return;
                 bool accepted = false;
-                const bool invoked = contact_.isValid()
+                const bool invoked = !calendarKey_.isEmpty()
+                    ? QMetaObject::invokeMethod(window, "openCalendarMail", Qt::DirectConnection,
+                        Q_RETURN_ARG(bool, accepted), Q_ARG(QString, calendarKey_))
+                    : contact_.isValid()
                     ? QMetaObject::invokeMethod(window, "shareContact", Qt::DirectConnection,
                         Q_RETURN_ARG(bool, accepted), Q_ARG(QVariant, contact_))
                     : fields_.isValid()
@@ -60,17 +64,24 @@ public:
     {
         const bool mailto = call.member() == u"OpenMailto";
         const bool contact = call.member() == u"ShareContact";
+        const bool calendar = call.member() == u"OpenCalendarMail";
         if (call.interface() != QLatin1String(openerInterface)
-            || (!contact && !mailto && call.member() != u"OpenMessage")
+            || (!calendar && !contact && !mailto && call.member() != u"OpenMessage")
             || call.signature() != (contact ? u"ay" : u"s") || !call.isReplyRequired())
             return false;
-        const auto *unit = contact ? firstPartyApplicationDescriptor(FirstPartyApplication::Contactsd).systemdUnit : nullptr;
-        const auto *path = contact ? HYPRSHELLD_CONTACTS_INSTALL_PATH : HYPRSHELLD_EMAIL_INSTALL_PATH;
+        const auto *unit = calendar ? firstPartyApplicationDescriptor(FirstPartyApplication::Calendard).systemdUnit
+            : contact ? firstPartyApplicationDescriptor(FirstPartyApplication::Contactsd).systemdUnit : nullptr;
+        const auto *path = calendar ? HYPRSHELLD_CALENDARD_INSTALL_PATH
+            : contact ? HYPRSHELLD_CONTACTS_INSTALL_PATH : HYPRSHELLD_EMAIL_INSTALL_PATH;
         if (reply_ || !isSessionBusPeer(bus, call.service(), unit, path))
             return bus.send(call.createReply(QVariant(false)));
 
         const auto item = call.arguments().first();
-        if (contact) {
+        if (calendar) {
+            if (!validMailKey(item.toString()))
+                return bus.send(call.createReply(QVariant(false)));
+            calendarKey_ = item.toString();
+        } else if (contact) {
             const auto bytes = item.toByteArray();
             if (bytes.size() > 64 * 1024 || !EmailAttachment::contactEnvelope(bytes))
                 return bus.send(call.createReply(QVariant(false)));
@@ -100,6 +111,7 @@ private:
         file_.clear();
         fields_.clear();
         contact_.clear();
+        calendarKey_.clear();
         if (auto send = std::exchange(reply_, {}))
             send(accepted);
     }
@@ -108,6 +120,7 @@ private:
     QUrl file_;
     QVariant fields_;
     QVariant contact_;
+    QString calendarKey_;
     QTimer deadline_;
     std::function<void(bool)> reply_;
 };

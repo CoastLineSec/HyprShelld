@@ -57,6 +57,10 @@ ApplicationWindow {
         return !confirmedClose && view.openMailto(fields);
     }
 
+    function openCalendarMail(key: string): bool {
+        return !confirmedClose && view.openCalendarMail(key);
+    }
+
     function shareContact(bytes: var): bool {
         return !confirmedClose && view.openMailto({contact: bytes});
     }

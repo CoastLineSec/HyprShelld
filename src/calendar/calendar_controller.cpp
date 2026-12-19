@@ -3,8 +3,8 @@
 #include "calendar_controller.h"
 #include "calendar_event.h"
 #include "calendar_read.h"
+#include "application/mail_event_history.h"
 
-#include <QRegularExpression>
 #include <QSet>
 #include <QTimeZone>
 #include <QUuid>
@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <atomic>
 #include <memory>
+#include <vector>
 
 namespace HyprShelld {
 namespace {
@@ -72,18 +73,20 @@ QString eventKey(const QString &sourceId, const QString &uid, const QString &rid
 QString personalMailUid(const QVariantMap &draft) {
     const auto key = draft.value(QStringLiteral("mailKey")).toString();
     const auto original = draft.value(QStringLiteral("invitationUid")).toString();
-    static const QRegularExpression digest(QStringLiteral("\\A[0-9a-f]{64}\\z"));
-    if (!digest.match(key).hasMatch() || original.size() > 512 || !original.isValidUtf16()
+    if (!validMailKey(key) || original.size() > 512 || !original.isValidUtf16()
         || std::any_of(original.cbegin(), original.cend(), [](QChar c) { return c.category() == QChar::Other_Control; }))
         return {};
     return QStringLiteral("hs-mail-") + key;
 }
 
+using MailCalendars = std::vector<Object<ECalClient>>;
+
 // GetObject can contact a CalDAV server on a cache miss. Search the downloaded
 // objects instead, without sending an invitation UID to unrelated providers.
 QString findMailEvent(ESourceRegistry *registry, const QVariantList &sources, const QSet<QString> &attached,
                       bool accountsAvailable, const QString &personalUid, const QString &originalUid,
-                      const QTimeZone &zone, GCancellable *cancellable, QVariantMap *existing) {
+                      const QTimeZone &zone, GCancellable *cancellable, QVariantMap *existing,
+                      MailCalendars &calendars) {
     g_autoptr(GString) query = g_string_new("(or (uid?");
     e_sexp_encode_string(query, personalUid.toUtf8().constData());
     g_string_append(query, ")");
@@ -132,10 +135,98 @@ QString findMailEvent(ESourceRegistry *registry, const QVariantList &sources, co
                 event.insert(QStringLiteral("editable"), false);
                 event.insert(QStringLiteral("readOnlyReason"), QStringLiteral("This event is already on your calendar. Review it here without changing the original."));
             }
+            if (uid == personalUid && existing->value(QStringLiteral("uid")).toString() == personalUid)
+                return QStringLiteral("Multiple calendars contain this event. Open Calendard to choose the correct copy.");
             if (uid == personalUid || existing->isEmpty()) *existing = event;
-            if (uid == personalUid) return {};
         }
+        calendars.push_back(std::move(client));
     }
+    return {};
+}
+
+void preserveMailDuration(QVariantMap &proposal, const QVariantMap &existing) {
+    if (!proposal.value(QStringLiteral("estimatedEnd")).toBool()
+        || proposal.value(QStringLiteral("allDay")).toBool() || existing.value(QStringLiteral("allDay")).toBool())
+        return;
+    const auto duration = existing.value(QStringLiteral("start")).toDateTime()
+                              .secsTo(existing.value(QStringLiteral("end")).toDateTime());
+    if (duration <= 0 || duration % 60) return;
+    const QTimeZone zone(proposal.value(QStringLiteral("timeZone")).toString().toUtf8());
+    const auto start = QDateTime(QDate::fromString(proposal.value(QStringLiteral("startDate")).toString(), Qt::ISODate),
+                                 QTime::fromString(proposal.value(QStringLiteral("startTime")).toString(), QStringLiteral("HH:mm")),
+                                 zone, QDateTime::TransitionResolution::Reject);
+    const auto end = start.addSecs(duration);
+    if (!start.isValid() || !end.isValid() || end.date().year() > 9999
+        || !QDateTime(end.date(), end.time(), zone, QDateTime::TransitionResolution::Reject).isValid()) return;
+    proposal.insert(QStringLiteral("endDate"), end.date().toString(Qt::ISODate));
+    proposal.insert(QStringLiteral("endTime"), end.time().toString(QStringLiteral("HH:mm")));
+    proposal.insert(QStringLiteral("durationPreserved"), true);
+}
+
+int mailConflictCount(const MailCalendars &calendars, const QVariantMap &event, const QString &existingUid,
+                      const QTimeZone &zone, GCancellable *cancellable) {
+    const auto start = event.value(QStringLiteral("start")).toDateTime();
+    const auto end = event.value(QStringLiteral("end")).toDateTime();
+    // Select every local day touched by the half-open interval, then filter
+    // each expanded occurrence by its actual instants, including DST changes.
+    const auto first = start.date();
+    const auto exclusiveEnd = end.addMSecs(-1).date().addDays(1);
+    if (!start.isValid() || !end.isValid() || start >= end || !Calendar::validRange(first, exclusiveEnd))
+        return -1;
+    qsizetype remaining = Calendar::EventDisplayLimit;
+    int conflicts = 0;
+    for (const auto &client : calendars) {
+        g_autoptr(GError) error = nullptr;
+        const auto read = Calendar::readOccurrences(client.get(), first, exclusiveEnd, zone, remaining, cancellable,
+            &error, [&](const QString &uid, const QVariantMap &other) {
+                --remaining;
+                if (uid == existingUid || other.value(QStringLiteral("transparent")).toBool()) return;
+                const auto from = other.value(QStringLiteral("start")).toDateTime();
+                const auto until = other.value(QStringLiteral("end")).toDateTime();
+                if (!from.isValid() || !until.isValid() || until <= from) conflicts = -1;
+                else if (conflicts >= 0 && from < end && until > start) ++conflicts;
+            });
+        if (read.failure != Calendar::ReadFailure::None || read.unsupported || read.limited || conflicts < 0)
+            return -1;
+    }
+    return conflicts;
+}
+
+QString prepareMailReview(QVariantMap &draft, const QVariantMap &existing, const QString &uid,
+                          const MailCalendars &calendars, const QTimeZone &zone, GCancellable *cancellable) {
+    const auto action = draft.value(QStringLiteral("action")).toString();
+    if (!action.isEmpty()) {
+        if (action != QStringLiteral("update") && action != QStringLiteral("cancel"))
+            return QStringLiteral("Unsupported event change.");
+        if (existing.value(QStringLiteral("uid")).toString() != uid)
+            return QStringLiteral("No matching personal copy was found. Check the original event in Calendard.");
+        if (!existing.value(QStringLiteral("editable")).toBool())
+            return QStringLiteral("The matching event is read-only. Check its calendar before applying changes.");
+        if (staleMailChange(draft))
+            return QStringLiteral("This message is outdated or its change was already applied. Check the latest email.");
+        if (action == QStringLiteral("cancel")) {
+            draft.insert(QStringLiteral("displayDate"), existing.value(QStringLiteral("startDate")));
+            draft.insert(QStringLiteral("conflictCount"), 0);
+            return {};
+        }
+        preserveMailDuration(draft, existing);
+    }
+    // The editor presents the last included day. EDS stores the first
+    // excluded day, so validate the same range that Save will use.
+    auto fields = draft;
+    fields.insert(QStringLiteral("notes"), QString());
+    if (fields.value(QStringLiteral("allDay")).toBool()) {
+        const auto end = QDate::fromString(fields.value(QStringLiteral("endDate")).toString(), Qt::ISODate);
+        fields.insert(QStringLiteral("endDate"), end.addDays(1).toString(Qt::ISODate));
+    }
+    QString error;
+    auto candidate = owned(Calendar::buildEvent(fields, nullptr, zone, &error));
+    if (!candidate) return error;
+    const auto projected = Calendar::projectEvent(candidate.get(), zone);
+    if (!projected.error.isEmpty()) return projected.error;
+    draft.insert(QStringLiteral("displayDate"), projected.event.value(QStringLiteral("startDate")));
+    draft.insert(QStringLiteral("conflictCount"), mailConflictCount(calendars, projected.event,
+                 existing.value(QStringLiteral("uid")).toString(), zone, cancellable));
     return {};
 }
 
@@ -185,6 +276,7 @@ struct CalendarController::Result {
     bool keepProjection = false;
     QVariantMap mailDraft;
     QVariantMap mailMatch;
+    QVariantMap mailChange;
 };
 
 struct CalendarController::WorkerState {
@@ -330,6 +422,16 @@ void CalendarController::reviewMailEvent(const QVariantMap &draft) {
         return;
     }
     submit(ReviewMail, draft);
+}
+
+void CalendarController::viewOriginalEmail(const QString &uid) {
+    if (!m_ready || !m_mutationsAllowed || !uid.startsWith(QStringLiteral("hs-mail-")) || !validMailKey(uid.mid(8)))
+        return;
+    if (!savedMailEvent(uid.mid(8))) {
+        setError(QStringLiteral("The original message link is unavailable on this computer."));
+        return;
+    }
+    emit originalEmailRequested(uid.mid(8));
 }
 
 void CalendarController::saveEvent(const QVariantMap &draft) {
@@ -540,6 +642,7 @@ void CalendarController::complete(const Result &result) {
         else emit mailEventReviewed({}, {});
     }
     if (result.mutated) {
+        if (!result.mailChange.isEmpty()) emit mailChangeCommitted(result.mailChange, result.operation == Remove);
         if (result.operation == Save) emit eventSaved(result.uid);
         else emit eventDeleted(result.uid);
     }
@@ -569,6 +672,20 @@ CalendarController::Result CalendarController::execute(const Request &request, C
         for (const auto &descriptor : request.sources) result.calendars.append(calendarRow(descriptor.toMap()));
         return result;
     }
+    const bool change = request.draft.contains(QStringLiteral("mailChange"));
+    if (change) {
+        const auto proposal = request.draft.value(QStringLiteral("mailChange")).toMap();
+        const auto uid = personalMailUid(proposal);
+        const auto expected = request.operation == Save ? QStringLiteral("update") : QStringLiteral("cancel");
+        if (review || request.draft.contains(QStringLiteral("mailKey")) || uid.isEmpty()
+            || uid != request.draft.value(QStringLiteral("uid")).toString()
+            || proposal.value(QStringLiteral("action")).toString() != expected) {
+            result.keepProjection = true;
+            result.error = QStringLiteral("The requested change does not match this event. Reopen it from Emaild.");
+            return result;
+        }
+        result.mailChange = proposal;
+    }
     QString mailUid;
     if (review || (request.operation == Save && request.draft.contains(QStringLiteral("mailKey")))) {
         result.keepProjection = true;
@@ -577,28 +694,15 @@ CalendarController::Result CalendarController::execute(const Request &request, C
             result.error = QStringLiteral("This event could not be identified. Reopen it from Emaild.");
             return result;
         }
-        if (review) {
-            // The editor presents the last included day. EDS stores the first
-            // excluded day, so validate the same range that Save will use.
-            auto draft = request.draft;
-            draft.insert(QStringLiteral("notes"), QString());
-            if (draft.value(QStringLiteral("allDay")).toBool()) {
-                const auto end = QDate::fromString(draft.value(QStringLiteral("endDate")).toString(), Qt::ISODate);
-                draft.insert(QStringLiteral("endDate"), end.addDays(1).toString(Qt::ISODate));
-            }
-            auto candidate = owned(Calendar::buildEvent(draft, nullptr, request.zone, &result.error));
-            if (!candidate) return result;
-            const auto projected = Calendar::projectEvent(candidate.get(), request.zone);
-            if (!projected.error.isEmpty()) {
-                result.error = projected.error;
-                return result;
-            }
-            result.mailDraft = request.draft;
-            result.mailDraft.insert(QStringLiteral("displayDate"), projected.event.value(QStringLiteral("startDate")));
-        }
+        MailCalendars calendars;
         result.error = findMailEvent(state->registry.get(), request.sources, request.attached, request.accountsAvailable,
                                      mailUid, request.draft.value(QStringLiteral("invitationUid")).toString(),
-                                     request.zone, cancellation->value, &result.mailMatch);
+                                     request.zone, cancellation->value, &result.mailMatch, calendars);
+        if (review && result.error.isEmpty()) {
+            result.mailDraft = request.draft;
+            result.error = prepareMailReview(result.mailDraft, result.mailMatch, mailUid, calendars,
+                                             request.zone, cancellation->value);
+        }
         if (result.error.isEmpty() && (request.attached.isEmpty() || !cancellation->accountAuthorityValid.load()
             || g_cancellable_is_cancelled(cancellation->value)))
             result.error = QStringLiteral("Could not check all calendars. Refresh Calendard before trying again.");
@@ -606,6 +710,13 @@ CalendarController::Result CalendarController::execute(const Request &request, C
         if (!result.mailMatch.isEmpty()) {
             result.error = QStringLiteral("This event is already on your calendar. Reopen it from Emaild to view it.");
             return result;
+        }
+        if (!request.draft.value(QStringLiteral("action")).toString().isEmpty()) {
+            result.error = QStringLiteral("Changes require a matching saved event. Reopen the message in Emaild.");
+            return result;
+        }
+        for (const auto &key : {QStringLiteral("mailKey"), QStringLiteral("sequence"), QStringLiteral("mailRevision")}) {
+            if (request.draft.contains(key)) result.mailChange.insert(key, request.draft.value(key));
         }
         result.keepProjection = false;
     }
@@ -707,7 +818,7 @@ CalendarController::Result CalendarController::execute(const Request &request, C
                 return !cancellation->mutationAllowed.load()
                     || !Calendar::sourceMatches(source.get(), descriptor) || !Calendar::backendAdmitted(client.get(), descriptor)
                     || !mayWrite(descriptor, request.accountsAvailable, client.get())
-                    || ((!local || !mailUid.isEmpty()) && !cancellation->accountAuthorityValid.load());
+                    || ((!local || !mailUid.isEmpty() || change) && !cancellation->accountAuthorityValid.load());
             };
             if (deny()) {
                 row.insert(QStringLiteral("writable"), false);
@@ -752,6 +863,10 @@ CalendarController::Result CalendarController::execute(const Request &request, C
                 }
                 if (!master || (recurring && scope == QStringLiteral("occurrence") && rid.isEmpty())) {
                     fail(QStringLiteral("The original recurring series is unavailable. Refresh before editing.")); continue;
+                }
+                if (change && (recurring || i_cal_component_get_status(master) == I_CAL_STATUS_CANCELLED
+                    || staleMailChange(result.mailChange))) {
+                    fail(QStringLiteral("This change is out of date or no longer applies. Review the latest message and calendar.")); continue;
                 }
                 if (recurring && !Calendar::projectEvent(master, request.zone).event.value(QStringLiteral("editable")).toBool()) {
                     fail(QStringLiteral("This recurrence pattern or invitation is read-only. Its saved data is unchanged.")); continue;
@@ -812,6 +927,10 @@ CalendarController::Result CalendarController::execute(const Request &request, C
                                                       occurrence ? E_CAL_OBJ_MOD_THIS : E_CAL_OBJ_MOD_ALL,
                                                       WriteFlags, cancellation->value, &error)) { fail(operationError(error, true)); continue; }
                 result.uid = uid;
+                if (!change && !occurrence && uid.startsWith(QStringLiteral("hs-mail-"))) {
+                    const QVariantMap link{{QStringLiteral("mailKey"), uid.mid(8)}};
+                    if (personalMailUid(link) == uid) result.mailChange = link;
+                }
             } else {
                 QString validationError;
                 auto draft = request.draft;

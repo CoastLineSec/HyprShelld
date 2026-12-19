@@ -451,7 +451,9 @@ ShellSectionBackground {
                             spacing: 6
                             EmailIcon { name: "snoozed"; color: ShellTheme.accentText }
                             EventDetail {
-                                text: qsTr("Event detected")
+                                text: root.suggestion?.action === "update" ? qsTr("Schedule change")
+                                    : root.suggestion?.action === "cancel" ? qsTr("Cancellation")
+                                    : root.suggestion?.added ? qsTr("Added to Calendar") : qsTr("Event detected")
                                 font.weight: Font.DemiBold
                                 font.pixelSize: 13
                                 color: ShellTheme.accentText
@@ -505,6 +507,9 @@ ShellSectionBackground {
                             implicitWidth: contentItem.implicitWidth + 2 * horizontalPadding + 2
                             highlighted: true
                             text: root.reading.calendarBusy ? qsTr("Opening…")
+                                : root.suggestion?.action === "update" ? qsTr("Review Changes")
+                                : root.suggestion?.action === "cancel" ? qsTr("Review Cancellation")
+                                : root.suggestion?.added ? qsTr("View Event")
                                 : root.suggestion?.external ? qsTr("Open in Default Calendar") : qsTr("Add to Calendar")
                             Accessible.description: qsTr("Review event details before saving")
                             Keys.onReturnPressed: event => { if (!event.isAutoRepeat) click(); }

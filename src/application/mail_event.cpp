@@ -1,4 +1,5 @@
 #include "mail_event.h"
+#include "mail_event_history.h"
 #include "first_party_application_gate.h"
 
 #include <QDateTime>
@@ -35,9 +36,30 @@ QByteArray contentLine(const QByteArray &name, QString text)
 }
 }
 
-bool validMailEvent(const QVariantMap &event)
+bool validMailEvent(const QVariantMap &proposal)
 {
-    static const QRegularExpression key(u"\\A[0-9a-f]{64}\\z"_s);
+    auto event = proposal;
+    if (!validMailKey(event.value(u"mailKey"_s).toString()))
+        return false;
+    if (event.contains(u"mailRevision"_s)) {
+        const auto revision = event.take(u"mailRevision"_s).toString();
+        if (QString::number(revision.toLongLong()) != revision || revision.toLongLong() < 0)
+            return false;
+    }
+    if (event.contains(u"action"_s)) {
+        const auto action = event.take(u"action"_s).toString();
+        const auto sequence = event.take(u"sequence"_s);
+        if ((sequence.typeId() != QMetaType::Int && sequence.typeId() != QMetaType::LongLong)
+            || sequence.toLongLong() < 0 || sequence.toLongLong() > 2147483647)
+            return false;
+        if (action == u"cancel") {
+            const auto uid = event.value(u"invitationUid"_s);
+            return event.size() == 2 && uid.typeId() == QMetaType::QString && uid.toString().size() <= 512
+                && !uid.toString().contains(QRegularExpression(u"[\\p{Cc}\\p{Cf}]"_s));
+        }
+        if (action != u"update")
+            return false;
+    }
     static const QRegularExpression unsafe(u"[\\p{Cc}\\p{Zl}\\p{Zp}\\x{202a}-\\x{202e}\\x{2066}-\\x{2069}]"_s);
     if (event.size() != 11 || event.value(u"allDay"_s).typeId() != QMetaType::Bool
         || event.value(u"estimatedEnd"_s).typeId() != QMetaType::Bool)
@@ -49,8 +71,7 @@ bool validMailEvent(const QVariantMap &event)
         if (field.typeId() != QMetaType::QString || text.size() > 512 || unsafe.match(text).hasMatch())
             return false;
     }
-    if (event.value(u"title"_s).toString().trimmed().isEmpty()
-        || !key.match(event.value(u"mailKey"_s).toString()).hasMatch())
+    if (event.value(u"title"_s).toString().trimmed().isEmpty())
         return false;
     for (const auto &which : {u"start"_s, u"end"_s}) {
         const auto time = event.value(which + u"Time").toString();
@@ -72,7 +93,7 @@ bool validMailEvent(const QVariantMap &event)
 
 QByteArray personalCalendarFile(const QVariantMap &event)
 {
-    if (!validMailEvent(event))
+    if (!validMailEvent(event) || event.contains(u"action"_s))
         return {};
     QByteArray result("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//HyprShelld//Email//EN\r\nBEGIN:VEVENT\r\n");
     result += contentLine("UID", u"hs-mail-"_s + event.value(u"mailKey"_s).toString());

@@ -28,6 +28,8 @@ ApplicationWindow {
             color: "#91a4ff", local: true, available: true, readOnly: false, online: true, writable: true, status: "local", error: ""}]
         property var events: []
         property var savedDraft: ({})
+        property var deletedEvent: null
+        property string originalRequested: ""
         property int saveCount: 0
         property int refreshCount: 0
         property int reviewCount: 0
@@ -52,7 +54,8 @@ ApplicationWindow {
         function initialize() {}
         function refreshRange(start, end) { refreshCount++; rangeStart = start; rangeEnd = end; }
         function saveEvent(event) { savedDraft = event; saveCount++; busy = true; }
-        function deleteEvent(source, uid, revision, recurrenceId, scope) {}
+        function deleteEvent(target) { deletedEvent = target; busy = true; }
+        function viewOriginalEmail(uid) { originalRequested = uid; }
         function draftForTimes(event, start, end) {
             return Object.assign({}, event, {eventStartDate: CalendarLayout.dateKey(start), eventEndDate: CalendarLayout.dateKey(end),
                 eventStartTime: String(start.getHours()).padStart(2, "0") + ":" + String(start.getMinutes()).padStart(2, "0"),

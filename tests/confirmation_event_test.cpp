@@ -97,6 +97,56 @@ private slots:
         QCOMPARE(privateCode.value("title"), subject);
     }
 
+    void proposedChangesNeedStableReferences()
+    {
+        const auto code = u"Booking #AB-1234"_s;
+        const auto original = confirmationEvent(fromAddress, subject, body + u'\n' + code);
+        const auto update = u"Your dinner reservation has been rescheduled"_s;
+        const auto details = u"New date: May 6, 2027\nNew time: 8:00 PM UTC\nConfirmation code: ab-1234"_s;
+        const auto revision = confirmationChange(fromAddress, update, details);
+        QCOMPARE(revision.size(), 13);
+        QCOMPARE(revision.value("action"), u"update"_s);
+        QCOMPARE(revision.value("mailKey"), original.value("mailKey"));
+        QCOMPARE(revision.value("sequence"), 0);
+        QCOMPARE(revision.value("startDate"), u"2027-05-06"_s);
+        QCOMPARE(revision.value("startTime"), u"20:00"_s);
+        QVERIFY(confirmationEvent(fromAddress, update, details).isEmpty());
+
+        const auto cancelled = u"Reservation cancelled"_s;
+        const auto removed = confirmationChange(fromAddress, cancelled, code);
+        QCOMPARE(removed.size(), 4);
+        QCOMPARE(removed.value("action"), u"cancel"_s);
+        QCOMPARE(removed.value("mailKey"), original.value("mailKey"));
+        QCOMPARE(removed.value("invitationUid"), QString{});
+        QCOMPARE(removed.value("sequence"), 0);
+        QVERIFY(confirmationEvent(fromAddress, cancelled, code).isEmpty());
+        const auto other = confirmationChange(u"other@example.test"_s, cancelled, code);
+        QVERIFY(other.value("mailKey") != removed.value("mailKey"));
+        QVERIFY(confirmationChange(fromAddress, cancelled, u"Booking #AB-1235"_s).value("mailKey") != removed.value("mailKey"));
+    }
+
+    void uncertainChanges()
+    {
+        const auto code = u"\nConfirmation #ABC123"_s;
+        const auto update = u"Appointment rescheduled"_s;
+        const auto cancel = u"Appointment canceled"_s;
+        for (const auto text : {u"Appointment not canceled", u"Appointment cancellation policy",
+                               u"Appointment cancellation requested", u"Appointment could be canceled",
+                               u"Reservation cancellation deadline", u"Free cancellation with your reservation",
+                               u"Your booking will not be canceled", u"Your booking cannot be canceled",
+                               u"Reservation changed and canceled", u"Meeting was not rescheduled",
+                               u"Your appointment may be rescheduled", u"Appointment was canceled?",
+                               u"Appointment scheduled", u"Re: Appointment canceled"})
+            QVERIFY2(confirmationChange(fromAddress, QString::fromUtf16(text), body + code).isEmpty(),
+                     qPrintable(QString::fromUtf16(text)));
+        QVERIFY(confirmationChange(fromAddress, update, body).isEmpty());
+        QVERIFY(confirmationChange(fromAddress, update, code).isEmpty());
+        QVERIFY(confirmationChange(fromAddress, cancel, body).isEmpty());
+        QVERIFY(confirmationChange(fromAddress, cancel, u"On Friday, Mark wrote:" + code).isEmpty());
+        QVERIFY(confirmationChange(fromAddress, cancel, code + u"\nBooking #ABCD").isEmpty());
+        QVERIFY(confirmationChange(fromAddress, update, body + code + u"\nNew time: 10 am").isEmpty());
+    }
+
     void noSuggestion()
     {
         for (const auto &line : {u"Date: 01/02/2027\nTime: 7 pm", u"Date: 2027-02-29\nTime: 8:00",

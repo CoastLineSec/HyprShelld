@@ -80,6 +80,12 @@ Calendard checks the available calendars before opening an editor. Finish any
 open edit first. Review the suggested calendar, times and location, then
 choose **Save** to add your personal copy or **Cancel** to leave it out.
 
+When [reviewing a schedule change](emaild.md#review-a-reschedule-or-cancellation),
+compare the original and proposed details. Overlap warnings cover the proposed
+times in available calendar caches. Check your schedule again after changing
+times manually. If a conflict check is incomplete, Calendard warns you.
+Use **View Original Email** to return to the linked message.
+
 Use **Copy**, **View map** or **Directions** below a physical event location.
 Review the destination before opening it. This works even for read-only events
 and uses the desktop [Maps preference](settings.md#maps).

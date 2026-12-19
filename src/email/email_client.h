@@ -172,6 +172,7 @@ public:
     Q_INVOKABLE void setVisibleMessage(const QString &messageId);
     Q_INVOKABLE bool openMessageLink(const QString &messageId, int index, const QString &expectedUrl);
     Q_INVOKABLE void checkAttachments();
+    Q_INVOKABLE bool openCalendarMail(const QString &key);
     Q_INVOKABLE void reviewCalendarSuggestion(const QString &messageId);
     Q_INVOKABLE void dismissCalendarSuggestion(const QString &messageId);
     Q_INVOKABLE void downloadAttachment(const QString &id);
@@ -184,6 +185,7 @@ public:
     Q_INVOKABLE void openOnlineAccounts();
 
 signals:
+    void calendarMailReady(const QString &profile, const QString &folder, const QString &message);
     void changed();
     void notificationRequested(const QString &profileId, const QString &scope,
                                const QString &folderId, const QString &messageId);
@@ -245,7 +247,7 @@ private:
     void finishTransfer(const QString &state);
     void clearPaging();
     void queueSync(const QString &profileId, bool older);
-    void loadMailbox(QString folderId);
+    void loadMailbox(QString folderId, const QString &originalMessage = {});
     bool applyMailbox(const QVariantMap &mailbox, const QString &requestedFolder);
     void dispatchSync();
     void updateSyncStatus();
@@ -311,6 +313,7 @@ private:
         bool operator==(const MessageSource &) const = default;
     };
     bool calendarEligible(const MessageSource &source) const;
+    QVariantMap bindCalendarProposal(const QVariantMap &event, const QString &id, bool external) const;
     void detectCalendarSuggestion();
     bool currentSuggestion(const QString &messageId) const;
     QVariantMap calendarDraft_;

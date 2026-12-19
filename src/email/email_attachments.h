@@ -7,6 +7,7 @@
 #include <QUrl>
 #include <QVariantList>
 
+#include <functional>
 #include <optional>
 
 namespace HyprShelld {
@@ -63,6 +64,11 @@ public:
     [[nodiscard]] bool calendarBusy() const { return calendarBusy_; }
     [[nodiscard]] QString calendarError() const { return calendarError_; }
     Q_INVOKABLE void openCalendarDay();
+    using CalendarBinding = std::function<QVariantMap(const QVariantMap &, const QString &, bool)>;
+    void setCalendarBinding(CalendarBinding bind) { bindCalendar_ = std::move(bind); }
+    Q_PROPERTY(bool eventAdded READ eventAdded NOTIFY calendarChanged)
+    bool eventAdded() const { return eventAdded_; }
+    void refreshCalendarStatus();
     Q_INVOKABLE void addCalendarEvent(const QString &id);
     Q_INVOKABLE QUrl suggestedFile(const QString &id) const;
     Q_INVOKABLE QUrl suggestedMessage(const QString &subject) const;
@@ -101,6 +107,8 @@ private:
     quint64 calendarGeneration_ = 0;
     void openCalendar(const QVariantMap &draft, bool external);
     QString calendarDate_;
+    CalendarBinding bindCalendar_;
+    bool eventAdded_ = false;
     QString calendarId_;
     QVariantMap calendarDraft_;
     bool calendarExternal_ = false;

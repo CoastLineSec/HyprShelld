@@ -43,6 +43,8 @@ public:
     Q_INVOKABLE void deleteEvent(const QVariantMap &event);
     Q_INVOKABLE QVariantMap draftForTimes(const QVariantMap &event, QDateTime start, QDateTime end) const;
     Q_INVOKABLE void clearError();
+    Q_INVOKABLE void viewOriginalEmail(const QString &uid);
+    void mailLinkError(const QString &error) { setError(error); }
     void setMutationsAllowed(bool allowed);
     // Synchronous entry point for the private agenda helper. The callback
     // verifies current desktop and component authority immediately before a write.
@@ -53,6 +55,7 @@ public:
     void setAccountSourcesAvailable(bool available);
 
 signals:
+    void originalEmailRequested(const QString &key);
     void readyChanged();
     void busyChanged();
     void errorMessageChanged();
@@ -61,6 +64,7 @@ signals:
     void calendarsChanged();
     // A failed lookup emits two empty maps, with the reason in errorMessage.
     void mailEventReviewed(const QVariantMap &draft, const QVariantMap &existing);
+    void mailChangeCommitted(const QVariantMap &event, bool removed);
     void eventSaved(const QString &uid);
     void eventDeleted(const QString &uid);
 

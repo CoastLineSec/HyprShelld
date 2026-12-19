@@ -6,6 +6,8 @@
 #include "message_link.h"
 #include "confirmation_event.h"
 #include "application/mail_event.h"
+#include "application/mail_event_history.h"
+#include <QGuiApplication>
 #include "application/calendar_app_preference.h"
 #include <QFutureWatcher>
 #include <QtConcurrentRun>
@@ -1153,6 +1155,18 @@ EmailClient::EmailClient(QObject *parent)
 EmailClient::EmailClient(QDBusConnection connection, QObject *parent, EngineVerifier verifyEngine)
     : QObject(parent), connection_(std::move(connection)), verifyEngine_(std::move(verifyEngine))
 {
+    received_.setCalendarBinding([this](const QVariantMap &event, const QString &id, bool external) {
+        return bindCalendarProposal(event, id, external);
+    });
+    if (auto *app = qobject_cast<QGuiApplication *>(QCoreApplication::instance())) {
+        connect(app, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+            if (state != Qt::ApplicationActive)
+                return;
+            received_.refreshCalendarStatus();
+            if (!calendarDraft_.isEmpty())
+                emit readingChanged();
+        });
+    }
     sendTimer_.setSingleShot(true);
     sendTimer_.setTimerType(Qt::PreciseTimer);
     connect(&sendTimer_, &QTimer::timeout, this, &EmailClient::updateSendCountdown);
@@ -1835,6 +1849,11 @@ QVariantMap EmailClient::reading() const
     auto result = reading_;
     if (result.contains(u"attachments"_s) || result.contains(u"calendarSuggestion"_s))
         result.insert(u"calendarEligible"_s, calendarEligible(messageSources_.value(result.value(u"messageId"_s).toString())));
+    if (result.contains(u"calendarSuggestion"_s)) {
+        auto card = result.value(u"calendarSuggestion"_s).toMap();
+        card.insert(u"added"_s, !card.value(u"external"_s).toBool() && savedMailEvent(calendarDraft_.value(u"mailKey"_s).toString()));
+        result.insert(u"calendarSuggestion"_s, card);
+    }
     if (replySource_)
         result.insert(u"replyIdentityId"_s, replyIdentityId());
     return result;
@@ -3410,6 +3429,58 @@ bool EmailClient::openMessageLink(const QString &messageId, int index, const QSt
     return openReviewedLink(reading_.value(u"links"_s).toList(), index, expectedUrl);
 }
 
+QVariantMap EmailClient::bindCalendarProposal(const QVariantMap &proposal, const QString &id, bool external) const
+{
+    const auto source = messageSources_.value(id);
+    const auto scope = mailboxScopes_.value(source.profile);
+    if (!available() || id != reading_.value(u"messageId"_s) || !calendarEligible(source)
+        || !draftBindings_.contains(scope) || !validMailEvent(proposal))
+        return {};
+    if (external)
+        return proposal.contains(u"action"_s) ? QVariantMap{} : proposal;
+    for (const auto &entry : messages_) {
+        const auto item = entry.toMap();
+        if (item.value(u"messageId"_s) != id)
+            continue;
+        const auto date = item.value(u"receivedAtUtcMs"_s).toLongLong();
+        auto draft = proposal;
+        draft[u"mailRevision"_s] = QString::number(date);
+        if (!draft.contains(u"action"_s))
+            rememberMailSource(draft.value(u"mailKey"_s).toString(), scope, source.folder, id, date);
+        return draft;
+    }
+    return {};
+}
+
+bool EmailClient::openCalendarMail(const QString &key)
+{
+    if (!available() || busy() || !verifyOwner())
+        return false;
+    const auto item = originalMailSource(key);
+    const auto scope = item.value(u"scope"_s).toString();
+    const auto profile = mailboxScopes_.key(scope);
+    if (profile.isEmpty() || !draftBindings_.contains(scope))
+        return false;
+    const auto folder = item.value(u"folder"_s).toString();
+    const auto id = item.value(u"message"_s).toString();
+    // Pages sort newest first, with a UUID tie-break. Seek immediately
+    // before this exact message, even when it has left the first page.
+    auto before = QUuid(id).toRfc4122();
+    for (auto i = before.size(); i > 0; --i) {
+        const auto old = static_cast<unsigned char>(before[i - 1]);
+        before[i - 1] = static_cast<char>(old - 1);
+        if (old)
+            break;
+    }
+    clearSelection();
+    selectedProfileId_ = profile;
+    pageHistory_.append({item.value(u"date"_s).toLongLong(),
+                         QUuid::fromRfc4122(before).toString(QUuid::WithoutBraces)});
+    loadMailbox(folder, id);
+    emit changed();
+    return true;
+}
+
 void EmailClient::detectCalendarSuggestion()
 {
     const auto id = reading_.value(u"messageId"_s).toString();
@@ -3455,17 +3526,26 @@ void EmailClient::detectCalendarSuggestion()
                 when += u" – "_s;
             when += allDay ? tr(" · All day")
                 : time(draft.value(u"endTime"_s)) + u" · "_s + draft.value(u"timeZone"_s).toString();
+            const auto action = draft.value(u"action"_s).toString();
+            const auto title = action == u"cancel" ? tr("Cancellation notice") : draft.value(u"title"_s).toString();
+            if (action == u"cancel")
+                when = tr("Check the saved event before removing it.");
             reading_[u"calendarSuggestion"_s] = QVariantMap{
-                {u"title"_s, draft.value(u"title"_s)}, {u"location"_s, draft.value(u"location"_s)},
+                {u"action"_s, action}, {u"title"_s, title}, {u"location"_s, draft.value(u"location"_s).toString()},
                 {u"when"_s, when}, {u"estimatedEnd"_s, draft.value(u"estimatedEnd"_s)}, {u"external"_s, external}};
             calendarDraft_ = std::move(draft);
             emit readingChanged();
         });
     job->setFuture(QtConcurrent::run([sender, subject = replySource_->subject, text = replySource_->plainBody] {
         auto draft = confirmationEvent(sender, subject, text);
+        if (draft.isEmpty())
+            draft = confirmationChange(sender, subject, text);
         if (!validMailEvent(draft))
             return QVariantMap{};
-        draft.insert(u"external"_s, !calendardIsDefault());
+        const bool external = !calendardIsDefault();
+        if (external && draft.contains(u"action"_s))
+            return QVariantMap{};
+        draft.insert(u"external"_s, external);
         return draft;
     }));
 }
@@ -3495,6 +3575,9 @@ void EmailClient::reviewCalendarSuggestion(const QString &id)
     if (!currentSuggestion(id))
         return;
     const bool external = reading_.value(u"calendarSuggestion"_s).toMap().value(u"external"_s).toBool();
+    const auto proposal = bindCalendarProposal(calendarDraft_, id, external);
+    if (proposal.isEmpty())
+        return;
     reading_[u"calendarBusy"_s] = true;
     reading_.remove(u"calendarError"_s);
     auto *job = new QFutureWatcher<QString>(this);
@@ -3506,7 +3589,7 @@ void EmailClient::reviewCalendarSuggestion(const QString &id)
         reading_[u"calendarError"_s] = job->result();
         emit readingChanged();
     });
-    job->setFuture(QtConcurrent::run([draft = calendarDraft_, external, bus = connection_] {
+    job->setFuture(QtConcurrent::run([draft = proposal, external, bus = connection_] {
         return reviewMailEvent(bus, draft, external);
     }));
     emit readingChanged();
@@ -3877,7 +3960,7 @@ void EmailClient::setInboxFolder(const QString &profileId, const QString &folder
     emit changed();
 }
 
-void EmailClient::loadMailbox(QString folderId)
+void EmailClient::loadMailbox(QString folderId, const QString &originalMessage)
 {
     if (!verifyOwner()) {
         mailboxError_ = tr("Could not verify the local Emaild service.");
@@ -3902,7 +3985,7 @@ void EmailClient::loadMailbox(QString folderId)
     const auto serial = ++mailboxSerial_;
     auto *watcher = new QDBusPendingCallWatcher(connection_.asyncCall(call, search ? 60000 : timeout), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this,
-        [this, watcher, serial, folderId, unified, search] {
+        [this, watcher, serial, folderId, unified, search, originalMessage] {
             const auto reply = watcher->reply();
             watcher->deleteLater();
             if (serial != mailboxSerial_ || !available())
@@ -3927,6 +4010,17 @@ void EmailClient::loadMailbox(QString folderId)
                     clearSelection();
                     mailboxError_ = tr("Could not load the local mailbox. Select the account again to retry.");
                 }
+            }
+            if (!originalMessage.isEmpty()) {
+                const auto source = messageSources_.value(originalMessage);
+                if (source.profile == selectedProfileId_ && source.folder == folderId && calendarEligible(source)
+                    && !mailboxLoading_ && serial == mailboxSerial_) {
+                    emit changed();
+                    if (serial == mailboxSerial_)
+                        emit calendarMailReady(source.profile, source.folder, originalMessage);
+                    return;
+                }
+                mailboxError_ = tr("The original email is unavailable. It may have moved or been deleted.");
             }
             emit changed();
             if (batch_ && batch_->reloading && !mailboxLoading_)

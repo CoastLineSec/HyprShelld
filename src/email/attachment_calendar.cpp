@@ -167,7 +167,7 @@ Start eventStart(const EventTime &start)
 }
 
 QVariantMap eventDraft(icalcomponent *event, const EventTime &start, const QString &title,
-                       const QString &location, const QString &organizer)
+                       const QString &location, const QString &organizer, bool cancelled, int sequence)
 {
     const auto count = [event](icalproperty_kind field) { return icalcomponent_count_properties(event, field); };
     for (const auto field : {ICAL_RRULE_PROPERTY, ICAL_RDATE_PROPERTY, ICAL_RECURRENCEID_PROPERTY,
@@ -180,6 +180,11 @@ QVariantMap eventDraft(icalcomponent *event, const EventTime &start, const QStri
         || (count(ICAL_ORGANIZER_PROPERTY) && organizer.isEmpty())
         || count(ICAL_DTEND_PROPERTY) + count(ICAL_DURATION_PROPERTY) > 1)
         return {};
+
+    const auto digest = QCryptographicHash::hash(organizer.toUtf8() + '\0' + uid.toUtf8(), QCryptographicHash::Sha256);
+    const auto key = QString::fromLatin1(digest.toHex());
+    if (cancelled)
+        return {{u"mailKey"_s, key}, {u"invitationUid"_s, uid}, {u"action"_s, u"cancel"_s}, {u"sequence"_s, sequence}};
 
     const auto first = start.instant();
     if (!first.isValid() || start.time.second())
@@ -207,8 +212,7 @@ QVariantMap eventDraft(icalcomponent *event, const EventTime &start, const QStri
     if (!last.isValid() || last <= first || last.date().year() > 9999 || last.time().second()
         || !QDateTime(last.date(), last.time(), start.zone, QDateTime::TransitionResolution::Reject).isValid())
         return {};
-    const auto key = QCryptographicHash::hash(organizer.toUtf8() + '\0' + uid.toUtf8(), QCryptographicHash::Sha256);
-    return {{u"mailKey"_s, QString::fromLatin1(key.toHex())}, {u"invitationUid"_s, uid},
+    return {{u"mailKey"_s, key}, {u"invitationUid"_s, uid},
             {u"title"_s, title}, {u"location"_s, location}, {u"allDay"_s, start.allDay},
             {u"timeZone"_s, QString::fromUtf8(start.allDay ? QTimeZone::systemTimeZoneId() : start.zone.id())},
             {u"startDate"_s, start.day.toString(Qt::ISODate)},
@@ -217,7 +221,9 @@ QVariantMap eventDraft(icalcomponent *event, const EventTime &start, const QStri
             {u"estimatedEnd"_s, estimated}};
 }
 
-QVariantMap readCalendar(const QByteArray &bytes, bool draft)
+enum class CalendarRequest { Preview, Create, Change };
+
+QVariantMap readCalendar(const QByteArray &bytes, CalendarRequest request)
 {
     const auto input = calendarInput(bytes);
     if (input.isEmpty() || icalerror_get_errors_are_fatal())
@@ -241,7 +247,7 @@ QVariantMap readCalendar(const QByteArray &bytes, bool draft)
 
     auto *event = icalcomponent_get_first_component(root, ICAL_VEVENT_COMPONENT);
     const auto count = [event](icalproperty_kind field) { return icalcomponent_count_properties(event, field); };
-    if (!event || count(ICAL_DTSTART_PROPERTY) != 1 || count(ICAL_UID_PROPERTY) != 1
+    if (!event || count(ICAL_DTSTART_PROPERTY) > 1 || count(ICAL_UID_PROPERTY) != 1
         || icalcomponent_count_components(event, ICAL_ANY_COMPONENT)
             != icalcomponent_count_components(event, ICAL_VALARM_COMPONENT))
         return {};
@@ -250,8 +256,13 @@ QVariantMap readCalendar(const QByteArray &bytes, bool draft)
         if (count(field) > 1)
             return {};
     }
-    const auto start = eventTime(icalcomponent_get_first_property(event, ICAL_DTSTART_PROPERTY));
-    const auto when = eventStart(start);
+    const auto status = icalcomponent_get_status(event);
+    const bool cancelled = method == ICAL_METHOD_CANCEL || status == ICAL_STATUS_CANCELLED;
+    const auto first = icalcomponent_get_first_property(event, ICAL_DTSTART_PROPERTY);
+    if (!first && (!cancelled || count(ICAL_DTEND_PROPERTY) || count(ICAL_DURATION_PROPERTY)))
+        return {};
+    const auto start = first ? eventTime(first) : EventTime{};
+    const auto when = first ? eventStart(start) : Start{{}, tr("No date provided")};
     if (when.time.isEmpty())
         return {};
 
@@ -259,7 +270,7 @@ QVariantMap readCalendar(const QByteArray &bytes, bool draft)
     if (sequence < 0)
         return {};
     QString kind = tr("Calendar event");
-    if (method == ICAL_METHOD_CANCEL || icalcomponent_get_status(event) == ICAL_STATUS_CANCELLED)
+    if (cancelled)
         kind = tr("Cancellation");
     else if (method == ICAL_METHOD_REQUEST)
         kind = sequence > 0 ? tr("Invitation update") : tr("Invitation");
@@ -280,12 +291,19 @@ QVariantMap readCalendar(const QByteArray &bytes, bool draft)
         if (uri.startsWith(u"mailto:", Qt::CaseInsensitive) && EmailIdentity::validAddress(QStringView(uri).mid(7)))
             organizer = uri.mid(7);
     }
-    if (draft) {
-        const auto status = icalcomponent_get_status(event);
-        if (method == ICAL_METHOD_CANCEL || sequence != 0
-            || (status != ICAL_STATUS_NONE && status != ICAL_STATUS_CONFIRMED && status != ICAL_STATUS_TENTATIVE))
+    if (request != CalendarRequest::Preview) {
+        const bool change = request == CalendarRequest::Change;
+        if (change != (cancelled || sequence > 0) || (change && organizer.isEmpty()))
             return {};
-        return eventDraft(event, start, title, location, organizer);
+        if (status != ICAL_STATUS_NONE && (cancelled ? status != ICAL_STATUS_CANCELLED
+            : status != ICAL_STATUS_CONFIRMED && status != ICAL_STATUS_TENTATIVE))
+            return {};
+        auto draft = eventDraft(event, start, title, location, organizer, cancelled, sequence);
+        if (change && !cancelled && !draft.isEmpty()) {
+            draft.insert(u"action"_s, u"update"_s);
+            draft.insert(u"sequence"_s, sequence);
+        }
+        return draft;
     }
     QStringList lines{kind, title, when.time};
     if (!location.isEmpty())
@@ -301,12 +319,17 @@ QVariantMap readCalendar(const QByteArray &bytes, bool draft)
 
 QVariantMap calendarPreview(const QByteArray &bytes)
 {
-    return readCalendar(bytes, false);
+    return readCalendar(bytes, CalendarRequest::Preview);
 }
 
 QVariantMap calendarMailDraft(const QByteArray &bytes)
 {
-    return readCalendar(bytes, true);
+    return readCalendar(bytes, CalendarRequest::Create);
+}
+
+QVariantMap calendarMailChange(const QByteArray &bytes)
+{
+    return readCalendar(bytes, CalendarRequest::Change);
 }
 
 } // namespace HyprShelld

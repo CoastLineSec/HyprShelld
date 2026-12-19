@@ -585,6 +585,25 @@ A missing end time can produce a suggested one-hour duration. Ambiguous
 dates, unsupported zones, quoted replies and multiple schedules may yield
 no suggestion. Junk, Trash, Sent and drafts are excluded.
 
+### Review a reschedule or cancellation
+
+A clear change with the same sender and booking reference, or an invitation
+update from the same organizer with the same event ID, can offer **Review
+Changes** or **Review Cancellation**. Check the sender before acting. These
+identifiers help match the event and do not prove who sent the message.
+
+Calendard checks for a saved personal copy. Compare the proposed schedule
+and location with the saved details, check for overlaps, then choose **Save**.
+For a cancellation choose **Keep event** or **Remove event…** and confirm.
+Older changes are checked against the last recorded sequence or message date.
+Edits made in another app may take time to appear.
+
+After you save a personal copy, **View Event** checks for it again. In
+Calendard, **View Original Email** returns to the source message when the
+same account still has access to it in the original folder. The local link
+index keeps up to 4,096 references using opaque account, folder, message and
+event identifiers and dates. It does not copy message text into the event.
+
 ### Review a calendar invitation
 
 An invitation with a physical location offers **Copy**, **View map** and

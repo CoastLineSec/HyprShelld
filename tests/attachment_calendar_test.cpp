@@ -210,6 +210,63 @@ private slots:
         QCOMPARE(cancelled.value(u"method"_s).toString(), u"Cancellation"_s);
     }
 
+    void changeUsesOrganizerAndUid()
+    {
+        const QByteArray fields = "ORGANIZER:mailto:person@example.test\r\nSUMMARY:Review";
+        const auto original = fixtureEvent(fields + "\r\nDTSTART:20270101T120000Z");
+        const auto later = fixtureEvent(fields + "\r\nSEQUENCE:3\r\nDTSTART:20270102T130000Z");
+        const auto identity = calendarMailDraft(original);
+        QVERIFY(calendarMailChange(original).isEmpty());
+        QVERIFY(calendarMailDraft(later).isEmpty());
+        const auto review = calendarMailChange(later);
+        QCOMPARE(review.size(), 13);
+        QCOMPARE(review.value("action"), u"update"_s);
+        QCOMPARE(review.value("sequence"), 3);
+        QCOMPARE(review.value("startDate"), u"2027-01-02"_s);
+        QCOMPARE(review.value("mailKey"), identity.value("mailKey"));
+        QCOMPARE(review.value("invitationUid"), identity.value("invitationUid"));
+
+        const auto cancelled = fixtureEvent(fields + "\r\nSEQUENCE:4", "CANCEL");
+        const auto remove = calendarMailChange(cancelled);
+        QCOMPARE(remove.size(), 4);
+        QCOMPARE(remove.value("action"), u"cancel"_s);
+        QCOMPARE(remove.value("sequence"), 4);
+        QCOMPARE(remove.value("mailKey"), identity.value("mailKey"));
+        QCOMPARE(remove.value("invitationUid"), identity.value("invitationUid"));
+        QVERIFY(calendarMailDraft(cancelled).isEmpty());
+        const auto preview = calendarPreview(cancelled);
+        QCOMPARE(preview.value("method"), u"Cancellation"_s);
+        QVERIFY(preview.value("date").toString().isEmpty());
+        QVERIFY(!preview.value("time").toString().isEmpty());
+        const auto cancelledStatus = calendarMailChange(fixtureEvent(fields + "\r\nSTATUS:CANCELLED", "PUBLISH"));
+        QCOMPARE(cancelledStatus.value("action"), u"cancel"_s);
+        QCOMPARE(cancelledStatus.value("sequence"), 0);
+
+        const auto other = calendarMailChange(QByteArray(later).replace("person@", "another@"));
+        QVERIFY(other.value("mailKey") != identity.value("mailKey"));
+        const auto otherUid = calendarMailChange(QByteArray(later).replace("event@", "other@"));
+        QVERIFY(otherUid.value("mailKey") != identity.value("mailKey"));
+    }
+
+    void uncertainChangesCannotBeApplied()
+    {
+        const QByteArray fields = "ORGANIZER:mailto:person@example.test\r\nSEQUENCE:3";
+        const QByteArray start = "DTSTART:20270102T130000Z";
+        for (const auto extra : {"RECURRENCE-ID:20270101T130000Z", "RRULE:FREQ=WEEKLY", "RDATE:20270103T130000Z",
+                                 "EXDATE:20270101T130000Z", "SEQUENCE:4", "ORGANIZER:mailto:other@example.test",
+                                 "UID:another", "DTSTART:20270101T130000Z"}) {
+            const auto details = fields + "\r\n" + start + "\r\n" + extra;
+            QVERIFY2(calendarMailChange(fixtureEvent(details)).isEmpty(), extra);
+            QVERIFY2(calendarMailChange(fixtureEvent(details, "CANCEL")).isEmpty(), extra);
+        }
+        QVERIFY(calendarMailChange(fixtureEvent(fields)).isEmpty());
+        QVERIFY(calendarMailChange(fixtureEvent(start, "CANCEL")).isEmpty());
+        QVERIFY(calendarMailChange(fixtureEvent(start + "\r\nSEQUENCE:3")).isEmpty());
+        QVERIFY(calendarMailChange(fixtureEvent(fields + "\r\nSTATUS:CONFIRMED", "CANCEL")).isEmpty());
+        QVERIFY(calendarMailChange(fixtureEvent(fields + "\r\nDTSTART;TZID=Unknown/Zone:20270101T120000")).isEmpty());
+        QVERIFY(calendarMailChange(fixtureEvent(fields, "CANCEL").replace("mailto:", "https:")).isEmpty());
+    }
+
     void ignoresUnusablePresentationFields()
     {
         const auto item = calendarPreview(fixtureEvent("DTSTART:20260605T120000Z\r\n"
@@ -240,6 +297,7 @@ private slots:
         for (const auto &input : unsupported) {
             QVERIFY(calendarPreview(input).isEmpty());
             QVERIFY(calendarMailDraft(input).isEmpty());
+            QVERIFY(calendarMailChange(input).isEmpty());
         }
     }
 };

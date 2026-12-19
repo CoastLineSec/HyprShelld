@@ -88,7 +88,8 @@ TestCase {
         tryCompare(editor, "opened", true);
         editor.setField("title", "Keep this draft");
         const message = window.mailEvent({startDate: "2026-09-25", endDate: "2026-09-25",
-            startTime: "00:30", endTime: "01:30", timeZone: "UTC", estimatedEnd: true});
+            startTime: "00:30", endTime: "01:30", timeZone: "UTC", estimatedEnd: true,
+            conflictCount: -1, mailRevision: "1700000000000"});
         view.requestedMailEvent = message;
         waitForRendering(view);
         compare(calendar.reviewCount, 0);
@@ -117,6 +118,8 @@ TestCase {
         compare(editor.draft.endTime, "01:30");
         compare(editor.draft.timeZone, "UTC");
         verify(editor.stagedMessage.includes("estimated"));
+        verify(findChild(window, "calendarMailConflict").text.includes("check every calendar"));
+        verify(!findChild(window, "calendarOriginalEmail").visible);
         verify(!editor.dirty && editor.valid);
         compare(calendar.saveCount, 0);
         editor.setField("title", "Dinner with friends");
@@ -125,6 +128,7 @@ TestCase {
         compare(calendar.savedDraft.title, "Dinner with friends");
         compare(calendar.savedDraft.mailKey, message.mailKey);
         compare(calendar.savedDraft.invitationUid, message.invitationUid);
+        compare(calendar.savedDraft.mailRevision, message.mailRevision);
         compare(calendar.savedDraft.uid, "");
         calendar.eventSaved("personal-copy");
         calendar.busy = false;
@@ -145,6 +149,100 @@ TestCase {
         verify(editor.stagedMessage.includes("already"));
         editor.save();
         compare(window.calendar.saveCount, 0);
+    }
+    function test_mailUpdateStagesAndPreservesPersonalDetails() {
+        const window = openWindow();
+        const calendar = window.calendar;
+        const editor = window.view.eventEditor;
+        const change = window.mailEvent({action: "update", sequence: 4, mailRevision: "1700000000000",
+            startDate: "2026-09-25", endDate: "2026-09-25", displayDate: "2026-09-25",
+            location: "<b>New room</b>", conflictCount: 2});
+        const saved = window.event({uid: "hs-mail-" + change.mailKey, location: "Old room"});
+        window.view.requestedMailEvent = change;
+        tryCompare(calendar, "reviewCount", 1);
+        calendar.finishMailReview(saved);
+        tryCompare(editor, "opened", true);
+        compare(window.view.selectedDate, change.displayDate);
+        compare(editor.draft.title, saved.title);
+        compare(editor.draft.notes, saved.notes);
+        compare(editor.draft.location, change.location);
+        compare(editor.draft.startTime, change.startTime);
+        verify(editor.dirty && editor.valid);
+        const proposed = findChild(window, "calendarMailProposed");
+        compare(proposed.textFormat, Text.PlainText);
+        verify(proposed.text.includes(change.location));
+        verify(findChild(window, "calendarMailPrevious").text.includes(saved.location));
+        const conflict = findChild(window, "calendarMailConflict");
+        verify(conflict.visible && conflict.text.includes("2 other events"));
+        editor.setField("startTime", "18:15");
+        verify(!conflict.text.includes("2 other events"));
+        verify(!findChild(window, "calendarEventDelete").visible);
+        compare(calendar.saveCount, 0);
+        const link = findChild(window, "calendarOriginalEmail");
+        verify(link.visible && link.enabled);
+        link.click();
+        compare(calendar.originalRequested, saved.uid);
+        compare(editor.draft.startTime, "18:15");
+        editor.save();
+        compare(calendar.saveCount, 1);
+        compare(calendar.savedDraft.uid, saved.uid);
+        compare(calendar.savedDraft.revision, saved.revision);
+        compare(calendar.savedDraft.mailChange, change);
+        compare(calendar.savedDraft.startTime, "18:15");
+        verify(!calendar.savedDraft.mailKey);
+    }
+    function test_mailUpdateWithoutLocationAndUnrelatedEditor() {
+        const window = openWindow();
+        const editor = window.view.eventEditor;
+        const change = window.mailEvent({action: "update", sequence: 2, location: "",
+            estimatedEnd: true, durationPreserved: true, conflictCount: 1});
+        window.view.requestedMailEvent = change;
+        tryCompare(window.calendar, "reviewCount", 1);
+        const saved = window.event({uid: "hs-mail-" + change.mailKey});
+        window.calendar.finishMailReview(saved);
+        tryCompare(editor, "opened", true);
+        compare(editor.draft.location, saved.location);
+        verify(editor.stagedMessage.includes("saved duration"));
+        verify(editor.conflictMessage.includes("one other event"));
+        editor.close();
+        tryCompare(editor, "visible", false);
+        editor.edit(window.event({uid: "hs-mail-a"}));
+        tryCompare(editor, "opened", true);
+        verify(!findChild(window, "calendarOriginalEmail").visible);
+        verify(!findChild(window, "calendarMailConflict").visible);
+        editor.setField("title", "Another event");
+        editor.save();
+        verify(!window.calendar.savedDraft.mailChange);
+    }
+    function test_mailCancellationRequiresSeparateConfirmation() {
+        const window = openWindow();
+        const editor = window.view.eventEditor;
+        const calendar = window.calendar;
+        const change = {mailKey: "a".repeat(64), action: "cancel", sequence: 3, invitationUid: "meeting@example.invalid"};
+        const saved = window.event({uid: "hs-mail-" + change.mailKey});
+        window.view.requestedMailEvent = change;
+        tryCompare(calendar, "reviewCount", 1);
+        calendar.finishMailReview(saved);
+        tryCompare(editor, "opened", true);
+        verify(!editor.editable && !editor.dirty && !findChild(window, "calendarEventSave").visible);
+        const remove = findChild(window, "calendarEventDelete");
+        verify(remove.visible && remove.enabled);
+        editor.save();
+        compare(calendar.saveCount, 0);
+        remove.click();
+        const confirm = findChild(window, "calendarDeleteDialog");
+        tryCompare(confirm, "opened", true);
+        confirm.reject();
+        tryCompare(confirm, "visible", false);
+        compare(calendar.deletedEvent, null);
+        remove.click();
+        tryCompare(confirm, "opened", true);
+        confirm.accept();
+        verify(calendar.deletedEvent !== null);
+        compare(calendar.deletedEvent.mailChange, change);
+        compare(calendar.deletedEvent.revision, saved.revision);
+        compare(calendar.deletedEvent.uid, saved.uid);
+        verify(!calendar.deletedEvent.mailKey);
     }
     function test_mailReviewAllDayAndExplicitRemoteDestination() {
         const window = openWindow();

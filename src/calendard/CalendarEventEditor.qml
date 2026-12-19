@@ -22,6 +22,26 @@ ShellAppDialog {
     property string deleteScope: "occurrence"
     property string stagedMessage: ""
     property var stagedTiming: ({})
+    property var mailProposal: null
+    readonly property bool mailUpdate: mailProposal?.action === "update"
+    readonly property bool mailCancellation: mailProposal?.action === "cancel"
+    readonly property bool hasOriginalEmail: /^hs-mail-[0-9a-f]{64}$/.test(original.uid || "")
+        && !!calendar.viewOriginalEmail
+    readonly property string conflictMessage: {
+        if (!mailProposal || mailCancellation)
+            return "";
+        if (draft.allDay !== mailProposal.allDay || draft.startDate !== mailProposal.startDate
+                || draft.endDate !== mailProposal.endDate || draft.recurrence.frequency !== "none"
+                || (!draft.allDay && (draft.startTime !== mailProposal.startTime || draft.endTime !== mailProposal.endTime
+                                      || draft.timeZone !== mailProposal.timeZone)))
+            return qsTr("Your changes affect the schedule. Check for overlaps before saving.");
+        const count = mailProposal.conflictCount;
+        if (count < 0)
+            return qsTr("Couldn’t check every calendar. Review your schedule before saving.");
+        if (count === 1)
+            return qsTr("This time overlaps one other event.");
+        return count > 1 ? qsTr("This time overlaps %1 other events.").arg(count) : "";
+    }
     readonly property var activeRecord: original.recurring && draft.editScope === "series" ? original.seriesDraft || original : original
     readonly property bool recurring: original.recurring === true
     readonly property bool scopeAvailable: recurring && !!original.seriesDraft
@@ -60,8 +80,9 @@ ShellAppDialog {
             : qsTr("Changes are saved to the downloaded calendar while offline or paused. They can upload when sharing resumes; they are not confirmed at the provider yet.") : ""
     readonly property bool dirty: visible && !readOnly && JSON.stringify(draft) !== baseline
     readonly property bool working: awaitingSave || awaitingDelete || calendar.busy
-    readonly property bool editable: !readOnly && !working && !lifecycleBlocked && calendar.ready && configurationAvailable
+    readonly property bool editable: !readOnly && scopeEditable && !mailCancellation
     readonly property bool canSave: editable && sourceWritable
+    readonly property bool canDelete: !!original.uid && !mailUpdate && !readOnly && scopeEditable && sourceWritable
     readonly property bool preservesPreciseTiming: !!original.uid && !original.allDay && !draft.allDay
         && draft.startDate === (activeRecord.eventStartDate || activeRecord.startDate)
         && draft.endDate === (activeRecord.eventEndDate || activeRecord.endDate)
@@ -102,7 +123,8 @@ ShellAppDialog {
     height: Math.min(740, parent ? parent.height - 24 : 740)
     x: parent && parent.width >= 900 ? (mirroredLayout ? 12 : parent.width - width - 12) : Math.max(12, (parent.width - width) / 2)
     y: Math.max(12, (parent.height - height) / 2)
-    title: readOnly ? qsTr("Event details") : original.uid ? qsTr("Edit event") : qsTr("New event")
+    title: mailCancellation ? qsTr("Review cancellation") : mailUpdate ? qsTr("Review changes")
+        : readOnly ? qsTr("Event details") : original.uid ? qsTr("Edit event") : qsTr("New event")
     component FieldLabel: Label {
         Layout.fillWidth: true
         color: ControlMetrics.highContrast || ControlMetrics.simple ? ShellTheme.onSurface
@@ -184,9 +206,27 @@ ShellAppDialog {
     function reviewMailEvent(event, existing) {
         if (visible)
             return;
+        if (event.action && (existing.uid !== "hs-mail-" + event.mailKey || existing.editable === false || existing.recurring))
+            return;
         if (existing.uid) {
             edit(existing);
-            stagedMessage = qsTr("This event is already in your calendar. You’re viewing the saved event.");
+            if (event.action === "cancel") {
+                mailProposal = event;
+                stagedMessage = qsTr("The email reports a cancellation. Keep your event or confirm its removal from this calendar.");
+            } else if (event.action === "update") {
+                mailProposal = event;
+                draft = Object.assign({}, draft, {
+                    allDay: event.allDay, startDate: event.startDate, endDate: event.endDate,
+                    startTime: event.startTime, endTime: event.endTime, timeZone: event.timeZone,
+                    location: event.location || draft.location
+                });
+                stagedMessage = event.durationPreserved
+                    ? qsTr("The email gave no end time. Review the new time with your saved duration before saving.")
+                    : event.estimatedEnd ? qsTr("Review the changes and check the estimated end time before saving.")
+                    : qsTr("Check the details from Emaild. Save updates your personal copy without sending a reply.");
+            } else {
+                stagedMessage = qsTr("This event is already in your calendar. You’re viewing the saved event.");
+            }
             return;
         }
         // If the local calendar is unavailable, require a deliberate choice
@@ -199,9 +239,27 @@ ShellAppDialog {
             timeZone: event.timeZone || calendar.systemTimeZone || "", editScope: "series",
             recurrence: defaultRecurrence(event.startDate), mailKey: event.mailKey, invitationUid: event.invitationUid};
         showDraft();
+        mailProposal = event;
         stagedMessage = event.estimatedEnd
             ? qsTr("Check the estimated end time. Save adds a personal copy without sending a reply.")
             : qsTr("Review the details from Emaild. Save adds a personal copy without sending a reply.");
+    }
+    function mailSummary(value) {
+        const date = key => new Date(key + "T12:00:00").toLocaleDateString(Qt.locale(ShellTime.localeName), Locale.LongFormat);
+        const time = text => {
+            const parts = text.split(":").map(Number);
+            return ShellTime.formatMinutes(parts[0] * 60 + parts[1]);
+        };
+        let summary = date(value.startDate);
+        if (!value.allDay)
+            summary += " · " + time(value.startTime);
+        if (value.endDate !== value.startDate)
+            summary += " – " + date(value.endDate);
+        if (value.allDay)
+            summary += " · " + qsTr("All day");
+        else
+            summary += (value.endDate === value.startDate ? " – " : " · ") + time(value.endTime) + " · " + value.timeZone;
+        return summary + "\n" + (value.location || qsTr("No location"));
     }
     function recordDraft(event, scope) {
         const first = event.eventStartDate || event.startDate;
@@ -257,6 +315,7 @@ ShellAppDialog {
         return true;
     }
     function showDraft() {
+        mailProposal = null;
         baseline = JSON.stringify(draft);
         awaitingSave = false;
         awaitingDelete = false;
@@ -269,7 +328,10 @@ ShellAppDialog {
         Qt.callLater(() => {
             if (!root.visible)
                 return;
-            titleInput.forceActiveFocus();
+            if (root.mailCancellation)
+                closeButton.forceActiveFocus();
+            else
+                titleInput.forceActiveFocus();
             const viewport = scroll.contentItem as Flickable;
             viewport.contentY = viewport.originY;
         });
@@ -283,9 +345,17 @@ ShellAppDialog {
             close();
     }
     function save() {
-        if (!canSave || !valid || (!!original.uid && !dirty))
+        if (!canSave || !valid || (!!original.uid && !dirty && !mailUpdate))
             return;
         const event = Object.assign({}, draft);
+        if (mailUpdate)
+            event.mailChange = mailProposal;
+        else if (event.mailKey) {
+            if (mailProposal?.mailRevision !== undefined)
+                event.mailRevision = mailProposal.mailRevision;
+            if (mailProposal?.sequence !== undefined)
+                event.sequence = mailProposal.sequence;
+        }
         event.uid = original.uid || "";
         event.revision = activeRecord.revision || original.revision || "";
         event.key = original.key || "";
@@ -377,7 +447,7 @@ ShellAppDialog {
             }
             Label {
                 Layout.fillWidth: true
-                visible: !root.readOnly && root.sourceMessage.length > 0
+                visible: !root.readOnly && root.sourceMessage.length > 0 && (!root.mailCancellation || !root.sourceWritable)
                 text: root.sourceMessage
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
@@ -391,6 +461,49 @@ ShellAppDialog {
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 color: ShellTheme.accentText
+            }
+            FieldLabel { visible: root.mailUpdate; text: qsTr("Currently saved") }
+            Label {
+                objectName: "calendarMailPrevious"
+                Layout.fillWidth: true
+                visible: root.mailUpdate
+                text: root.mailUpdate ? root.mailSummary(root.recordDraft(root.original, "series")) : ""
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: ShellTheme.onSurfaceMuted
+            }
+            FieldLabel { visible: root.mailUpdate; text: qsTr("After saving") }
+            Label {
+                objectName: "calendarMailProposed"
+                Layout.fillWidth: true
+                visible: root.mailUpdate
+                text: root.mailUpdate ? root.mailSummary(root.draft) : ""
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: ShellTheme.onSurface
+            }
+            Label {
+                objectName: "calendarMailConflict"
+                Layout.fillWidth: true
+                visible: !!text
+                text: root.conflictMessage
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                font.weight: Font.DemiBold
+                color: ShellTheme.warningContainerForeground
+                padding: 10
+                background: Rectangle { color: ShellTheme.warningContainer; radius: ControlMetrics.fieldRadius }
+                Accessible.role: Accessible.AlertMessage
+            }
+            CalendarButton {
+                objectName: "calendarOriginalEmail"
+                visible: root.hasOriginalEmail
+                enabled: visible && !root.working && !root.lifecycleBlocked && root.configurationAvailable
+                text: qsTr("View Original Email")
+                implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding + 2
+                Keys.onReturnPressed: event => { if (!event.isAutoRepeat) click(); }
+                Keys.onEnterPressed: event => { if (!event.isAutoRepeat) click(); }
+                onClicked: root.calendar.viewOriginalEmail(root.original.uid)
             }
             FieldLabel { visible: root.scopeAvailable; text: qsTr("Edit") }
             ShellComboBox {
@@ -669,27 +782,30 @@ ShellAppDialog {
             spacing: ControlMetrics.panelGap
             CalendarButton {
                 objectName: "calendarEventDelete"
-                visible: !!root.original.uid && !root.readOnly
-                text: qsTr("Delete")
+                visible: !!root.original.uid && !root.readOnly && !root.mailUpdate
+                text: root.mailCancellation ? qsTr("Remove event…") : qsTr("Delete")
+                implicitWidth: Math.max(100, contentItem.implicitWidth + leftPadding + rightPadding + 2)
                 implicitHeight: 44
-                enabled: root.canSave
+                enabled: root.canDelete
                 onClicked: { root.deleteScope = root.draft.editScope; deleteDialog.open(); }
             }
             Item { Layout.fillWidth: true }
             CalendarButton {
+                id: closeButton
                 objectName: "calendarEventCancel"
-                text: root.readOnly ? qsTr("Close") : qsTr("Cancel")
+                text: root.mailCancellation ? qsTr("Keep event") : root.readOnly ? qsTr("Close") : qsTr("Cancel")
+                implicitWidth: Math.max(100, contentItem.implicitWidth + leftPadding + rightPadding + 2)
                 implicitHeight: 44
                 enabled: !root.working && !root.lifecycleBlocked
                 onClicked: root.requestClose()
             }
             CalendarButton {
                 objectName: "calendarEventSave"
-                visible: !root.readOnly
+                visible: !root.readOnly && !root.mailCancellation
                 text: root.awaitingSave ? qsTr("Saving…") : qsTr("Save")
                 implicitHeight: 44
                 highlighted: true
-                enabled: root.canSave && root.valid && (!root.original.uid || root.dirty)
+                enabled: root.canSave && root.valid && (!root.original.uid || root.dirty || root.mailUpdate)
                 onClicked: root.save()
             }
         }
@@ -737,7 +853,8 @@ ShellAppDialog {
         width: Math.min(360, parent.width - 24)
         height: Math.min(root.recurring ? 370 : 300, parent.height - 24)
         modal: true
-        title: root.recurring && root.deleteScope === "series" ? qsTr("Delete the entire series?") : qsTr("Delete this event?")
+        title: root.mailCancellation ? qsTr("Remove this cancelled event?")
+            : root.recurring && root.deleteScope === "series" ? qsTr("Delete the entire series?") : qsTr("Delete this event?")
         closePolicy: Popup.CloseOnEscape
         standardButtons: Dialog.Cancel | Dialog.Yes
         contentItem: ColumnLayout {
@@ -753,7 +870,8 @@ ShellAppDialog {
             }
             Label {
                 Layout.fillWidth: true
-                text: root.recurring && root.deleteScope === "series" ? qsTr("This removes every event in the series, including its exceptions.")
+                text: root.mailCancellation ? qsTr("This removes your saved event. No response will be sent to the organizer.")
+                    : root.recurring && root.deleteScope === "series" ? qsTr("This removes every event in the series, including its exceptions.")
                     : root.recurring ? qsTr("This occurrence will be removed. The rest of the series stays in your calendar.")
                     : qsTr("This removes the event from this calendar.")
                 wrapMode: Text.Wrap
@@ -769,9 +887,12 @@ ShellAppDialog {
             Item { Layout.fillHeight: true }
         }
         onAccepted: {
-            if (root.canSave) {
+            if (root.canDelete) {
                 root.awaitingDelete = true;
-                if (root.recurring) {
+                if (root.mailCancellation) {
+                    root.calendar.deleteEvent({sourceId: root.original.sourceId, uid: root.original.uid,
+                        revision: root.original.revision, editScope: "series", mailChange: root.mailProposal});
+                } else if (root.recurring) {
                     const target = Object.assign({}, root.original);
                     target.editScope = root.deleteScope;
                     target.revision = root.deleteScope === "series" && root.original.seriesDraft

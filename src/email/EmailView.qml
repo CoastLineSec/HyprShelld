@@ -274,6 +274,8 @@ Item {
     }
 
     function selectProfile(profileId) {
+        originalMail.key = "";
+        originalMailUnavailable = false;
         notification.target = null;
         if (lifecycleBlocked || drafts.editing || localBusy || !profileById(profileId).profileId)
             return;
@@ -284,6 +286,8 @@ Item {
     }
 
     function selectFolder(profileId, folderId) {
+        originalMail.key = "";
+        originalMailUnavailable = false;
         notification.target = null;
         const folder = folderById(profileId, folderId);
         if (lifecycleBlocked || drafts.editing || localBusy || !profileById(profileId).profileId
@@ -337,6 +341,37 @@ Item {
         mail.selectMessage(messageId);
     }
 
+    // A cold launch can reach the window before the first account snapshot.
+    Timer {
+        id: originalMail
+        interval: 8000
+        property string key: ""
+        readonly property bool ready: !!key && root.mail.available && !root.mail.busy && !root.navigationBlocked
+        onReadyChanged: if (ready) Qt.callLater(advance)
+        function advance() {
+            if (ready)
+                finish(root.mail.openCalendarMail(key));
+        }
+        function finish(ok) {
+            stop();
+            key = "";
+            root.originalMailUnavailable = !ok;
+        }
+        onTriggered: { if (key) finish(false); }
+        onBlockedChanged: { if (blocked && key) finish(false); }
+        readonly property bool blocked: root.navigationBlocked
+    }
+    property bool originalMailUnavailable: false
+    function openCalendarMail(key) {
+        if (navigationBlocked || !key || !mail.openCalendarMail || originalMail.key)
+            return false;
+        notification.target = null;
+        originalMailUnavailable = false;
+        originalMail.key = key;
+        originalMail.restart();
+        return true;
+    }
+
     function handleCalendarSuggestion(messageId, dismiss) {
         if (!calendarReady || selectedMessageId !== messageId || !mail.reading.calendarSuggestion?.title
                 || !mail.reading.calendarSuggestion.when || !(reader.visible || readingDialog.opened)
@@ -380,6 +415,12 @@ Item {
     Connections {
         target: root.mail
         ignoreUnknownSignals: true
+        function onCalendarMailReady(profile, folder, message) {
+            if (root.navigationBlocked || !root.mail.available || root.mail.activeFolder !== folder)
+                return;
+            root.changeFolder(profile, folder);
+            root.selectMessage(message);
+        }
         function onNotificationRequested(profileId, scope, folderId, messageId) {
             notification.open(profileId, scope, folderId, messageId);
         }
@@ -593,7 +634,7 @@ Item {
             Layout.fillWidth: true
             id: banner
             readonly property bool retry: !!root.failedFlags && (!root.failedFlags.reader || !(reader.visible || readingDialog.visible))
-            readonly property bool warning: retry || !!organization.failed || !!root.mail.errorMessage || !!root.mail.searchError
+            readonly property bool warning: retry || root.originalMailUnavailable || !!organization.failed || !!root.mail.errorMessage || !!root.mail.searchError
             readonly property bool undo: organization.canUndo && !organization.pending
             implicitHeight: Math.min(Math.max(statusText.implicitHeight, retry || undo || organization.canRetry ? 36 : 0)
                 + 20, root.height / 4)
@@ -620,6 +661,7 @@ Item {
                         height: Math.max(implicitHeight, statusScroll.availableHeight)
                         verticalAlignment: Text.AlignVCenter
                         text: banner.retry ? root.failedFlags?.error || ""
+                            : root.originalMailUnavailable ? qsTr("Cannot open the original email. Check your account and mailbox access.")
                             : organization.failed?.error || root.mail.searchError || root.mail.errorMessage
                             || (organization.showingResult ? organization.notice : "") || root.mail.notice
                             || (banner.undo ? organization.notice || qsTr("Last move saved.") : "")

@@ -7,7 +7,7 @@ qt_add_library(hyprshelld-calendar STATIC
     calendar_controller.cpp calendar_controller.h)
 set_target_properties(hyprshelld-calendar PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(hyprshelld-calendar PUBLIC "${PROJECT_SOURCE_DIR}/src")
-target_link_libraries(hyprshelld-calendar PUBLIC Qt6::Core PRIVATE PkgConfig::CALENDAR_EDS)
+target_link_libraries(hyprshelld-calendar PUBLIC Qt6::Core PRIVATE PkgConfig::CALENDAR_EDS hyprshelld-application-gate)
 
 qt_add_executable(hyprshelld-agenda-read agenda_read_main.cpp)
 target_link_libraries(hyprshelld-agenda-read PRIVATE hyprshelld-calendar PkgConfig::CALENDAR_EDS)

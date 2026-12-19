@@ -2,6 +2,7 @@
 
 #include "calendar/calendar_event.h"
 #include "calendar/calendar_controller.h"
+#include "application/mail_event_history.h"
 
 #include <QSignalSpy>
 #include <QTest>
@@ -628,8 +629,12 @@ private slots:
         match = reviewed.last().at(1).toMap();
         QCOMPARE(match.value("title").toString(), "Updated by user");
         QSignalSpy removed(&reopened, &CalendarController::eventDeleted);
+        QSignalSpy forgotten(&reopened, &CalendarController::mailChangeCommitted);
         reopened.deleteEvent(match);
         QTRY_COMPARE_WITH_TIMEOUT(removed.size(), 1, 25000);
+        QCOMPARE(forgotten.size(), 1);
+        QVERIFY(forgotten.first().last().toBool());
+        QCOMPARE(forgotten.first().first().toMap().value("mailKey"), message.value("mailKey"));
         reopened.reviewMailEvent(message);
         QTRY_COMPARE_WITH_TIMEOUT(reviewed.size(), 5, 25000);
         QVERIFY(reviewed.last().at(1).toMap().isEmpty());
@@ -668,6 +673,130 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(reviewed.size(), 3, 25000);
         QVERIFY(!controller.errorMessage().isEmpty());
         QVERIFY(reviewed.last().first().toMap().isEmpty());
+        QVERIFY(controller.events().isEmpty());
+
+        singleDay["endDate"] = QStringLiteral("2027-09-24");
+        controller.reviewMailEvent(singleDay);
+        QTRY_COMPARE_WITH_TIMEOUT(reviewed.size(), 4, 25000);
+        QCOMPARE(reviewed.last().first().toMap().value("conflictCount").toInt(), -1);
+    }
+    void mailEventChangesAndConflicts() {
+        if (qEnvironmentVariable("HYPRSHELLD_CALENDAR_ISOLATED_TEST") != "1")
+            QSKIP("Run through the isolated EDS test wrapper.");
+        CalendarController controller;
+        controller.refreshRange({2026, 9, 1}, {2026, 10, 1});
+        controller.initialize();
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 25000);
+        QSignalSpy reviewed(&controller, &CalendarController::mailEventReviewed);
+        QSignalSpy committed(&controller, &CalendarController::mailChangeCommitted);
+        connect(&controller, &CalendarController::mailChangeCommitted, &controller,
+                [](const QVariantMap &event, bool removed) { QVERIFY(recordMailEvent(event, removed)); });
+
+        auto series = draft();
+        series["startDate"] = QStringLiteral("2026-09-23");
+        series["endDate"] = series.value("startDate");
+        series["startTime"] = QStringLiteral("10:00");
+        series["endTime"] = QStringLiteral("11:00");
+        series["timeZone"] = QStringLiteral("UTC");
+        series["recurrence"] = QVariantMap{{"frequency", "daily"}, {"interval", 1},
+            {"weekdays", QVariantList{}}, {"end", "count"}, {"count", 3}, {"until", ""}};
+        controller.saveEvent(series);
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 25000);
+        QCOMPARE(controller.events().size(), 3);
+        const auto master = controller.events().first().toMap().value("seriesDraft").toMap();
+
+        auto add = draft();
+        const QString key(64, QLatin1Char('d'));
+        add["mailKey"] = key;
+        add["invitationUid"] = QStringLiteral("reservation-42@example.invalid");
+        add["mailRevision"] = QStringLiteral("1000");
+        add["timeZone"] = QStringLiteral("UTC");
+        add["endDate"] = add.value("startDate");
+        add["startTime"] = QStringLiteral("08:30");
+        add["endTime"] = QStringLiteral("10:00");
+        controller.reviewMailEvent(add);
+        QTRY_COMPARE_WITH_TIMEOUT(reviewed.size(), 1, 25000);
+        QVERIFY2(controller.errorMessage().isEmpty(), qPrintable(controller.errorMessage()));
+        // An event ending exactly at the next start is not an overlap.
+        QCOMPARE(reviewed.last().first().toMap().value("conflictCount").toInt(), 0);
+        controller.saveEvent(add);
+        QTRY_COMPARE_WITH_TIMEOUT(committed.size(), 1, 25000);
+        QCOMPARE(committed.last().first().toMap().value("mailRevision").toString(), "1000");
+        QVERIFY(savedMailEvent(key));
+        const auto saved = controller.events();
+
+        auto update = add;
+        update["action"] = QStringLiteral("update");
+        update["sequence"] = 1;
+        update["estimatedEnd"] = true;
+        update["startTime"] = QStringLiteral("08:45");
+        update["endTime"] = QStringLiteral("09:45");
+        controller.reviewMailEvent(update);
+        QTRY_COMPARE_WITH_TIMEOUT(reviewed.size(), 2, 25000);
+        QVERIFY2(controller.errorMessage().isEmpty(), qPrintable(controller.errorMessage()));
+        const auto proposed = reviewed.last().first().toMap();
+        auto edit = reviewed.last().last().toMap();
+        QVERIFY(proposed.value("durationPreserved").toBool());
+        QCOMPARE(proposed.value("endTime").toString(), "10:15");
+        // Count the recurring appointment, not the personal copy being moved.
+        QCOMPARE(proposed.value("conflictCount").toInt(), 1);
+        QCOMPARE(controller.events(), saved);
+        QCOMPARE(committed.size(), 1);
+        edit["mailChange"] = proposed;
+        edit["eventStartTime"] = proposed.value("startTime");
+        edit["eventEndTime"] = proposed.value("endTime");
+
+        auto rebound = master;
+        rebound["mailChange"] = proposed;
+        controller.saveEvent(rebound);
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 25000);
+        QVERIFY(controller.errorMessage().contains("does not match"));
+        QCOMPARE(committed.size(), 1);
+
+        controller.saveEvent(edit);
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 25000);
+        QVERIFY2(controller.errorMessage().isEmpty(), qPrintable(controller.errorMessage()));
+        QCOMPARE(committed.size(), 2);
+        QCOMPARE(committed.last().first().toMap(), proposed);
+        QVERIFY(!committed.last().last().toBool());
+        controller.reviewMailEvent(update);
+        QTRY_COMPARE_WITH_TIMEOUT(reviewed.size(), 3, 25000);
+        QVERIFY(controller.errorMessage().contains("outdated"));
+        QVERIFY(reviewed.last().first().toMap().isEmpty());
+
+        QVariantMap cancel{{"action", "cancel"}, {"sequence", 2}, {"mailRevision", "2000"},
+                           {"mailKey", key}, {"invitationUid", add.value("invitationUid")}};
+        controller.reviewMailEvent(cancel);
+        QTRY_COMPARE_WITH_TIMEOUT(reviewed.size(), 4, 25000);
+        QVERIFY2(controller.errorMessage().isEmpty(), qPrintable(controller.errorMessage()));
+        auto target = reviewed.last().last().toMap();
+        QCOMPARE(target.value("eventEndTime").toString(), "10:15");
+        QCOMPARE(target.value("notes"), add.value("notes"));
+        QCOMPARE(controller.events().size(), 4);
+        target["mailChange"] = reviewed.last().first().toMap();
+        // A newer receipt written after review invalidates a pending change.
+        QVERIFY(recordMailEvent(cancel, false));
+        controller.deleteEvent(target);
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 25000);
+        QCOMPARE(committed.size(), 2);
+        QVERIFY(controller.errorMessage().contains("out of date"));
+        QCOMPARE(controller.events().size(), 4);
+
+        cancel["sequence"] = 3;
+        controller.reviewMailEvent(cancel);
+        QTRY_COMPARE_WITH_TIMEOUT(reviewed.size(), 5, 25000);
+        target = reviewed.last().last().toMap();
+        target["mailChange"] = reviewed.last().first().toMap();
+        controller.deleteEvent(target);
+        QTRY_COMPARE_WITH_TIMEOUT(committed.size(), 3, 25000);
+        QVERIFY(committed.last().last().toBool());
+        QVERIFY(!savedMailEvent(key));
+        QCOMPARE(controller.events().size(), 3);
+        controller.reviewMailEvent(cancel);
+        QTRY_COMPARE_WITH_TIMEOUT(reviewed.size(), 6, 25000);
+        QVERIFY(controller.errorMessage().contains("No matching personal copy"));
+        controller.deleteEvent(master);
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 25000);
         QVERIFY(controller.events().isEmpty());
     }
     void localServiceRestartPersistence() {

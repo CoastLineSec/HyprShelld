@@ -2,6 +2,7 @@
 #include "attachment_pdf.h"
 #include "attachment_calendar.h"
 #include "application/mail_event.h"
+#include "application/mail_event_history.h"
 #include "application/calendar_app_preference.h"
 #include "application/first_party_application_gate.h"
 #include "draft_message.h"
@@ -185,10 +186,16 @@ QVariantMap makePreview(QByteArray data, int page)
     }
 
     if (auto invitation = calendarPreview(data); !invitation.isEmpty()) {
-        const auto draft = calendarMailDraft(data);
+        auto draft = calendarMailDraft(data);
+        if (draft.isEmpty())
+            draft = calendarMailChange(data);
         if (validMailEvent(draft)) {
-            invitation.insert(u"proposal"_s, draft);
-            invitation.insert(u"external"_s, !calendardIsDefault());
+            const bool external = !calendardIsDefault();
+            if (!external || !draft.contains(u"action"_s)) {
+                invitation.insert(u"proposal"_s, draft);
+                invitation.insert(u"external"_s, external);
+                invitation.insert(u"action"_s, draft.value(u"action"_s).toString());
+            }
         }
         return invitation;
     }
@@ -476,6 +483,7 @@ void EmailAttachments::preview(const QString &id, int page)
                 calendarDraft_ = content.take(u"proposal"_s).toMap();
                 calendarExternal_ = content.value(u"external"_s).toBool();
                 calendarId_ = id;
+                refreshCalendarStatus();
                 content.insert(u"canAdd"_s, !calendarDraft_.isEmpty());
                 content.insert(u"estimatedEnd"_s, calendarDraft_.value(u"estimatedEnd"_s).toBool());
             }
@@ -524,7 +532,19 @@ void EmailAttachments::addCalendarEvent(const QString &id)
 {
     if (calendarBusy_ || exporting_ || calendarGeneration_ != generation_ || id != calendarId_ || calendarDraft_.isEmpty())
         return;
-    openCalendar(calendarDraft_, calendarExternal_);
+    const auto event = bindCalendar_ ? bindCalendar_(calendarDraft_, draftId_, calendarExternal_) : QVariantMap{};
+    if (event.isEmpty()) {
+        calendarError_ = tr("Reopen the original message to review this event.");
+        emit calendarChanged();
+        return;
+    }
+    openCalendar(event, calendarExternal_);
+}
+
+void EmailAttachments::refreshCalendarStatus()
+{
+    eventAdded_ = !calendarExternal_ && savedMailEvent(calendarDraft_.value(u"mailKey"_s).toString());
+    emit calendarChanged();
 }
 
 void EmailAttachments::openCalendar(const QVariantMap &draft, bool external)

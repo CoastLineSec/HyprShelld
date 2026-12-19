@@ -144,7 +144,7 @@ Item {
         if (!mailEditorAvailable || draft.mailKey !== requestedMailEvent.mailKey)
             return;
         requestedMailEvent = {};
-        requestedDate = existing.uid ? existing.startDate : draft.displayDate;
+        requestedDate = existing.uid && draft.action !== "update" ? existing.startDate : draft.displayDate;
         editor.reviewMailEvent(draft, existing);
     }
 

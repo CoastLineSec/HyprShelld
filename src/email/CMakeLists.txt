@@ -43,6 +43,7 @@ else()
 endif()
 
 target_compile_definitions(hyprshelld-email PRIVATE
+    HYPRSHELLD_CALENDARD_INSTALL_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-calendard"
     HYPRSHELLD_CONTACTS_INSTALL_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-contacts"
     HYPRSHELLD_EMAIL_INSTALL_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-email")
 

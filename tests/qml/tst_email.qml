@@ -5217,6 +5217,12 @@ TestCase {
         compare(field("Actions").destination, calendarSuggestion.location);
         verify(field("Actions").visible && field("Estimate").visible);
         compare(add.text, "Add to Calendar");
+        for (const [action, added, expected] of [["cancel", true, "Review Cancellation"],
+                ["update", false, "Review Changes"], ["", true, "View Event"]]) {
+            mail.reading = Object.assign({}, reading, {calendarSuggestion: Object.assign({}, calendarSuggestion, {action, added})});
+            compare(add.text, expected);
+        }
+        mail.reading = reading;
         compare(mail.calendarRequests.length, 0);
         window.view.lifecycleBlocked = true;
         verify(!add.enabled && !field("Dismiss").enabled && !field("Actions").enabled);

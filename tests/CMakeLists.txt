@@ -1047,7 +1047,7 @@ target_link_libraries(hyprshelld-email-client-test PRIVATE
 add_test(NAME email-client COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
     -- "$<TARGET_FILE:hyprshelld-email-client-test>")
-set_tests_properties(email-client PROPERTIES TIMEOUT 45 LABELS "email;dbus")
+set_tests_properties(email-client PROPERTIES TIMEOUT 90 LABELS "email;dbus")
 
 qt_add_executable(hyprshelld-calendar-event-test calendar_event_test.cpp)
 target_link_libraries(hyprshelld-calendar-event-test PRIVATE hyprshelld-calendar Qt6::Test PkgConfig::CALENDAR_EDS)

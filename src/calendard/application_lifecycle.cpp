@@ -48,7 +48,7 @@ bool CalendarApplicationLifecycle::ReviewMailEvent(const QByteArray &payload)
     const auto event = QJsonDocument::fromJson(payload).toVariant().toMap();
     if (!validMailEvent(event))
         return false;
-    return beginRequest(event.value(QStringLiteral("startDate")).toString(), event);
+    return beginRequest(event.value(QStringLiteral("startDate"), QStringLiteral("change")).toString(), event);
 }
 
 bool CalendarApplicationLifecycle::beginRequest(const QString &date, const QVariantMap &event)
