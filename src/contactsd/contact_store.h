@@ -17,6 +17,15 @@ public:
   [[nodiscard]] QVariantMap request(const QVariantMap &request);
 
 private:
+  struct Preview {
+    QString token;
+    QByteArray digest;
+    qint64 changes = 0;
+    int dataVersion = 0;
+    QVariantList duplicates;
+  };
+  Preview preview_;
+  QVariantMap transfer(const QJsonObject &request);
   QString dataDir_;
   sqlite3 *db_ = nullptr;
 };

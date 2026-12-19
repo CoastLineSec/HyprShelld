@@ -20,6 +20,22 @@ TestCase {
             property alias view: view
             property alias capture: surface
             property var lastOperation: null
+            property alias transfer: transfers
+            QtObject {
+                id: transfers
+                property bool busy: false
+                property int applied: 0
+                signal finished(string action, var result)
+                function cancel() {}
+                function applyImport(skip) {
+                    applied = skip ? 1 : 2;
+                    finished("import", {ok: true, imported: applied});
+                }
+                function applyRestore() {
+                    applied = 12;
+                    finished("restoreBackup", {ok: true});
+                }
+            }
             QtObject {
                 id: client
                 property bool busy: false
@@ -59,6 +75,7 @@ TestCase {
                     id: view
                     anchors.fill: parent
                     contacts: client
+                    exchange: transfers
                 }
             }
         }
@@ -94,11 +111,70 @@ TestCase {
         return rows;
     }
 
-    function capture(window, name) {
+    function test_exchange_data() { return test_card_data(); }
+
+    function test_exchange(data) {
+        const mode = ["fluid", "precise"].includes(data.style) ? "dark" : "light";
+        ShellTheme.previewMode = mode;
+        ShellTheme.appearanceProvider = {controlStyle: data.style, appearanceMode: mode,
+            appearanceAutomationSource: "desktop", scheduledAppearanceMode: ""};
+        ControlMetrics.active = true;
+        const window = createTemporaryObject(harness, null, {width: data.width, height: 760});
+        const view = window.view;
+        tryVerify(() => view.items.length === 5);
+        const dialog = findChild(window, "contactExchange");
+        verify(dialog);
+        dialog.share(view.items[0]);
+        tryVerify(() => dialog.opened);
+        const selected = dialog.filteredCard();
+        compare(selected.emails.length, 1);
+        compare(selected.emails[0].value, "avery@example.test");
+        compare(selected.phones.length, 1);
+        compare(selected.addresses.length, 0);
+        compare(selected.details.length, 0);
+        for (const key of ["displayName", "id", "revision", "privateNote", "notes", "photo", "lists"])
+            verify(!(key in selected));
+        capture(window, "share-" + data.tag, true);
+        const address = dialog.choices.findIndex(item => item.key === "addresses");
+        findChild(dialog.contentItem, "contactShareField" + address).click();
+        compare(dialog.filteredCard().addresses.length, 1);
+        dialog.reject();
+        tryVerify(() => !dialog.active);
+
+        view.undoCard = {id: "stale"};
+        window.transfer.finished("previewImport", {ok: true, cards: view.items.slice(0, 2), duplicates: [true, false]});
+        tryVerify(() => dialog.opened);
+        compare(dialog.incoming, 1);
+        compare(window.transfer.applied, 0);
+        capture(window, "import-" + data.tag, true);
+        findChild(dialog.contentItem, "contactsPreviewNext").click();
+        compare(dialog.currentCard.displayName, "Jamie Chen");
+        findChild(dialog.footer, "contactExchangeApply").click();
+        compare(window.transfer.applied, 1);
+        dialog.close();
+        tryVerify(() => !dialog.active);
+        tryVerify(() => !view.undoCard && view.ready);
+
+        findChild(view, "contactsFiles").click();
+        tryVerify(() => dialog.opened);
+        window.transfer.finished("previewRestore", {ok: true, total: 12});
+        verify(!findChild(dialog.footer, "contactExchangeApply").enabled);
+        findChild(dialog.contentItem, "contactsRestoreConfirm").click();
+        verify(findChild(dialog.footer, "contactExchangeApply").enabled);
+        dialog.reject();
+        compare(window.transfer.applied, 1);
+        window.visible = false;
+    }
+
+    function capture(window, name, overlay) {
         window.update();
         verify(waitForRendering(window.view));
         wait(80);
         let saved = false;
+        if (overlay) {
+            grabImage(window.capture).save("/tmp/hyprshelld-contacts-" + name + ".png");
+            return;
+        }
         window.capture.grabToImage(result => {
             saved = result.saveToFile("/tmp/hyprshelld-contacts-" + name + ".png");
         });

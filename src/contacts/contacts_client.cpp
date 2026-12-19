@@ -7,8 +7,7 @@
 #include <QtConcurrentRun>
 
 namespace HyprShelld::Contacts {
-namespace {
-QVariantMap invoke(const QDBusConnection &bus, const QByteArray &operation)
+QVariantMap invokeContacts(const QDBusConnection &bus, const QByteArray &operation)
 {
     if (operation.size() > requestLimit)
         return failure(ContactsClient::tr("This contact is too large to save."));
@@ -33,7 +32,6 @@ QVariantMap invoke(const QDBusConnection &bus, const QByteArray &operation)
     }
     return failure(ContactsClient::tr("Contacts did not confirm the result. Reload the address book before retrying."));
 }
-} // namespace
 
 ContactsClient::ContactsClient(QDBusConnection connection) : bus_(std::move(connection))
 {
@@ -51,7 +49,7 @@ bool ContactsClient::request(const QVariantMap &operation)
         return false;
     busy_ = true;
     emit busyChanged();
-    watcher_.setFuture(QtConcurrent::run(invoke, bus_, encode(operation)));
+    watcher_.setFuture(QtConcurrent::run(invokeContacts, bus_, encode(operation)));
     return true;
 }
 } // namespace HyprShelld::Contacts

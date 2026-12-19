@@ -1,4 +1,6 @@
 #include "contact_photo.h"
+#include "contact_exchange_client.h"
+#include "contactsd/protocol.h"
 #include "contacts_client.h"
 #include "application/first_party_application_lifecycle.h"
 
@@ -48,8 +50,13 @@ int main(int argc, char **argv)
     ApplicationAvailabilityObserver authority(app, bus);
     Contacts::ContactsClient contacts(bus);
     Contacts::ContactsPhoto photos;
+    Contacts::ContactExchangeClient exchange([bus](const QVariantMap &op) {
+        return Contacts::invokeContacts(bus, Contacts::encode(op));
+    });
     ContactsLifecycle lifecycle(&authority);
-    lifecycle.setBusyProbe([&contacts] { return contacts.busy(); });
+    lifecycle.setBusyProbe([&] { return contacts.busy() || exchange.busy(); });
+    QObject::connect(&exchange, &Contacts::ContactExchangeClient::busyChanged, &lifecycle,
+                     &ContactsLifecycle::reconcileWindow, Qt::QueuedConnection);
     QObject::connect(&contacts, &Contacts::ContactsClient::busyChanged, &lifecycle,
                      &ContactsLifecycle::reconcileWindow, Qt::QueuedConnection);
     if (!bus.registerObject(contactsdPath, &lifecycle, QDBusConnection::ExportAllSlots)
@@ -66,7 +73,8 @@ int main(int argc, char **argv)
             application.exit(1);
             return;
         }
-        engine.setInitialProperties({{"contacts", QVariant::fromValue(&contacts)}, {"contactPhoto", QVariant::fromValue(&photos)}});
+        engine.setInitialProperties({{"contactExchange", QVariant::fromValue(&exchange)},
+                                     {"contacts", QVariant::fromValue(&contacts)}, {"contactPhoto", QVariant::fromValue(&photos)}});
         engine.loadFromModule("HyprShelld.Contacts", "Main");
         if (engine.rootObjects().isEmpty())
             application.exit(1);

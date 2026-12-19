@@ -429,6 +429,204 @@ private slots:
     QCOMPARE(sqlite3_close(db), SQLITE_OK);
     QVERIFY(!save(s, {{"firstName", "x"}}).value("ok").toBool());
   }
+  void reviewAndRestore() {
+    QTemporaryDir dir;
+    ContactStore s(dir.path());
+    const auto a = save(s, {{"firstName", "Tess"},
+                            {"privateNote", "Local secret"},
+                            {"favorite", true},
+                            {"lists", QStringList{"Team"}}})
+                       .value("card")
+                       .toMap();
+    const auto b = save(s, {{"firstName", "Theresa"}}).value("card").toMap();
+    const auto c = save(s, {{"firstName", "Cam"}}).value("card").toMap();
+    QVERIFY(perform(s, "trash", c).value("ok").toBool());
+    QVERIFY(s.request({{"action", "myCard"}, {"id", a.value("id")}})
+                .value("ok")
+                .toBool());
+    QVERIFY(s.request({{"action", "link"},
+                       {"id", a.value("id")},
+                       {"otherId", b.value("id")}})
+                .value("ok")
+                .toBool());
+    QVERIFY(s.request({{"action", "saveSmartList"},
+                       {"name", "Test"},
+                       {"query", "Theresa"}})
+                .value("ok")
+                .toBool());
+    const auto backup =
+        s.request({{"action", "backup"}}).value("backup").toMap();
+    QCOMPARE(backup.value("cards").toList().size(), 3);
+    QCOMPARE(backup.value("links").toList().size(), 1);
+    QCOMPARE(backup.value("myCardId"), a.value("id"));
+    QVERIFY(save(s, {{"firstName", "Extra"}}).value("ok").toBool());
+    QVERIFY(s.request({{"action", "myCard"}, {"id", ""}}).value("ok").toBool());
+    QVERIFY(s.request({{"action", "unlink"},
+                       {"id", a.value("id")},
+                       {"otherId", b.value("id")}})
+                .value("ok")
+                .toBool());
+    auto preview =
+        s.request({{"action", "previewRestore"}, {"backup", backup}});
+    QVERIFY2(preview.value("ok").toBool(),
+             qPrintable(preview.value("error").toString()));
+    QCOMPARE(preview.value("total").toInt(), 3);
+    QCOMPARE(list(s).value("total").toInt(), 3);
+    QVariantMap confirm{{"action", "restoreBackup"},
+                        {"backup", backup},
+                        {"token", preview.value("token")}};
+    auto restored = s.request(confirm);
+    QVERIFY2(restored.value("ok").toBool(),
+             qPrintable(restored.value("error").toString()));
+    QVERIFY(!s.request(confirm).value("ok").toBool());
+    ContactStore reopened(dir.path());
+    const auto page = list(reopened);
+    QCOMPARE(page.value("total").toInt(), 2);
+    QCOMPARE(page.value("smartLists"), backup.value("smartLists"));
+    QCOMPARE(page.value("myCardId"), a.value("id"));
+    QCOMPARE(page.value("lists").toList(), QVariantList{"Team"});
+    QCOMPARE(list(reopened, "", "trash").value("total").toInt(), 1);
+    const auto personal =
+        list(reopened, "", "me").value("items").toList().value(0).toMap();
+    QCOMPARE(personal.value("privateNote"), a.value("privateNote"));
+    QCOMPARE(personal.value("linkedIds").toList(), QVariantList{b.value("id")});
+    QVERIFY(!save(s, a).value("ok").toBool());
+  }
+
+  void rejectStaleOrInvalidRestore() {
+    QTemporaryDir dir;
+    ContactStore s(dir.path()), peer(dir.path());
+    const auto a = save(s, {{"firstName", "A"}}).value("card").toMap();
+    const auto backup =
+        s.request({{"action", "backup"}}).value("backup").toMap();
+    const auto review = [&](const QVariantMap &data) {
+      return s.request({{"action", "previewRestore"}, {"backup", data}});
+    };
+    const auto restore = [&](const QVariantMap &data, const QVariant &token) {
+      return s.request(
+          {{"action", "restoreBackup"}, {"backup", data}, {"token", token}});
+    };
+    const auto token = review(backup).value("token");
+    QVERIFY(token.isValid());
+    QVERIFY(save(peer, {{"firstName", "B"}}).value("ok").toBool());
+    QVERIFY(!restore(backup, token).value("ok").toBool());
+    auto different = backup;
+    different.insert("myCardId", a.value("id"));
+    QVERIFY(!restore(different, review(backup).value("token"))
+                 .value("ok")
+                 .toBool());
+    different.insert("myCardId", "missing");
+    QVERIFY(!review(different).value("ok").toBool());
+    different = backup;
+    different.insert("links",
+                     QVariantList{QVariantList{a.value("id"), a.value("id")}});
+    QVERIFY(!review(different).value("ok").toBool());
+    different = backup;
+    auto rows = backup.value("cards").toList();
+    auto partial = rows.first().toMap();
+    partial.remove("emails");
+    different.insert("cards", QVariantList{partial});
+    QVERIFY(!review(different).value("ok").toBool());
+    rows.append(rows.first());
+    different.insert("cards", rows);
+    QVERIFY(!review(different).value("ok").toBool());
+    QVERIFY(!review({}).value("ok").toBool());
+    QCOMPARE(list(s).value("total").toInt(), 2);
+  }
+
+  void failureAfterReplacementBeginsRollsBack() {
+    QTemporaryDir dir;
+    ContactStore s(dir.path());
+    QVERIFY(save(s, {{"firstName", "Backup"}}).value("ok").toBool());
+    const auto data = s.request({{"action", "backup"}}).value("backup");
+    QVERIFY(save(s, {{"firstName", "Current"}}).value("ok").toBool());
+    sqlite3 *db = nullptr;
+    QCOMPARE(sqlite3_open(
+                 QFile::encodeName(dir.filePath("contacts.sqlite")).constData(),
+                 &db),
+             SQLITE_OK);
+    QCOMPARE(sqlite3_exec(db,
+                          "CREATE TRIGGER reject_insert BEFORE INSERT ON cards "
+                          "BEGIN SELECT RAISE(ABORT,'failed write'); END;",
+                          nullptr, nullptr, nullptr),
+             SQLITE_OK);
+    QCOMPARE(sqlite3_close(db), SQLITE_OK);
+    const auto review =
+        s.request({{"action", "previewRestore"}, {"backup", data}});
+    QVERIFY(review.value("ok").toBool());
+    QVERIFY(!s.request({{"action", "restoreBackup"},
+                        {"token", review.value("token")},
+                        {"backup", data}})
+                 .value("ok")
+                 .toBool());
+    QCOMPARE(list(s).value("total").toInt(), 2);
+    QCOMPARE(list(s, "Current").value("total").toInt(), 1);
+  }
+
+  void importReview() {
+    QTemporaryDir dir;
+    ContactStore s(dir.path());
+    const auto original =
+        save(s,
+             {{"firstName", "A"},
+              {"emails", QVariantList{channel("Work", "test@example.test")}}})
+            .value("card")
+            .toMap();
+    const QVariantMap first{
+        {"firstName", "Alicia"},
+        {"emails", QVariantList{channel("Home", "TEST@example.test")}}};
+    const QVariantMap second{
+        {"firstName", "Bert"},
+        {"phones", QVariantList{channel("Work", "123-456-7890")}},
+        {"id", original.value("id")},
+        {"privateNote", "hidden"},
+        {"favorite", true},
+        {"lists", QStringList{"Hidden"}},
+        {"deleted", true}};
+    const QVariantMap third{
+        {"firstName", "B."},
+        {"phones", QVariantList{channel("Desk", "(123) 456 7890")}}};
+    const QVariantList cards{first, second, third};
+    const QVariantMap request{{"action", "previewImport"}, {"cards", cards}};
+    const auto review = s.request(request);
+    QVERIFY(review.value("ok").toBool());
+    QCOMPARE(review.value("duplicates").toList(),
+             QVariantList({true, false, true}));
+    QCOMPARE(list(s).value("total").toInt(), 1);
+    QVariantMap confirm{{"action", "import"},
+                        {"cards", cards},
+                        {"token", review.value("token")},
+                        {"skipDuplicates", true}};
+    QCOMPARE(s.request(confirm).value("imported").toInt(), 1);
+    QVERIFY(!s.request(confirm).value("ok").toBool());
+    QCOMPARE(list(s).value("total").toInt(), 2);
+    const auto added = list(s, "Bert").value("items").toList().value(0).toMap();
+    QVERIFY(!added.isEmpty());
+    QVERIFY(!added.contains("privateNote"));
+    QVERIFY(!added.value("favorite").toBool());
+    QVERIFY(added.value("lists").toList().isEmpty());
+    QVERIFY(added.value("id") != original.value("id"));
+    QCOMPARE(perform(s, "get", original).value("card").toMap(), original);
+    confirm.insert("skipDuplicates", false);
+    confirm.insert("token", s.request(request).value("token"));
+    QCOMPARE(s.request(confirm).value("imported").toInt(), 3);
+    QCOMPARE(list(s).value("total").toInt(), 5);
+    confirm.insert("token", s.request(request).value("token"));
+    QVERIFY(save(s, {{"firstName", "E"}}).value("ok").toBool());
+    QVERIFY(!s.request(confirm).value("ok").toBool());
+    confirm.insert("token", s.request(request).value("token"));
+    confirm.insert("cards", QVariantList{second});
+    QVERIFY(!s.request(confirm).value("ok").toBool());
+    QVERIFY(!s.request({{"action", "previewImport"},
+                        {"cards", QVariantList{first, QVariantMap{}}}})
+                 .value("ok")
+                 .toBool());
+    QVERIFY(!s.request({{"action", "previewImport"},
+                        {"cards", QVariantList(501, first)}})
+                 .value("ok")
+                 .toBool());
+    QCOMPARE(list(s).value("total").toInt(), 6);
+  }
   void interruptedWriteRecovery() {
     QTemporaryDir dir;
     QVariantMap contact;

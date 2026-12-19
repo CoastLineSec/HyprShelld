@@ -4437,3 +4437,13 @@ target_include_directories(hyprshelld-contact-photo-test PRIVATE "${PROJECT_SOUR
 target_link_libraries(hyprshelld-contact-photo-test PRIVATE Qt6::Test Qt6::Gui)
 add_test(NAME contact-photo COMMAND hyprshelld-contact-photo-test)
 set_tests_properties(contact-photo PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+qt_add_executable(hyprshelld-vcard-test vcard_test.cpp)
+target_link_libraries(hyprshelld-vcard-test PRIVATE hyprshelld-contact-exchange Qt6::Test Qt6::Gui)
+add_test(NAME vcard COMMAND hyprshelld-vcard-test)
+set_tests_properties(vcard PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+qt_add_executable(hyprshelld-contact-exchange-test contact_exchange_test.cpp)
+target_link_libraries(hyprshelld-contact-exchange-test PRIVATE
+    hyprshelld-contact-exchange hyprshelld-contacts-store Qt6::Test)
+add_test(NAME contact-exchange COMMAND hyprshelld-contact-exchange-test)

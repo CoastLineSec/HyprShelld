@@ -5,6 +5,8 @@
 #include <QVariantMap>
 
 namespace HyprShelld::Contacts {
+QVariantMap invokeContacts(const QDBusConnection &bus, const QByteArray &operation);
+
 class ContactsClient final : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged FINAL)

@@ -3,6 +3,7 @@
 
 #include <QBuffer>
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDate>
 #include <QDir>
 #include <QFile>
@@ -679,6 +680,32 @@ QVariantMap organize(sqlite3 *db, const QJsonObject &r) {
   return {{"ok", true}};
 }
 
+bool writeCard(sqlite3 *db, const QJsonObject &card, const QString &search,
+               const QByteArray &raw, bool create, bool save) {
+  const auto uuid = card.value("id").toString();
+  constexpr auto insert = R"SQL(
+    INSERT INTO cards(id,revision,deleted,favorite,sort_key,search_key,card)
+    VALUES(?1,?2,?3,?4,?5,?6,?7)
+  )SQL";
+  constexpr auto update = R"SQL(
+    UPDATE cards SET revision=?2,deleted=?3,favorite=?4,
+                     sort_key=?5,search_key=?6,card=?7
+    WHERE id=?1 AND revision=?2-1
+  )SQL";
+  Statement write(db, create ? insert : update);
+  if (!write.bind(1, uuid.toUtf8()) ||
+      !write.bind(2, card.value("revision").toInt()) ||
+      !write.bind(3, card.value("deleted").toBool()) ||
+      !write.bind(4, card.value("favorite").toBool()) ||
+      !write.bind(5, fold(card.value("displayName").toString()).toUtf8()) ||
+      !write.bind(6, search.toUtf8()) || !write.bind(7, raw) ||
+      write.step() != SQLITE_DONE || sqlite3_changes(db) != 1)
+    return false;
+  if (save && !memberships(db, uuid.toUtf8(), card.value("lists").toArray()))
+    return false;
+  return true;
+}
+
 QVariantMap changeCard(sqlite3 *db, const QJsonObject &r) {
   const auto action = r.value("action").toString();
   const bool save = action == "save", get = action == "get";
@@ -739,24 +766,7 @@ QVariantMap changeCard(sqlite3 *db, const QJsonObject &r) {
   if (raw.size() > maxCardBytes)
     return error(
         "This card is too large. Shorten the text or remove some entries.");
-  constexpr auto insert = R"SQL(
-    INSERT INTO cards(id,revision,deleted,favorite,sort_key,search_key,card)
-    VALUES(?1,?2,?3,?4,?5,?6,?7)
-  )SQL";
-  constexpr auto update = R"SQL(
-    UPDATE cards SET revision=?2,deleted=?3,favorite=?4,
-                     sort_key=?5,search_key=?6,card=?7
-    WHERE id=?1 AND revision=?2-1
-  )SQL";
-  Statement write(db, create ? insert : update);
-  if (!write.bind(1, uuid.toUtf8()) || !write.bind(2, revision + 1) ||
-      !write.bind(3, action == "trash") ||
-      !write.bind(4, card.value("favorite").toBool()) ||
-      !write.bind(5, fold(card.value("displayName").toString()).toUtf8()) ||
-      !write.bind(6, search.toUtf8()) || !write.bind(7, raw) ||
-      write.step() != SQLITE_DONE || sqlite3_changes(db) != 1)
-    return unavailable();
-  if (save && !memberships(db, uuid.toUtf8(), card.value("lists").toArray()))
+  if (!writeCard(db, card, search, raw, create, save))
     return unavailable();
   if (!card.value("lists").toArray().isEmpty() && action != "trash") {
     Statement count(db, "SELECT count(DISTINCT name_key) FROM memberships JOIN "
@@ -771,10 +781,335 @@ QVariantMap changeCard(sqlite3 *db, const QJsonObject &r) {
   rollback.dismiss();
   return {{"ok", true}, {"card", card.toVariantMap()}};
 }
+constexpr int maxTransferBytes = 16 * 1024 * 1024;
+
+QVariantMap invalidBackup() {
+  return error(
+      "This backup is incomplete, invalid or from an unsupported version.");
+}
+
+QVariantMap backup(sqlite3 *db) {
+  QJsonArray cards, groups, smartLists;
+  qsizetype bytes = 0;
+  int state;
+  Statement rows(db, "SELECT card FROM cards ORDER BY id");
+  while ((state = rows.step()) == SQLITE_ROW) {
+    auto card = QJsonDocument::fromJson(rows.text()).object();
+    QString search;
+    if (QUuid(card.value("id").toString()).isNull() ||
+        card.value("revision").toInt() <= 0 ||
+        !card.value("deleted").isBool() || normalize(card, search))
+      return unavailable();
+    const auto size = QJsonDocument(card).toJson(QJsonDocument::Compact).size();
+    if (size > maxCardBytes)
+      return unavailable();
+    bytes += size + 1;
+    if (bytes > maxTransferBytes)
+      return error("The address book is too large for a 16 MiB backup.");
+    cards.append(card);
+  }
+  if (state != SQLITE_DONE)
+    return unavailable();
+  Statement links(
+      db,
+      "SELECT group_id,id FROM links ORDER BY group_id,id=group_id DESC,id");
+  QString primary;
+  QJsonArray group;
+  while ((state = links.step()) == SQLITE_ROW) {
+    const auto key = QString::fromUtf8(links.text());
+    if (key != primary) {
+      if (!group.isEmpty())
+        groups.append(group);
+      primary = key;
+      group = {};
+    }
+    group.append(QString::fromUtf8(links.text(1)));
+  }
+  if (state != SQLITE_DONE)
+    return unavailable();
+  if (!group.isEmpty())
+    groups.append(group);
+  Statement smart(db, "SELECT name,query FROM smart_lists ORDER BY name_key");
+  while ((state = smart.step()) == SQLITE_ROW) {
+    smartLists.append(QJsonObject{{"name", QString::fromUtf8(smart.text())},
+                                  {"query", QString::fromUtf8(smart.text(1))}});
+  }
+  if (state != SQLITE_DONE)
+    return unavailable();
+  Statement personal(db, "SELECT id FROM personal");
+  state = personal.step();
+  if (state != SQLITE_ROW && state != SQLITE_DONE)
+    return unavailable();
+  const QJsonObject data{{"format", "hyprshelld-contacts"},
+                         {"version", 1},
+                         {"cards", cards},
+                         {"links", groups},
+                         {"smartLists", smartLists},
+                         {"myCardId", state == SQLITE_ROW
+                                          ? QString::fromUtf8(personal.text())
+                                          : QString{}}};
+  if (QJsonDocument(data).toJson(QJsonDocument::Compact).size() >
+      maxTransferBytes)
+    return error("The address book is too large for a 16 MiB backup.");
+  return {{"ok", true}, {"backup", data.toVariantMap()}};
+}
+
+bool validStructure(const QJsonObject &data) {
+  if (data.size() != 6 || data.value("format") != "hyprshelld-contacts" ||
+      data.value("version").toInt() != 1 || !data.value("cards").isArray() ||
+      !data.value("links").isArray() || !data.value("smartLists").isArray() ||
+      !data.value("myCardId").isString())
+    return false;
+  QSet<QString> ids, linked, smart;
+  for (const auto &row : data.value("cards").toArray()) {
+    const auto item = row.toObject();
+    const auto id = item.value("id").toString();
+    const QUuid uuid(id);
+    if (uuid.isNull() || uuid.toString(QUuid::WithoutBraces) != id ||
+        ids.contains(id) || !item.value("deleted").isBool() ||
+        item.value("revision").toInt() < 1 ||
+        item.value("revision").toInt() >= std::numeric_limits<int>::max() - 1 ||
+        !item.value("displayName").isString())
+      return false;
+    ids.insert(id);
+  }
+  const auto me = data.value("myCardId").toString();
+  if (!me.isEmpty() && !ids.contains(me))
+    return false;
+  for (const auto &row : data.value("links").toArray()) {
+    const auto group = row.toArray();
+    if (group.size() < 2 || group.size() > 7)
+      return false;
+    for (const auto &item : group) {
+      const auto id = item.toString();
+      if (!ids.contains(id) || linked.contains(id))
+        return false;
+      linked.insert(id);
+    }
+  }
+  for (const auto &row : data.value("smartLists").toArray()) {
+    const auto item = row.toObject();
+    const auto name = fold(item.value("name").toString());
+    if (item.size() != 2 || name.isEmpty() || smart.contains(name) ||
+        smart.size() >= 64 || !validText(item.value("name"), 64) ||
+        !validText(item.value("query"), 256) ||
+        item.value("query").toString().trimmed().isEmpty())
+      return false;
+    smart.insert(name);
+  }
+  return true;
+}
+
+bool restoreMetadata(sqlite3 *db, const QJsonObject &data) {
+  for (const auto &row : data.value("links").toArray()) {
+    const auto group = row.toArray();
+    const auto primary = group.first().toString().toUtf8();
+    for (const auto &id : group) {
+      Statement member(db, "INSERT INTO links VALUES(?1,?2)");
+      if (!member.bind(1, id.toString().toUtf8()) || !member.bind(2, primary) ||
+          member.step() != SQLITE_DONE)
+        return false;
+    }
+  }
+  for (const auto &row : data.value("smartLists").toArray()) {
+    auto request = row.toObject();
+    request.insert("action", "saveSmartList");
+    if (!organize(db, request).value("ok").toBool())
+      return false;
+  }
+  const auto me = data.value("myCardId").toString();
+  if (me.isEmpty())
+    return true;
+  Statement personal(db, "INSERT INTO personal VALUES(1,?1)");
+  return personal.bind(1, me.toUtf8()) && personal.step() == SQLITE_DONE;
+}
+
+// Use only contact methods as evidence when available. A shared surname
+// alone must not hide an otherwise distinct address from the import review.
+QStringList duplicateKeys(const QJsonObject &card) {
+  QStringList keys;
+  for (const auto &email : card.value("emails").toArray())
+    keys.append("mail:" + fold(email.toObject().value("value").toString()));
+  for (const auto &phone : card.value("phones").toArray()) {
+    const auto number = digits(phone.toObject().value("value").toString());
+    if (number.size() >= 7)
+      keys.append("phone:" + number);
+  }
+  if (keys.isEmpty())
+    keys.append("name:" + fold(card.value("displayName").toString()));
+  return keys;
+}
+
+bool findDuplicates(sqlite3 *db, const QList<QStringList> &keys,
+                    QVariantList &flags) {
+  QSet<QString> candidates, seen;
+  for (const auto &record : keys)
+    for (const auto &key : record)
+      candidates.insert(key);
+  Statement existing(db, "SELECT card FROM cards WHERE deleted=0");
+  while (seen.size() < candidates.size()) {
+    const int state = existing.step();
+    if (state == SQLITE_DONE)
+      break;
+    if (state != SQLITE_ROW)
+      return false;
+    const auto card = QJsonDocument::fromJson(existing.text()).object();
+    if (card.isEmpty())
+      return false;
+    for (const auto &key : duplicateKeys(card))
+      if (candidates.contains(key))
+        seen.insert(key);
+  }
+  for (const auto &record : keys) {
+    bool duplicate = false;
+    for (const auto &key : record)
+      duplicate |= seen.contains(key);
+    flags.append(duplicate);
+    if (!duplicate) {
+      for (const auto &key : record)
+        seen.insert(key);
+    }
+  }
+  return true;
+}
+
+QJsonObject importFields(const QJsonObject &source) {
+  QJsonObject card;
+  for (const auto *key :
+       {"firstName", "lastName", "company", "organization", "jobTitle",
+        "emails", "phones", "addresses", "details", "photo", "notes"})
+    if (source.contains(key))
+      card.insert(key, source.value(key));
+  card.insert("id", QUuid::createUuid().toString(QUuid::WithoutBraces));
+  card.insert("revision", 1);
+  card.insert("deleted", false);
+  return card;
+}
 } // namespace
 
 ContactStore::ContactStore(QString dataDir) : dataDir_(std::move(dataDir)) {}
 ContactStore::~ContactStore() { sqlite3_close(db_); }
+
+QVariantMap ContactStore::transfer(const QJsonObject &request) {
+  const auto action = request.value("action").toString();
+  const bool restore = action == "previewRestore" || action == "restoreBackup";
+  const bool apply = action == "import" || action == "restoreBackup";
+  if (!execute(db_, apply ? "BEGIN IMMEDIATE" : "BEGIN"))
+    return unavailable();
+  auto rollback = qScopeGuard([&] { execute(db_, "ROLLBACK"); });
+  if (action == "backup")
+    return backup(db_);
+
+  const auto previous = std::exchange(preview_, Preview{});
+  const auto data = request.value("backup").toObject();
+  const auto cards = (restore ? data : request).value("cards").toArray();
+  if (restore && !validStructure(data))
+    return invalidBackup();
+  if (!restore && (cards.isEmpty() || cards.size() > 500))
+    return error("Select between one and 500 contacts to import.");
+  const auto content = (restore ? QJsonDocument(data) : QJsonDocument(cards))
+                           .toJson(QJsonDocument::Compact);
+  if (content.size() > maxTransferBytes)
+    return error("Select a file no larger than 16 MiB.");
+  const auto digest =
+      QCryptographicHash::hash(content, QCryptographicHash::Sha256);
+  // total_changes tracks this connection. data_version additionally detects
+  // commits by another connection. The writer lock covers the final recheck.
+  const auto changes = sqlite3_total_changes64(db_);
+  int version;
+  {
+    Statement marker(db_, "PRAGMA data_version");
+    if (marker.step() != SQLITE_ROW)
+      return unavailable();
+    version = marker.number();
+  }
+  if (apply && (previous.token.isEmpty() ||
+                request.value("token").toString() != previous.token ||
+                previous.changes != changes ||
+                previous.dataVersion != version || previous.digest != digest))
+    return error(
+        "This review expired. Preview the file again before continuing.");
+  if (apply && !restore &&
+      (!request.value("skipDuplicates").isBool() ||
+       previous.duplicates.size() != cards.size()))
+    return error("Choose whether to skip possible duplicates.");
+
+  QSet<QString> names;
+  QList<QStringList> keys;
+  QList<QJsonObject> prepared;
+  QStringList searches;
+  for (const auto &row : cards) {
+    auto card = restore ? row.toObject() : importFields(row.toObject());
+    QString search;
+    if (const auto problem = normalize(card, search))
+      return error(problem);
+    if (restore) {
+      // Backups contain complete normalized rows. Missing or changed derived
+      // fields must not turn a damaged archive into a partial restore.
+      if (card != row.toObject())
+        return invalidBackup();
+      if (!card.value("deleted").toBool()) {
+        for (const auto &entry : card.value("lists").toArray())
+          names.insert(fold(entry.toString()));
+        if (names.size() > 128)
+          return invalidBackup();
+      }
+      // A stale editor must not match the restored version of the same ID.
+      Statement current(db_, "SELECT revision FROM cards WHERE id=?1");
+      if (!current.bind(1, card.value("id").toString().toUtf8()))
+        return unavailable();
+      const auto state = current.step();
+      if (state == SQLITE_ROW) {
+        const auto revision =
+            qMax(current.number(), card.value("revision").toInt());
+        if (revision >= std::numeric_limits<int>::max() - 1)
+          return invalidBackup();
+        card.insert("revision", revision + 1);
+      } else if (state != SQLITE_DONE)
+        return unavailable();
+    } else if (!apply) {
+      keys.append(duplicateKeys(card));
+    }
+    if (QJsonDocument(card).toJson(QJsonDocument::Compact).size() >
+        maxCardBytes)
+      return error("A contact in this file exceeds the card size limit.");
+    if (apply) {
+      prepared.append(card);
+      searches.append(search);
+    }
+  }
+
+  if (!apply) {
+    QVariantList duplicates;
+    if (!restore && !findDuplicates(db_, keys, duplicates))
+      return unavailable();
+    preview_ = {QUuid::createUuid().toString(QUuid::WithoutBraces), digest,
+                changes, version, duplicates};
+    return {{"ok", true},
+            {"total", cards.size()},
+            {"token", preview_.token},
+            {"duplicates", duplicates}};
+  }
+  if (restore && !execute(db_, "DELETE FROM cards;DELETE FROM smart_lists;"))
+    return unavailable();
+  int imported = 0;
+  for (qsizetype i = 0; i < prepared.size(); ++i) {
+    if (!restore && request.value("skipDuplicates").toBool() &&
+        previous.duplicates.at(i).toBool())
+      continue;
+    const auto &card = prepared.at(i);
+    const auto bytes = QJsonDocument(card).toJson(QJsonDocument::Compact);
+    if (!writeCard(db_, card, searches.at(i), bytes, true, true))
+      return unavailable();
+    ++imported;
+  }
+  if (restore && !restoreMetadata(db_, data))
+    return unavailable();
+  if (!execute(db_, "COMMIT"))
+    return unavailable();
+  rollback.dismiss();
+  return {{"ok", true}, {"imported", imported}, {"total", imported}};
+}
 
 QVariantMap ContactStore::request(const QVariantMap &request) {
   const auto r = QJsonObject::fromVariantMap(request);
@@ -782,13 +1117,18 @@ QVariantMap ContactStore::request(const QVariantMap &request) {
   const bool metadata = action == "myCard" || action == "link" ||
                         action == "unlink" || action == "saveSmartList" ||
                         action == "deleteSmartList";
-  if (!metadata && action != "list" && action != "get" && action != "save" &&
-      action != "trash" && action != "restore")
+  const bool batch = action == "backup" || action == "previewRestore" ||
+                     action == "restoreBackup" || action == "previewImport" ||
+                     action == "import";
+  if (!metadata && !batch && action != "list" && action != "get" &&
+      action != "save" && action != "trash" && action != "restore")
     return error("Unknown contact action.");
   if (!db_)
     db_ = openStore(dataDir_);
   if (!db_)
     return unavailable();
+  if (batch)
+    return transfer(r);
   if (metadata) {
     if (!execute(db_, "BEGIN IMMEDIATE"))
       return unavailable();

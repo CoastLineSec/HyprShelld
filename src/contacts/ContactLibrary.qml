@@ -55,6 +55,15 @@ ShellAppDialog {
                 text: dialog.current?.displayName || ""
             }
             ShellButton {
+                visible: !!dialog.view.exchange && dialog.hasCard
+                text: qsTr("Share a vCard…")
+                onClicked: {
+                    const card = dialog.current;
+                    dialog.close();
+                    dialog.view.shareCard(card);
+                }
+            }
+            ShellButton {
                 visible: dialog.hasCard
                 objectName: "contactsSetMyCard"
                 text: dialog.current?.id === dialog.view.myCardId ? qsTr("Remove My Card designation") : qsTr("Make My Card")

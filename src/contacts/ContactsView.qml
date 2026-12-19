@@ -12,6 +12,23 @@ Item {
     required property var contacts
     property bool lifecycleBlocked: false
     property var photoTool: null
+    property var exchange: null
+    readonly property ContactExchange transfer: exchangeDialog.item as ContactExchange
+    readonly property bool exchanging: !!transfer?.active
+    function shareCard(card) { transfer?.share(card); }
+
+    Loader {
+        id: exchangeDialog
+        active: !!root.exchange
+        sourceComponent: ContactExchange {
+            exchange: root.exchange
+            onChanged: Qt.callLater(() => {
+                root.undoCard = null;
+                search.clear();
+                root.filterBy(0);
+            })
+        }
+    }
     property var selected: null
     property var linked: []
     property int source: 0
@@ -85,7 +102,7 @@ Item {
     readonly property bool unsavedChanges: writing || (editing && editor.dirty)
     readonly property bool compact: width < 760
     readonly property bool threePanes: width >= 1000
-    readonly property bool ready: !pending && !contacts.busy && !lifecycleBlocked
+    readonly property bool ready: !root.exchanging && !pending && !contacts.busy && !lifecycleBlocked
         && !discard.visible && !trash.visible && !linkReview.visible && !editor.pickingPhoto
     readonly property var filters: [qsTr("All Contacts"), qsTr("Favorites"), qsTr("Trash"), qsTr("My Card")]
     signal closeRequested()
@@ -165,7 +182,7 @@ Item {
     }
 
     function requestClose(): bool {
-        if (writing || discard.visible || trash.visible || editor.pickingPhoto || linkReview.visible || library.visible)
+        if (exchanging || writing || discard.visible || trash.visible || editor.pickingPhoto || linkReview.visible || library.visible)
             return false;
         if (!unsavedChanges)
             return true;
@@ -276,7 +293,7 @@ Item {
     }
     Shortcut {
         sequences: [StandardKey.Find]
-        enabled: !root.editing && !root.writing && !trash.visible
+        enabled: !root.exchanging && !root.editing && !root.writing && !trash.visible
         onActivated: {
             root.viewing = false;
             search.forceActiveFocus(Qt.ShortcutFocusReason);
@@ -324,6 +341,7 @@ Item {
             Layout.fillWidth: true
             Heading {
                 text: qsTr("Contactsd")
+                visible: !root.compact || root.width >= 490 || !root.exchange || root.editing
                 font.pixelSize: ControlMetrics.precise ? 21 : 25
             }
             BusyIndicator {
@@ -331,6 +349,13 @@ Item {
                 running: !!root.pending
                 implicitHeight: 32
                 implicitWidth: 32
+            }
+            ShellButton {
+                objectName: "contactsFiles"
+                text: qsTr("Files")
+                visible: !!root.exchange && !root.editing && !root.linking && !(root.compact && root.viewing)
+                enabled: root.ready
+                onClicked: root.transfer.showFiles()
             }
             ShellButton {
                 objectName: "contactsLibrary"
