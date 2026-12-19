@@ -112,6 +112,7 @@ ShellAppDialog {
             openDownload = op === "open";
         } else if (op === "upload" || op === "mkdir") {
             data.local = op === "upload" ? subject.path : "";
+            data.localIdentity = op === "upload" ? subject.identity : "";
             data.path = dest;
             data.revision = "";
             data.id = "";

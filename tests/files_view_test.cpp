@@ -622,12 +622,31 @@ private slots:
         click("archiveCancel");
     }
 
+    void cancelDriveStartup()
+    {
+        std::atomic_bool dispatched = false;
+        DriveClient client(this, [&](const QString &, const QVariantMap &, const QVariantMap &, const std::atomic_bool &stop) {
+            for (int n = 0; n < 100 && !stop; ++n)
+                QThread::msleep(2);
+            if (!stop)
+                dispatched = true;
+            return QVariantMap{{"ok", true}};
+        });
+        client.setEnabled(true);
+        client.refresh();
+        QVERIFY(client.busy());
+        client.cancel();
+        QTRY_VERIFY(!client.busy());
+        QVERIFY(!dispatched);
+        QVERIFY(!client.error().isEmpty());
+    }
+
     void onlineDrive()
     {
         auto *dialog = window->findChild<QObject *>("driveDialog");
         QVERIFY(dialog);
         const auto original = dialog->property("client");
-        DriveClient client(this, [](const QString &, const QVariantMap &, const QVariantMap &request) {
+        DriveClient client(this, [](const QString &, const QVariantMap &, const QVariantMap &request, const std::atomic_bool &) {
             const auto op = request.value("operation").toString();
             QVariantList entries;
             if (op == "authorized")

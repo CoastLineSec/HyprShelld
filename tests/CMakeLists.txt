@@ -4519,7 +4519,7 @@ target_link_libraries(hyprshelld-drive-authorization-test PRIVATE Qt6::Test hypr
 add_test(NAME drive-authorization COMMAND hyprshelld-drive-authorization-test)
 
 qt_add_executable(hyprshelld-dav-drive-test dav_drive_test.cpp ../src/files/dav_drive.cpp)
-target_link_libraries(hyprshelld-dav-drive-test PRIVATE Qt6::Test Qt6::Network)
+target_link_libraries(hyprshelld-dav-drive-test PRIVATE Qt6::Test Qt6::Network hyprshelld-transfers)
 target_include_directories(hyprshelld-dav-drive-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
 add_test(NAME dav-drive COMMAND hyprshelld-dav-drive-test)
 

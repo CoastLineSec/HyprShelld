@@ -13,7 +13,7 @@
 
 namespace HyprShelld {
 namespace {
-QVariantMap run(const QString &id, const QVariantMap &drive, const QVariantMap &data)
+QVariantMap run(const QString &id, const QVariantMap &drive, const QVariantMap &data, const std::atomic_bool &stop)
 {
     if (data.value("operation") == "authorized") {
         QString error;
@@ -23,6 +23,7 @@ QVariantMap run(const QString &id, const QVariantMap &drive, const QVariantMap &
     const auto unavailable = [](const QString &message) {
         return QVariantMap{{"ok", false}, {"error", message}};
     };
+    if (stop) return unavailable(QObject::tr("Cancelled."));
     const auto bus = QDBusConnection::sessionBus();
     if (!bus.interface())
         return unavailable(QObject::tr("The session bus is unavailable."));
@@ -32,7 +33,7 @@ QVariantMap run(const QString &id, const QVariantMap &drive, const QVariantMap &
     if (bus.call(launch, QDBus::Block, 5000).type() != QDBusMessage::ReplyMessage)
         return unavailable(QObject::tr("Could not start the Files service."));
     QString peer;
-    for (int n = 0; n < 100 && peer.isEmpty(); ++n) {
+    for (int n = 0; n < 100 && !stop && peer.isEmpty(); ++n) {
         peer = bus.interface()->serviceOwner(filesEngineBus).value();
         if (peer.isEmpty())
             QThread::msleep(50);
@@ -42,7 +43,20 @@ QVariantMap run(const QString &id, const QVariantMap &drive, const QVariantMap &
     const QVariantMap envelope{{"drive", drive}, {"request", data}};
     auto call = QDBusMessage::createMethodCall(peer, filesEnginePath, filesEngineBus, "Drive");
     call << id << QJsonDocument::fromVariant(envelope).toJson(QJsonDocument::Compact);
-    const QDBusReply<QByteArray> answer = bus.call(call, QDBus::Block, 900000);
+    if (stop)
+        return unavailable(QObject::tr("Cancelled."));
+    auto pending = bus.asyncCall(call, 900000);
+    // Dispatch both messages on this connection in order, even if Cancel
+    // arrived while systemd was activating the worker.
+    while (!pending.isFinished() && !stop)
+        QThread::msleep(35);
+    if (!pending.isFinished()) {
+        auto cancel = QDBusMessage::createMethodCall(peer, filesEnginePath, filesEngineBus, "CancelDrive");
+        cancel << id;
+        bus.asyncCall(cancel);
+    }
+    pending.waitForFinished();
+    const QDBusReply<QByteArray> answer = pending.reply();
     const auto result = QJsonDocument::fromJson(answer.value()).toVariant().toMap();
     if (!answer.isValid() || !result.contains("ok"))
         return unavailable(QObject::tr("Drive unavailable or busy. Check the destination before trying again."));
@@ -75,11 +89,8 @@ void DriveClient::invalidate()
 
 void DriveClient::cancel()
 {
-    if (!busy())
-        return;
-    auto call = QDBusMessage::createMethodCall(filesEngineBus, filesEnginePath, filesEngineBus, "CancelDrive");
-    call << job_;
-    QDBusConnection::sessionBus().asyncCall(call);
+    if (stop_)
+        *stop_ = true;
 }
 
 void DriveClient::refresh()
@@ -97,6 +108,7 @@ void DriveClient::request(const QVariantMap &drive, const QVariantMap &data)
         emit changed();
         return;
     }
+    stop_ = std::make_shared<std::atomic_bool>(false);
     job_ = QUuid::createUuid().toString(QUuid::WithoutBraces);
     error_.clear();
     emit changed();
@@ -106,13 +118,22 @@ void DriveClient::request(const QVariantMap &drive, const QVariantMap &data)
         if (id != job_ || !enabled_)
             return;
         const auto response = watch->result();
+        const bool cancelled = *stop_;
+        stop_.reset();
         job_.clear();
         error_ = response.value("error").toString();
+        if (cancelled) {
+            error_ = tr("Cancelled. Check both locations before retrying an operation already in progress.");
+            emit changed();
+            return;
+        }
         if (op == "authorized")
             drives_ = response.value("items").toList();
         emit changed();
         emit completed(op, response);
     });
-    watch->setFuture(QtConcurrent::run(runner_, job_, drive, data));
+    watch->setFuture(QtConcurrent::run([runner = runner_, id = job_, drive, data, stop = stop_] {
+        return runner(id, drive, data, *stop);
+    }));
 }
 } // namespace HyprShelld

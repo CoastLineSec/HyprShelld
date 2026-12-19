@@ -28,6 +28,8 @@ QVariantMap dispatch(const QVariantMap &drive, const QVariantMap &request, const
             return dav(*access, task, valid);
         return error(QObject::tr("This drive does not support browsing."));
     };
+    if (request.value("operation") == "upload" && request.value("localIdentity").toString().isEmpty())
+        return error(QObject::tr("Select the local file again before uploading."));
     return invoke(request);
 }
 

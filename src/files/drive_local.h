@@ -1,5 +1,6 @@
 #pragma once
 
+#include "transfer_engine.h"
 #include <QDir>
 #include <QFileInfo>
 #include <QRegularExpression>
@@ -106,10 +107,11 @@ private:
     QByteArray parent_, name_, temporary_;
 };
 
-inline bool snapshot(QFile &file, QTemporaryFile &copy)
+inline bool snapshot(QFile &file, QTemporaryFile &copy, const QString &expected = {})
 {
     struct stat before{}, after{};
-    if (::fstat(file.handle(), &before) || before.st_size < 0 || before.st_size > fileLimit || !copy.open())
+    if (::fstat(file.handle(), &before) || before.st_size < 0 || before.st_size > fileLimit
+        || (!expected.isEmpty() && Transfers::identity(before) != expected) || !copy.open())
         return false;
     qint64 left = before.st_size;
     while (left > 0) {

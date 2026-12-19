@@ -246,7 +246,7 @@ QVariantMap dav(QNetworkAccessManager &network, const Access &access, const QVar
     QTemporaryFile source;
     if ((upload || download) && !local.open(request.value("local").toString(), download))
         return fail(QObject::tr("Choose a regular file up to 256 MiB or an unused download name in a writable folder."));
-    if (upload && !snapshot(local.file, source))
+    if (upload && !snapshot(local.file, source, request.value("localIdentity").toString()))
         return fail(QObject::tr("The local file changed or there is not enough space to stage the upload."));
 
     QNetworkRequest message(url);

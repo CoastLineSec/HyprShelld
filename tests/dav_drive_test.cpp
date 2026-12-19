@@ -1,3 +1,4 @@
+#include "files/drive_local.h"
 #include "files/dav_drive.h"
 
 #include <QFile>
@@ -124,6 +125,20 @@ class DavDriveTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void replacedSelection()
+    {
+        QTemporaryFile file;
+        QVERIFY(file.open());
+        QCOMPARE(file.write("first"), 5);
+        QVERIFY(file.flush());
+        const auto id = HyprShelld::Transfers::describe(file.fileName()).value("identity").toString();
+        QVERIFY(!id.isEmpty());
+        QCOMPARE(file.write("second"), 6);
+        QVERIFY(file.flush() && file.seek(0));
+        QTemporaryFile staged;
+        QVERIFY(!HyprShelld::Drives::snapshot(file, staged, id));
+    }
+
     void roundTrip_data()
     {
         QTest::addColumn<QString>("root");
