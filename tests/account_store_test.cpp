@@ -1,4 +1,5 @@
 #include "accountsd/account_store.h"
+#include "accountsd/drive_accounts.h"
 
 #include <QFile>
 #include <QJsonArray>
@@ -434,6 +435,31 @@ class AccountStoreTest final : public QObject {
     }
 
 private slots:
+    void validationOnlyDrivesNeverPublishContentAccess()
+    {
+        for (const auto &snapshot : {protonDriveCli(), experimentalICloudDrive(false), experimentalICloudDrive(true)}) {
+            QTemporaryDir temporary;
+            QVERIFY(temporary.isValid());
+            AccountStore store(temporary.filePath("accounts.json"));
+            QCOMPARE(store.save(snapshot), StoreStatus::Ready);
+            const auto accountId = snapshot.accounts.first().id;
+            const auto *drive = findFilesConnection(snapshot, accountId);
+            QVERIFY(drive);
+            // Even a record left by a different build must not turn
+            // companion metadata or a validation session into file access.
+            const auto generation = uuid();
+            const QJsonObject record{{"generation", generation}, {"visible", true}, {"binding", QString(64, 'a')}};
+            QCOMPARE(store.saveDriveGrants(QJsonDocument(QJsonObject{{"version", 1},
+                {"drives", QJsonObject{{drive->id, record}}}}).toJson(QJsonDocument::Compact)), StoreStatus::Ready);
+            DriveGrants grants(store.path());
+            QCOMPARE(grants.status(snapshot), "{}");
+            QCOMPARE(grants.list(snapshot), "[]");
+            QVERIFY(!grants.setVisible(snapshot, accountId, generation, true));
+            for (const auto action : {"list", "download", "upload", "delete"})
+                QVERIFY(!grants.permits(snapshot, drive->id, generation, action));
+            QCOMPARE(store.load().snapshot, snapshot);
+        }
+    }
     void missingReadDoesNotCreateAnything() {
         QTemporaryDir directory;
         const auto path = directory.filePath(QStringLiteral("new/accounts/accounts.json"));

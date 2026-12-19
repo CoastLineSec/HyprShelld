@@ -87,6 +87,11 @@ index cloud account metadata or content merely because a connection is saved.
 
 ## Show a drive in Files
 
+**Proton Drive and experimental iCloud Drive** do not offer **Show in Files**.
+The Proton CLI confirms a signed-in session and root metadata. The iCloud
+adapter checks its service session only. Neither grants the file manager
+access to your folders or file contents.
+
 1. Select a connected account (Nextcloud, Fastmail, mailbox.org, Synology, custom WebDAV, OneDrive, Dropbox, Google Drive) and choose **Connect Files**. Wait for the
    connection check to finish.
 2. Enable **Show in Files** on its Files card. If the option is disabled,
