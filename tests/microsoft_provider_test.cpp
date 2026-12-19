@@ -359,8 +359,78 @@ private slots:
     unavailable.beginService(QStringLiteral("calendar"), subject, issuer());
     QCOMPARE(failed.size(), 1);
     QSignalSpy invalid(&provider, &MicrosoftProvider::failed);
-    provider.beginService(QStringLiteral("contacts"), subject, issuer());
-    QCOMPARE(invalid.size(), 1);
+    provider.beginService(QStringLiteral("directory"), subject, issuer());
+    provider.beginService(QStringLiteral("contacts"), subject, {});
+    provider.beginService(QStringLiteral("contacts-readonly"), {}, issuer());
+    QCOMPARE(invalid.size(), 3);
+  }
+
+  void contactsGrant_data() {
+    QTest::addColumn<bool>("writable");
+    QTest::addColumn<bool>("linked");
+    QTest::newRow("personal standalone read") << false << false;
+    QTest::newRow("personal standalone edit") << true << false;
+    QTest::newRow("organization linked read") << false << true;
+    QTest::newRow("organization linked edit") << true << true;
+  }
+
+  void contactsGrant() {
+    QFETCH(bool, writable);
+    QFETCH(bool, linked);
+    FakeNetwork network; MicrosoftProvider provider(&network, options());
+    QSignalSpy browser(&provider, &MicrosoftProvider::authorizationRequired);
+    QSignalSpy authorized(&provider, &MicrosoftProvider::serviceAuthorized);
+    QSignalSpy failed(&provider, &MicrosoftProvider::failed);
+    const auto kind = writable ? QStringLiteral("contacts") : QStringLiteral("contacts-readonly");
+    const auto tenantId = linked ? tenant : personalTenant;
+    auto scopes = account().grantedScopes;
+    scopes.append(writable ? QStringLiteral("Contacts.ReadWrite") : QStringLiteral("Contacts.Read"));
+    provider.beginService(kind, linked ? subject : QString{}, linked ? issuer() : QString{});
+    QCOMPARE(browser.size(), 1);
+    const auto url = browser.front().front().toUrl();
+    const QUrlQuery query(url);
+    QCOMPARE(query.queryItemValue(QStringLiteral("scope")), scopes.join(u' ') + QStringLiteral(" offline_access"));
+    auto body = tokenBody(key_.sign(claims(query.queryItemValue(QStringLiteral("nonce")), tenantId)), true);
+    body.insert(QStringLiteral("scope"), scopes.join(u' '));
+    network.responses.enqueue({200, json(body)});
+    network.responses.enqueue({200, key_.jwks()});
+    QTcpSocket callback; sendCallback(callback, url);
+    QTRY_COMPARE(authorized.size(), 1);
+    QCOMPARE(network.requests.size(), 2);
+    const auto grant = qvariant_cast<Accounts::RegisteredServiceAuthorization>(authorized.front().front());
+    QCOMPARE(grant.credential.issuer, issuer(tenantId));
+    QCOMPARE(grant.identity, subject);
+    QCOMPARE(grant.serviceKind, QStringLiteral("contacts"));
+    QCOMPARE(grant.adapter, QStringLiteral("microsoft-graph-contacts"));
+    QCOMPARE(grant.grantedScopes, scopes);
+    QCOMPARE(grant.details.resourceId, subject);
+    QCOMPARE(grant.details.authorizedOperations, writable
+        ? (QStringList{QStringLiteral("read"), QStringLiteral("write")}) : QStringList{QStringLiteral("read")});
+    QCOMPARE(grant.mailAccessToken, QByteArray("synthetic-access"));
+    QVERIFY(grant.mailAccessExpiresAtUnixMs > QDateTime::currentMSecsSinceEpoch());
+    QVERIFY(!Accounts::serializeCredential(grant.credential).contains("synthetic-access"));
+
+    auto refreshed = tokenBody();
+    refreshed.insert(QStringLiteral("scope"), scopes.join(u' '));
+    network.responses.enqueue({200, json(refreshed)});
+    network.responses.enqueue({200, userInfo()});
+    auto saved = account();
+    saved.server = grant.credential.issuer;
+    provider.checkService(kind, saved, scopes, grant.credential);
+    QTRY_COMPARE(authorized.size(), 2);
+    const auto renewal = qvariant_cast<Accounts::RegisteredServiceAuthorization>(authorized.last().front());
+    QCOMPARE(renewal.details.authorizedOperations, grant.details.authorizedOperations);
+    QCOMPARE(renewal.mailAccessToken, QByteArray("synthetic-access"));
+    QCOMPARE(renewal.credential.issuer, issuer(tenantId));
+    QCOMPARE(network.requests.size(), 4);
+    QCOMPARE(failed.size(), 0);
+
+    refreshed.insert(QStringLiteral("scope"), scopes.join(u' ') + QStringLiteral(" People.Read"));
+    network.responses.enqueue({200, json(refreshed)});
+    provider.checkService(kind, saved, scopes, grant.credential);
+    QTRY_COMPARE(failed.size(), 1);
+    QCOMPARE(failed.front().front().toString(), QStringLiteral("insufficient-scope"));
+    QCOMPARE(authorized.size(), 2);
   }
 
   void serviceRefreshRotatesAndStaysTenantBound_data() {

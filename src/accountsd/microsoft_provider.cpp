@@ -27,6 +27,10 @@ using OAuthProviderUtils::clear;
 using OAuthProviderUtils::printable;
 using OAuthProviderUtils::identityText;
 
+bool contactsService(QStringView kind) {
+  return kind == u"contacts" || kind == u"contacts-readonly";
+}
+
 QStringList identityScopes() {
   return {QStringLiteral("openid"), QStringLiteral("profile"), QStringLiteral("email")};
 }
@@ -128,8 +132,9 @@ void MicrosoftProvider::beginService(const QString &serviceKind, const QString &
 void MicrosoftProvider::beginAuthorization(const QString &serviceKind, const QString &expectedIdentity,
                                             const QString &expectedIssuer) {
   cancel();
+  const bool standalone = contactsService(serviceKind) && expectedIdentity.isEmpty() && expectedIssuer.isEmpty();
   if (!serviceKind.isEmpty() && (microsoftServiceScopes(serviceKind).isEmpty() ||
-      !identityText(expectedIdentity, 255) || !Accounts::validMicrosoftIssuer(expectedIssuer))) {
+      (!standalone && (!identityText(expectedIdentity, 255) || !Accounts::validMicrosoftIssuer(expectedIssuer))))) {
     emit failed(QStringLiteral("invalid-credentials"));
     return;
   }
@@ -372,8 +377,7 @@ void MicrosoftProvider::finish(QNetworkReply *reply, quint64 generation) {
     if (subject.toString() != identity_.subject) { fail(QStringLiteral("identity-mismatch")); return; }
     identity_.email = email.toString();
     identity_.displayName = name.toString();
-    if (serviceKind_.isEmpty()) complete();
-    else request(Stage::ServiceProbe);
+    completeIdentity();
   }
 }
 
@@ -432,14 +436,32 @@ void MicrosoftProvider::verifyIdentity() {
     return;
   }
   identity_ = verified;
-  if (!serviceKind_.isEmpty() &&
+  if (!expectedSubject_.isEmpty() &&
       (identity_.subject != expectedSubject_ || identity_.issuer != expectedIssuer_)) {
     fail(QStringLiteral("identity-mismatch")); return;
   }
   credential_.issuer = identity_.issuer;
   clear(idToken_);
-  if (serviceKind_.isEmpty()) complete();
-  else request(Stage::ServiceProbe);
+  completeIdentity();
+}
+
+void MicrosoftProvider::completeIdentity() {
+  if (serviceKind_.isEmpty()) {
+    complete();
+    return;
+  }
+  if (!contactsService(serviceKind_)) {
+    request(Stage::ServiceProbe);
+    return;
+  }
+  // The Contacts adapter checks access by discovering folders before saving.
+  Accounts::RegisteredServiceDetails details;
+  details.resourceId = identity_.subject;
+  details.displayName = QStringLiteral("Contacts");
+  details.authorizedOperations = {QStringLiteral("read")};
+  if (serviceKind_ == u"contacts")
+    details.authorizedOperations.append(QStringLiteral("write"));
+  authorizeService(details);
 }
 
 void MicrosoftProvider::completeService(const QJsonObject &object) {
@@ -465,6 +487,11 @@ void MicrosoftProvider::completeService(const QJsonObject &object) {
   details.authorizedOperations = serviceKind_ == QStringLiteral("email")
       ? QStringList{QStringLiteral("read"), QStringLiteral("send"), QStringLiteral("write")}
       : QStringList{QStringLiteral("read"), QStringLiteral("write")};
+  authorizeService(details);
+}
+
+void MicrosoftProvider::authorizeService(const Accounts::RegisteredServiceDetails &details) {
+  const bool contacts = contactsService(serviceKind_);
   Accounts::RegisteredServiceAuthorization authorization;
   authorization.providerId = QStringLiteral("microsoft");
   authorization.identity = identity_.subject;
@@ -472,12 +499,13 @@ void MicrosoftProvider::completeService(const QJsonObject &object) {
       : !identity_.displayName.isEmpty() ? identity_.displayName : identity_.subject;
   authorization.grantedScopes = scopes_;
   authorization.credential = credential_;
-  authorization.serviceKind = serviceKind_;
-  authorization.adapter = serviceKind_ == QStringLiteral("calendar") ? QStringLiteral("microsoft-graph-calendar")
+  authorization.serviceKind = contacts ? QStringLiteral("contacts") : serviceKind_;
+  authorization.adapter = contacts ? QStringLiteral("microsoft-graph-contacts")
+      : serviceKind_ == QStringLiteral("calendar") ? QStringLiteral("microsoft-graph-calendar")
       : serviceKind_ == QStringLiteral("email") ? QStringLiteral("microsoft-graph-mail")
       : QStringLiteral("microsoft-graph-files");
   authorization.details = details;
-  if (refresh_ && serviceKind_ == QStringLiteral("email")) {
+  if (contacts || (refresh_ && serviceKind_ == QStringLiteral("email"))) {
     authorization.mailAccessToken = std::move(accessToken_);
     authorization.mailAccessExpiresAtUnixMs = accessExpiresAtUnixMs_;
   }

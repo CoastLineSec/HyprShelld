@@ -89,6 +89,17 @@ Map updateBooks(sqlite3 *db, const Map &status) {
                       {"reconnectRequired", has(account, "reconnectRequired")},
                       {"removed", false},
                       {"writable", has(book, "writable")}});
+      if (str(account, "provider") == "microsoft") {
+        QVariantList folders;
+        for (const auto &item : account.value("books").toList()) {
+          const auto folder = item.toMap();
+          if (has(folder, "selected") && str(folder, "id") != str(book, "id"))
+            folders.append(Map{{"key", keyFor(account, folder)},
+                               {"label", folder.value("label")},
+                               {"writable", has(folder, "writable")}});
+        }
+        info["siblings"] = folders;
+      }
       if (str(account, "provider") == "fastmail-jmap") {
         info["sourceId"] = book.value("id");
         QVariantList siblings;
@@ -177,7 +188,10 @@ bool multipleBooks(const Map &book) {
   return str(book, "provider") == "fastmail-jmap";
 }
 
-bool incremental(const Map &book) { return str(book, "provider") == "google"; }
+bool incremental(const Map &book) {
+  return str(book, "provider") == "google" ||
+         str(book, "provider") == "microsoft";
+}
 
 bool grouped(const Map &book) {
   return multipleBooks(book) || str(book, "provider") == "google";
@@ -269,6 +283,51 @@ bool erase(sqlite3 *db, const QString &key, const Map &record) {
          sqlite3_changes(db) == 1;
 }
 
+Map loadRecord(sqlite3 *db, const QString &key, const QString &id) {
+  Statement read(db, "SELECT record FROM records WHERE book=?1 AND id=?2");
+  if (!read.bind(1, key.toUtf8()) || !read.bind(2, id.toUtf8()) ||
+      read.step() != SQLITE_ROW)
+    return {};
+  return decode(read.text());
+}
+
+bool sameMailbox(const Map &source, const Map &destination) {
+  return str(source, "provider") == "microsoft" &&
+         str(destination, "provider") == "microsoft" &&
+         str(source, "id") == str(destination, "id") &&
+         str(source, "generation") == str(destination, "generation") &&
+         str(source, "key") != str(destination, "key") && active(source) &&
+         active(destination);
+}
+
+// Graph exposes folder-scoped create/delete separately. The copy must have a
+// server receipt and still match the source before removal can be scheduled.
+QString moveState(sqlite3 *db, const Map &source, const Map &row) {
+  const auto move = row.value("move").toMap();
+  const auto dest = str(move, "key");
+  if (!sameMailbox(source, loadBook(db, dest)) || has(row, "conflict") ||
+      str(row.value("base").toMap(), "etag") != str(move, "etag"))
+    return "unavailable";
+  const auto copy = loadRecord(db, dest, str(move, "id"));
+  if (has(copy, "conflict") || has(copy, "deleted") ||
+      copy.value("card") != row.value("card"))
+    return "unavailable";
+  if (pending(copy))
+    return copy.contains("moveFrom") ? "copying" : "unavailable";
+  if (copy.value("base").toMap().isEmpty() ||
+      str(copy, "remote") == str(row, "remote"))
+    return "unavailable";
+  return has(row, "deleted") ? "removing" : "ready";
+}
+
+bool belongsToMove(sqlite3 *db, const Map &record) {
+  const auto from = record.value("moveFrom").toMap();
+  if (from.isEmpty())
+    return false;
+  auto source = loadRecord(db, str(from, "key"), str(from, "id"));
+  return str(source.value("move").toMap(), "id") == str(record, "id");
+}
+
 Map listing(sqlite3 *db, const QString &key, const Map &request) {
   const auto group = str(request, "group").toUtf8();
   if (group.size() > 1024)
@@ -302,6 +361,13 @@ Map listing(sqlite3 *db, const QString &key, const Map &request) {
     if (ContactStore::onlineFields(card).isEmpty())
       return storageError();
     card["bookKey"] = key;
+    if (record.contains("move")) {
+      card["moveState"] = moveState(db, loadBook(db, key), record);
+      card["attempted"] = has(record, "attempted");
+      card["moveLabel"] = record.value("move").toMap().value("label");
+    }
+    if (belongsToMove(db, record))
+      card["moveCopy"] = true;
     if (has(record, "conflict")) {
       const auto remote = record.value("theirs").toMap();
       auto other = ContactStore::onlineFields(remote.value("card").toMap());
@@ -333,12 +399,71 @@ Map fresh(const Map &card) {
           {"card", card}};
 }
 
+Map moveOnline(sqlite3 *db, const Map &book, const Map &request) {
+  if (str(book, "provider") != "microsoft")
+    return failed("Choose a Microsoft contact folder.");
+  const auto action = str(request, "action");
+  const auto key = str(book, "key");
+  if (!execute(db, "BEGIN IMMEDIATE"))
+    return storageError();
+  auto rollback = qScopeGuard([&] { execute(db, "ROLLBACK"); });
+  auto row = loadRecord(db, key, str(request, "id"));
+  if (row.isEmpty() || has(row, "conflict") || has(row, "attempted") ||
+      row.value("revision").toInt() != request.value("revision").toInt())
+    return stale();
+  const auto move = row.value("move").toMap();
+  if (action == "cancelMoveOnline") {
+    if (move.isEmpty())
+      return stale();
+    const auto target = str(move, "key");
+    auto copy = loadRecord(db, target, str(move, "id"));
+    // Cancelling never issues a remote delete. An uncertain copy needs to
+    // remain available for reconciliation, even if the original is kept.
+    if (belongsToMove(db, copy) && !has(copy, "attempted") &&
+        !has(copy, "conflict") && copy.value("base").toMap().isEmpty() &&
+        !erase(db, target, copy))
+      return storageError();
+    row.remove("move");
+    row.remove("deleted");
+    row.remove("operation");
+  } else if (pending(row) || !has(book, "writable") || !active(book)) {
+    return failed("Sync the original contact in a writable folder first.");
+  } else if (action == "startMoveOnline") {
+    const auto target = str(request, "destination");
+    const auto destination = loadBook(db, target);
+    if (!move.isEmpty() || !sameMailbox(book, destination) ||
+        !has(destination, "writable"))
+      return failed(
+          "Choose another writable folder in this Microsoft account.");
+    auto copy = fresh(row.value("card").toMap());
+    copy["moveFrom"] = Map{{"key", key}, {"id", row.value("id")}};
+    if (!saveRow(db, target, copy))
+      return storageError();
+    row["move"] = Map{{"key", target},
+                      {"id", copy.value("id")},
+                      {"label", destination.value("label")},
+                      {"etag", row.value("base").toMap().value("etag")}};
+  } else if (action == "finishMoveOnline" && !move.isEmpty() &&
+             moveState(db, book, row) == "ready") {
+    row["operation"] = uuid();
+    row["deleted"] = true;
+  } else
+    return failed("Check the saved copy before removing the original.");
+  row["revision"] = row.value("revision").toInt() + 1;
+  if (!saveRow(db, key, row) || !execute(db, "COMMIT"))
+    return storageError();
+  rollback.dismiss();
+  return ok();
+}
+
 Map received(const Map &server, const Map &existing) {
   Map saved{{"remote", server.value("remote")},
             {"base", server},
             {"card", server.value("card")},
             {"id", existing.value("id", uuid())},
             {"revision", existing.value("revision").toInt() + 1}};
+  if (existing.contains("move"))
+    saved["move"] = existing.value("move");
   for (auto field : {"groups", "books"})
     if (server.contains(field))
       saved[field] = ids(server, field);
@@ -366,6 +491,9 @@ Map localEdit(sqlite3 *db, const Map &book, const Map &request) {
     if (row.isEmpty() ||
         row.value("revision").toInt() != ref.value("revision").toInt())
       return stale();
+    if (action != "resolveOnline" &&
+        (row.contains("move") || belongsToMove(db, row)))
+      return failed("Finish or cancel the move before changing the contact.");
     if (has(row, "refresh"))
       return failed("This contact changed in another book. Sync this book "
                     "before editing.");
@@ -377,6 +505,11 @@ Map localEdit(sqlite3 *db, const Map &book, const Map &request) {
   if (action == "resolveOnline") {
     if (!has(row, "conflict"))
       return stale();
+    // A concurrent change invalidates the earlier removal confirmation.
+    if (row.contains("move") && str(request, "choice") != "remote")
+      return failed(
+          "The original changed during a move. Review the server copy.");
+    row.remove("move");
     const auto choice = str(request, "choice");
     auto other = row.value("theirs").toMap();
     if (choice == "remote" || choice == "both") {
@@ -453,10 +586,11 @@ Map localEdit(sqlite3 *db, const Map &book, const Map &request) {
   return {{"ok", true}, {"card", publicCard(row)}};
 }
 
-// A JMAP card can be visible in several selected books. Names and contact
-// methods are shared. Groups, versions and outstanding edits are book-specific.
+// JMAP shares one contact across books. Outlook assigns a contact to one
+// folder at a time. Correlate identities only within a single active grant.
 bool updateSiblings(sqlite3 *db, const Map &book, const Rows &incoming) {
-  if (!multipleBooks(book) || incoming.isEmpty())
+  const bool moved = str(book, "provider") == "microsoft";
+  if ((!multipleBooks(book) && !moved) || incoming.isEmpty())
     return true;
   QList<QPair<QString, Map>> changes;
   {
@@ -464,10 +598,14 @@ bool updateSiblings(sqlite3 *db, const Map &book, const Rows &incoming) {
        SELECT r.book,r.record,json_extract(b.info,'$.book')
        FROM records r JOIN books b ON r.book=b.key
        WHERE b.active AND r.book!=?1 AND json_extract(b.info,'$.generation')=?2
-          AND r.pending=0
+          AND (?3 OR r.pending=0) AND json_extract(b.info,'$.id')=?4
+          AND r.remote IN (SELECT value FROM json_each(?5))
     )SQL");
     if (!read.bind(1, str(book, "key").toUtf8()) ||
-        !read.bind(2, str(book, "generation").toUtf8()))
+        !read.bind(2, str(book, "generation").toUtf8()) ||
+        !read.bind(3, moved) || !read.bind(4, str(book, "id").toUtf8()) ||
+        !read.bind(5, QJsonDocument(QJsonArray::fromStringList(incoming.keys()))
+                          .toJson(QJsonDocument::Compact)))
       return false;
     int state;
     while ((state = read.step()) == SQLITE_ROW) {
@@ -477,7 +615,15 @@ bool updateSiblings(sqlite3 *db, const Map &book, const Rows &incoming) {
         continue;
       const auto key = QString::fromUtf8(read.text());
       const auto books = ids(*it, "books");
-      if (!books.contains(QString::fromUtf8(read.text(2)))) {
+      if (moved && pending(previous)) {
+        // A contact moved in Outlook. Preserve any unsent source edits.
+        if (has(previous, "conflict") &&
+            previous.value("theirs").toMap().isEmpty())
+          continue;
+        previous["conflict"] = true;
+        previous["theirs"] = Map{};
+        previous["revision"] = previous.value("revision").toInt() + 1;
+      } else if (moved || !books.contains(QString::fromUtf8(read.text(2)))) {
         previous["removed"] = true;
       } else if (previous.value("card") != it->value("card") ||
                  ids(previous, "books") != books) {
@@ -549,7 +695,7 @@ Map applySnapshot(sqlite3 *db, Map &book, const Map &result,
         deleted.contains(remote))
       return failed("An invalid or duplicate card stopped this sync. The "
                     "previous book is intact.");
-    if (grouped(book)) {
+    if (grouped(book) || incremental(book)) {
       if (multipleBooks(book) &&
           !ids(item, "books").contains(str(book, "book")))
         return failed("Unexpected address book membership.");
@@ -717,6 +863,31 @@ Map synchronize(sqlite3 *db, Map book, const ContactStore::Transfer &transfer) {
     if (deadline.hasExpired())
       return fail(
           failed("Sync paused. Sync again to finish the remaining changes."));
+    // Checking a previous move's destination may have revealed that this
+    // contact, too, was moved remotely. Never send a stale queued revision.
+    if (loadRecord(db, key, str(row, "id")) != row)
+      return fail(stale());
+    if (row.contains("move")) {
+      // Recheck the destination after the confirmation and before the
+      // deletion. Losing access or changing either copy blocks removal.
+      const auto target = str(row.value("move").toMap(), "key");
+      auto destination = loadBook(db, target);
+      if (moveState(db, book, row) != "removing")
+        return fail(failed("The destination changed. The original was kept."));
+      auto snapshot = transfer({{"action", "pull"},
+                                {"id", destination.value("id")},
+                                {"generation", destination.value("generation")},
+                                {"book", destination.value("book")},
+                                {"cursor", destination.value("cursor")}});
+      if (!has(snapshot, "ok") ||
+          !has(applySnapshot(db, destination, snapshot,
+                             !str(destination, "cursor").isEmpty()),
+               "ok") ||
+          moveState(db, book, row) != "removing" ||
+          loadRecord(db, key, str(row, "id")) != row)
+        return fail(
+            failed("Could not verify both copies. The original was kept."));
+    }
     const auto base = row.value("base").toMap();
     // The marker must be durable before sending. A lost reply is resolved
     // against the next snapshot, never by blindly repeating a write.
@@ -755,7 +926,7 @@ Map synchronize(sqlite3 *db, Map book, const ContactStore::Transfer &transfer) {
       if (!erase(db, key, row))
         return storageError();
     } else if (incremental(book)) {
-      // Google can delay updates to its sync feed for several minutes.
+      // Incremental feeds can lag behind a successful save.
       // Accept only the authoritative saved contact, never an assumed echo.
       auto saved = result.value("record").toMap();
       const auto remote = str(saved, "remote");
@@ -805,8 +976,11 @@ QVariantMap ContactStore::online(const Map &request, const Transfer &transfer) {
   const auto key = str(request, "key");
   if (action == "onlineGrants")
     return grantList(db_);
-  if (action == "books" || action == "sync" || action == "createGroup" ||
-      action == "shareOnline") {
+  const bool move = action == "startMoveOnline" ||
+                    action == "finishMoveOnline" ||
+                    action == "cancelMoveOnline";
+  if (move || action == "books" || action == "sync" ||
+      action == "createGroup" || action == "shareOnline") {
     const auto status = updateBooks(db_, transfer({{"action", "status"}}));
     onlineReady_ = has(status, "ok");
     if (!onlineReady_)
@@ -817,6 +991,8 @@ QVariantMap ContactStore::online(const Map &request, const Transfer &transfer) {
   const auto book = loadBook(db_, key);
   if (book.isEmpty())
     return failed("Reload Online Accounts to check this address book.");
+  if (move)
+    return moveOnline(db_, book, request);
   if (action == "shareOnline") {
     const auto profile = str(request, "profile"), label = str(request, "label");
     const bool allow = has(request, "allowed");

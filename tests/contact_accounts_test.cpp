@@ -157,8 +157,20 @@ struct BrowserFixture {
     }
 };
 
-struct GoogleFixture {
+struct ScopedFixture {
+    explicit ScopedFixture(const QString &provider)
+        : microsoft(provider == "microsoft") {
+        discover["provider"] = provider;
+        if (microsoft) pull.remove("groups");
+    }
     Fixture base;
+    const bool microsoft;
+    const QString folder = microsoft ? "AAMk-T_123==" : "contacts";
+    QString issuer = microsoft ? "https://login.microsoftonline.com/" + uuid() + "/v2.0"
+                               : QStringLiteral("accounts.google.com");
+    QString expectedIssuer;
+    QStringList expectedScopes;
+    bool extraScope = false;
     QString subject = "sample-subject";
     QString expected;
     int calls = 0;
@@ -166,73 +178,83 @@ struct GoogleFixture {
     bool escalate = false;
     bool rotate = false;
     Map latest;
-    Map discover{{"action", "discover"}, {"provider", "google"}, {"requestId", uuid()},
+    Map discover{{"action", "discover"}, {"requestId", uuid()},
                  {"label", "Example"}};
     Map pull{{"ok", true}, {"records", List{}}, {"groups", List{}}, {"cursor", "sync-token"}};
     ContactAccounts::BrowserRoute route{
-        "test-client.apps.googleusercontent.com",
+        microsoft ? uuid() : QStringLiteral("test-client.apps.googleusercontent.com"),
         [this](const Map &request, const QString &identity, const QByteArray &access,
                const std::atomic_bool &) -> Map {
             ++calls;
             latest = request;
-            if (identity != subject || access != "transient-google-bearer")
+            if (identity != subject || access != "transient-bearer")
                 return {{"ok", false}};
             const auto writable = request.value("writable").toBool();
-            if (request.value("action") == "discover")
-                return {{"ok", true}, {"books", List{Map{{"id", "contacts"},
-                        {"label", "Contacts"}, {"writable", writable}}}}};
+            if (request.value("action") == "discover") {
+                List books{Map{{"id", folder}, {"label", "Work / Team"}, {"writable", writable}}};
+                if (microsoft)
+                    books.append(Map{{"id", "default"}, {"label", "Contacts"}, {"writable", writable}});
+                return {{"ok", true}, {"books", books}};
+            }
             if (request.value("action") == "pull") {
                 auto result = pull;
                 result["writable"] = writable;
                 return result;
             }
-            const Map record{{"remote", "people/p123"}, {"etag", "v2"},
-                             {"card", Map{{"firstName", "Saved"}}}};
-            return {{"ok", true}, {"remote", "people/p123"}, {"record", record}, {"transient", access}};
+            const auto remote = microsoft ? "AAM-id" : "people/p123";
+            const Map record{{"remote", remote}, {"etag", "v2"}, {"card", Map{{"firstName", "Saved"}}}};
+            return {{"ok", true}, {"remote", remote}, {"record", record}, {"transient", access}};
         },
         [this](const QString &request, const ResolvedAccount &account, const Credential &current,
                const ContactCancellation &) -> RegisteredServiceAuthorization {
             expected = account.identity;
+            expectedIssuer = account.server;
+            expectedScopes = account.grantedScopes;
             RegisteredServiceAuthorization grant;
             grant.serviceKind = "contacts";
-            grant.adapter = "google-people-api";
-            grant.providerId = "google";
+            grant.adapter = microsoft ? "microsoft-graph-contacts" : "google-people-api";
+            grant.providerId = microsoft ? "microsoft" : "google";
             grant.identity = subject;
             grant.details.resourceId = subject;
             grant.grantedScopes = account.grantedScopes;
+            if (extraScope)
+                grant.grantedScopes.append("Mail.Read");
             grant.details.authorizedOperations = {"read"};
-            if (escalate || !account.grantedScopes.last().endsWith(".readonly"))
+            if (escalate || (microsoft ? expectedScopes.contains("Contacts.ReadWrite")
+                                       : !expectedScopes.last().endsWith(".readonly")))
                 grant.details.authorizedOperations.append("write");
             if (request.isEmpty()) {
                 ++renewals;
-                if (current.providerId != "google" || current.refreshToken.isEmpty()
-                    || current.dpopKey.isEmpty() || !current.identity.isEmpty())
+                if (current.providerId != grant.providerId || current.refreshToken.isEmpty()
+                    || current.dpopKey.isEmpty() != microsoft || !current.identity.isEmpty())
                     return {};
                 grant.credential = current;
                 if (rotate)
-                    grant.credential.refreshToken = "rotated-google-refresh";
+                    grant.credential.refreshToken = "rotated-refresh";
             } else {
-                grant.credential.providerId = "google";
-                grant.credential.issuer = "accounts.google.com";
-                grant.credential.refreshToken = "initial-google-refresh";
-                grant.credential.dpopKey = HyprShelld::GoogleCrypto::generateDpopPrivateKey();
+                grant.credential.providerId = grant.providerId;
+                grant.credential.refreshToken = "initial-refresh";
+                if (!microsoft)
+                    grant.credential.dpopKey = HyprShelld::GoogleCrypto::generateDpopPrivateKey();
                 grant.credential.oidcNonce = QString::fromLatin1(HyprShelld::GoogleCrypto::randomUrlToken());
             }
-            grant.mailAccessToken = "transient-google-bearer";
+            grant.credential.issuer = issuer;
+            grant.mailAccessToken = "transient-bearer";
             grant.mailAccessExpiresAtUnixMs = QDateTime::currentMSecsSinceEpoch() + 120000;
             return grant;
         }};
-    ContactAccounts accounts{base.path, base.vault, base.provider, {}, route};
+    ContactAccounts accounts{base.path, base.vault, base.provider, {},
+        microsoft ? ContactAccounts::BrowserRoute{} : route, microsoft ? route : ContactAccounts::BrowserRoute{}};
     Map manage(const Map &input) { return accounts.request(":1.9", true, input, base.cancel); }
     Map transfer(const Map &input) { return accounts.request(":1.8", false, input, base.cancel); }
     Map add() {
         const auto found = manage(discover);
         if (!found.value("ok").toBool()) return found;
-        return manage({{"action", "connect"}, {"token", found.value("token")}, {"selected", List{"contacts"}}});
+        return manage({{"action", "connect"}, {"token", found.value("token")}, {"selected", List{folder}}});
     }
     Map operation(const QString &action) const {
         auto item = base.operation(action);
-        item["book"] = "contacts";
+        item["book"] = folder;
         return item;
     }
 };
@@ -601,7 +623,7 @@ private slots:
     }
 
     void googleReadOnlyAndScopedCredentials() {
-        GoogleFixture f;
+        ScopedFixture f("google");
         QVERIFY(f.accounts.status().value("googleRegistered").toBool());
         QVERIFY(!f.base.contacts.status().value("googleRegistered").toBool());
         f.escalate = true;
@@ -619,8 +641,8 @@ private slots:
         wrongRole.replace("google-contacts-readonly", "google");
         QCOMPARE(parseCredential(wrongRole).status, VaultStatus::Invalid);
         const auto registry = AccountStore(f.base.path).loadContacts().second;
-        QVERIFY(!registry.contains("initial-google-refresh"));
-        QVERIFY(!registry.contains("transient-google-bearer"));
+        QVERIFY(!registry.contains("initial-refresh"));
+        QVERIFY(!registry.contains("transient-bearer"));
         QVERIFY(!json(f.accounts.status()).contains("sample-subject"));
         for (const auto action : {"put", "delete", "createGroup"}) {
             auto write = f.operation(action);
@@ -636,7 +658,7 @@ private slots:
     }
 
     void googleDeltaAndRenewal() {
-        GoogleFixture f;
+        ScopedFixture f("google");
         QVERIFY(f.add().value("ok").toBool());
         auto pull = f.operation("pull");
         f.pull["delta"] = true;
@@ -655,14 +677,14 @@ private slots:
         ContactAccounts rotated(f.base.path, f.base.vault, f.base.provider, {}, f.route);
         QVERIFY(rotated.request(":1.8", false, pull, f.base.cancel).value("ok").toBool());
         QCOMPARE(f.base.vault->data.size(), 1);
-        QCOMPARE(f.base.vault->data.first().refreshToken, "rotated-google-refresh");
+        QCOMPARE(f.base.vault->data.first().refreshToken, "rotated-refresh");
         QCOMPARE(f.renewals, 2);
         pull["cursor"] = QString(4097,'a');
         QVERIFY(!f.transfer(pull).value("ok").toBool());
     }
 
     void googleLinkedSubjectAndWriteReview() {
-        GoogleFixture f;
+        ScopedFixture f("google");
         const auto id = uuid(), grant = uuid();
         AccountSnapshot legacy;
         legacy.accounts.append({id, "google", "https://accounts.google.com", "linked-user",
@@ -695,6 +717,119 @@ private slots:
         QCOMPARE(AccountStore(f.base.path).load().snapshot, legacy);
         f.base.vault->data.first().providerId = "google-contacts-readonly";
         QVERIFY(!f.transfer(create).value("ok").toBool());
+    }
+
+    void microsoftReadOnlyAndSelectedFolders() {
+        ScopedFixture f("microsoft");
+        QVERIFY(f.accounts.status().value("microsoftRegistered").toBool());
+        QVERIFY(!f.base.contacts.status().value("microsoftRegistered").toBool());
+        QVERIFY(!f.base.manage(f.discover).value("ok").toBool());
+        f.extraScope = true;
+        QCOMPARE(f.add().value("code"), "authorization");
+        f.extraScope = false;
+        f.escalate = true;
+        QCOMPARE(f.add().value("code"), "authorization");
+        QCOMPARE(f.calls, 0);
+        f.escalate = false;
+        QVERIFY(f.add().value("ok").toBool());
+        QVERIFY(f.expectedIssuer.isEmpty());
+        QCOMPARE(f.expectedScopes, QStringList({"openid", "profile", "email", "Contacts.Read"}));
+        QCOMPARE(f.base.account().value("writable"), false);
+        QCOMPARE(f.base.account().value("books").toList().first().toMap().value("label"), "Work / Team");
+        const auto saved = f.base.vault->data.first();
+        QCOMPARE(saved.providerId, "microsoft-contacts-readonly");
+        QCOMPARE(saved.clientId, f.route.clientId);
+        QCOMPARE(saved.identity, f.subject);
+        QCOMPARE(saved.issuer, f.issuer);
+        QCOMPARE(parseCredential(serializeCredential(saved)).credential, saved);
+        auto wrongRole = serializeCredential(saved);
+        wrongRole.replace("microsoft-contacts-readonly", "microsoft");
+        QCOMPARE(parseCredential(wrongRole).status, VaultStatus::Invalid);
+        const auto status = json(f.accounts.status());
+        QVERIFY(!status.contains(f.issuer.toUtf8()) && !status.contains(f.subject.toUtf8()));
+        const auto registry = AccountStore(f.base.path).loadContacts().second;
+        QVERIFY(!registry.contains("initial-refresh") && !registry.contains("transient-bearer"));
+        auto pull = f.operation("pull");
+        pull["writable"] = true;
+        pull["book"] = "default";
+        QCOMPARE(f.transfer(pull).value("code"), "stale");
+        pull["book"] = f.folder;
+        QVERIFY(f.transfer(pull).value("ok").toBool());
+        QCOMPARE(f.latest.value("writable"), false);
+        QCOMPARE(f.transfer(f.operation("put")).value("code"), "forbidden");
+        QCOMPARE(f.transfer(f.operation("delete")).value("code"), "forbidden");
+        QCOMPARE(f.calls, 2);
+        QCOMPARE(f.add().value("code"), "duplicate");
+    }
+
+    void microsoftDeltaRefreshAndTenantBinding() {
+        ScopedFixture f("microsoft");
+        QVERIFY(f.add().value("ok").toBool());
+        auto pull = f.operation("pull");
+        f.pull["delta"] = true;
+        f.pull["removed"] = List{"item-1"};
+        QCOMPARE(f.transfer(pull).value("code"), "incomplete");
+        pull["cursor"] = "previous";
+        f.rotate = true;
+        ContactAccounts restart(f.base.path, f.base.vault, f.base.provider, {}, {}, f.route);
+        const auto result = restart.request(":1.8", false, pull, f.base.cancel);
+        QCOMPARE(f.expectedIssuer, f.issuer);
+        QCOMPARE(f.expected, f.subject);
+        QCOMPARE(f.latest.value("cursor"), "previous");
+        QCOMPARE(f.latest.value("book"), f.folder);
+        QCOMPARE(result.value("removed"), f.pull.value("removed"));
+        QCOMPARE(result.value("delta"), true);
+        QCOMPARE(result.value("cursor"), "sync-token");
+        QVERIFY(!result.contains("groups"));
+        QCOMPARE(f.renewals, 1);
+        QCOMPARE(f.base.vault->data.size(), 1);
+        QCOMPARE(f.base.vault->data.first().refreshToken, "rotated-refresh");
+        const auto original = f.issuer;
+        f.issuer = "https://login.microsoftonline.com/" + uuid() + "/v2.0";
+        ContactAccounts changed(f.base.path, f.base.vault, f.base.provider, {}, {}, f.route);
+        QCOMPARE(changed.request(":1.8", false, pull, f.base.cancel).value("code"), "authorization");
+        QCOMPARE(f.base.vault->data.first().issuer, original);
+        f.discover["accountId"] = f.base.account().value("id");
+        QCOMPARE(f.add().value("code"), "authorization");
+        QCOMPARE(f.expectedIssuer, original);
+        f.issuer = original;
+        QVERIFY(changed.request(":1.8", false, pull, f.base.cancel).value("ok").toBool());
+    }
+
+    void microsoftLinkedReauthorization() {
+        ScopedFixture f("microsoft");
+        const auto id = uuid(), grant = uuid(), tenant = f.issuer;
+        AccountSnapshot legacy;
+        legacy.accounts.append({id, "microsoft", tenant, "linked-user",
+            "Linked", grant, QDateTime::currentDateTimeUtc(), false, false});
+        legacy.grants.append({grant, id, "microsoft-oauth", {id, uuid()}, f.route.clientId,
+                              {"openid", "profile", "email"}, false});
+        QCOMPARE(AccountStore(f.base.path).save(legacy), StoreStatus::Ready);
+        f.discover["accountId"] = id;
+        QCOMPARE(f.add().value("code"), "authorization");
+        QCOMPARE(f.expected, "linked-user");
+        QCOMPARE(f.expectedIssuer, tenant);
+        f.subject = f.expected;
+        QVERIFY(f.add().value("ok").toBool());
+        const auto previous = f.operation("pull");
+        f.discover["writable"] = true;
+        QVERIFY(f.add().value("ok").toBool());
+        QCOMPARE(f.expectedScopes, QStringList({"openid", "profile", "email", "Contacts.ReadWrite"}));
+        QCOMPARE(f.transfer(previous).value("code"), "stale");
+        QCOMPARE(f.base.vault->data.size(), 1);
+        QCOMPARE(f.base.vault->data.first().providerId, "microsoft-contacts");
+        QCOMPARE(f.transfer(f.operation("createGroup")).value("code"), "invalid");
+        auto put = f.operation("put");
+        put["card"] = Map{{"groups", List{"group"}}};
+        QCOMPARE(f.transfer(put).value("code"), "unsupported");
+        put["card"] = Map{{"firstName", "Saved"}};
+        auto result = f.transfer(put);
+        QCOMPARE(result.value("record").toMap().value("remote"), "AAM-id");
+        QVERIFY(!result.contains("transient"));
+        QVERIFY(f.latest.value("writable").toBool());
+        QCOMPARE(AccountStore(f.base.path).load().snapshot, legacy);
+        f.base.vault->data.first().providerId = "microsoft-contacts-readonly";
+        QVERIFY(!f.transfer(put).value("ok").toBool());
     }
 
     void independentBrowserAuthorization() {

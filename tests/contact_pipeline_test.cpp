@@ -2,6 +2,7 @@
 #include "accountsd/contact_accounts.h"
 #include "accountsd/google_contacts.h"
 #include "accountsd/google_crypto.h"
+#include "accountsd/microsoft_contacts.h"
 #include "contactsd/contact_store.h"
 #include "contactsd/protocol.h"
 #include <QTemporaryDir>
@@ -367,6 +368,144 @@ private slots:
     QVERIFY(run("sync").value("ok").toBool());
     QCOMPARE(after, "batch2");
     QCOMPARE(run("listOnline").value("total").toInt(), 0);
+  }
+
+  void outlookFolders() {
+    QTemporaryDir dir;
+    auto vault = std::make_shared<TestVault>();
+    ContactCancellation cancel;
+    const QString subject = "synthetic-subject";
+    auto authorize = [&](const QString &, const ResolvedAccount &a,
+                         const Credential &, const ContactCancellation &) {
+      RegisteredServiceAuthorization auth;
+      auth.providerId = auth.credential.providerId = "microsoft";
+      auth.identity = auth.details.resourceId = subject;
+      auth.details.authorizedOperations = {"read", "write"};
+      auth.serviceKind = "contacts";
+      auth.adapter = "microsoft-graph-contacts";
+      auth.grantedScopes = a.grantedScopes;
+      auth.credential.issuer = "https://login.microsoftonline.com/"
+                               "fedcba98-7654-4321-8123-456789abcdef/v2.0";
+      auth.credential.refreshToken = "fixture-refresh";
+      auth.credential.oidcNonce = QString(43, 'n');
+      auth.mailAccessToken = "fixture-access";
+      auth.mailAccessExpiresAtUnixMs =
+          QDateTime::currentMSecsSinceEpoch() + 120000;
+      return auth;
+    };
+    const QString folders = "/v1.0/me/contactFolders",
+                  contacts = folders + "/B/contacts";
+    QString name = "Avery", version = "one";
+    auto record = [&]() {
+      return Map{
+          {"id", "person"},
+          {"parentFolderId", "B"},
+          {"changeKey", version},
+          {"@odata.etag", "W/\"" + version + "\""},
+          {"givenName", name},
+          {"displayName", name},
+          {"emailAddresses",
+           List{Map{{"name", "Avery"}, {"address", "work@example.test"}}}}};
+    };
+    int pulls = 0, writes = 0;
+    auto mock = [&](const QByteArray &method, const QUrl &url,
+                    const QByteArray &data,
+                    const QByteArray &condition) -> MicrosoftContacts::Reply {
+      auto path = url.path();
+      if (url.host() != "graph.microsoft.com")
+        return {};
+      if (method == "GET" &&
+          (path == folders || path.endsWith("/childFolders"))) {
+        List items;
+        if (path == folders)
+          items.append(Map{{"id", "A"},
+                           {"displayName", "Company"},
+                           {"parentFolderId", "Root"}});
+        else if (path == folders + "/A/childFolders")
+          items.append(Map{
+              {"id", "B"}, {"displayName", "Team"}, {"parentFolderId", "A"}});
+        else if (path != folders + "/B/childFolders")
+          return {};
+        return {200, Contacts::encode({{"value", items}})};
+      }
+      if (method == "GET" && path == contacts + "/delta") {
+        const auto token = QUrlQuery(url).queryItemValue("$deltatoken");
+        if (pulls && token != QString::number(pulls))
+          return {};
+        const auto next = "https://graph.microsoft.com" + path +
+                          "?$deltatoken=" + QString::number(++pulls);
+        return {200, Contacts::encode(
+                         {{"@odata.deltaLink", next},
+                          {"value", pulls == 1 ? List{record()} : List{}}})};
+      }
+      if (path == contacts + "/person") {
+        if (method == "GET")
+          return {200, Contacts::encode(record())};
+        if (method == "PATCH" && data.contains("Rowan") &&
+            condition == "W/\"one\"") {
+          name = "Rowan";
+          version = "two";
+          ++writes;
+          return {200, Contacts::encode(record())};
+        }
+      }
+      return {};
+    };
+    auto route = [&](const Map &op, const QString &id, const QByteArray &token,
+                     const std::atomic_bool &stop) {
+      if (id != subject || token != "fixture-access")
+        return Contacts::failure("Wrong token");
+      return MicrosoftContacts::transfer(op, id, stop, mock);
+    };
+    ContactAccounts accounts(
+        dir.filePath("accounts.json"), vault, {}, {}, {},
+        {"01234567-89ab-4cde-8f01-23456789abcd", route, authorize});
+    auto manage = [&](Map input) {
+      return wire(accounts.request(":1.9", true, wire(input), cancel));
+    };
+    auto discovery = manage(
+        {{"action", "discover"},
+         {"provider", "microsoft"},
+         {"label", "Work"},
+         {"writable", true},
+         {"requestId", QUuid::createUuid().toString(QUuid::WithoutBraces)}});
+    QVERIFY2(discovery.value("ok").toBool(),
+             qPrintable(discovery.value("error").toString()));
+    const auto grant = manage({{"action", "connect"},
+                               {"token", discovery.value("token")},
+                               {"selected", List{"B"}}});
+    QVERIFY2(grant.value("ok").toBool(),
+             qPrintable(grant.value("error").toString()));
+    QCOMPARE(pulls, 0);
+    Contacts::ContactStore store(dir.filePath("contacts"));
+    QString key;
+    auto run = [&](QString action, Map input = Map{}) {
+      input["action"] = action;
+      input["key"] = key;
+      return wire(store.online(input, [&](const Map &op) {
+        return wire(accounts.request(":1.8", false, wire(op), cancel));
+      }));
+    };
+    auto all = run("books").value("books").toList();
+    QCOMPARE(all.size(), 1);
+    key = all.first().toMap().value("key").toString();
+    auto initial = run("sync");
+    QVERIFY2(initial.value("ok").toBool(),
+             qPrintable(initial.value("error").toString()));
+    auto first = [&] {
+      return run("listOnline").value("items").toList().value(0).toMap();
+    };
+    auto card = first();
+    QCOMPARE(card.value("firstName"), "Avery");
+    card["firstName"] = "Rowan";
+    QVERIFY(run("saveOnline", {{"card", card}}).value("ok").toBool());
+    auto result = run("sync");
+    QVERIFY2(result.value("ok").toBool(),
+             qPrintable(result.value("error").toString()));
+    QCOMPARE(writes, 1);
+    QCOMPARE(pulls, 2);
+    QVERIFY(!first().value("pending").toBool());
+    QCOMPARE(first().value("firstName"), "Rowan");
   }
 
   void sharingThroughAccountLifecycle_data() {

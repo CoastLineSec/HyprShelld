@@ -8,11 +8,14 @@
 #include "google_contacts.h"
 #include "google_provider.h"
 #include "google_registration.h"
-#include <QEventLoop>
+#include "microsoft_contacts.h"
+#include "microsoft_provider.h"
+#include "microsoft_registration.h"
 #include "component/strict_json.h"
 #include "contactsd/protocol.h"
 
 #include <QDBusConnectionInterface>
+#include <QEventLoop>
 
 namespace HyprShelld::Accounts {
 namespace {
@@ -29,6 +32,8 @@ ContactAccountsService::ContactAccountsService(QDBusConnection bus, const QStrin
         {QString::fromUtf8(HYPRSHELLD_FASTMAIL_CLIENT_ID), jmapContacts,
          std::bind_front(&ContactAccountsService::authorize, this)},
         {QString::fromUtf8(HYPRSHELLD_GOOGLE_CLIENT_ID), googleContacts,
+         std::bind_front(&ContactAccountsService::authorize, this)},
+        {QString::fromUtf8(HYPRSHELLD_MICROSOFT_CLIENT_ID), microsoftContacts,
          std::bind_front(&ContactAccountsService::authorize, this)})
 {
     worker_.setMaxThreadCount(1);
@@ -104,17 +109,25 @@ RegisteredServiceAuthorization ContactAccountsService::authorize(
             loop.exec();
         return result;
     };
-    if (account.providerId == "google") {
-        GoogleProvider provider;
-        const auto kind = account.grantedScopes.last().endsWith(".readonly")
-            ? QStringLiteral("contacts-readonly") : QStringLiteral("contacts");
+    auto authorizeScoped = [&](auto &provider, bool readOnly) {
+        const auto kind = readOnly ? QStringLiteral("contacts-readonly") : QStringLiteral("contacts");
         return wait(provider, [&] {
             if (requestId.isEmpty())
                 provider.checkService(kind, account, account.grantedScopes, credential);
             else
                 provider.beginService(kind, account.identity, account.identity.isEmpty() ? QString{} : account.server);
         });
+    };
+    if (account.providerId == "microsoft") {
+        MicrosoftProvider provider;
+        return authorizeScoped(provider, account.grantedScopes.contains("Contacts.Read"));
     }
+    if (account.providerId == "google") {
+        GoogleProvider provider;
+        return authorizeScoped(provider, account.grantedScopes.last().endsWith(".readonly"));
+    }
+    if (account.providerId != "fastmail")
+        return {};
     FastmailProvider provider;
     return wait(provider, [&] {
         if (requestId.isEmpty())
@@ -184,7 +197,8 @@ void ContactAccountsService::start(Call call)
         ? QStringList{owner} : QStringList{owner, discoveryOwner_});
     active_ = std::make_shared<ContactCancellation>();
     if (call.settings && action == "discover"
-        && (call.request.value("provider") == "fastmail-jmap" || call.request.value("provider") == "google"))
+        && (call.request.value("provider") == "fastmail-jmap" || call.request.value("provider") == "google"
+            || call.request.value("provider") == "microsoft"))
         browserRequest_ = call.request.value("requestId").toString();
     deadline_.start(browserRequest_.isEmpty() ? 45000 : 660000);
     worker_.start([this, call = std::move(call), cancel = active_] {

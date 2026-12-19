@@ -74,7 +74,7 @@ HyprShelld cloud account.
 
 | Connection | Available to applications now | What remains separate |
 | --- | --- | --- |
-| Contacts | [Contactsd](contactsd.md) syncs saved Google contacts and selected Fastmail, Nextcloud, iCloud, mailbox.org, Synology and custom CardDAV books. Writable books accept offline edits. | Approve suggestions separately for each Emaild sending profile and address book. |
+| Contacts | [Contactsd](contactsd.md) syncs saved Google contacts, Microsoft contact folders and selected Fastmail, Nextcloud, iCloud, mailbox.org, Synology and custom CardDAV books. Writable books accept offline edits. | Approve suggestions separately for each Emaild sending profile and address book. |
 | Shared CalDAV calendars | Calendard and compatible Evolution Data Server clients can use the exact managed calendar sources after you enable sharing. | Google and Microsoft provider-API calendars are connected but are not yet published to an event-sync consumer. |
 | Email | Enable Emaild separately. Manual refreshes and optional [scheduled inbox checks](emaild.md#schedule-inbox-checks) support IMAP, Proton Mail Bridge, Gmail API, Graph Mail and Fastmail JMAP. [All Inboxes, All Sent and All Trash](emaild.md#check-your-inbox) combine mail across accounts. [Search synced mail](emaild.md#search-synced-mail) checks saved headers and cached text locally. You can [mark messages as read or unread and manage stars](emaild.md#mark-messages-and-manage-stars) individually or in batches. You can also [archive, move and restore messages](emaild.md#organize-messages). | Emaild loads formatted mail on demand with a plain-text fallback and keeps a bounded [offline copy](emaild.md#read-a-message). Remote content stays blocked. You can [download and save received attachments](emaild.md#download-received-attachments) on demand. [Replies and forwards](emaild.md#reply-or-forward-a-message) stay in the selected account’s local drafts. [Default From addresses](emaild.md#choose-a-from-address) are available for Gmail and Fastmail JMAP. Browser-connected Gmail, Microsoft and Fastmail JMAP accounts can [send a confirmed message](emaild.md#send-a-message) and sync its Sent copy. [Send with SMTP](emaild.md#send-with-smtp) using a verified outgoing email address on IMAP/SMTP or Proton Mail Bridge accounts. |
 | Files | No file consumer, mount or offline copy is enabled. The connection check validates only the bounded provider resource or WebDAV root described on its service card. | Listing, opening, transfers, sharing, mounts, conflict handling and offline synchronization belong to the future Files application and its adapters. |
@@ -104,6 +104,9 @@ index cloud account metadata or content merely because a connection is saved.
    - For **Google**, choose **Read only** (the default) or **Read and edit**,
      then **Sign in**. Approve the separate Contacts permission in your
      browser. A build configured for Google sign-in is required.
+   - For **Microsoft · Outlook and Microsoft 365**, choose **Read only**
+     (the default) or **Read and edit**. Choose **Sign in** and approve
+     access in your browser. Microsoft sign-in must be configured in the build.
    - For other providers, use the [CardDAV settings](#carddav-settings) below,
      then choose **Find address books**.
 3. Review the book names and edit permissions. Every book starts unchecked on
@@ -127,6 +130,14 @@ directories. With **Read and edit**, syncing can add, update and delete people
 in Google Contacts. To change access, choose **Reconnect**, select the new
 permission and review the book again. Sync pending edits before switching
 to read-only access.
+
+For Outlook and Microsoft 365, select each
+[contact folder](https://learn.microsoft.com/en-us/graph/api/user-list-contactfolders?view=graph-rest-1.0)
+you need. Selecting a parent leaves its subfolders unselected on initial
+setup. Only saved personal contacts are in scope. Suggested people and the
+organization directory stay separate. Microsoft grants access at account
+level. Your selection controls which folders HyprShelld syncs. Choose
+**Reconnect** to discover new folders or change the permission.
 
 To switch a Fastmail connection between browser sign-in and an app password,
 sync pending edits first. Choose **Reconnect** on the original entry, select
@@ -654,7 +665,7 @@ Fastmail revoked an authorization already approved in the browser.
 
 After saving a Google or Microsoft identity, select the account and use
 **Connect Calendar**, **Connect Email** or **Connect Files** on the matching
-service card. A Google account can also use **Connect Contacts**.
+service card. Both providers also offer **Connect Contacts**.
 A saved Fastmail browser account can similarly use **Connect
 Email** for JMAP Mail or **Connect Contacts** for
 [JMAP Contacts](https://www.rfc-editor.org/rfc/rfc9610.html#section-1.4.1).
@@ -666,6 +677,7 @@ Each action requests access to a single service.
 | Google Calendar | Identity plus Calendar read/write | Bounded calendar-list metadata request; no event is read. |
 | Gmail | Identity plus Gmail modify access | Gmail profile metadata; no message is read or sent. |
 | Google Drive | Identity plus Drive read/write | Drive account/storage metadata; no file is listed or transferred. |
+| Microsoft Contacts | Identity plus delegated `Contacts.Read` or `Contacts.ReadWrite` | Verified subject, tenant and Outlook contact folder discovery. |
 | Microsoft Calendar | Identity plus `Calendars.ReadWrite` | Bounded Graph calendar metadata; no event is read. |
 | Microsoft Mail | Identity plus `Mail.ReadWrite`, `Mail.Send` and `User.Read` | Bounded Graph mail-folder metadata; no message is read or sent. |
 | Microsoft Files | Identity plus `Files.ReadWrite` | Bounded Graph drive metadata; no file is listed or transferred. |

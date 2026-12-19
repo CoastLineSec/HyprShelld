@@ -60,6 +60,8 @@ private:
   void finish(QNetworkReply *, quint64 generation);
   void acceptTokens(const QJsonObject &object);
   void verifyIdentity();
+  void completeIdentity();
+  void authorizeService(const Accounts::RegisteredServiceDetails &details);
   void complete();
   void completeService(const QJsonObject &object);
   void fail(const QString &code);

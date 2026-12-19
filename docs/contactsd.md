@@ -201,3 +201,29 @@ Google may take time to show a new change in its sync feed. After an
 interrupted save, sync before adding the contact again. For deletion,
 Contacts checks the server version just before you delete. An edit made
 between that check and the deletion can still be lost.
+
+### Outlook and Microsoft 365 folders
+
+In Online Accounts, choose the Microsoft contact folders to sync.
+Each selected folder, including a nested folder, has its own saved
+position in the change history. A reset in one folder refreshes that
+folder. An Outlook move can appear after syncing the source and destination.
+If the original has unsent changes, review the conflict before making
+a new copy.
+
+To move a saved contact between two selected, writable folders in one
+Microsoft account, follow these steps.
+
+1. Sync the original. Choose **Move to folder…**, select a destination
+   and confirm the copy.
+2. Sync the destination and review the saved copy. **Only supported
+   visible fields are copied.** Photos, extensions or other information
+   held by Outlook may be missing. Keep the original if you need them.
+3. Return to the original and choose **Finish move…**. Confirm removal,
+   then sync its folder. Contacts checks the destination again before
+   requesting deletion. If access or the copies change, review them first.
+
+These are separate server operations. **Cancel move…** keeps the original
+and any uploaded copy. It discards an unchanged, unsent copy. If a request
+was interrupted, sync again before retrying. Check Outlook for a possible
+existing copy before choosing to create another.

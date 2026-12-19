@@ -34,6 +34,10 @@ TestCase {
                 property bool holdBrowser: false
                 property bool jmap: false
                 property bool google: false
+                property bool microsoft: false
+                property string moveState: ""
+                property bool moveCopy: false
+                property bool attempted: false
                 property var lastChange: null
                 property var actions: []
                 property var last: null
@@ -51,7 +55,7 @@ TestCase {
                     delete last.password;
                     if (operation.action === "discover" && ["fastmail-jmap", "google"].includes(operation.provider) && holdBrowser)
                         return true;
-                    if (["saveOnline", "createGroup"].includes(operation.action))
+                    if (["saveOnline", "createGroup", "startMoveOnline", "cancelMoveOnline", "finishMoveOnline"].includes(operation.action))
                         lastChange = last;
                     const rows = [{id: "one", label: "Studio <b>group</b>", selected: true, writable: true},
                                   {id: "two", label: "Clients", selected: false, writable: false, shared: true}];
@@ -59,7 +63,8 @@ TestCase {
                         books: rows, paused: false, jmapAllowed: true};
                     const contact = {id: "first", revision: 8, displayName: "Taylor", firstName: "Taylor",
                         notes: "Local changes", emails: [], phones: [], addresses: [], details: [],
-                        bookKey: "alpha", pending: true, conflict, groups: [], books: ["one"],
+                        bookKey: "alpha", pending: !microsoft || moveState === "removing" || moveCopy, conflict,
+                        groups: [], books: ["one"], moveState, moveCopy, attempted, moveLabel: "Family / Friends",
                         remoteCard: remoteGone ? null : {displayName: "Server name", emails: [], phones: [], addresses: []}};
                     Qt.callLater(() => {
                         if (!fake) return;
@@ -68,15 +73,21 @@ TestCase {
                             finished({ok: false, error: "Offline"});
                         else if (operation.action === "status")
                             finished({ok: true, accounts: connected ? [account] : [],
-                                fastmailRegistered: registered, googleRegistered: registered});
+                                fastmailRegistered: registered, googleRegistered: registered, microsoftRegistered: registered});
+                        else if (operation.action === "discover" && operation.provider === "microsoft")
+                            finished({ok: true, books: [{id: "root", label: "Contacts", writable: operation.writable},
+                                {id: "child", label: "Contacts / Studio", writable: operation.writable}], token: "preview"});
                         else if (operation.action === "discover" && operation.provider === "google")
                             finished({ok: true, books: [{id: "contacts", label: "Contacts", writable: operation.writable}], token: "preview"});
                         else if (operation.action === "discover")
                             finished({ok: true, books: rows, token: "preview"});
                         else if (operation.action === "books")
-                            finished({ok: true, books: [{key: "alpha", label: "Studio", accountLabel: "Fastmail",
-                                provider: google ? "google" : jmap ? "fastmail-jmap" : "fastmail", sourceId: "one",
-                                siblings: [{id: "two", label: "Shared", writable: true}],
+                            finished({ok: true, books: [{key: "alpha", label: "Studio",
+                                accountLabel: microsoft ? "Outlook" : google ? "Google" : "Fastmail",
+                                provider: microsoft ? "microsoft" : google ? "google" : jmap ? "fastmail-jmap" : "fastmail", sourceId: "one",
+                                siblings: microsoft ? [{key: "read", label: "Read only", writable: false},
+                                    {key: "beta", label: "Family / Friends", writable: true}]
+                                    : [{id: "two", label: "Shared", writable: true}],
                                 groups: [{id: "staff", label: "Studio", writable: true},
                                          {id: "readonly", label: "Clients", writable: false}],
                                 paused, removed, writable, shared: true, pending: 1, conflicts: conflict ? 1 : 0}]});
@@ -240,11 +251,14 @@ TestCase {
         }
     }
 
-    function test_googleConsent_data() {
-        return [{tag: "read only", write: false}, {tag: "edit", write: true}];
+    function test_scopedConsent_data() {
+        return [{tag: "Google read only", provider: "google", write: false},
+                {tag: "Google edit", provider: "google", write: true},
+                {tag: "Microsoft read only", provider: "microsoft", write: false},
+                {tag: "Microsoft edit", provider: "microsoft", write: true}];
     }
 
-    function test_googleConsent(data) {
+    function test_scopedConsent(data) {
         const window = setup();
         const fake = window.client;
         const dialog = findChild(window, "accountContactsDialog");
@@ -252,8 +266,8 @@ TestCase {
         findChild(window, "onlineAccountsContactsManage").click();
         tryCompare(dialog, "ready", true);
         control("Add").click();
-        control("Provider").currentIndex = control("Provider").indexOfValue("google");
-        control("Label").text = "Google";
+        control("Provider").currentIndex = control("Provider").indexOfValue(data.provider);
+        control("Label").text = "Fixture";
         verify(!control("Submit").enabled);
         verify(!control("Access").visible);
         verify(!control("Password").visible);
@@ -262,21 +276,137 @@ TestCase {
         fake.refreshNeeded();
         tryCompare(dialog, "googleRegistered", true);
         control("Add").click();
-        control("Provider").currentIndex = control("Provider").indexOfValue("google");
+        control("Provider").currentIndex = control("Provider").indexOfValue(data.provider);
         control("Label").text = "Example";
         verify(control("Access").visible);
         compare(control("Access").currentIndex, 0);
         if (data.write)
             control("Access").select(1);
         control("Submit").click();
-        compare(fake.last, {action: "discover", provider: "google", label: "Example", writable: data.write});
+        compare(fake.last, {action: "discover", provider: data.provider, label: "Example", writable: data.write});
         tryCompare(dialog, "page", "connect");
         compare(control("Book0").text, data.write ? "Contacts · Can edit" : "Contacts · Read only");
         verify(!control("Submit").enabled);
-        control("Book0").click();
+        if (data.provider === "microsoft") {
+            verify(control("Book1").text.includes("Contacts / Studio"));
+            control("Book1").click();
+            verify(!control("Book0").checked);
+        } else {
+            control("Book0").click();
+        }
         control("Submit").click();
-        compare(fake.last, {action: "connect", token: "preview", selected: ["contacts"]});
+        compare(fake.last, {action: "connect", token: "preview", selected: [data.provider === "microsoft" ? "child" : "contacts"]});
         tryCompare(dialog, "ready", true);
+    }
+
+    function test_microsoftFieldLimits() {
+        const window = setup();
+        const fake = window.client;
+        fake.microsoft = true;
+        const books = showBook(window);
+        findChild(books, "onlineEdit").click();
+        const editor = findChild(books, "onlineEditor");
+        const control = suffix => findChild(editor, "contact" + suffix);
+        const save = findChild(editor, "contactsSave");
+        const enter = (suffix, text) => {
+            const field = control(suffix);
+            field.text = text;
+            field.textEdited();
+        };
+        verify(!control("Type").visible);
+        verify(!findChild(books, "onlineMembership").visible);
+        control("EmailsAdd").click();
+        control("EmailsAdd").click();
+        verify(!control("EmailsAdd").enabled);
+        enter("EmailsValue0", "a@example.test");
+        enter("PhonesValue0", "123");
+        control("PhonesAdd").click();
+        enter("PhonesValue1", "456");
+        control("PhonesType1").activated(0);
+        verify(!save.enabled);
+        control("PhonesType1").activated(2);
+        const types = control("DetailType");
+        types.currentIndex = editor.detailTypes.findIndex(type => type.key === "birthday");
+        control("DetailAdd").click();
+        verify(!control("DetailAdd").enabled);
+        enter("DetailsValue0", "--02-12");
+        verify(!save.enabled);
+        enter("DetailsValue0", "1990-02-12");
+        verify(save.enabled);
+        save.click();
+        tryVerify(() => !!fake.lastChange);
+        compare(fake.lastChange.card.phones, [{label: "Mobile", value: "123"}, {label: "Work", value: "456"}]);
+        compare(fake.lastChange.card.emails, [{label: "", value: "a@example.test"}]);
+        compare(fake.lastChange.card.details, [{type: "birthday", label: "", value: "1990-02-12"}]);
+        for (const key of ["groups", "books", "photo"])
+            verify(!(key in fake.lastChange.card));
+        tryCompare(books, "editing", false);
+    }
+
+    function test_queueMicrosoftCopy() {
+        const window = setup();
+        const fake = window.client;
+        fake.microsoft = true;
+        const books = showBook(window);
+        const control = suffix => findChild(books, "online" + suffix);
+        control("Move").click();
+        const dialog = control("MoveDialog");
+        tryCompare(dialog, "opened", true);
+        const submit = findChild(dialog.footer, "onlineStartMove");
+        const list = findChild(dialog.contentItem, "onlineMoveFolders");
+        compare(list.count, 1);
+        verify(!submit.enabled);
+        tryVerify(() => !!list.itemAtIndex(0));
+        list.itemAtIndex(0).click();
+        verify(submit.enabled);
+        verify(!fake.lastChange);
+        submit.click();
+        tryVerify(() => !!fake.lastChange);
+        compare(fake.lastChange, {action: "startMoveOnline", key: "alpha", id: "first", revision: 8, destination: "beta"});
+        tryCompare(books, "card", null);
+        verify(!fake.actions.includes("sync"));
+    }
+
+    function test_confirmMicrosoftMove_data() {
+        return [{tag: "finish", state: "ready", finish: true}, {tag: "cancel copy", state: "copying"},
+                {tag: "cancel changed", state: "unavailable"}, {tag: "cancel removal", state: "removing"},
+                {tag: "already submitted", state: "removing", attempted: true},
+                {tag: "copy pending", state: "", copy: true}, {tag: "conflict", state: "unavailable", conflict: true}];
+    }
+
+    function test_confirmMicrosoftMove(data) {
+        const window = setup();
+        const fake = window.client;
+        fake.microsoft = true;
+        fake.moveState = data.state;
+        fake.moveCopy = !!data.copy;
+        fake.attempted = !!data.attempted;
+        fake.conflict = !!data.conflict;
+        const books = showBook(window);
+        const control = suffix => findChild(books, "online" + suffix);
+        verify(!control("Edit").visible);
+        verify(!control("Move").visible);
+        verify(!control("Delete").visible);
+        compare(control("FinishMove").visible, !!data.finish);
+        if (data.copy || data.attempted || data.conflict) {
+            verify(!control("CancelMove").visible);
+            if (data.conflict) {
+                verify(control("UseServer").visible);
+                verify(!control("KeepLocal").visible);
+                verify(!control("KeepBoth").visible);
+                verify(!control("Merge").visible);
+            }
+            return;
+        }
+        control(data.finish ? "FinishMove" : "CancelMove").click();
+        const confirm = control("Confirm");
+        tryCompare(confirm, "opened", true);
+        verify(!fake.lastChange);
+        confirm.accept();
+        tryVerify(() => !!fake.lastChange);
+        compare(fake.lastChange, {action: data.finish ? "finishMoveOnline" : "cancelMoveOnline", key: "alpha", id: "first", revision: 8});
+        tryCompare(books, "card", null);
+        verify(!fake.actions.includes("sync"));
     }
 
     function test_googleGroupMembership() {

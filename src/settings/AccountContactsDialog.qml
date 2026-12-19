@@ -25,6 +25,7 @@ SettingsDialog {
     readonly property bool ready: controlsEnabled && available && loaded && !busy
     property bool fastmailRegistered: false
     property bool googleRegistered: false
+    property bool microsoftRegistered: false
     property bool cancelling: false
     readonly property var providers: [
         {key: "fastmail", label: qsTr("Fastmail"), url: "https://carddav.fastmail.com/",
@@ -32,6 +33,8 @@ SettingsDialog {
             help: qsTr("Use a Fastmail app password with Contacts access. Email and Calendar keep their existing permissions.")},
         {key: "google", label: qsTr("Google"),
             help: qsTr("Sign in to share saved contacts and groups. Other Contacts, directories and Gmail stay separate.")},
+        {key: "microsoft", label: qsTr("Microsoft · Outlook and Microsoft 365"),
+            help: qsTr("Sign in and choose contact folders. Mail, people suggestions and organization directories stay separate.")},
         {key: "nextcloud", label: qsTr("Nextcloud"), prompt: qsTr("HTTPS server URL, including any installation path"),
             help: qsTr("Use your Nextcloud login and a separate app password. Choose personal or shared books. The system directory is excluded.")},
         {key: "icloud", label: qsTr("iCloud"), url: "https://contacts.icloud.com/",
@@ -48,15 +51,17 @@ SettingsDialog {
     readonly property var preset: providers[provider.currentIndex] || providers[0]
     readonly property bool fastmail: preset.key === "fastmail"
     readonly property bool google: preset.key === "google"
-    readonly property bool browser: google || (fastmail && method.currentIndex === 1)
+    readonly property bool microsoft: preset.key === "microsoft"
+    readonly property bool selectableAccess: microsoft || google
+    readonly property bool browser: selectableAccess || (fastmail && method.currentIndex === 1)
     readonly property string route: browser && fastmail ? "fastmail-jmap" : preset.key
     readonly property string server: preset.url || serverAddress(endpoint.text.trim())
     readonly property bool switching: !!target?.generation && target.provider !== route
     readonly property bool parallel: fastmail && accounts.some(row => row.id !== target?.id
         && row.provider === (browser ? "fastmail" : "fastmail-jmap"))
     readonly property bool authorizing: pending === "discover" && browser
-    readonly property bool supportsBrowser: google ? googleRegistered : fastmailRegistered
-        && (!target || (target.generation ? target.jmapAllowed === true : target.server === "https://api.fastmail.com"))
+    readonly property bool supportsBrowser: microsoft ? microsoftRegistered : google ? googleRegistered
+        : fastmailRegistered && (!target || (target.generation ? target.jmapAllowed === true : target.server === "https://api.fastmail.com"))
     onRouteChanged: clearConsent()
     readonly property bool configuring: page === "discover"
     readonly property bool selecting: page === "connect" || page === "select"
@@ -160,7 +165,7 @@ SettingsDialog {
         provider.currentIndex = account ? providerIndex(account.provider) : 0;
         method.currentIndex = target?.provider === "fastmail-jmap"
             || (supportsBrowser && !target?.generation) ? 1 : 0;
-        access.currentIndex = google && target?.writable === true ? 1 : 0;
+        access.currentIndex = selectableAccess && target?.writable === true ? 1 : 0;
         clearConsent();
         accountLabel.text = account?.label || account?.displayName || "";
         login.text = account?.identity?.includes("@") ? account.identity : "";
@@ -202,7 +207,7 @@ SettingsDialog {
             return;
         if (configuring && canDiscover) {
             const request = {action: "discover", label: accountLabel.text.trim(), provider: route};
-            if (google)
+            if (selectableAccess)
                 request.writable = access.currentIndex === 1;
             if (!browser) {
                 request.url = server;
@@ -246,6 +251,7 @@ SettingsDialog {
                 root.accounts = reply.accounts || [];
                 root.fastmailRegistered = reply.fastmailRegistered === true;
                 root.googleRegistered = reply.googleRegistered === true;
+                root.microsoftRegistered = reply.microsoftRegistered === true;
                 root.loaded = true;
                 if (root.refreshQueued)
                     Qt.callLater(root.refresh);
@@ -335,7 +341,7 @@ SettingsDialog {
                                 Line { text: account.modelData.label; font.weight: Font.DemiBold }
                                 Line {
                                     text: [root.connectionLabel(account.modelData.provider),
-                                        account.modelData.provider === "google"
+                                        ["google", "microsoft"].includes(account.modelData.provider)
                                             ? (account.modelData.writable ? qsTr("Read and edit") : qsTr("Read only")) : "",
                                         account.modelData.reconnectRequired ? qsTr("Reconnect required") : account.modelData.paused ? qsTr("Paused") : account.count === 1
                                             ? qsTr("1 book selected") : qsTr("%1 books selected").arg(account.count)].filter(Boolean).join(" · ")
@@ -407,20 +413,23 @@ SettingsDialog {
                     ShellChoice {
                         id: access
                         objectName: "contactsAccountAccess"
-                        visible: root.google && root.googleRegistered
+                        visible: root.selectableAccess && root.supportsBrowser
                         Layout.fillWidth: true
                         model: [qsTr("Read only"), qsTr("Read and edit")]
                         currentIndex: 0
-                        Accessible.name: qsTr("Google Contacts permission")
+                        Accessible.name: qsTr("Contacts permission")
                         onActivated: index => currentIndex = index
                     }
                     Line {
-                        visible: root.google
-                        text: !root.googleRegistered ? qsTr("Google Contacts needs a build configured for Google sign-in.")
-                            : access.currentIndex === 1
-                            ? qsTr("Contacts can add, change and delete saved Google contacts and edit groups.")
-                            : qsTr("Download saved Google contacts and groups. To edit them later, reconnect with Read and edit.")
-                        color: root.googleRegistered ? ShellTheme.onSurfaceMuted : ShellTheme.error
+                        visible: root.selectableAccess
+                        text: !root.supportsBrowser ? (root.microsoft
+                            ? qsTr("This build needs Microsoft sign-in to connect contact folders.")
+                            : qsTr("Google Contacts needs a build configured for Google sign-in."))
+                            : access.currentIndex === 1 ? (root.microsoft
+                            ? qsTr("Contacts can add, change and delete people in the Outlook folders you choose.")
+                            : qsTr("Contacts can add, change and delete saved Google contacts and edit groups."))
+                            : qsTr("Download saved contacts. To edit them later, reconnect with Read and edit.")
+                        color: root.supportsBrowser ? ShellTheme.onSurfaceMuted : ShellTheme.error
                     }
                     Line {
                         visible: root.fastmail && !root.supportsBrowser
@@ -464,7 +473,7 @@ SettingsDialog {
                         onAccepted: root.submit()
                     }
                     Line {
-                        visible: !root.google || root.googleRegistered
+                        visible: !root.selectableAccess || root.supportsBrowser
                         text: root.browser && root.fastmail
                             ? qsTr("Sign in to Fastmail and authorize Contacts. HyprShelld requests the account identity and Contacts access. Email permissions stay separate.")
                             : root.preset.help
@@ -500,7 +509,9 @@ SettingsDialog {
                     Layout.fillWidth: true
                     enabled: root.ready
                     Line {
-                        text: qsTr("Choose which books to download. Changes to writable shared books can reach other people. Email suggestions need separate approval.")
+                        text: (root.page === "select" ? root.target?.provider === "microsoft" : root.microsoft)
+                            ? qsTr("Choose folders individually. Selecting a parent leaves its subfolders unchanged. Email suggestions need separate approval.")
+                            : qsTr("Choose which books to download. Changes to writable shared books can reach other people. Email suggestions need separate approval.")
                     }
                     Line {
                         visible: root.page === "select"

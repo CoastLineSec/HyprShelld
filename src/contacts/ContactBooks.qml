@@ -28,10 +28,16 @@ ShellAppDialog {
     readonly property bool active: visible || !!pending || editor.pickingPhoto || confirm.visible
     readonly property bool unsavedChanges: (editing && editor.dirty) || (!!pending && !["books", "listOnline"].includes(pending.action))
     readonly property bool ready: !blocked && !pending && !online?.busy && !confirm.visible && !editor.pickingPhoto
-        && !membership.visible && !createGroup.visible
+        && !membership.visible && !createGroup.visible && !moveDialog.visible
     readonly property bool jmap: book?.provider === "fastmail-jmap"
     readonly property bool google: book?.provider === "google"
     readonly property bool grouped: jmap || google
+    readonly property bool microsoft: book?.provider === "microsoft"
+    readonly property var destinations: microsoft ? (book.siblings || []).filter(folder =>
+        folder.writable && !!folder.key && folder.key !== key) : []
+    readonly property bool moving: microsoft && !!card?.moveState
+    readonly property bool canMove: microsoft && writable && !!card && !card.conflict && !card.deleted
+        && !card.pending && !card.moveCopy && !moving && destinations.length > 0
     readonly property var groups: grouped ? book.groups || [] : []
     property string groupFilterId: ""
     property var memberGroups: []
@@ -246,7 +252,10 @@ ShellAppDialog {
         server = false;
         firstPage();
         search.clear();
-        notice = command.action === "createGroup" ? qsTr("Group created.")
+        notice = command.action === "startMoveOnline" ? qsTr("Copy queued. Sync the destination folder and review the copy before finishing the move.")
+            : command.action === "finishMoveOnline" ? qsTr("Removal queued. Sync this folder to finish moving the contact.")
+            : command.action === "cancelMoveOnline" ? qsTr("Move cancelled. The original and any uploaded copy stay in place.")
+            : command.action === "createGroup" ? qsTr("Group created.")
             : command.action === "sync" ? qsTr("Sync finished.")
             : command.action === "recoverOnline" ? qsTr("Copy saved on this device.")
             : command.action === "resolveOnline" ? qsTr("Conflict resolved. Sync to apply pending changes.")
@@ -471,7 +480,9 @@ ShellAppDialog {
                 delegate: Entry {
                     objectName: "onlinePerson" + index
                     heading: modelData.displayName
-                    detail: modelData.conflict ? qsTr("Review conflict") : modelData.deleted ? qsTr("Deletion pending")
+                    detail: modelData.conflict ? qsTr("Review conflict")
+                        : modelData.moveCopy || modelData.moveState ? root.moveNote(modelData)
+                        : modelData.deleted ? qsTr("Deletion pending")
                         : modelData.pending ? qsTr("Sync pending") : modelData.emails?.[0]?.value || modelData.organization || ""
                     onClicked: {
                         root.card = modelData;
@@ -520,8 +531,11 @@ ShellAppDialog {
             Layout.fillWidth: true
             Layout.fillHeight: true
             Line {
-                visible: !!root.card?.pending
-                text: root.card?.conflict ? (root.card.deleted ? qsTr("You deleted a card the server changed.")
+                visible: !!root.card && (!!root.card.pending || root.moving || !!root.card.moveCopy)
+                maximumLineCount: 4
+                elide: Text.ElideRight
+                text: (root.moving || root.card?.moveCopy) && !root.card?.conflict ? root.moveNote(root.card)
+                    : root.card?.conflict ? (root.card.deleted ? qsTr("You deleted a card the server changed.")
                     : !root.card.remoteCard ? qsTr("The server deleted your edited contact.") : qsTr("Both versions changed. Compare them before choosing."))
                     : root.card?.deleted ? qsTr("Deletion pending") : qsTr("Sync pending")
                 color: ShellTheme.onSurfaceMuted
@@ -564,24 +578,45 @@ ShellAppDialog {
                 }
                 Action {
                     objectName: "onlineKeepLocal"
+                    visible: !root.moving
                     text: root.card?.deleted ? qsTr("Delete remote…") : qsTr("Keep mine…")
                     onClicked: root.resolve("local")
                 }
                 Action {
-                    visible: root.pair
+                    visible: root.pair && !root.moving
                     objectName: "onlineKeepBoth"
                     text: qsTr("Keep both…")
                     onClicked: root.resolve("both")
                 }
                 Action {
-                    visible: root.pair
+                    visible: root.pair && !root.moving
                     objectName: "onlineMerge"
                     text: qsTr("Merge…")
                     onClicked: root.edit(root.card)
                 }
             }
             RowLayout {
-                visible: root.writable && !root.card?.conflict
+                visible: root.moving && !root.card?.conflict && !root.card?.attempted
+                Action {
+                    objectName: "onlineFinishMove"
+                    text: qsTr("Finish move…")
+                    visible: root.writable && root.card?.moveState === "ready" && !root.card.pending
+                    onClicked: confirm.show(qsTr("Remove original on next sync?"),
+                        qsTr("The copy in %1 contains only supported visible fields. Photos and other extra data may be lost when the next sync removes the original. Check the saved copy before continuing.").arg(root.card.moveLabel),
+                        root.editRequest("finishMoveOnline"))
+                }
+                Action {
+                    objectName: "onlineCancelMove"
+                    text: qsTr("Cancel move…")
+                    onClicked: confirm.show(qsTr("Cancel move?"),
+                        qsTr("Keep the original and any uploaded copy. Only an unsent, unchanged copy will be discarded."),
+                        root.editRequest("cancelMoveOnline"))
+                }
+            }
+            GridLayout {
+                Layout.fillWidth: true
+                columns: root.width < 390 ? 2 : 3
+                visible: root.writable && !root.card?.conflict && !root.moving && !root.card?.moveCopy
                 Action {
                     objectName: "onlineEdit"
                     text: root.card?.deleted ? qsTr("Undo deletion") : qsTr("Edit")
@@ -590,6 +625,15 @@ ShellAppDialog {
                             root.request({action: "saveOnline", key: root.key, card: root.card});
                         else
                             root.edit(root.card);
+                    }
+                }
+                Action {
+                    objectName: "onlineMove"
+                    visible: root.canMove
+                    text: qsTr("Move to folder…")
+                    onClicked: {
+                        folderList.currentIndex = -1;
+                        moveDialog.open();
                     }
                 }
                 Action {
@@ -616,9 +660,25 @@ ShellAppDialog {
             onlineBook: root.account || qsTr("Online book")
             jmap: root.jmap
             google: root.google
-            photoTool: root.grouped ? null : root.photoTool
+            microsoft: root.microsoft
+            photoTool: root.grouped || root.microsoft ? null : root.photoTool
             onSaveRequested: root.save()
             onCancelRequested: root.back()
+        }
+    }
+
+    function moveNote(record) {
+        if (record?.moveCopy)
+            return qsTr("Sync this folder to upload the copy. Review the original to finish the move.");
+        if (!record?.moveState)
+            return "";
+        if (record.attempted)
+            return qsTr("Removal is unconfirmed. Sync this folder again to check the original.");
+        switch (record.moveState) {
+        case "copying": return qsTr("Sync %1 to upload the copy. Return here to review the original.").arg(record.moveLabel);
+        case "ready": return qsTr("Copy verified in %1. Check it before removing the original.").arg(record.moveLabel);
+        case "removing": return qsTr("The next sync of this folder will remove the original. The copy stays in %1.").arg(record.moveLabel);
+        default: return qsTr("The copy is unavailable or has changed. Check both folders before continuing.");
         }
     }
 
@@ -629,6 +689,71 @@ ShellAppDialog {
                 : jmap ? qsTr("The next sync removes this contact from this book. If this is its only book, Fastmail deletes the contact.")
                 : qsTr("Remove this card and any pending edits. If it already exists on the server, the next sync will delete it there too."),
             editRequest("deleteOnline"));
+    }
+
+    ShellAppDialog {
+        id: moveDialog
+        objectName: "onlineMoveDialog"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(480, parent ? parent.width - 32 : 480)
+        height: Math.min(520, parent ? parent.height - 32 : 520)
+        modal: true
+        focus: true
+        title: qsTr("Move to folder")
+        contentItem: ColumnLayout {
+            spacing: 8
+            Line {
+                text: qsTr("First, sync the destination to copy the visible contact fields. Photos and other unsupported data stay with the original. Removing the original requires a separate confirmation.")
+            }
+            ListView {
+                id: folderList
+                objectName: "onlineMoveFolders"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                activeFocusOnTab: true
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ShellScrollBar {}
+                model: root.destinations
+                delegate: ShellItemDelegate {
+                    id: folder
+                    required property int index
+                    required property var modelData
+                    objectName: "onlineMoveFolder" + index
+                    width: folderList.width - 12
+                    selectedOption: ListView.isCurrentItem
+                    Accessible.name: modelData.label
+                    Accessible.selected: selectedOption
+                    contentItem: Line {
+                        text: folder.modelData.label
+                        font.weight: folder.selectedOption ? Font.DemiBold : Font.Normal
+                    }
+                    onClicked: folderList.currentIndex = index
+                }
+            }
+        }
+        footer: RowLayout {
+            Item { Layout.fillWidth: true }
+            ShellButton {
+                Layout.margins: 10
+                text: qsTr("Cancel")
+                onClicked: moveDialog.close()
+            }
+            ShellButton {
+                objectName: "onlineStartMove"
+                Layout.margins: 10
+                text: qsTr("Queue copy")
+                highlighted: true
+                enabled: root.canMove && !root.blocked && folderList.currentIndex >= 0
+                onClicked: {
+                    const command = root.editRequest("startMoveOnline");
+                    command.destination = root.destinations[folderList.currentIndex].key;
+                    moveDialog.close();
+                    Qt.callLater(() => root.request(command));
+                }
+            }
+        }
     }
 
     ShellAppDialog {

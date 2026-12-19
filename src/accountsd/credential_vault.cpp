@@ -172,11 +172,15 @@ bool validCredential(const Credential &credential)
             && validPasswordPair(credential, false, 1024);
     }
     if (!credential.sessionState.isEmpty() || !credential.rootBinding.isEmpty()) return false;
-    if (credential.providerId == "google-contacts" || credential.providerId == "google-contacts-readonly") {
-        if (!validGoogleClientId(credential.clientId) || !validPasswordText(credential.identity, 255, true))
+    const bool microsoftContacts = credential.providerId == "microsoft-contacts"
+        || credential.providerId == "microsoft-contacts-readonly";
+    if (microsoftContacts || credential.providerId == "google-contacts"
+        || credential.providerId == "google-contacts-readonly") {
+        if (!(microsoftContacts ? validMicrosoftClientId(credential.clientId) : validGoogleClientId(credential.clientId))
+            || !validPasswordText(credential.identity, 255, true))
             return false;
         auto bundle = credential;
-        bundle.providerId = "google";
+        bundle.providerId = microsoftContacts ? "microsoft" : "google";
         bundle.clientId.clear();
         bundle.identity.clear();
         return validCredential(bundle);
@@ -545,12 +549,21 @@ VaultResult parseCredential(const QByteArray &bytes)
         credential.issuer = object.value("issuer").toString();
         return validCredential(credential) ? VaultResult{VaultStatus::Ready, credential} : VaultResult{VaultStatus::Invalid, {}};
     }
-    if (object.value("version") == QJsonValue(3)) {
-        if (object.size() != 5 || object.value("provider") != "microsoft") return {VaultStatus::Invalid, {}};
+    if (object.value("version") == QJsonValue(3) || object.value("version") == QJsonValue(13)) {
+        const bool contacts = object.value("version") == QJsonValue(13);
+        const auto provider = object.value("provider").toString();
+        if (contacts ? (object.size() != 7 || (provider != "microsoft-contacts" && provider != "microsoft-contacts-readonly")
+                        || !object.value("identity").isString() || !object.value("clientId").isString())
+                     : (object.size() != 5 || provider != "microsoft"))
+            return {VaultStatus::Invalid, {}};
         for (const auto &key : {"refreshToken", "oidcNonce", "issuer"})
             if (!object.value(QLatin1String(key)).isString()) return {VaultStatus::Invalid, {}};
         Credential credential;
-        credential.providerId = "microsoft";
+        credential.providerId = provider;
+        if (contacts) {
+            credential.identity = object.value("identity").toString();
+            credential.clientId = object.value("clientId").toString();
+        }
         credential.refreshToken = object.value("refreshToken").toString().toUtf8();
         credential.oidcNonce = object.value("oidcNonce").toString();
         credential.issuer = object.value("issuer").toString();
@@ -627,10 +640,16 @@ QByteArray serializeCredential(const Credential &credential)
     } else if (credential.providerId == "fastmail") {
         object = {{"version", 4}, {"provider", "fastmail"},
             {"refreshToken", QString::fromUtf8(credential.refreshToken)}, {"issuer", credential.issuer}};
-    } else if (credential.providerId == "microsoft") {
-        object = {{"version", 3}, {"provider", "microsoft"},
+    } else if (credential.providerId == "microsoft" || credential.providerId == "microsoft-contacts"
+               || credential.providerId == "microsoft-contacts-readonly") {
+        const bool contacts = credential.providerId != "microsoft";
+        object = {{"version", contacts ? 13 : 3}, {"provider", credential.providerId},
             {"refreshToken", QString::fromUtf8(credential.refreshToken)},
             {"oidcNonce", credential.oidcNonce}, {"issuer", credential.issuer}};
+        if (contacts) {
+            object["identity"] = credential.identity;
+            object["clientId"] = credential.clientId;
+        }
     } else if (credential.providerId == "google" || credential.providerId == "google-contacts"
                || credential.providerId == "google-contacts-readonly") {
         const bool contacts = credential.providerId != "google";

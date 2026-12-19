@@ -1396,6 +1396,10 @@ QStringList microsoftServiceScopes(const QString &kind)
                                       QStringLiteral("User.Read")};
     if (kind == QStringLiteral("files"))
         return identity + QStringList{QStringLiteral("Files.ReadWrite")};
+    if (kind == QStringLiteral("contacts-readonly"))
+        return identity + QStringList{QStringLiteral("Contacts.Read")};
+    if (kind == QStringLiteral("contacts"))
+        return identity + QStringList{QStringLiteral("Contacts.ReadWrite")};
     return {};
 }
 

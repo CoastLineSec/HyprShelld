@@ -275,6 +275,144 @@ private slots:
     QCOMPARE(writes, 2);
   }
 
+  void outlookMoves() {
+    QTemporaryDir dir;
+    const auto path = dir.filePath("private");
+    auto engine = std::make_unique<ContactStore>(path);
+    const auto folder = [](QString id) {
+      return Map{
+          {"id", id}, {"label", id}, {"writable", true}, {"selected", true}};
+    };
+    Map account{{"id", "acct"},
+                {"generation", "g"},
+                {"provider", "microsoft"},
+                {"books", QVariantList{folder("A"), folder("B")}}};
+    auto foreign = account;
+    foreign["id"] = "other";
+    // Even a repeated generation must not cross the account boundary.
+    foreign["books"] = QVariantList{folder("C")};
+    auto item = [](QString id, QString name, QString tag) {
+      return Map{{"remote", id},
+                 {"etag", tag},
+                 {"card", person(name)},
+                 {"raw", "opaque"}};
+    };
+    auto original = item("immutable", "Avery", "one");
+    QMap<QString, QVariantList> records{{"A", {original}}};
+    int writes = 0, removals = 0;
+    bool denied = false;
+    auto run = [&](QString key, QString action, Map input = Map{}) {
+      input["action"] = action;
+      input["key"] = key;
+      return engine->online(input, [&](const Map &op) -> Map {
+        const auto method = op.value("action").toString(),
+                   book = op.value("book").toString();
+        if (method == "status")
+          return {{"ok", true}, {"accounts", QVariantList{account, foreign}}};
+        if (method == "pull") {
+          if (denied && book == "B")
+            return failure("No access");
+          if (!op.value("cursor").toString().isEmpty() &&
+              op.value("cursor") != "cursor" + book)
+            return failure("Wrong folder cursor");
+          return {{"ok", true},
+                  {"records", records.value(book)},
+                  {"writable", true},
+                  {"cursor", "cursor" + book}};
+        }
+        if (method == "put" && book == "B" &&
+            op.value("etag").toString().isEmpty() &&
+            op.value("raw").toString().isEmpty()) {
+          ++writes;
+          const auto saved = item("new", "Avery", "two");
+          records[book] = {saved};
+          return {{"ok", true},
+                  {"record", saved},
+                  {"remote", "new"},
+                  {"etag", "two"}};
+        }
+        if (method == "delete" && book == "A" && op.value("etag") == "one") {
+          records[book].clear();
+          ++removals;
+          return {{"ok", true}};
+        }
+        return failure("Unexpected request");
+      });
+    };
+    const auto all = run({}, "books").value("books").toList();
+    QCOMPARE(all.size(), 3);
+    const auto key = [&](int i) {
+      return all.at(i).toMap().value("key").toString();
+    };
+    const auto a = key(0), b = key(1), c = key(2);
+    QCOMPARE(all.first().toMap().value("siblings").toList().size(), 1);
+    auto first = [&](QString key) {
+      return run(key, "listOnline").value("items").toList().value(0).toMap();
+    };
+    auto move = [&](QString action, QString target = QString{}) {
+      auto record = first(a);
+      record["destination"] = target;
+      return run(a, action, record).value("ok").toBool();
+    };
+    records["C"] = {original};
+    QVERIFY(run(c, "sync").value("ok").toBool());
+    QVERIFY(run(a, "sync").value("ok").toBool());
+    QCOMPARE(first(c).value("firstName"), "Avery");
+    QVERIFY(!move("startMoveOnline", a));
+    QVERIFY(!move("startMoveOnline", c));
+    QVERIFY(move("startMoveOnline", b));
+    QVERIFY(!move("finishMoveOnline"));
+    QCOMPARE(first(a).value("moveState"), "copying");
+    QVERIFY(first(b).value("moveCopy").toBool());
+    QVERIFY(!run(b, "deleteOnline", first(b)).value("ok").toBool());
+    QVERIFY(move("cancelMoveOnline"));
+    QVERIFY(first(b).isEmpty());
+    QVERIFY(move("startMoveOnline", b));
+    engine = std::make_unique<ContactStore>(path);
+    QVERIFY(run(b, "sync").value("ok").toBool());
+    QCOMPARE(writes, 1);
+    QCOMPARE(first(a).value("moveState"), "ready");
+    QVERIFY(move("finishMoveOnline"));
+    QCOMPARE(first(a).value("moveState"), "removing");
+    denied = true;
+    QVERIFY(!run(a, "sync").value("ok").toBool());
+    QCOMPARE(removals, 0);
+    denied = false;
+    records["B"] = {item("new", "Changed", "three")};
+    QVERIFY(!run(a, "sync").value("ok").toBool());
+    QCOMPARE(removals, 0);
+    QCOMPARE(first(a).value("moveState"), "unavailable");
+    QVERIFY(move("cancelMoveOnline"));
+    QCOMPARE(first(b).value("firstName"), "Changed");
+    QCOMPARE(first(a).value("firstName"), "Avery");
+    records["B"].clear();
+    QVERIFY(run(b, "sync").value("ok").toBool());
+    QVERIFY(move("startMoveOnline", b));
+    QVERIFY(run(b, "sync").value("ok").toBool());
+    QVERIFY(move("finishMoveOnline"));
+    engine = std::make_unique<ContactStore>(path);
+    QVERIFY(run(a, "sync").value("ok").toBool());
+    QCOMPARE(removals, 1);
+    QVERIFY(first(a).isEmpty());
+    QCOMPARE(first(b).value("firstName"), "Avery");
+    // A move in Outlook has the same immutable contact id. Never copy an
+    // offline local change into another folder without a conflict review.
+    records["A"] = {records["B"].first()};
+    records["B"].clear();
+    QVERIFY(run(a, "sync").value("ok").toBool());
+    QVERIFY(first(b).isEmpty());
+    auto edit = first(a);
+    edit["notes"] = "pending";
+    QVERIFY(run(a, "saveOnline", {{"card", edit}}).value("ok").toBool());
+    records["B"] = {records["A"].first()};
+    records["A"].clear();
+    QVERIFY(run(b, "sync").value("ok").toBool());
+    QVERIFY(first(a).value("conflict").toBool());
+    QCOMPARE(first(a).value("notes"), "pending");
+    QVERIFY(first(b).value("notes").toString().isEmpty());
+    QCOMPARE(removals, 1);
+  }
+
   void jmapMemberships() {
     QTemporaryDir dir;
     ContactStore engine(dir.filePath("private"));

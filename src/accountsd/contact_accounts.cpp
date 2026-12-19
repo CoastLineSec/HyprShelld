@@ -2,6 +2,7 @@
 
 #include "carddav_provider.h"
 #include "component/strict_json.h"
+#include "microsoft_contacts.h"
 #include "webdav_types.h"
 #include "oauth_provider_utils.h"
 
@@ -66,22 +67,32 @@ const QStringList contactScopes{"urn:ietf:params:jmap:core", "urn:ietf:params:jm
 
 bool fastmailRoute(const QString &provider) { return provider == "fastmail" || provider == jmap; }
 
-ResolvedAccount browserAccount(const QString &identity, const QString &client, bool google, bool writable)
+bool scopedAccess(const QString &provider) { return provider == "google" || provider == "microsoft"; }
+
+ResolvedAccount browserAccount(const QString &provider, const QString &identity, const QString &client,
+                               bool writable, const QString &issuer)
 {
     ResolvedAccount account;
     account.identity = identity;
-    account.providerId = google ? "google" : "fastmail";
-    account.server = google ? googleOrigin : fastmailOrigin;
+    account.providerId = provider == jmap ? QStringLiteral("fastmail") : provider;
     account.clientId = client;
-    account.grantedScopes = google ? QStringList{"openid", "email", writable ? googleWrite : googleRead}
-                                   : contactScopes;
+    if (provider == "microsoft") {
+        account.server = issuer;
+        account.grantedScopes = microsoftServiceScopes(writable ? "contacts" : "contacts-readonly");
+    } else if (provider == "google") {
+        account.server = googleOrigin;
+        account.grantedScopes = {"openid", "email", writable ? googleWrite : googleRead};
+    } else {
+        account.server = fastmailOrigin;
+        account.grantedScopes = contactScopes;
+    }
     return account;
 }
 
 QString credentialRole(const QString &provider, bool writable)
 {
-    if (provider == "google")
-        return writable ? "google-contacts" : "google-contacts-readonly";
+    if (scopedAccess(provider))
+        return provider + (writable ? "-contacts" : "-contacts-readonly");
     return provider == jmap ? "fastmail-contacts" : "carddav-password";
 }
 
@@ -94,9 +105,12 @@ bool exactIssuer(const Credential &credential, const QString &issuer)
 Credential browserCredential(const RegisteredServiceAuthorization &grant, const ResolvedAccount &expected)
 {
     const auto &source = grant.credential;
-    const bool google = expected.providerId == "google";
-    const bool writable = google && expected.grantedScopes.contains(googleWrite);
-    if (google) {
+    const bool microsoft = expected.providerId == "microsoft";
+    const bool writable = microsoft ? expected.grantedScopes.contains("Contacts.ReadWrite")
+                                    : expected.grantedScopes.contains(googleWrite);
+    const auto adapter = microsoft ? "microsoft-graph-contacts"
+        : expected.providerId == "google" ? "google-people-api" : "fastmail-jmap-contacts";
+    if (scopedAccess(expected.providerId)) {
         const auto operations = writable ? QStringList{"read", "write"} : QStringList{"read"};
         if (!OAuthProviderUtils::identityText(grant.identity, 255) || grant.details.authorizedOperations != operations)
             return {};
@@ -104,11 +118,13 @@ Credential browserCredential(const RegisteredServiceAuthorization &grant, const 
         return {};
     }
     if (grant.providerId != expected.providerId
-        || grant.adapter != (google ? "google-people-api" : "fastmail-jmap-contacts")
+        || grant.adapter != adapter
         || grant.serviceKind != "contacts" || grant.grantedScopes != expected.grantedScopes
         || grant.details.resourceId != grant.identity
         || (!expected.identity.isEmpty() && grant.identity != expected.identity)
-        || source.providerId != expected.providerId || !exactIssuer(source, expected.server)
+        || source.providerId != expected.providerId
+        || (microsoft && expected.identity.isEmpty() ? !validMicrosoftIssuer(source.issuer)
+                                                       : !exactIssuer(source, expected.server))
         || serializeCredential(source).isEmpty() || source.refreshToken == grant.mailAccessToken
         || !OAuthProviderUtils::printable(grant.mailAccessToken, 16384)
         || grant.mailAccessExpiresAtUnixMs <= QDateTime::currentMSecsSinceEpoch())
@@ -116,18 +132,19 @@ Credential browserCredential(const RegisteredServiceAuthorization &grant, const 
     // A Contacts credential cannot be resolved as a primary, Calendar or
     // Email credential, or gain write access by editing the side registry.
     auto bound = source;
-    bound.providerId = credentialRole(google ? "google" : jmap, writable);
+    bound.providerId = credentialRole(microsoft || expected.providerId == "google" ? expected.providerId : jmap, writable);
     bound.identity = grant.identity;
     bound.clientId = expected.clientId;
     return bound;
 }
 
-bool googleIdentity(const AccountSnapshot &legacy, const AccountRecord *base)
+bool scopedIdentity(const AccountSnapshot &legacy, const AccountRecord *base, const QString &provider)
 {
-    if (!base || base->providerId != "google" || base->server != googleOrigin || base->removalPending)
+    if (!base || base->providerId != provider || base->removalPending
+        || (provider == "google" ? base->server != googleOrigin : !validMicrosoftIssuer(base->server)))
         return false;
     const auto *grant = findGrant(legacy, base->primaryGrantId);
-    return grant && grant->authType == "google-oauth" && OAuthProviderUtils::identityText(base->identity, 255);
+    return grant && grant->authType == provider + "-oauth" && OAuthProviderUtils::identityText(base->identity, 255);
 }
 
 bool browserIdentity(const AccountSnapshot &legacy, const AccountRecord *base)
@@ -151,8 +168,9 @@ bool allowed(const Map &entry, const AccountSnapshot &legacy)
             && entry.value("url") == account->server + "/remote.php/dav/";
     if (provider == "mailbox-org")
         return account->providerId == "mailbox";
-    if (provider == "google")
-        return googleIdentity(legacy, account) && account->identity == entry.value("identity");
+    if (scopedAccess(provider))
+        return scopedIdentity(legacy, account, provider) && account->identity == entry.value("identity")
+            && account->server == entry.value("url");
     if (provider == jmap)
         return browserIdentity(legacy, account) && account->identity == entry.value("identity");
     return provider == account->providerId || (provider == "custom"
@@ -163,18 +181,19 @@ bool validAccount(const Map &entry)
 {
     const auto url = entry.value("url").toString();
     const auto provider = entry.value("provider").toString();
-    const bool google = provider == "google";
-    const bool browser = google || provider == jmap;
+    const bool scoped = scopedAccess(provider);
+    const bool browser = scoped || provider == jmap;
     if (browser && !boolean(entry.value("renewalPending")))
         return false;
     if (provider == jmap && (url != fastmailOrigin || !validFastmailIdentity(entry.value("identity").toString())))
         return false;
-    if (google && (url != googleOrigin || !OAuthProviderUtils::identityText(entry.value("identity").toString(), 255)
+    if (scoped && ((provider == "google" ? url != googleOrigin : !validMicrosoftIssuer(url))
+        || !text(entry.value("identity"), 255) || !OAuthProviderUtils::identityText(entry.value("identity").toString(), 255)
         || !boolean(entry.value("writable"))))
         return false;
     if (!browser && (!validWebDavRoot("webdav", url) || !CardDav::validProvider(provider, url)))
         return false;
-    if (entry.size() != (google ? 12 : browser ? 11 : 9) || !validAccountId(entry.value("id").toString())
+    if (entry.size() != (scoped ? 12 : browser ? 11 : 9) || !validAccountId(entry.value("id").toString())
         || !validAccountId(entry.value("generation").toString())
         || !validAccountId(entry.value("secret").toString())
         || !text(entry.value("label"), 128) || !boolean(entry.value("paused"))
@@ -190,7 +209,9 @@ bool validAccount(const Map &entry)
         if (book.size() != (book.contains("shared") ? 5 : 4)
             || (book.contains("shared") && !boolean(book.value("shared")))
             || ids.contains(id) || book.value("id").typeId() != QMetaType::QString
-            || (google && (id != "contacts" || (book.value("writable").toBool() && !entry.value("writable").toBool())))
+            || (scoped && book.value("writable").toBool() && !entry.value("writable").toBool())
+            || (provider == "google" && id != "contacts")
+            || (provider == "microsoft" && !MicrosoftContacts::validFolder(id))
             || (provider == jmap && !validFastmailIdentity(id))
             || (!browser && !CardDav::allowedBook(provider, url, id))
             || !text(book.value("label"), 256) || !boolean(book.value("selected"))
@@ -309,7 +330,9 @@ struct Registry {
                 && (result.credential.providerId == "carddav-password"
                     || result.credential.providerId == "fastmail-contacts"
                     || result.credential.providerId == "google-contacts"
-                    || result.credential.providerId == "google-contacts-readonly")
+                    || result.credential.providerId == "google-contacts-readonly"
+                    || result.credential.providerId == "microsoft-contacts"
+                    || result.credential.providerId == "microsoft-contacts-readonly")
                 && vault.remove(ref, false, cancel.vault.get()) == VaultStatus::Ready))
                 cleanup.removeAll(ref);
             else
@@ -325,11 +348,11 @@ Map checkRoutes(const Registry &registry, const AccountSnapshot &legacy, const M
                 const ContactCancellation &cancel)
 {
     const auto provider = entry.value("provider").toString();
-    if (provider == "google") {
+    if (scopedAccess(provider)) {
         for (const auto &other : registry.accounts)
             if (other.value("provider") == provider && other.value("id") != entry.value("id")
-                && other.value("identity") == entry.value("identity"))
-                return fail("This Google account already shares contacts. Reconnect the existing entry.", "duplicate");
+                && other.value("url") == entry.value("url") && other.value("identity") == entry.value("identity"))
+                return fail("This account already shares contacts. Reconnect the existing entry.", "duplicate");
         return success();
     }
     if (!fastmailRoute(provider))
@@ -404,7 +427,7 @@ Map providerError(const Map &result, const QString &provider, bool writing = fal
     if (code == "conflict") return fail("The server copy changed. Review both copies.", code);
     if (code == "forbidden") return fail("The server refused access to this address book.", code);
     if (code == "auth" || code == "unauthorized") {
-        if (provider == jmap || provider == "google")
+        if (provider == jmap || scopedAccess(provider))
             return fail("Reconnect Contacts in Online Accounts.", "unauthorized");
         return fail("Check the login and app password and try again.", code);
     }
@@ -417,9 +440,9 @@ Map providerError(const Map &result, const QString &provider, bool writing = fal
 } // namespace
 
 ContactAccounts::ContactAccounts(QString registry, std::shared_ptr<CredentialVault> vault, Provider provider,
-                                 BrowserRoute fastmail, BrowserRoute google)
+                                 BrowserRoute fastmail, BrowserRoute google, BrowserRoute microsoft)
     : store_(std::move(registry)), vault_(std::move(vault)), provider_(std::move(provider)),
-      fastmail_(std::move(fastmail)), google_(std::move(google))
+      fastmail_(std::move(fastmail)), google_(std::move(google)), microsoft_(std::move(microsoft))
 {}
 
 void ContactAccounts::forgetDiscovery() { discovery_ = {}; }
@@ -449,8 +472,9 @@ QVariantMap ContactAccounts::status() const
             current["server"] = findAccount(legacy.snapshot, entry.value("id").toString())->server;
         accounts.append(current);
     }
-    return {{"ok", true}, {"accounts", accounts}, {"fastmailRegistered", fastmail_.configured()},
-            {"googleRegistered", google_.configured(true)}};
+    return {{"ok", true}, {"accounts", accounts}, {"fastmailRegistered", fastmail_.configured(jmap)},
+            {"googleRegistered", google_.configured("google")},
+            {"microsoftRegistered", microsoft_.configured("microsoft")}};
 }
 
 QVariantMap ContactAccounts::request(const QString &owner, bool settings, const Map &input,
@@ -496,30 +520,36 @@ QVariantMap ContactAccounts::request(const QString &owner, bool settings, const 
         Access initial;
         Map reply;
         const bool confirmed = boolean(input.value("confirmParallel")) && input.value("confirmParallel").toBool();
-        const bool google = provider == "google";
-        if (provider == jmap || google) {
-            const auto &route = google ? google_ : fastmail_;
+        const bool scoped = scopedAccess(provider);
+        if (provider == jmap || scoped) {
+            const auto &route = provider == "microsoft" ? microsoft_ : provider == "google" ? google_ : fastmail_;
             const auto requestId = input.value("requestId").toString();
-            if (!route.configured(google))
-                return fail(google ? "This build has no Google browser registration."
-                                   : "This build has no Fastmail browser registration. Use an app password.");
+            if (!route.configured(provider))
+                return fail(provider == "microsoft" ? "This build has no Microsoft browser registration."
+                    : provider == "google" ? "This build has no Google browser registration."
+                    : "This build has no Fastmail browser registration. Use an app password.");
             if (!validAccountId(requestId) || input.contains("password") || input.contains("url")
-                || input.contains("login") || (google && input.contains("writable") && !boolean(input.value("writable"))))
+                || input.contains("login") || (scoped && input.contains("writable") && !boolean(input.value("writable"))))
                 return malformed();
             const auto *base = findAccount(legacy.snapshot, id);
-            if (linked && !(google ? googleIdentity(legacy.snapshot, base) : browserIdentity(legacy.snapshot, base)))
+            if (linked && !(scoped ? scopedIdentity(legacy.snapshot, base, provider)
+                                   : browserIdentity(legacy.snapshot, base)))
                 return stale();
+            if (linked && provider == "microsoft"
+                && findGrant(legacy.snapshot, base->primaryGrantId)->clientId != route.clientId)
+                return fail("Reconnect your Microsoft account before adding Contacts.", "authorization");
             const auto identity = linked ? base->identity : old.value("identity").toString();
-            const bool writable = google && input.value("writable").toBool();
-            const auto account = browserAccount(identity, route.clientId, google, writable);
+            const auto issuer = linked ? base->server : old.value("url").toString();
+            const bool writable = scoped && input.value("writable").toBool();
+            const auto account = browserAccount(provider, identity, route.clientId, writable, issuer);
             const auto grant = route.authorize(requestId, account, {}, cancel);
             credential = browserCredential(grant, account);
             if (cancel.stopped || credential.providerId != credentialRole(provider, writable))
                 return fail("Contacts authorization was not completed. Check the requested account and retry.",
                             "authorization");
-            if (google)
+            if (scoped)
                 entry["writable"] = writable;
-            entry["url"] = account.server;
+            entry["url"] = provider == "microsoft" ? credential.issuer : account.server;
             entry["identity"] = grant.identity;
             entry["renewalPending"] = false;
             const auto check = checkRoutes(registry, legacy.snapshot, entry, credential, confirmed, *vault_, cancel);
@@ -528,7 +558,7 @@ QVariantMap ContactAccounts::request(const QString &owner, bool settings, const 
             initial = {entry.value("secret").toString(), grant.mailAccessToken,
                        qMin(grant.mailAccessExpiresAtUnixMs, QDateTime::currentMSecsSinceEpoch() + 300000)};
             Map probe{{"action", action}};
-            if (google)
+            if (scoped)
                 probe["writable"] = writable;
             reply = route.transfer(probe, grant.identity, initial.token, cancel.stopped);
         } else {
@@ -647,13 +677,14 @@ QVariantMap ContactAccounts::request(const QString &owner, bool settings, const 
     }
 
     const auto provider = entry.value("provider").toString();
-    const bool google = provider == "google";
+    const bool scoped = scopedAccess(provider);
     const bool writable = entry.value("writable").toBool();
-    const bool browser = google || provider == jmap;
-    const auto &route = google ? google_ : fastmail_;
-    if (action != "pull" && action != "put" && action != "delete" && !(browser && action == "createGroup"))
+    const bool browser = scoped || provider == jmap;
+    const bool supportsGroups = provider == "google" || provider == jmap;
+    const auto &route = provider == "microsoft" ? microsoft_ : provider == "google" ? google_ : fastmail_;
+    if (action != "pull" && action != "put" && action != "delete" && !(supportsGroups && action == "createGroup"))
         return malformed();
-    if (browser && (entry.value("renewalPending").toBool() || !route.configured(google)))
+    if (browser && (entry.value("renewalPending").toBool() || !route.configured(provider)))
         return fail("Reconnect this account in Online Accounts.", "authorization");
     if (entry.value("paused").toBool() || !allowed(entry, legacy.snapshot))
         return stale();
@@ -666,7 +697,7 @@ QVariantMap ContactAccounts::request(const QString &owner, bool settings, const 
     if (it == books.end())
         return stale();
     const bool read = action == "pull";
-    if (!read && ((google && !writable) || !it->toMap().value("writable").toBool()))
+    if (!read && ((scoped && !writable) || !it->toMap().value("writable").toBool()))
         return fail("This address book is read-only.", "forbidden");
     Map request{{"action", action}, {"provider", entry.value("provider")}, {"book", target}};
     if (action == "createGroup") {
@@ -686,9 +717,14 @@ QVariantMap ContactAccounts::request(const QString &owner, bool settings, const 
             if (book.value("selected").toBool())
                 selected.append(book.value("id").toString());
         }
-        if (action == "put" && !validMemberships(input.value("card").toMap(), target, selected, google))
-            return fail("Choose groups and books from the selected account.", "forbidden");
-        if (google) {
+        if (action == "put") {
+            const auto card = input.value("card").toMap();
+            if (!supportsGroups && (card.contains("groups") || card.contains("books")))
+                return fail("This provider does not support contact groups.", "unsupported");
+            if (supportsGroups && !validMemberships(card, target, selected, provider == "google"))
+                return fail("Choose groups and books from the selected account.", "forbidden");
+        }
+        if (scoped) {
             request["writable"] = writable;
             if (read && !input.value("cursor").toString().isEmpty()) {
                 if (!text(input.value("cursor"), 4096))
@@ -725,16 +761,16 @@ QVariantMap ContactAccounts::request(const QString &owner, bool settings, const 
             access_ = {};
             const auto old = reference(entry);
             const CredentialReference next{id, uuid()};
-            // Fastmail refreshes are single use. Google may retain the same
-            // refresh token. Only the former requires a pre-dispatch barrier.
-            if (!google) {
+            // Fastmail refreshes are single use, so record intent before dispatch.
+            if (provider == jmap) {
                 entry["renewalPending"] = true;
                 registry.accounts.insert(id, entry);
                 registry.cleanup.append(next);
                 if (!registry.save(store_))
                     return storageError();
             }
-            const auto account = browserAccount(identity, route.clientId, google, writable);
+            const auto account = browserAccount(provider, identity, route.clientId, writable,
+                                                entry.value("url").toString());
             auto token = stored.credential;
             token.providerId = account.providerId;
             token.clientId.clear();
@@ -742,10 +778,10 @@ QVariantMap ContactAccounts::request(const QString &owner, bool settings, const 
             const auto grant = route.authorize({}, account, token, cancel);
             const auto credential = browserCredential(grant, account);
             if (credential.providerId != credentialRole(provider, writable)
-                || (!google && credential.refreshToken == token.refreshToken) || !stillGranted())
+                || (provider == jmap && credential.refreshToken == token.refreshToken) || !stillGranted())
                 return fail("Could not renew Contacts access. Reconnect in Online Accounts.", "authorization");
             if (credential != stored.credential) {
-                if (google) {
+                if (scoped) {
                     registry.cleanup.append(next);
                     if (!registry.save(store_))
                         return storageError();
@@ -779,19 +815,19 @@ QVariantMap ContactAccounts::request(const QString &owner, bool settings, const 
     if (read) {
         if (!boolean(result.value("writable")) || result.value("records").typeId() != QMetaType::QVariantList)
             return fail("The server did not return a complete address book.", "incomplete");
-        if (browser && (result.value("groups").typeId() != QMetaType::QVariantList
-            || !text(result.value("cursor"), 4096)))
+        if ((supportsGroups && result.value("groups").typeId() != QMetaType::QVariantList)
+            || (browser && !text(result.value("cursor"), 4096)))
             return fail("The server did not return a complete address book.", "incomplete");
-        if (google && result.contains("delta") && !boolean(result.value("delta")))
+        if (scoped && result.contains("delta") && !boolean(result.value("delta")))
             return fail("The server returned an invalid set of changes.", "incomplete");
-        if (google && result.value("delta").toBool()) {
+        if (scoped && result.value("delta").toBool()) {
             const auto removed = result.value("removed");
             if (!request.contains("cursor") || (removed.typeId() != QMetaType::QVariantList
                 && removed.typeId() != QMetaType::QStringList))
                 return fail("The server returned an incomplete set of changes.", "incomplete");
         }
         auto book = it->toMap();
-        book["writable"] = result.value("writable").toBool() && (!google || writable);
+        book["writable"] = result.value("writable").toBool() && (!scoped || writable);
         if (boolean(result.value("shared")))
             book["shared"] = result.value("shared");
         if (text(result.value("label"), 256))
@@ -805,17 +841,18 @@ QVariantMap ContactAccounts::request(const QString &owner, bool settings, const 
         }
         Map snapshot{{"ok", true}, {"records", result.value("records")}, {"writable", book.value("writable")}};
         if (browser) {
-            if (google && result.value("delta").toBool()) {
+            if (scoped && result.value("delta").toBool()) {
                 snapshot["delta"] = true;
                 snapshot["removed"] = result.value("removed");
             }
-            snapshot["groups"] = result.value("groups");
+            if (supportsGroups)
+                snapshot["groups"] = result.value("groups");
             snapshot["cursor"] = result.value("cursor");
         }
         return snapshot;
     }
     Map reply = success();
-    if (google && action == "put" && result.value("record").typeId() == QMetaType::QVariantMap)
+    if (scoped && action == "put" && result.value("record").typeId() == QMetaType::QVariantMap)
         reply["record"] = result.value("record");
     if (action == "put")
         for (const auto field : {"remote", "etag", "raw"})

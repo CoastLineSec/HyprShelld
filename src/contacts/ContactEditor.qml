@@ -13,6 +13,7 @@ ColumnLayout {
     property string onlineBook: ""
     property bool jmap: false
     property bool google: false
+    property bool microsoft: false
     property bool dirty: false
     property var photoTool: null
     property string cardPhoto: ""
@@ -39,10 +40,17 @@ ColumnLayout {
         {key: "phoneticOrganization", title: qsTr("Phonetic organization")},
         {key: "pronunciation", title: qsTr("Pronunciation")},
         {key: "custom", title: qsTr("Custom field")}
-    ].filter(type => (!jmap && !google)
-                  || ["nickname", "birthday", "anniversary", "website", "department", "prefix", "middleName", "suffix"].includes(type.key)
-                  || (jmap && ["pronouns", "role"].includes(type.key)) || (google && type.key === "relationship"))
-    readonly property bool tooLong: notes.length > 8192 || privateNote.length > 8192 || addresses.tooLong
+    ].filter(type => (!jmap && !google && !microsoft)
+                  || ["nickname", "birthday", "website", "department", "prefix", "middleName", "suffix"].includes(type.key)
+                  || ((google || jmap) && type.key === "anniversary")
+                  || (jmap && ["pronouns", "role"].includes(type.key)) || (google && type.key === "relationship")
+                  || (microsoft && ["phoneticFirstName", "phoneticLastName", "phoneticOrganization"].includes(type.key)))
+    readonly property string fieldError: !microsoft ? ""
+        : phones.overCapacity ? qsTr("Outlook accepts one mobile, two home and two work numbers.")
+        : addresses.overCapacity ? qsTr("Choose a different address type. Outlook accepts one of each.")
+        : details.values().some(row => row.type === "birthday" && !/^\d{4}-\d{2}-\d{2}$/.test(row.value))
+            ? qsTr("Outlook birthdays need a full date including the year.") : ""
+    readonly property bool tooLong: !!fieldError || notes.length > 8192 || privateNote.length > 8192 || addresses.tooLong
     signal saveRequested()
     signal cancelRequested()
     spacing: ControlMetrics.panelGap
@@ -83,7 +91,7 @@ ColumnLayout {
             delete card.favorite;
             delete card.privateNote;
         }
-        if (jmap || google)
+        if (jmap || google || microsoft)
             delete card.photo;
         if (original)
             card.id = original.id;
@@ -118,8 +126,12 @@ ColumnLayout {
         property bool multiline: false
         property bool rich: false
         property bool listNames: false
-        readonly property bool sortable: !rich && !listNames && entries.count > 1
-        readonly property bool canAdd: entries.count < (rich ? 64 : 32)
+        property var slotsByType: []
+        property int maxItems: rich ? 64 : 32
+        readonly property bool sortable: !rich && !listNames && !slotsByType.length && entries.count > 1
+        readonly property bool canAdd: entries.count < maxItems
+        readonly property bool overCapacity: slotsByType.length > 0 && slotsByType.some(slot =>
+            values().filter(value => value.label === slot.key).length > slot.limit)
         property bool tooLong: false
         Layout.fillWidth: true
         spacing: 6
@@ -132,7 +144,7 @@ ColumnLayout {
         function canAddDetail(kind: string): bool {
             if (!canAdd || !kind)
                 return false;
-            if (root.google && !["website", "relationship", "anniversary"].includes(kind)) {
+            if (root.microsoft || (root.google && !["website", "relationship", "anniversary"].includes(kind))) {
                 for (let i = 0; i < entries.count; ++i)
                     if (entries.get(i).kind === kind)
                         return false;
@@ -143,6 +155,16 @@ ColumnLayout {
         function add(caption, kind) {
             if (!canAdd)
                 return;
+            if (slotsByType.length) {
+                const slot = slotsByType.find(option => {
+                    let used = 0;
+                    for (let i = 0; i < entries.count; ++i)
+                        if (entries.get(i).caption === option.key) ++used;
+                    return used < option.limit;
+                });
+                if (!slot) return;
+                caption = slot.key;
+            }
             entries.append({caption, content: "", kind});
             Qt.callLater(fields.focusEntry, rows.itemAt(entries.count - 1));
         }
@@ -209,16 +231,35 @@ ColumnLayout {
                     (fields.multiline ? address : single).forceActiveFocus(Qt.ShortcutFocusReason);
                 }
 
-                ShellTextField {
-                    objectName: fields.key + "Label" + row.index
-                    visible: !fields.listNames
+                ShellComboBox {
+                    objectName: fields.key + "Type" + row.index
+                    visible: fields.slotsByType.length > 0
                     Layout.row: 0
                     Layout.column: 0
                     Layout.fillWidth: row.stack
                     Layout.preferredWidth: 110
                     Layout.minimumWidth: 0
-                    readOnly: fields.rich && root.google && !["website", "relationship"].includes(row.kind)
-                    placeholderText: fields.rich && !row.caption
+                    implicitHeight: 40
+                    model: fields.slotsByType
+                    textRole: "title"
+                    currentIndex: fields.slotsByType.findIndex(slot => slot.key === row.caption)
+                    Accessible.name: qsTr("%1 type %2").arg(fields.placeholder).arg(row.index + 1)
+                    onActivated: index => {
+                        entries.setProperty(row.index, "caption", fields.slotsByType[index].key);
+                        fields.markChanged();
+                    }
+                }
+                ShellTextField {
+                    objectName: fields.key + "Label" + row.index
+                    visible: !fields.listNames && !fields.slotsByType.length
+                    Layout.row: 0
+                    Layout.column: 0
+                    Layout.fillWidth: row.stack
+                    Layout.preferredWidth: 110
+                    Layout.minimumWidth: 0
+                    readOnly: fields.rich && (root.microsoft || (root.google && !["website", "relationship"].includes(row.kind)))
+                    placeholderText: root.microsoft && fields.key === "contactEmails" ? qsTr("Display name")
+                        : fields.rich && !row.caption
                         ? root.detailTypes.find(type => type.key === row.kind)?.title || qsTr("Label") : qsTr("Label")
                     Accessible.name: qsTr("%1 label %2").arg(fields.placeholder).arg(row.index + 1)
                     maximumLength: 64
@@ -237,7 +278,7 @@ ColumnLayout {
                     Layout.columnSpan: row.stack ? 2 : 1
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    placeholderText: row.date ? qsTr("YYYY-MM-DD or --MM-DD")
+                    placeholderText: row.date ? (root.microsoft ? qsTr("YYYY-MM-DD") : qsTr("YYYY-MM-DD or --MM-DD"))
                         : fields.rich && row.caption ? row.caption : fields.placeholder
                     Accessible.name: qsTr("%1 %2").arg(placeholderText).arg(row.index + 1)
                     maximumLength: fields.limit
@@ -339,8 +380,8 @@ ColumnLayout {
         visible: root.tooLong
         color: ShellTheme.error
         wrapMode: Text.Wrap
-        text: notes.length > 8192 || privateNote.length > 8192 ? qsTr("Shorten each note to 8,192 characters.")
-            : qsTr("Shorten each address to 2,048 characters.")
+        text: root.fieldError || (notes.length > 8192 || privateNote.length > 8192 ? qsTr("Shorten each note to 8,192 characters.")
+            : qsTr("Shorten each address to 2,048 characters."))
     }
     ShellScrollView {
         id: scroll
@@ -358,7 +399,7 @@ ColumnLayout {
             spacing: ControlMetrics.panelGap + 3
             ShellChoice {
                 objectName: "contactType"
-                visible: !root.google
+                visible: !root.google && !root.microsoft
                 Layout.fillWidth: true
                 model: [qsTr("Person"), qsTr("Company")]
                 Accessible.name: qsTr("Contact type")
@@ -386,7 +427,7 @@ ColumnLayout {
                 }
             }
             Label {
-                visible: root.jmap || root.google
+                visible: root.jmap || root.google || root.microsoft
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 color: ShellTheme.onSurfaceMuted
@@ -445,7 +486,8 @@ ColumnLayout {
                 key: "contactEmails"
                 title: qsTr("Email")
                 placeholder: qsTr("Email address")
-                initialLabel: qsTr("Personal")
+                initialLabel: root.microsoft ? "" : qsTr("Personal")
+                maxItems: root.microsoft ? 3 : 32
                 limit: 254
             }
             Fields {
@@ -453,7 +495,10 @@ ColumnLayout {
                 key: "contactPhones"
                 title: qsTr("Phone")
                 placeholder: qsTr("Phone number")
-                initialLabel: qsTr("Mobile")
+                initialLabel: root.microsoft ? "Mobile" : qsTr("Mobile")
+                maxItems: root.microsoft ? 5 : 32
+                slotsByType: root.microsoft ? [{key: "Mobile", title: qsTr("Mobile"), limit: 1},
+                    {key: "Home", title: qsTr("Home"), limit: 2}, {key: "Work", title: qsTr("Work"), limit: 2}] : []
                 limit: 128
             }
             Fields {
@@ -461,7 +506,10 @@ ColumnLayout {
                 key: "contactAddresses"
                 title: qsTr("Addresses")
                 placeholder: qsTr("Postal address")
-                initialLabel: qsTr("Home")
+                initialLabel: root.microsoft ? "Home" : qsTr("Home")
+                maxItems: root.microsoft ? 3 : 32
+                slotsByType: root.microsoft ? [{key: "Home", title: qsTr("Home"), limit: 1},
+                    {key: "Work", title: qsTr("Work"), limit: 1}, {key: "Other", title: qsTr("Other"), limit: 1}] : []
                 limit: 2048
                 multiline: true
             }
@@ -483,7 +531,7 @@ ColumnLayout {
                     enabled: details.canAddDetail(root.detailTypes[detailType.currentIndex]?.key || "")
                     onClicked: {
                         const choice = root.detailTypes[detailType.currentIndex];
-                        details.add(root.google ? "" : choice.title, choice.key);
+                        details.add(root.google || root.microsoft ? "" : choice.title, choice.key);
                     }
                 }
             }

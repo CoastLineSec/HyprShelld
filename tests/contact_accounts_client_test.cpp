@@ -60,6 +60,26 @@ private slots:
             QVERIFY(!validContactsAuthorizationUrl(QUrl(url), "google", false));
     }
 
+    void microsoftContactsScopeRequiresTheRegisteredLocalCallback()
+    {
+        const QString address = QStringLiteral("https://login.microsoftonline.com/common/oauth2/v2.0/authorize?"
+            "client_id=fixture&redirect_uri=http://localhost:43000/hyprshelld/microsoft&response_type=code"
+            "&response_mode=query&scope=openid%20profile%20email%20Contacts.Read%20offline_access"
+            "&prompt=select_account&state=test&nonce=nonce&code_challenge_method=S256&code_challenge=") + QString(43, 'A');
+        const QUrl readOnly(address);
+        const QUrl writable(QString(address).replace("Contacts.Read", "Contacts.ReadWrite"));
+        QVERIFY(validContactsAuthorizationUrl(readOnly, "microsoft", false));
+        QVERIFY(validContactsAuthorizationUrl(writable, "microsoft", true));
+        QVERIFY(!validContactsAuthorizationUrl(readOnly, "microsoft", true));
+        QVERIFY(!validContactsAuthorizationUrl(writable, "microsoft", false));
+        QVERIFY(!validContactsAuthorizationUrl(readOnly, "google", false));
+        for (const auto &url : {address + "&scope=Mail.Read", QString(address).replace("Contacts.Read", "People.Read"),
+                                QString(address).replace("localhost", "127.0.0.1"),
+                                QString(address).replace("login.microsoftonline.com", "login.example.test"),
+                                QString(address).replace("/hyprshelld/microsoft", "/oauth2/callback")})
+            QVERIFY(!validContactsAuthorizationUrl(QUrl(url), "microsoft", false));
+    }
+
     void cancelBeforeDispatch()
     {
         ContactAccountsClient client(QDBusConnection::sessionBus());

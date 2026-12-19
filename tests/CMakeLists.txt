@@ -4488,7 +4488,7 @@ target_link_libraries(hyprshelld-contact-pipeline-test PRIVATE
     hyprshelld-accounts-core hyprshelld-contacts-store Qt6::Test)
 add_test(NAME contact-pipeline COMMAND hyprshelld-contact-pipeline-test)
 
-foreach(provider IN ITEMS jmap google)
+foreach(provider IN ITEMS jmap google microsoft)
     set(target "hyprshelld-${provider}-contacts-test")
     qt_add_executable(${target} "${provider}_contacts_test.cpp")
     target_link_libraries(${target} PRIVATE

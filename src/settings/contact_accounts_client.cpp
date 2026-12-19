@@ -49,12 +49,22 @@ bool validContactsAuthorizationUrl(const QUrl &url, const QString &provider, boo
     const QUrlQuery query(url);
     const auto field = [&query](const QString &key) { return query.queryItemValue(key, QUrl::FullyDecoded); };
     const QUrl redirect(field(u"redirect_uri"_s), QUrl::StrictMode);
+    const auto callbackHost = provider == u"microsoft" ? u"localhost:"_s : u"127.0.0.1:"_s;
     if (field(u"client_id"_s).isEmpty() || field(u"state"_s).isEmpty()
         || field(u"response_type"_s) != u"code" || field(u"code_challenge_method"_s) != u"S256"
         || field(u"code_challenge"_s).size() != 43 || !redirect.isValid() || redirect.port() <= 0
-        || redirect.scheme() != u"http" || redirect.authority() != u"127.0.0.1:"_s + QString::number(redirect.port())
+        || redirect.scheme() != u"http" || redirect.authority() != callbackHost + QString::number(redirect.port())
         || redirect.hasQuery() || redirect.hasFragment())
         return false;
+    if (provider == u"microsoft") {
+        const auto scope = writable ? u"openid profile email Contacts.ReadWrite offline_access"_s
+                                    : u"openid profile email Contacts.Read offline_access"_s;
+        return url.authority() == u"login.microsoftonline.com"
+            && url.path(QUrl::FullyEncoded) == u"/common/oauth2/v2.0/authorize"
+            && query.queryItems().size() == 10 && !field(u"nonce"_s).isEmpty()
+            && field(u"response_mode"_s) == u"query" && field(u"prompt"_s) == u"select_account"
+            && field(u"scope"_s) == scope && redirect.path(QUrl::FullyEncoded) == u"/hyprshelld/microsoft";
+    }
     if (provider == u"google") {
         const auto scope = writable ? u"openid email https://www.googleapis.com/auth/contacts"_s
                                     : u"openid email https://www.googleapis.com/auth/contacts.readonly"_s;
@@ -93,7 +103,8 @@ bool ContactAccountsClient::request(const QVariantMap &operation)
         return false;
     auto request = operation;
     const auto provider = operation.value(u"provider"_s).toString();
-    if (operation.value(u"action"_s) == u"discover"_s && (provider == u"fastmail-jmap" || provider == u"google")) {
+    if (operation.value(u"action"_s) == u"discover"_s
+        && (provider == u"fastmail-jmap" || provider == u"google" || provider == u"microsoft")) {
         provider_ = provider;
         writable_ = operation.value(u"writable"_s).toBool();
         requestId_ = QUuid::createUuid().toString(QUuid::WithoutBraces);
