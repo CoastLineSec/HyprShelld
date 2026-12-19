@@ -1263,6 +1263,74 @@ QVariantMap EmailEngineService::ListSearchFolders(
   return {{u"version"_s, emailInterfaceVersion}, {u"profileId"_s, profileId}, {u"folders"_s, folders}};
 }
 
+QVariantMap EmailEngineService::ListSmartMailboxes() {
+  if (!admitApplicationAccess())
+    return {};
+  const auto rows = storage_.smartMailboxes();
+  if (!rows) {
+    fail(emailError(u"StorageUnavailable"), tr("Could not load Smart Mailboxes."));
+    return {};
+  }
+  return {{QStringLiteral("mailboxes"), *rows}};
+}
+
+QVariantMap EmailEngineService::SaveSmartMailbox(const QString &id, qulonglong revision,
+                                                  const QString &name, const QVariantMap &query) {
+  using namespace Qt::StringLiterals;
+  if (!admitApplicationAccess())
+    return {};
+  const auto parsed = MailSearch::parse(query);
+  if (!parsed || (revision == 0) != id.isEmpty()) {
+    fail(emailError(u"InvalidRequest"), tr("Check the Smart Mailbox filters."));
+    return {};
+  }
+  const auto folder = parsed->fields.value(u"folderId"_s).toString();
+  if (!folder.isEmpty()) {
+    const auto profile = parsed->fields.value(u"profileId"_s).toString();
+    const auto accounts = storage_.activeSearchProfiles();
+    bool available = false;
+    if (accounts) {
+      for (const auto &entry : *accounts) {
+        if (entry.profileId != profile || !supportsMailbox(entry))
+          continue;
+        const auto result = storage_.searchFolders({profile, entry.bindingReceipt, entry.bindingGeneration});
+        available = result.ok() && std::ranges::any_of(result.folders, [&](const auto &item) {
+          return item.folder.folderId == folder && item.folder.selectable;
+        });
+      }
+    }
+    if (!available) {
+      fail(emailError(u"ProfileUnavailable"), tr("Choose an available folder."));
+      return {};
+    }
+  }
+  const auto savedId = id.isEmpty() ? QUuid::createUuid().toString(QUuid::WithoutBraces) : id;
+  const auto result = storage_.saveSmartMailbox(savedId, revision, name, parsed->fields);
+  if (!result.ok()) {
+    const auto error = result.detail == u"duplicate-mailbox-name" ? emailError(u"DuplicateMailboxName")
+        : result.detail == u"mailbox-limit" ? emailError(u"MailboxLimit")
+        : result.error == StorageError::Conflict ? emailError(u"Conflict") : errorName(result.error);
+    fail(error, tr("Could not save this Smart Mailbox."));
+    return {};
+  }
+  auto list = ListSmartMailboxes();
+  if (!list.isEmpty())
+    list.insert(u"savedId"_s, savedId);
+  return list;
+}
+
+QVariantMap EmailEngineService::DeleteSmartMailbox(const QString &id, qulonglong revision) {
+  if (!admitApplicationAccess())
+    return {};
+  const auto result = storage_.deleteSmartMailbox(id, revision);
+  if (!result.ok()) {
+    fail(result.error == StorageError::Conflict ? emailError(u"Conflict") : errorName(result.error),
+         tr("Could not delete this Smart Mailbox."));
+    return {};
+  }
+  return ListSmartMailboxes();
+}
+
 QVariantMap EmailEngineService::SearchMessages(
     const QVariantMap &query, qlonglong beforeUtcMs, const QString &beforeMessageId, uint limit) {
   using namespace Qt::StringLiterals;

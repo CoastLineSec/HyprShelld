@@ -12,6 +12,11 @@ ShellAppDialog {
     required property var mail
     required property bool ready
     property bool history: false
+    property var mailbox: null
+    property bool attempted: false
+    readonly property bool editing: !!mailbox
+    readonly property bool saving: editing || saveMailbox.checked
+    readonly property bool pending: attempted && !!mail.smartMailboxBusy
     property string profileId: ""
     property string folderId: ""
     readonly property var profiles: Array.from(mail.profiles || []).filter(row => row.syncEligible && !row.unified)
@@ -34,6 +39,7 @@ ShellAppDialog {
         : !validDate(fromDate.text) || !validDate(toDate.text) ? qsTr("Use YYYY-MM-DD, starting in 1970.")
         : fromDate.text && toDate.text && toDate.text < fromDate.text ? qsTr("The end date precedes the start date.") : ""
     signal submitted(var query)
+    signal saved(string mailboxId)
 
     parent: Overlay.overlay
     anchors.centerIn: parent
@@ -43,10 +49,32 @@ ShellAppDialog {
         + (history ? recent.implicitHeight : fields.implicitHeight) + 8)
     modal: true
     focus: true
-    title: history ? qsTr("Search history") : qsTr("Search synced mail")
-    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    title: editing ? qsTr("Edit Smart Mailbox") : history ? qsTr("Search history") : qsTr("Search synced mail")
+    closePolicy: pending ? Popup.NoAutoClose : saving ? Popup.CloseOnEscape : Popup.CloseOnEscape | Popup.CloseOnPressOutside
     onReadyChanged: if (!ready) close()
-    onClosed: populate({})
+    onAboutToHide: confirm.close()
+    onClosed: {
+        mailbox = null;
+        mailboxName.clear();
+        saveMailbox.checked = false;
+        attempted = false;
+        populate({});
+    }
+
+    Connections {
+        target: root.mail
+        ignoreUnknownSignals: true
+        function onSmartMailboxSaved(mailboxId) {
+            if (root.visible && root.attempted) {
+                root.close();
+                root.saved(mailboxId);
+            }
+        }
+        function onSmartMailboxDeleted(mailboxId) {
+            if (root.mailbox?.id === mailboxId)
+                root.close();
+        }
+    }
 
     function validDate(value) {
         if (!value)
@@ -99,21 +127,31 @@ ShellAppDialog {
         body.checked = query.includeBody !== false;
     }
 
-    function show(query) {
+    function show(query, current = null) {
         history = false;
+        mailbox = current;
+        mailboxName.text = mailbox?.name || "";
+        saveMailbox.checked = false;
+        attempted = false;
         populate(query);
         open();
-        terms.forceActiveFocus(Qt.TabFocusReason);
-        terms.selectAll();
+        const field = editing ? mailboxName : terms;
+        field.forceActiveFocus(Qt.TabFocusReason);
+        field.selectAll();
     }
 
     function submit() {
-        if (!apply.enabled || history)
+        if (!apply.enabled || history || confirm.visible)
             return;
         const query = {text: terms.text.trim(), sender: sender.text.trim(), recipient: recipient.text.trim(),
             subject: subject.text.trim(), fromDate: fromDate.text, toDate: toDate.text,
             profileId, folderId, unread: unread.checked, starred: starred.checked,
             attachments: attachments.checked, includeBody: body.checked};
+        if (saving) {
+            attempted = true;
+            mail.saveSmartMailbox(mailbox?.id || "", mailbox?.revision || 0, mailboxName.text.trim(), query);
+            return;
+        }
         close();
         submitted(query);
     }
@@ -148,9 +186,34 @@ ShellAppDialog {
             ColumnLayout {
                 id: fields
                 visible: !root.history
+                enabled: !root.pending
                 Layout.fillWidth: true
                 spacing: 8
 
+                ShellCheckBox {
+                    id: saveMailbox
+                    objectName: "emailSaveSmartMailbox"
+                    visible: !root.editing && !!root.mail.saveSmartMailbox
+                    text: qsTr("Save as a Smart Mailbox")
+                    onClicked: if (checked) mailboxName.forceActiveFocus(Qt.TabFocusReason)
+                }
+                Entry {
+                    id: mailboxName
+                    objectName: "emailSmartMailboxName"
+                    visible: root.saving
+                    maximumLength: 80
+                    placeholderText: qsTr("Smart Mailbox name")
+                    Accessible.name: placeholderText
+                }
+                Label {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    visible: root.saving
+                    wrapMode: Text.Wrap
+                    color: ShellTheme.onSurfaceMuted
+                    font.pixelSize: 12
+                    text: qsTr("These filters stay on this device even when search history is off.")
+                }
                 ShellSearchField {
                     id: terms
                     objectName: "emailSearchTerms"
@@ -322,8 +385,8 @@ ShellAppDialog {
             Layout.fillWidth: true
             Layout.leftMargin: 16
             Layout.rightMargin: 16
-            visible: !root.history && !!root.error
-            text: root.error
+            visible: !root.history && !!text
+            text: root.error || (root.attempted && root.saving ? root.mail.smartMailboxError || "" : "")
             textFormat: Text.PlainText
             color: ShellTheme.error
             wrapMode: Text.Wrap
@@ -332,12 +395,14 @@ ShellAppDialog {
             Layout.fillWidth: true
             Layout.margins: 12
             spacing: 6
+            enabled: !root.pending
             component Action: EmailButton {
                 implicitWidth: contentItem.implicitWidth + 22
                 horizontalPadding: 10
             }
             Action {
                 objectName: "emailSearchHistory"
+                visible: !root.saving
                 text: root.history ? qsTr("Filters") : qsTr("History")
                 onClicked: {
                     root.history = !root.history;
@@ -346,6 +411,13 @@ ShellAppDialog {
                     else
                         terms.forceActiveFocus(Qt.TabFocusReason);
                 }
+            }
+            Action {
+                objectName: "emailDeleteSmartMailbox"
+                visible: root.editing
+                enabled: root.ready && !root.mail.smartMailboxBusy
+                text: qsTr("Delete…")
+                onClicked: confirm.open()
             }
             Item { Layout.fillWidth: true }
             Action {
@@ -368,8 +440,53 @@ ShellAppDialog {
                 visible: !root.history
                 highlighted: true
                 enabled: root.ready && root.hasCriteria && !root.error && !root.loadingFolders
-                text: qsTr("Search")
+                    && (!root.saving || (!!mailboxName.text.trim() && !root.mail.smartMailboxBusy))
+                text: root.saving ? qsTr("Save") : qsTr("Search")
                 onClicked: root.submit()
+            }
+        }
+    }
+
+    ShellAppDialog {
+        id: confirm
+        objectName: "emailDeleteSmartMailboxDialog"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(408, root.width - 12)
+        modal: true
+        focus: true
+        title: qsTr("Delete Smart Mailbox?")
+        closePolicy: Popup.CloseOnEscape
+        onOpened: cancel.forceActiveFocus(Qt.TabFocusReason)
+        contentItem: ColumnLayout {
+            spacing: 16
+            Label {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                color: ShellTheme.onSurface
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                text: qsTr("Remove “%1” and its saved filters from this device? All messages will stay in their folders.")
+                    .arg(root.mailbox?.name || "")
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                EmailButton {
+                    id: cancel
+                    objectName: "emailCancelDeleteSmartMailbox"
+                    text: qsTr("Cancel")
+                    onClicked: confirm.reject()
+                }
+                EmailButton {
+                    objectName: "emailConfirmDeleteSmartMailbox"
+                    text: qsTr("Delete")
+                    enabled: root.ready && root.editing && !root.mail.smartMailboxBusy
+                    onClicked: {
+                        confirm.close();
+                        root.attempted = true;
+                        root.mail.deleteSmartMailbox(root.mailbox.id, root.mailbox.revision);
+                    }
+                }
             }
         }
     }

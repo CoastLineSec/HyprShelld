@@ -162,6 +162,7 @@ private slots:
   void mergesUnifiedInboxDeterministically();
   void snoozeAcrossMailboxes();
   void windowSnoozesLocally();
+  void smartMailboxesUseLiveScopedSearch();
   void searchesBoundedLocalMailAcrossAccounts();
   void rejectsLateSearchAfterPeerLoss();
   void windowSearchesAndPagesThroughTheEngine();
@@ -525,6 +526,59 @@ void EmaildMailboxServiceTest::unifiedMailboxesPreserveAliasesAcrossProviders() 
   QCOMPARE(unified("junk").size(), 3);
   QVERIFY(call("GetUnifiedPage", {QStringLiteral("archive"), 0LL, QString{}, 10u})
               .contains("error"));
+}
+
+void EmaildMailboxServiceTest::smartMailboxesUseLiveScopedSearch() {
+  using namespace Qt::StringLiterals;
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  QVERIFY(storage.open().ok());
+  const auto personal = binding(u"Personal"_s), work = binding(u"Work"_s);
+  const auto home = id(), office = id(), first = id(), second = id();
+  seed(storage, personal, home, {envelope(first, 1, 1000)});
+  seed(storage, work, office, {envelope(second, 1, 2000)});
+  EmailEngineService service(storage, nullptr, [&](const QString &owner) {
+    return owner == app.baseService();
+  });
+  QVERIFY(engine.registerObject(emailObjectPath, &service,
+      QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals));
+  const QVariantMap query{{"sender", "avery"}, {"profileId", work.profileId}, {"folderId", office}};
+  auto invalid = query;
+  invalid["folderId"] = home;
+  QVERIFY(call("SaveSmartMailbox", {QString{}, 0ULL, "Private", invalid}).contains("error"));
+  const auto created = call("SaveSmartMailbox", {QString{}, 0ULL, "Private", query});
+  const auto key = created.value("savedId").toString();
+  QVERIFY(EmailStorage::validOpaqueId(key));
+  QVERIFY(!call("GetSnapshot", {}).contains("mailboxes"));
+  QVERIFY(call("SaveSmartMailbox", {QString{}, 0ULL, "PRIVATE", query}).value("error")
+              .toString().endsWith(".DuplicateMailboxName"));
+  storage.close();
+  QVERIFY(storage.open().ok());
+  HyprShelld::EmailClient client(app, nullptr, [&](const auto &, const auto &owner) {
+    return owner == engine.baseService();
+  });
+  client.start();
+  QTRY_VERIFY(!client.busy() && !client.smartMailboxBusy() && client.messages().size() == 2);
+  QCOMPARE(client.smartMailboxes().size(), 1);
+  client.setRememberSearches(true);
+  QVERIFY(client.openSmartMailbox(key));
+  QTRY_VERIFY(!client.busy() && client.messages().size() == 1);
+  QCOMPARE(client.messages().first().toMap().value("messageId"), second);
+  QVERIFY(client.searchHistory().isEmpty());
+  QSignalSpy saved(&client, &HyprShelld::EmailClient::smartMailboxSaved);
+  client.saveSmartMailbox(key, 1, u"Both"_s, {{"unread", true}});
+  QTRY_COMPARE(saved.size(), 1);
+  QCOMPARE(saved.first().first().toString(), key);
+  QVERIFY(client.openSmartMailbox(key));
+  QTRY_VERIFY(!client.busy() && client.messages().size() == 2);
+  QVERIFY(call("DeleteSmartMailbox", {key, 1ULL}).value("error").toString().endsWith(".Conflict"));
+  QVERIFY(call("SaveSmartMailbox", {key, 1ULL, "Old", query}).value("error").toString().endsWith(".Conflict"));
+  client.deleteSmartMailbox(key, 2);
+  QTRY_VERIFY(!client.smartMailboxBusy() && !client.busy() && client.smartMailboxes().isEmpty());
+  QVERIFY(!client.searchActive() && client.searchHistory().isEmpty());
+  QCOMPARE(client.messages().size(), 2);
+  service.setAuthorityAvailable(false);
+  QVERIFY(call("ListSmartMailboxes", {}).contains("error"));
 }
 
 void EmaildMailboxServiceTest::searchesBoundedLocalMailAcrossAccounts() {

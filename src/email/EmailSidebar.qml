@@ -10,6 +10,10 @@ ShellSectionBackground {
 
     required property var profiles
     required property var folders
+    property var smartMailboxes: []
+    property string activeSmartMailbox: ""
+    property string smartMailboxError: ""
+    property bool smartReady: false
     property string selectedProfileId: ""
     property string selectedFolderId: ""
     property bool localDrafts: false
@@ -21,6 +25,9 @@ ShellSectionBackground {
     signal localDraftsRequested()
     signal localOutboxRequested()
     signal accountsRequested()
+    signal smartSelected(string id)
+    signal editSmartRequested(var mailbox)
+    signal reloadSmartRequested()
 
     color: ControlMetrics.structured ? ShellTheme.canvas : ShellTheme.card
     clip: true
@@ -66,7 +73,7 @@ ShellSectionBackground {
                         ShellItemDelegate {
                             id: master
                             required property var modelData
-                            readonly property bool selected: root.selectedProfileId === modelData.profileId
+                            readonly property bool selected: !root.activeSmartMailbox && root.selectedProfileId === modelData.profileId
                             objectName: "emailProfile-" + modelData.profileId
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
@@ -97,6 +104,97 @@ ShellSectionBackground {
                                     font.weight: master.selected ? Font.DemiBold : Font.Medium
                                     color: ShellTheme.onSurface
                                 }
+                            }
+                        }
+                    }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 6
+                    spacing: 3
+                    visible: smart.count > 0 || !!root.smartMailboxError
+                    Label {
+                        Layout.fillWidth: true
+                        text: qsTr("Smart Mailboxes")
+                        font.weight: Font.DemiBold
+                        color: ShellTheme.onSurfaceMuted
+                        Accessible.role: Accessible.Heading
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        visible: !!text
+                        text: root.smartMailboxError
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        color: ShellTheme.error
+                    }
+                    EmailButton {
+                        objectName: "emailReloadSmartMailboxes"
+                        visible: !!root.smartMailboxError
+                        enabled: root.smartReady
+                        text: qsTr("Reload")
+                        Accessible.name: qsTr("Reload Smart Mailboxes")
+                        onClicked: root.reloadSmartRequested()
+                    }
+                    Repeater {
+                        id: smart
+                        model: root.smartMailboxes
+                        RowLayout {
+                            id: entry
+                            required property var modelData
+                            readonly property bool selected: root.activeSmartMailbox === modelData.id
+                            Layout.fillWidth: true
+                            spacing: 4
+                            enabled: root.smartReady
+                            ShellItemDelegate {
+                                id: mailbox
+                                objectName: "emailSmartMailbox-" + entry.modelData.id
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                implicitHeight: ControlMetrics.precise ? 36 : 40
+                                horizontalPadding: 10
+                                Accessible.name: entry.modelData.name
+                                Accessible.selected: entry.selected
+                                onClicked: root.smartSelected(entry.modelData.id)
+                                background: EmailHighlight {
+                                    selected: entry.selected
+                                    hovered: mailbox.hovered
+                                    pressed: mailbox.down
+                                    focused: mailbox.visualFocus
+                                }
+                                contentItem: RowLayout {
+                                    spacing: 10
+                                    EmailIcon {
+                                        name: "smart"
+                                        color: ShellTheme.accentText
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
+                                        text: entry.modelData.name
+                                        textFormat: Text.PlainText
+                                        elide: Text.ElideRight
+                                        font.weight: entry.selected ? Font.DemiBold : Font.Medium
+                                        color: ShellTheme.onSurface
+                                    }
+                                }
+                            }
+                            EmailButton {
+                                id: edit
+                                objectName: "emailEditSmartMailbox-" + entry.modelData.id
+                                implicitWidth: 34
+                                implicitHeight: 34
+                                padding: 9
+                                horizontalPadding: 9
+                                Accessible.name: qsTr("Edit Smart Mailbox %1").arg(entry.modelData.name)
+                                ToolTip.text: qsTr("Edit Smart Mailbox")
+                                ToolTip.visible: hovered
+                                contentItem: EmailIcon {
+                                    name: "drafts"
+                                    color: edit.enabled ? ShellTheme.onSurface : ShellTheme.onSurfaceDisabled
+                                }
+                                onClicked: root.editSmartRequested(entry.modelData)
                             }
                         }
                     }

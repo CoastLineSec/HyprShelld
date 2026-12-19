@@ -8,6 +8,18 @@
 
 namespace HyprShelld::MailSearch {
 
+inline constexpr int maximumMailboxes = 64;
+
+inline bool validName(const QString &name) {
+  if (name.isEmpty() || name.size() > 80 || name != name.trimmed() || !name.isValidUtf16())
+    return false;
+  for (const auto ch : name)
+    if (ch.category() == QChar::Other_Control || ch.category() == QChar::Other_Format ||
+        ch == QChar::LineSeparator || ch == QChar::ParagraphSeparator)
+      return false;
+  return true;
+}
+
 struct Query {
   QVariantMap fields;
   qint64 fromUtcMs = 0;

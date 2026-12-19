@@ -265,6 +265,23 @@ Press **Down** to reach the list. Use **Up** and **Down** to move,
 **Escape** in the field or list, **Stop** while searching, or **Done**
 returns to the mailbox.
 
+### Save a Smart Mailbox
+
+1. Open **Filters…** and choose criteria. For example, select an account,
+   enter a sender and check **Unread**.
+2. Check **Save as a Smart Mailbox**, give it a unique name and choose **Save**.
+3. Select the name under **Smart Mailboxes** to see current matches.
+   Syncing mail or changing a matching message can change this list.
+4. Use the pencil beside the name to change its name or filters. To remove
+   it, choose **Delete…** and confirm. Deleting a Smart Mailbox leaves
+   the original messages and folders alone.
+
+You can save up to 64 searches on this device. The name and filters survive
+restart even when search history is off. **All accounts** includes accounts
+you add later. An account-specific search disappears while its account is
+paused and is deleted when the local profile is removed. If its folder is
+gone, edit the search and choose another folder.
+
 ### Control search history
 
 Open **Filters… → History**. **Remember searches for this session** starts

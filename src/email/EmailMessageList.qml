@@ -14,8 +14,11 @@ ShellSectionBackground {
     readonly property bool searching: mail.searching === true
     readonly property bool results: mail.searchActive === true
     readonly property var criteria: results ? mail.searchQuery : ({})
-    readonly property bool searchReady: canSearch && !lifecycleBlocked && !changingFlags && mail.available
+    readonly property bool smartReady: !lifecycleBlocked && !changingFlags && mail.available
         && mail.transfer?.state !== "downloading" && (!mail.busy || searching)
+    readonly property bool searchReady: canSearch && smartReady
+    readonly property string smartTitle: mail.activeSmartMailbox
+        ? Array.from(mail.smartMailboxes || []).find(item => item.id === mail.activeSmartMailbox)?.name || "" : ""
     readonly property string searchScope: mail.available ? JSON.stringify(Array.from(mail.profiles || [])
         .filter(item => item.syncEligible && !item.unified).map(item => item.draftScope).sort()) : ""
     onSearchScopeChanged: {
@@ -24,6 +27,7 @@ ShellSectionBackground {
     }
     readonly property bool filtering: filters.visible
     signal searchRequested(var query)
+    signal smartSaved(string mailboxId)
     signal endSearch()
     property string selectedMessageId: ""
     property string attachmentMessageId: ""
@@ -83,6 +87,11 @@ ShellSectionBackground {
             filters.show(Object.assign({}, criteria, {text: search.text}));
     }
 
+    function editSmartMailbox(mailbox) {
+        if (smartReady)
+            filters.show(mailbox.query, mailbox);
+    }
+
     function focusSearch() {
         search.forceActiveFocus(Qt.ShortcutFocusReason);
         search.selectAll();
@@ -138,8 +147,9 @@ ShellSectionBackground {
     EmailSearchDialog {
         id: filters
         mail: root.mail
-        ready: root.searchReady
+        ready: editing ? root.smartReady : root.searchReady
         onSubmitted: query => root.submit(query)
+        onSaved: mailboxId => root.smartSaved(mailboxId)
     }
 
     function conversationRows(messages) {
@@ -353,10 +363,11 @@ ShellSectionBackground {
                 }
             }
             Label {
+                objectName: "emailMessageListTitle"
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 text: root.selecting ? qsTr("%1 selected").arg(root.selection.length)
-                    : root.results ? qsTr("Search results") : root.folderName || qsTr("Messages")
+                    : root.results ? root.smartTitle || qsTr("Search results") : root.folderName || qsTr("Messages")
                 textFormat: Text.PlainText
                 color: ShellTheme.onSurface
                 font.pixelSize: root.selecting && root.width < 350 ? 15 : ControlMetrics.precise ? 17 : 20
@@ -534,7 +545,7 @@ ShellSectionBackground {
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: ShellScrollBar { id: scroll }
             Accessible.role: Accessible.List
-            Accessible.name: root.results ? qsTr("Search results") : root.folderName
+            Accessible.name: root.results ? root.smartTitle || qsTr("Search results") : root.folderName
             Keys.onPressed: event => {
                 if (root.lifecycleBlocked || root.changingFlags || currentIndex < 0 || currentIndex >= count)
                     return;

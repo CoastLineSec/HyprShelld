@@ -37,7 +37,7 @@ Item {
     readonly property bool canManage: syncTarget && mail.available && !!mail.setMessageFlag
     readonly property bool canOrganize: canManage && !!mail.organizeMessages
     readonly property bool flagsReady: canManage && canRespond && !readingPending && !syncing && !snooze.visible && !snooze.pending
-        && !changingFlags && !organization.pending && !organization.visible
+        && !messageList.filtering && !changingFlags && !organization.pending && !organization.visible
     readonly property string flagScope: JSON.stringify([selectedProfileId, selectedFolderId,
         selectedProfile.unified ? profiles.filter(item => item.syncEligible && !item.unified)
             .map(item => item.draftScope).sort() : selectedProfile.draftScope])
@@ -216,6 +216,17 @@ Item {
         if (compact)
             compactPage = 1;
         mail.selectFolder(profileId, folderId);
+    }
+
+    function openSmartMailbox(mailboxId) {
+        notification.target = null;
+        clearReader();
+        messageList.clearSelection();
+        if (mail.openSmartMailbox(mailboxId)) {
+            changeFolder("unified-inbox", "");
+            messageList.query = mail.searchQuery.text || "";
+            compactPage = 1;
+        }
     }
 
     function selectLocalDrafts() {
@@ -547,6 +558,13 @@ Item {
                 Layout.fillHeight: true
                 profiles: root.profiles
                 folders: root.folders
+                smartMailboxes: root.mail.smartMailboxes || []
+                activeSmartMailbox: root.mail.activeSmartMailbox || ""
+                smartMailboxError: messageList.filtering ? "" : root.mail.smartMailboxError || ""
+                smartReady: !lifecycleBlocked && messageList.smartReady && !root.mail.smartMailboxBusy
+                onSmartSelected: mailboxId => root.openSmartMailbox(mailboxId)
+                onEditSmartRequested: mailbox => messageList.editSmartMailbox(mailbox)
+                onReloadSmartRequested: root.mail.reloadSmartMailboxes()
                 selectedProfileId: root.selectedProfileId
                 selectedFolderId: root.selectedFolderId
                 localDrafts: root.localDrafts
@@ -613,6 +631,7 @@ Item {
                 snoozeReady: root.snoozeReady && !snooze.visible
                 onSnoozeRequested: (messageId, early) => snooze.show(messageId, early)
                 canSearch: root.syncTarget && !!root.mail.searchMessages
+                onSmartSaved: mailboxId => root.openSmartMailbox(mailboxId)
                 onSearchRequested: values => {
                     notification.target = null;
                     root.clearReader();

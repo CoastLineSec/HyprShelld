@@ -44,6 +44,10 @@ class EmailClient final : public QObject {
     Q_PROPERTY(bool searching READ searching NOTIFY changed)
     Q_PROPERTY(QVariantMap searchQuery READ searchQuery NOTIFY changed)
     Q_PROPERTY(QString searchError READ searchError NOTIFY changed)
+    Q_PROPERTY(QVariantList smartMailboxes READ smartMailboxes NOTIFY changed)
+    Q_PROPERTY(QString activeSmartMailbox READ activeSmartMailbox NOTIFY changed)
+    Q_PROPERTY(QString smartMailboxError READ smartMailboxError NOTIFY changed)
+    Q_PROPERTY(bool smartMailboxBusy READ smartMailboxBusy NOTIFY changed)
     Q_PROPERTY(bool rememberSearches READ rememberSearches WRITE setRememberSearches NOTIFY changed)
     Q_PROPERTY(QVariantMap recipientHistory READ recipientHistory NOTIFY recipientHistoryChanged)
     Q_PROPERTY(QVariantList searchHistory READ searchHistory NOTIFY changed)
@@ -92,6 +96,15 @@ public:
     [[nodiscard]] QString searchError() const { return searchError_; }
     [[nodiscard]] bool rememberSearches() const { return rememberSearches_; }
     [[nodiscard]] QVariantList searchHistory() const { return searchHistory_; }
+    [[nodiscard]] QVariantList smartMailboxes() const { return smartMailboxes_; }
+    [[nodiscard]] QString activeSmartMailbox() const { return activeSmartMailbox_; }
+    [[nodiscard]] QString smartMailboxError() const { return smartMailboxError_; }
+    [[nodiscard]] bool smartMailboxBusy() const { return smartMailboxCall_ != nullptr; }
+    Q_INVOKABLE void reloadSmartMailboxes();
+    Q_INVOKABLE void saveSmartMailbox(const QString &id, qulonglong revision,
+                                      const QString &name, const QVariantMap &query);
+    Q_INVOKABLE void deleteSmartMailbox(const QString &id, qulonglong revision);
+    Q_INVOKABLE bool openSmartMailbox(const QString &id);
     void setRememberSearches(bool enabled);
     Q_INVOKABLE void searchMessages(const QVariantMap &query);
     Q_INVOKABLE void clearSearch();
@@ -165,6 +178,8 @@ signals:
     void syncSettingsSaveFailed();
     void readingChanged();
     void searchFoldersChanged();
+    void smartMailboxSaved(const QString &id);
+    void smartMailboxDeleted(const QString &id);
     void recipientHistoryChanged();
     void sendCountdownChanged();
     void outboxChanged();
@@ -200,6 +215,8 @@ private:
     void clearMail();
     void clearSelection();
     void leaveSearch();
+    void resetSmartMailboxes();
+    void requestSmartMailboxes(const QString &method, const QVariantList &arguments = {});
     void clearReading();
     void startChange(const QStringList &ids, const QString &action, const QString &destination, bool organization);
     void dispatchChange();
@@ -332,6 +349,10 @@ private:
     QVariantMap searchQuery_;
     QString searchError_;
     QVariantList searchHistory_;
+    QVariantList smartMailboxes_;
+    QString activeSmartMailbox_;
+    QString smartMailboxError_;
+    QDBusPendingCallWatcher *smartMailboxCall_ = nullptr;
     QVariantMap recipientHistory_;
     QDBusPendingCallWatcher *recipientCall_ = nullptr;
     bool rememberSearches_ = false;

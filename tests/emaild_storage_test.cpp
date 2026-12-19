@@ -249,6 +249,7 @@ private slots:
   void defaultsAndPrivateLayout();
   void revisionedPreferences();
   void undoSendPreferences();
+  void smartMailboxPersistenceAndRetirement();
   void attachmentReminderPreferences();
   void accountConversationPreferences();
   void syncSettingsFollowBackgroundGrant();
@@ -365,7 +366,7 @@ void EmaildStorageTest::defaultsAndPrivateLayout() {
   QVERIFY2(reconciled.ok(), qPrintable(reconciled.detail));
   QCOMPARE(reconciled.revision, quint64(2));
   requirePrivateTree(root, profile.profileId);
-  QCOMPARE(userVersion(root + QStringLiteral("/catalog.sqlite")), 9);
+  QCOMPARE(userVersion(root + QStringLiteral("/catalog.sqlite")), 10);
   QCOMPARE(userVersion(root + QStringLiteral("/profiles/") + profile.profileId +
                        QStringLiteral("/mail.sqlite")),
            int(emailStorageSchemaVersion));
@@ -443,13 +444,14 @@ void EmaildStorageTest::notificationOptInAfterUpgrade() {
   storage.close();
   const auto catalog = root + "/catalog.sqlite";
   QVERIFY(createLegacyDatabase(catalog,
+      "DROP TABLE smart_mailboxes;"
       "ALTER TABLE app_preferences DROP COLUMN attachment_reminders;"
       "ALTER TABLE app_preferences DROP COLUMN undo_send_seconds;"
       "ALTER TABLE profiles DROP COLUMN conversation_view;"
       "ALTER TABLE sync_settings DROP COLUMN notifications_enabled;"
       "ALTER TABLE sync_settings DROP COLUMN preview; PRAGMA user_version=5;"));
   QVERIFY(storage.open().ok());
-  QCOMPARE(userVersion(catalog), 9);
+  QCOMPARE(userVersion(catalog), 10);
   const auto upgraded = storage.snapshot();
   QCOMPARE(upgraded.revision, revision);
   QCOMPARE(upgraded.profiles.first().syncSettings, schedule);
@@ -832,6 +834,7 @@ void EmaildStorageTest::accountConversationPreferences() {
   QVERIFY(storage.setPreferences(before.revision, before.preferences).ok());
   storage.close();
   QVERIFY(createLegacyDatabase(root + "/catalog.sqlite",
+      "DROP TABLE smart_mailboxes;"
       "ALTER TABLE app_preferences DROP COLUMN attachment_reminders;"
       "ALTER TABLE app_preferences DROP COLUMN undo_send_seconds;"
       "ALTER TABLE profiles DROP COLUMN conversation_view; PRAGMA user_version=6;"));
@@ -895,10 +898,11 @@ void EmaildStorageTest::undoSendPreferences() {
   QVERIFY(saved.ok());
   storage.close();
   QVERIFY(createLegacyDatabase(catalog,
+      "DROP TABLE smart_mailboxes;"
       "ALTER TABLE app_preferences DROP COLUMN attachment_reminders;"
       "ALTER TABLE app_preferences DROP COLUMN undo_send_seconds; PRAGMA user_version=7;"));
   QVERIFY(storage.open().ok());
-  QCOMPARE(userVersion(catalog), 9);
+  QCOMPARE(userVersion(catalog), 10);
   QCOMPARE(storage.snapshot().revision, saved.revision);
   QCOMPARE(storage.snapshot().preferences, layout);
 
@@ -931,6 +935,43 @@ void EmaildStorageTest::undoSendPreferences() {
   QCOMPARE(storage.open().error, StorageError::CorruptCatalog);
 }
 
+void EmaildStorageTest::smartMailboxPersistenceAndRetirement() {
+  using namespace Qt::StringLiterals;
+  QTemporaryDir temporary;
+  const auto root = temporary.filePath("emaild");
+  EmailStorage storage(root);
+  QVERIFY(storage.open().ok());
+  const auto profile = binding();
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  storage.close();
+  const auto catalog = root + "/catalog.sqlite";
+  QVERIFY(createLegacyDatabase(catalog, "DROP TABLE smart_mailboxes; PRAGMA user_version=9;"));
+  QVERIFY(storage.open().ok());
+  QCOMPARE(userVersion(catalog), 10);
+  const auto key = id();
+  const QVariantMap query{{"profileId", profile.profileId}, {"unread", true}};
+  QVERIFY(!storage.saveSmartMailbox(key, 0, u"Bad"_s, {{"profileId", profile.profileId}}).ok());
+  QVERIFY(!storage.saveSmartMailbox(key, 0, u"Bad\nName"_s, query).ok());
+  QVERIFY(storage.saveSmartMailbox(key, 0, u"Résumé"_s, query).ok());
+  QVERIFY(!storage.saveSmartMailbox(id(), 0, u"RÉSUMÉ"_s, query).ok());
+  for (int i = 1; i < 64; ++i)
+    QVERIFY(storage.saveSmartMailbox(id(), 0, QString::number(i), {{"starred", true}}).ok());
+  QVERIFY(!storage.saveSmartMailbox(id(), 0, u"Overflow"_s, query).ok());
+  QVERIFY(storage.saveSmartMailbox(key, 1, u"Update"_s, query).ok());
+  storage.close();
+  QVERIFY(storage.open().ok());
+  const auto restored = storage.smartMailboxes();
+  QVERIFY(restored && restored->size() == 64);
+  QVERIFY(storage.prepareProfilePause(profile.profileId, profile.bindingReceipt, 2).ok());
+  const auto paused = storage.smartMailboxes();
+  QVERIFY(paused && paused->size() == 63);
+  QVERIFY(!storage.saveSmartMailbox(key, 2, u"Moved"_s, {{"starred", true}}).ok());
+  QVERIFY(!storage.deleteSmartMailbox(key, 2).ok());
+  const auto retired = storage.retireProfile(profile.profileId, profile.bindingReceipt, 2, u"remove-empty");
+  QVERIFY(retired.ok() && retired.removed);
+  QCOMPARE(scalar(catalog, "SELECT count(*) FROM smart_mailboxes"), 63);
+}
+
 void EmaildStorageTest::attachmentReminderPreferences() {
   QTemporaryDir temporary;
   const auto root = temporary.filePath("emaild");
@@ -944,9 +985,10 @@ void EmaildStorageTest::attachmentReminderPreferences() {
   QVERIFY(saved.ok());
   storage.close();
   QVERIFY(createLegacyDatabase(catalog,
+      "DROP TABLE smart_mailboxes;"
       "ALTER TABLE app_preferences DROP COLUMN attachment_reminders; PRAGMA user_version=8;"));
   QVERIFY(storage.open().ok());
-  QCOMPARE(userVersion(catalog), 9);
+  QCOMPARE(userVersion(catalog), 10);
   QCOMPARE(storage.snapshot().revision, saved.revision);
   QCOMPARE(storage.snapshot().preferences, preferences);
   QVERIFY(storage.snapshot().preferences.attachmentReminders);
@@ -3593,7 +3635,7 @@ PRAGMA user_version=1;
   QCOMPARE(snapshot.preferences.readingPane, QStringLiteral("right"));
   QCOMPARE(snapshot.preferences.undoSendSeconds, 10);
   QVERIFY(snapshot.preferences.attachmentReminders);
-  QCOMPARE(userVersion(root + QStringLiteral("/catalog.sqlite")), 9);
+  QCOMPARE(userVersion(root + QStringLiteral("/catalog.sqlite")), 10);
   QCOMPARE(userVersion(profileRoot + QStringLiteral("/mail.sqlite")), int(emailStorageSchemaVersion));
   QCOMPARE(scalar(profileRoot + QStringLiteral("/mail.sqlite"),
                   "SELECT count(*) FROM pragma_table_info('folders') WHERE "
@@ -4378,6 +4420,7 @@ void EmaildStorageTest::arrivalBaselineOnUpgradeAndRestart() {
     QVERIFY(save(storage, 1).ok());
   }
   QVERIFY(createLegacyDatabase(root + "/catalog.sqlite",
+      "DROP TABLE smart_mailboxes;"
       "ALTER TABLE app_preferences DROP COLUMN attachment_reminders;"
       "ALTER TABLE app_preferences DROP COLUMN undo_send_seconds;"
       "ALTER TABLE profiles DROP COLUMN conversation_view;"

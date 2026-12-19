@@ -253,6 +253,13 @@ CancelSearch, replacement queries and owner or authority loss interrupt
 outstanding searches. Queries and excerpts never enter GetSnapshot, Searchd,
 account configuration or a provider request.
 
+ListSmartMailboxes, SaveSmartMailbox and DeleteSmartMailbox require the
+verified window. Catalog schema 10 stores up to 64 named filters. The engine
+assigns the ID on creation and checks the exact revision on edit and delete.
+Profiles own their scoped filters by foreign key. Only active profiles and
+explicit all-account filters can be listed. Each open runs SearchMessages
+with the saved criteria and the current grants. No results are stored.
+
 SetMessageFlags requires the verified application, active profile, matching
 receipt and generation, one folder and 1–50 distinct message IDs from it.
 Allowed actions are `read`, `unread`, `star` and `unstar`. The engine uses

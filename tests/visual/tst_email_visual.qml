@@ -85,6 +85,8 @@ TestCase {
         for (const style of ["fluid", "structured", "precise", "simple"]) {
             const mode = ["fluid", "precise"].includes(style) ? "dark" : "light";
             for (const layout of ["wide", "compact"]) {
+                for (const state of ["smart", "smart-edit", "smart-delete"])
+                    rows.push({tag: state + "-" + style + "-" + layout, mode, state, style, layout});
                 for (const state of ["snooze", "snoozed", "flags", "flag-retry", "organize", "move", "undo", "junk", "not-junk", "all-junk", "conversation", "expanded", "grouping", "search", "filters", "history", "background", "permission", "notifications", "spelling", "suggestions", "dictionary", "signatures", "signed", "autocomplete", "recipients", "mailto", "linked", "templates", "template-editor"])
                     rows.push({tag: state + "-" + style + "-" + layout, mode, state, style, layout});
                 rows.push({tag: "received-" + style + "-" + layout, mode, state: "received", style, layout});
@@ -362,6 +364,67 @@ TestCase {
         }
     }
 
+    function exerciseSmartMailbox(window, state) {
+        const mail = window.mail;
+        const profileId = "unified-inbox";
+        const names = {inbox: "All Inboxes", sent: "All Sent", trash: "All Trash", junk: "All Junk", snoozed: "Snoozed"};
+        mail.profiles = Object.keys(names).map(role => ({profileId: "unified-" + role,
+            accountName: names[role], role, unified: true, syncEligible: role !== "snoozed"}))
+            .concat(profiles().map(senderProfile));
+        mail.folders = [{profileId, folderId: profileId, name: names.inbox, role: "inbox"}];
+        mail.smartMailboxes = [
+            {id: "studio", name: "Studio proofs", revision: 2, query: {text: "proofs", attachments: true}},
+            {id: "unread", name: "Unread from Avery", revision: 1, query: {sender: "Avery", unread: true}}
+        ];
+        tryCompare(window.view, "selectedProfileId", profileId);
+        const sidebar = findChild(window, window.view.compact ? "emailCompactSidebar" : "emailWideSidebar");
+        const name = state === "smart" ? "emailSmartMailbox-studio" : "emailEditSmartMailbox-studio";
+        tryVerify(() => !!findChild(sidebar, name)?.enabled);
+        const action = findChild(sidebar, name);
+        verify(action.visible);
+        verify(waitForRendering(window.view));
+        const position = action.mapToItem(window.captureRoot, 0, 0);
+        verify(position.x >= -0.5 && position.x + action.width <= window.width + 0.5);
+        verify(position.y >= -0.5 && position.y + action.height <= window.height + 0.5);
+        action.click();
+        if (state === "smart") {
+            const excerpts = ["The proofs are ready. I’ve attached both sizes for you to compare.",
+                "Here are the mountain proofs in the new palette.", "Please review the print proofs for Saturday."];
+            const subjects = ["Lakefront series", "Mountain studies", "Workshop cards"];
+            mail.messages = messages().filter(row => row.messageId !== "calendar").map((row, index) => Object.assign({}, row, {
+                profileId, folderId: "", metadataOnly: true, accountName: row.profileId === "studio" ? "Studio" : "CoastLine",
+                folderName: index === 0 ? "Creative" : "Inbox", subject: subjects[index],
+                hasAttachments: true, searchSnippet: excerpts[index]
+            }));
+            const list = findChild(window, "emailMessageList");
+            tryCompare(list, "count", 3);
+            tryVerify(() => !!list.itemAtIndex(0)?.snippet);
+            compare(findChild(window, "emailMessageListTitle").text, "Studio proofs");
+            compare(findChild(window, "emailSearchScope").text, "All accounts · Attachments");
+            if (!window.view.compact) {
+                window.view.selectMessage("design");
+                mail.reading = {messageId: "design", state: "cached", sourceScope: "coastline",
+                    replyReady: true, plainText: "Hi Alex,\n\n" + excerpts[0] + "\n\nWhich one would you like for the gallery?\n\nAvery"};
+            }
+            return;
+        }
+        const dialog = findChild(window, "emailSearchDialog");
+        tryCompare(dialog, "opened", true);
+        compare(findChild(dialog, "emailSmartMailboxName").text, "Studio proofs");
+        compare(findChild(dialog, "emailSearchTerms").text, "proofs");
+        verify(findChild(dialog, "emailSearchAttachments").checked);
+        verify(findChild(dialog, "emailApplySearch").enabled);
+        const remove = findChild(dialog, "emailDeleteSmartMailbox");
+        verify(remove.enabled && remove.visible);
+        if (state === "smart-delete") {
+            remove.click();
+            const confirm = findChild(window, "emailDeleteSmartMailboxDialog");
+            tryCompare(confirm, "opened", true);
+            verify(findChild(confirm, "emailConfirmDeleteSmartMailbox").enabled);
+            verify(findChild(confirm, "emailCancelDeleteSmartMailbox").activeFocus);
+        }
+    }
+
     function test_capture(data) {
         ShellTheme.previewMode = data.mode;
         if (data.style) {
@@ -383,7 +446,9 @@ TestCase {
         window.view.LayoutMirroring.enabled = data.layout === "rtl";
         window.view.LayoutMirroring.childrenInherit = true;
 
-        if (["snooze", "snoozed"].includes(data.state)) {
+        if (["smart", "smart-edit", "smart-delete"].includes(data.state)) {
+            exerciseSmartMailbox(window, data.state);
+        } else if (["snooze", "snoozed"].includes(data.state)) {
             exerciseSnooze(window, data.state === "snoozed");
         } else if (["mailto", "linked"].includes(data.state)) {
             exerciseMailto(window, data.state);

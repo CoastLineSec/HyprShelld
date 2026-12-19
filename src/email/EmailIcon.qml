@@ -36,6 +36,7 @@ Item {
                     case "read": return "M2 9L12 2L22 9V19Q22 21 20 21H4Q2 21 2 19Z M2 9L12 15L22 9";
                     case "mail": return "M5 4.5H19Q22 4.5 22 7.5V16.5Q22 19.5 19 19.5H5Q2 19.5 2 16.5V7.5Q2 4.5 5 4.5Z M3 6L12 13L21 6";
                     case "inbox": return "M2 13L6 4H18L22 13V20H2Z M2 13H8L10 16H14L16 13H22";
+                    case "smart": return "M3 10A7 7 0 1 1 17 10A7 7 0 1 1 3 10 M15 15L21 21 M7 10H13 M7 7H11";
                     case "reply": return "M9 4L3 10L9 16 M3 10H12Q21 10 21 20";
                     case "replyAll": return "M8 4L2 10L8 16 M14 4L8 10L14 16 M8 10H14Q22 10 22 20";
                     case "forward": return "M15 4L21 10L15 16 M21 10H12Q3 10 3 20";

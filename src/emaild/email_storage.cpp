@@ -3,6 +3,7 @@
 #include "email_attachment.h"
 #include "email_organization.h"
 #include "email_recipients.h"
+#include "email_search.h"
 #include "email_signature.h"
 #include "email_thread.h"
 
@@ -40,7 +41,7 @@ namespace {
 constexpr auto catalogFileName = "catalog.sqlite";
 constexpr auto profilesDirectoryName = "profiles";
 constexpr auto profileDatabaseName = "mail.sqlite";
-constexpr auto currentCatalogSchema = 9;
+constexpr auto currentCatalogSchema = 10;
 constexpr int currentProfileSchema = emailStorageSchemaVersion;
 constexpr auto maximumStoredText = 1024 * 1024;
 constexpr auto maximumImapFolderIdentity = 1024;
@@ -836,6 +837,26 @@ PRAGMA user_version=6;
       return false;
     }
     version = 9;
+  }
+  if (version == 9) {
+    constexpr auto mailboxes = R"SQL(
+CREATE TABLE smart_mailboxes (
+  id TEXT PRIMARY KEY,
+  revision INTEGER NOT NULL CHECK(revision >= 1),
+  name TEXT NOT NULL,
+  name_key TEXT NOT NULL UNIQUE,
+  profile_id TEXT REFERENCES profiles(profile_id) ON DELETE CASCADE,
+  query TEXT NOT NULL
+);
+PRAGMA user_version=10;
+)SQL";
+    if (!begin(database))
+      return false;
+    if (!execute(database, mailboxes) || !commit(database)) {
+      rollback(database);
+      return false;
+    }
+    version = 10;
   }
   return version == currentCatalogSchema;
 }
@@ -6800,6 +6821,108 @@ ImapFolderQueryResult EmailStorage::searchFolders(const ProfileScope &scope) con
   if (const auto open = impl_->openBoundProfile(scope, database, nullptr, true); !open.ok())
     return {open};
   return readFolderInventory(database.get(), scope.generation);
+}
+
+std::optional<QVariantList> EmailStorage::smartMailboxes() const {
+  using namespace Qt::StringLiterals;
+  QMutexLocker lock(&impl_->mutex);
+  Statement list;
+  if (!impl_->ensureMutable().ok() || !list.prepare(impl_->catalog.get(), R"SQL(
+SELECT id,revision,name,profile_id,query FROM smart_mailboxes
+WHERE profile_id IS NULL OR profile_id IN (SELECT profile_id FROM profiles WHERE activation_state='active')
+ORDER BY name_key
+)SQL"))
+    return {};
+  QVariantList result;
+  for (;;) {
+    const auto step = sqlite3_step(list.get());
+    if (step == SQLITE_DONE)
+      return result;
+    if (step != SQLITE_ROW || result.size() >= MailSearch::maximumMailboxes ||
+        sqlite3_column_bytes(list.get(), 4) > 16384)
+      return {};
+    const auto id = readTextColumn(list.get(), 0);
+    const auto revision = readUnsignedColumn(list.get(), 1);
+    const auto name = readTextColumn(list.get(), 2);
+    const auto profile = readTextColumn(list.get(), 3);
+    const auto fields = QJsonDocument::fromJson(readTextColumn(list.get(), 4).toUtf8()).object().toVariantMap();
+    const auto parsed = MailSearch::parse(fields);
+    if (!validUuid(id) || !revision || !MailSearch::validName(name) || !parsed ||
+        parsed->fields != fields || fields.value(u"profileId"_s).toString() != profile)
+      return {};
+    result.append(QVariantMap{{u"id"_s, id}, {u"revision"_s, revision},
+                               {u"name"_s, name}, {u"query"_s, fields}});
+  }
+}
+
+StorageResult EmailStorage::saveSmartMailbox(const QString &id, quint64 expectedRevision,
+                                             const QString &name, const QVariantMap &query) {
+  using namespace Qt::StringLiterals;
+  const auto parsed = MailSearch::parse(query);
+  if (!validUuid(id) || !MailSearch::validName(name) || !parsed ||
+      !validSqliteUnsigned(expectedRevision) || !validSqliteUnsigned(expectedRevision + 1))
+    return {StorageError::InvalidValue, u"invalid-mailbox"_s};
+  QMutexLocker lock(&impl_->mutex);
+  if (const auto status = impl_->ensureMutable(); !status.ok())
+    return status;
+  auto *db = impl_->catalog.get();
+  const StorageResult failed{StorageError::StorageFailure, u"mailbox-save-failed"_s};
+  if (!begin(db))
+    return failed;
+  auto guard = qScopeGuard([&] { rollback(db); });
+  const auto key = name.normalized(QString::NormalizationForm_C).toCaseFolded();
+  const auto profile = parsed->fields.value(u"profileId"_s).toString();
+  Statement check;
+  if (!check.prepare(db, R"SQL(
+WITH active AS (SELECT profile_id FROM profiles WHERE activation_state='active')
+SELECT (SELECT revision FROM smart_mailboxes WHERE id=?1 AND
+         (profile_id IS NULL OR profile_id IN active)),
+       EXISTS(SELECT 1 FROM smart_mailboxes WHERE name_key=?2 AND id<>?1),
+       (SELECT count(*) FROM smart_mailboxes),
+       EXISTS(SELECT 1 FROM active WHERE ?3='' OR profile_id=?3)
+)SQL") || !bindText(check.get(), 1, id) || !bindText(check.get(), 2, key) ||
+      !bindText(check.get(), 3, profile) || sqlite3_step(check.get()) != SQLITE_ROW)
+    return failed;
+  if (readUnsignedColumn(check.get(), 0) != expectedRevision)
+    return {StorageError::Conflict, u"mailbox-conflict"_s};
+  if (!sqlite3_column_int(check.get(), 3))
+    return {StorageError::ProfileUnavailable, u"mailbox-unavailable"_s};
+  if (sqlite3_column_int(check.get(), 1))
+    return {StorageError::InvalidValue, u"duplicate-mailbox-name"_s};
+  if (!expectedRevision && sqlite3_column_int64(check.get(), 2) >= MailSearch::maximumMailboxes)
+    return {StorageError::InvalidValue, u"mailbox-limit"_s};
+  const auto json = QJsonDocument::fromVariant(parsed->fields).toJson(QJsonDocument::Compact);
+  Statement write;
+  if (sqlite3_step(check.get()) != SQLITE_DONE || !write.prepare(db, expectedRevision
+          ? "UPDATE smart_mailboxes SET revision=?,name=?,name_key=?,profile_id=NULLIF(?,''),query=? WHERE id=?"
+          : "INSERT INTO smart_mailboxes(revision,name,name_key,profile_id,query,id) VALUES(?,?,?,NULLIF(?,''),?,?)") ||
+      !bindUnsigned(write.get(), 1, expectedRevision + 1) || !bindText(write.get(), 2, name) ||
+      !bindText(write.get(), 3, key) || !bindText(write.get(), 4, profile) ||
+      !bindText(write.get(), 5, QString::fromUtf8(json)) || !bindText(write.get(), 6, id) ||
+      sqlite3_step(write.get()) != SQLITE_DONE || sqlite3_changes(db) != 1 || !commit(db))
+    return failed;
+  guard.dismiss();
+  return {};
+}
+
+StorageResult EmailStorage::deleteSmartMailbox(const QString &id, quint64 expectedRevision) {
+  using namespace Qt::StringLiterals;
+  QMutexLocker lock(&impl_->mutex);
+  if (const auto status = impl_->ensureMutable(); !status.ok())
+    return status;
+  if (!validUuid(id) || !expectedRevision || !validSqliteUnsigned(expectedRevision))
+    return {StorageError::InvalidValue, u"invalid-mailbox"_s};
+  Statement remove;
+  auto *db = impl_->catalog.get();
+  if (!remove.prepare(db, R"SQL(
+DELETE FROM smart_mailboxes WHERE id=? AND revision=? AND
+  (profile_id IS NULL OR profile_id IN (SELECT profile_id FROM profiles WHERE activation_state='active'))
+)SQL") || !bindText(remove.get(), 1, id) || !bindUnsigned(remove.get(), 2, expectedRevision) ||
+      sqlite3_step(remove.get()) != SQLITE_DONE)
+    return {StorageError::StorageFailure, u"mailbox-delete-failed"_s};
+  if (!sqlite3_changes(db))
+    return {StorageError::Conflict, u"mailbox-conflict"_s};
+  return {};
 }
 
 std::optional<QVector<EmailProfileBinding>> EmailStorage::activeSearchProfiles() const {

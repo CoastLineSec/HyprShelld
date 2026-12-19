@@ -127,6 +127,10 @@ public slots:
       const QVariantMap &query, qlonglong beforeUtcMs,
       const QString &beforeMessageId, uint limit);
   [[nodiscard]] bool CancelSearch();
+  [[nodiscard]] QVariantMap ListSmartMailboxes();
+  [[nodiscard]] QVariantMap SaveSmartMailbox(const QString &id, qulonglong revision,
+                                              const QString &name, const QVariantMap &query);
+  [[nodiscard]] QVariantMap DeleteSmartMailbox(const QString &id, qulonglong revision);
   [[nodiscard]] QVariantMap OrganizeMessages(
       const QString &profileId, const QString &bindingReceipt, qulonglong generation,
       const QString &folderId, const QStringList &messageIds, const QString &action,

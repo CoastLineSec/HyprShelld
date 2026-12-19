@@ -163,12 +163,40 @@ TestCase {
                     searchFoldersError = "";
                     loadingSearchFolders = true;
                 }
+                property var smartMailboxes: []
+                property string activeSmartMailbox: ""
+                property string smartMailboxError: ""
+                property bool smartMailboxBusy: false
+                signal smartMailboxSaved(string id)
+                signal smartMailboxDeleted(string id)
+                function saveSmartMailbox(id, revision, name, query) {
+                    if (smartMailboxError)
+                        return;
+                    smartMailboxes = [{id: id || "saved", revision: revision + 1, name, query}];
+                    smartMailboxSaved(smartMailboxes[0].id);
+                }
+                function openSmartMailbox(id) {
+                    const item = smartMailboxes.find(entry => entry.id === id);
+                    if (!item)
+                        return false;
+                    activeSmartMailbox = id;
+                    searchActive = true;
+                    searchQuery = item.query;
+                    return true;
+                }
+                function deleteSmartMailbox(id, revision) {
+                    smartMailboxes = smartMailboxes.filter(row => row.id !== id || row.revision !== revision);
+                    if (id === activeSmartMailbox)
+                        clearSearch();
+                    smartMailboxDeleted(id);
+                }
                 property var searchHistory: []
                 property bool rememberSearches: false
                 onRememberSearchesChanged: if (!rememberSearches) clearSearchHistory()
                 function clearSearchHistory() { searchHistory = []; }
                 function removeSearch(index) { searchHistory = searchHistory.filter((row, i) => i !== index); }
                 function clearSearch() {
+                    activeSmartMailbox = "";
                     searchQuery = {};
                     searchActive = false;
                     searchError = "";
@@ -5898,6 +5926,65 @@ TestCase {
         tryVerify(() => !mail.searchActive);
         compare(panel.query, "");
         compare(window.view.selectedMessageId, "");
+    }
+
+    function test_smartMailboxLifecycle() {
+        const window = snoozeWindow(false);
+        const mail = window.mail;
+        mail.searchMessages = () => {};
+        const dialog = findChild(window, "emailSearchDialog");
+        const apply = findChild(dialog, "emailApplySearch");
+        const name = findChild(dialog, "emailSmartMailboxName");
+        findChild(window, "emailSearchFilters").click();
+        tryCompare(dialog, "opened", true);
+        findChild(dialog, "emailSearchUnread").click();
+        findChild(dialog, "emailSaveSmartMailbox").click();
+        verify(name.visible && !apply.enabled);
+        name.text = "  New mail  ";
+        mail.smartMailboxError = "Choose another name.";
+        apply.click();
+        verify(dialog.opened);
+        compare(mail.smartMailboxes.length, 0);
+        mail.smartMailboxError = "";
+        apply.click();
+        tryCompare(dialog, "opened", false);
+        compare(mail.activeSmartMailbox, "saved");
+        verify(mail.searchQuery.unread);
+        compare(mail.searchHistory.length, 0);
+        const title = findChild(window, "emailMessageListTitle");
+        tryCompare(title, "text", "New mail");
+        findChild(window, "emailEndSearch").click();
+        verify(!mail.searchActive);
+        tryVerify(() => !!findChild(window.view, "emailSmartMailbox-saved")?.enabled);
+        findChild(window.view, "emailSmartMailbox-saved").click();
+        tryCompare(mail, "activeSmartMailbox", "saved");
+        findChild(window.view, "emailEditSmartMailbox-saved").click();
+        tryCompare(dialog, "opened", true);
+        verify(findChild(dialog, "emailSearchUnread").checked);
+        compare(name.text, "New mail");
+        name.text = "Starred";
+        findChild(dialog, "emailSearchStarred").click();
+        apply.click();
+        tryCompare(dialog, "opened", false);
+        tryCompare(title, "text", "Starred");
+        verify(mail.searchQuery.starred);
+        compare(mail.smartMailboxes[0].revision, 2);
+        findChild(window.view, "emailEditSmartMailbox-saved").click();
+        tryCompare(dialog, "opened", true);
+        const remove = findChild(dialog, "emailDeleteSmartMailbox");
+        const confirm = findChild(dialog, "emailDeleteSmartMailboxDialog");
+        remove.click();
+        tryCompare(confirm, "opened", true);
+        findChild(confirm, "emailCancelDeleteSmartMailbox").click();
+        tryCompare(confirm, "opened", false);
+        compare(mail.smartMailboxes.length, 1);
+        remove.click();
+        tryCompare(confirm, "opened", true);
+        findChild(confirm, "emailConfirmDeleteSmartMailbox").click();
+        tryCompare(dialog, "opened", false);
+        compare(mail.smartMailboxes.length, 0);
+        verify(!mail.searchActive);
+        compare(mail.messages.length, 2);
     }
 
     function test_searchFiltersAndHistoryAtMinimumSize() {

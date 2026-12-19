@@ -678,6 +678,10 @@ public:
   [[nodiscard]] ConversationResult conversations(const ProfileScope &scope,
                                                   const QStringList &anchors) const;
   [[nodiscard]] std::optional<QVector<EmailProfileBinding>> activeSearchProfiles() const;
+  [[nodiscard]] std::optional<QVariantList> smartMailboxes() const;
+  [[nodiscard]] StorageResult saveSmartMailbox(const QString &id, quint64 expectedRevision,
+                                                const QString &name, const QVariantMap &query);
+  [[nodiscard]] StorageResult deleteSmartMailbox(const QString &id, quint64 expectedRevision);
   [[nodiscard]] ImapFolderQueryResult searchFolders(const ProfileScope &scope) const;
   [[nodiscard]] MessageSearchResult searchMessages(
       const ProfileScope &scope, const MessageSearch &search, qsizetype limit,

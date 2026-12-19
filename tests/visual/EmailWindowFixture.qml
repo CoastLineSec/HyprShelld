@@ -148,6 +148,21 @@ ApplicationWindow {
         property var messages: []
         property bool searchActive: false
         property var searchQuery: ({})
+        property var smartMailboxes: []
+        property string activeSmartMailbox: ""
+        function openSmartMailbox(mailboxId) {
+            const mailbox = smartMailboxes.find(row => row.id === mailboxId);
+            if (!mailbox)
+                return false;
+            activeSmartMailbox = mailboxId;
+            searchMessages(mailbox.query);
+            return true;
+        }
+        function saveSmartMailbox(mailboxId, revision, name, query) {
+            smartMailboxes = smartMailboxes.concat([{id: mailboxId || "new", name, query, revision: revision + 1}]);
+            smartMailboxSaved(mailboxId || "new");
+        }
+        signal smartMailboxSaved(string mailboxId)
         property bool rememberSearches: true
         property var recipientHistory: ({})
         function requestRecipientHistory(scope, action, address) {

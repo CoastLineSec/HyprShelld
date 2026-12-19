@@ -282,6 +282,11 @@ public:
     QVariantMap nextMailbox;
     QStringList inclusions;
     int unifiedReads = 0;
+    QVariantList smartRows;
+    int smartReads = 0;
+    int smartChanges = 0;
+    bool delaySmart = false;
+    QString smartError;
     QList<QVariantMap> searches;
     QVariantList searchRows;
     bool delaySearch = false;
@@ -631,6 +636,39 @@ public slots:
         return !badAck;
     }
 
+    QVariantMap ListSmartMailboxes()
+    {
+        ++smartReads;
+        return {{"mailboxes", smartRows}};
+    }
+
+    QVariantMap SaveSmartMailbox(const QString &id, qulonglong revision, const QString &name, const QVariantMap &query)
+    {
+        ++smartChanges;
+        if (delaySmart) {
+            delayed = message();
+            setDelayedReply(true);
+            return {};
+        }
+        if (!smartError.isEmpty()) {
+            sendErrorReply(QStringLiteral("org.hyprshelld.Email1.Error.") + smartError, "private engine detail");
+            return {};
+        }
+        const auto key = id.isEmpty() ? QUuid::createUuid().toString(QUuid::WithoutBraces) : id;
+        if (!badAck)
+            smartRows = {QVariantMap{{"id", key}, {"revision", revision + 1}, {"name", name}, {"query", query}}};
+        return {{"mailboxes", smartRows}, {"savedId", key}};
+    }
+
+    QVariantMap DeleteSmartMailbox(const QString &id, qulonglong revision)
+    {
+        ++smartChanges;
+        const auto row = smartRows.value(0).toMap();
+        if (!badAck && row.value("id") == id && row.value("revision").toULongLong() == revision)
+            smartRows.clear();
+        return {{"mailboxes", smartRows}};
+    }
+
     QVariantMap SearchMessages(const QVariantMap &query, qlonglong beforeDate, const QString &beforeId, uint limit)
     {
         searches.append(query);
@@ -921,6 +959,158 @@ private slots:
         client.clearSearch();
         QTRY_VERIFY(!client.searchActive() && !client.busy() && client.messages().size() == 1);
         QVERIFY(!client.messages().first().toMap().contains("searchSnippet"));
+    }
+
+    void smartMailboxesReopenRefreshAndReturnToInbox()
+    {
+        FakeEmailRuntime runtime(imapSnapshot());
+        QVERIFY(runtime.start());
+        QString id;
+        {
+            EmailClient client(draftBus(), nullptr, testEngine);
+            QSignalSpy saved(&client, &EmailClient::smartMailboxSaved);
+            client.start();
+            QTRY_VERIFY(client.available() && !client.smartMailboxBusy() && !client.busy());
+            QCOMPARE(runtime.smartReads, 1);
+            client.saveSmartMailbox({}, 0, "  Unread plans  ",
+                                    {{"text", "  plans "}, {"profileId", profileId}, {"folderId", inboxId}, {"unread", true}});
+            QTRY_COMPARE(saved.size(), 1);
+            id = saved.first().first().toString();
+            const auto row = client.smartMailboxes().value(0).toMap();
+            QCOMPARE(row.value("id").toString(), id);
+            QCOMPARE(row.value("revision").toULongLong(), 1ULL);
+            QCOMPARE(row.value("name").toString(), "Unread plans");
+            QCOMPARE(row.value("query").toMap().value("text").toString(), "plans");
+            QVERIFY(client.searchHistory().isEmpty() && runtime.searches.isEmpty());
+        }
+
+        EmailClient client(draftBus(), nullptr, testEngine);
+        client.start();
+        QTRY_VERIFY(client.smartMailboxes().size() == 1 && !client.busy());
+        client.setRememberSearches(true);
+        client.selectProfile("unified-snoozed");
+        QTRY_VERIFY(!client.busy() && runtime.roles.contains("snoozed"));
+        QVERIFY(!client.openSmartMailbox(messageId));
+        QVERIFY(client.openSmartMailbox(id));
+        QTRY_VERIFY(!client.busy() && runtime.searches.size() == 1);
+        QCOMPARE(client.activeSmartMailbox(), id);
+        QCOMPARE(runtime.searches.first().value("profileId").toString(), profileId);
+        QCOMPARE(runtime.searches.first().value("folderId").toString(), inboxId);
+        QVERIFY(client.searchActive() && client.messages().isEmpty() && client.searchHistory().isEmpty());
+
+        auto hit = cachedHeader();
+        hit.insert(QVariantMap{{"accountName", "Personal"}, {"folderName", "Inbox"},
+                               {"searchSnippet", "plans"}, {"hasAttachments", false}});
+        runtime.searchRows = {hit};
+        emit runtime.MailboxChanged(profileId, "metadata-ready", {});
+        QTRY_VERIFY(!client.busy() && client.messages().size() == 1);
+        QCOMPARE(client.messages().first().toMap().value("profileId").toString(), "unified-inbox");
+        QVERIFY(client.messages().first().toMap().value("folderId").toString().isEmpty());
+        runtime.searchRows.clear();
+        client.setMessageFlag({messageId}, "read");
+        QTRY_VERIFY(!client.busy() && runtime.searches.size() == 3);
+        QCOMPARE(runtime.flagRequests.size(), 1);
+        QCOMPARE(runtime.flagRequests.first().at(0).toString(), profileId);
+        QCOMPARE(runtime.flagRequests.first().at(3).toString(), inboxId);
+        QVERIFY(client.messages().isEmpty() && client.searchHistory().isEmpty());
+
+        QSignalSpy saved(&client, &EmailClient::smartMailboxSaved);
+        connect(&client, &EmailClient::smartMailboxSaved, &client, &EmailClient::openSmartMailbox);
+        client.saveSmartMailbox(id, 1, "Starred", {{"starred", true}});
+        QTRY_VERIFY(!client.busy() && saved.size() == 1);
+        QCOMPARE(client.activeSmartMailbox(), id);
+        QCOMPARE(client.smartMailboxes().first().toMap().value("revision").toULongLong(), 2ULL);
+        QVERIFY(client.searchQuery().value("starred").toBool() && client.searchHistory().isEmpty());
+        client.searchMessages({{"text", "ordinary"}});
+        QTRY_VERIFY(!client.busy());
+        QVERIFY(client.activeSmartMailbox().isEmpty() && client.searchHistory().size() == 1);
+        QVERIFY(client.openSmartMailbox(id));
+        QTRY_VERIFY(!client.busy());
+        QSignalSpy removed(&client, &EmailClient::smartMailboxDeleted);
+        client.deleteSmartMailbox(id, 2);
+        QTRY_VERIFY(!client.busy() && removed.size() == 1);
+        QCOMPARE(removed.first().first().toString(), id);
+        QVERIFY(client.smartMailboxes().isEmpty() && !client.searchActive() && client.activeSmartMailbox().isEmpty());
+        QCOMPARE(runtime.roles.last(), "inbox");
+        QVERIFY(runtime.syncRequests.isEmpty() && runtime.bodyRequests.isEmpty() && runtime.moves.isEmpty());
+    }
+
+    void smartMailboxesValidateEditsRepliesAndAuthority()
+    {
+        FakeEmailRuntime runtime(imapSnapshot());
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy saved(&client, &EmailClient::smartMailboxSaved);
+        QSignalSpy removed(&client, &EmailClient::smartMailboxDeleted);
+        client.start();
+        QTRY_VERIFY(client.available() && !client.smartMailboxBusy() && !client.busy());
+        const QVariantMap query{{"profileId", profileId}, {"unread", true}};
+        client.saveSmartMailbox({}, 0, "Empty", {{"profileId", profileId}});
+        client.saveSmartMailbox({}, 0, "Hidden", {{"profileId", accountId}, {"unread", true}});
+        client.saveSmartMailbox({}, 0, "Bidi\u202e", query);
+        client.saveSmartMailbox(messageId, 1, "Unknown", query);
+        client.deleteSmartMailbox(messageId, 1);
+        QCOMPARE(runtime.smartChanges, 0);
+        QVERIFY(!client.smartMailboxError().isEmpty());
+        client.saveSmartMailbox({}, 0, "Unread", query);
+        QTRY_COMPARE(saved.size(), 1);
+        const auto row = client.smartMailboxes().first().toMap();
+        const auto id = row.value("id").toString();
+        client.saveSmartMailbox(id, 2, "Stale", query);
+        client.deleteSmartMailbox(id, 2);
+        QCOMPARE(runtime.smartChanges, 1);
+        QVERIFY(!client.smartMailboxError().isEmpty());
+        for (const auto &error : {"DuplicateMailboxName", "Conflict", "MailboxLimit", "Unknown"}) {
+            runtime.smartError = error;
+            client.saveSmartMailbox(id, 1, "Renamed", query);
+            QTRY_VERIFY(!client.smartMailboxBusy());
+            QVERIFY(!client.smartMailboxError().isEmpty() && !client.smartMailboxError().contains("private"));
+        }
+        runtime.smartError.clear();
+        runtime.badAck = true;
+        client.saveSmartMailbox(id, 1, "Renamed", query);
+        QTRY_VERIFY(!client.smartMailboxBusy());
+        QVERIFY(!client.smartMailboxError().isEmpty() && saved.size() == 1);
+        client.deleteSmartMailbox(id, 1);
+        QTRY_VERIFY(!client.smartMailboxBusy());
+        QVERIFY(!client.smartMailboxError().isEmpty() && removed.isEmpty());
+        runtime.badAck = false;
+
+        auto damaged = row;
+        auto fields = row.value("query").toMap();
+        fields.remove("profileId");
+        damaged["query"] = fields;
+        runtime.smartRows = {damaged};
+        client.reloadSmartMailboxes();
+        QTRY_VERIFY(!client.smartMailboxBusy());
+        QVERIFY(!client.smartMailboxError().isEmpty());
+        QCOMPARE(client.smartMailboxes(), QVariantList{row});
+        runtime.smartRows = {row};
+        QVERIFY(client.openSmartMailbox(id));
+        QTRY_VERIFY(!client.busy() && runtime.searches.size() == 1);
+        QCOMPARE(runtime.searches.first().value("profileId").toString(), profileId);
+        runtime.delaySmart = true;
+        client.saveSmartMailbox(id, 1, "Renamed", query);
+        QTRY_COMPARE(runtime.delayed.type(), QDBusMessage::MethodCallMessage);
+        emit runtime.AuthorityChanged(false);
+        QTRY_VERIFY(!client.available());
+        QVERIFY(client.smartMailboxes().isEmpty() && client.activeSmartMailbox().isEmpty()
+                && !client.smartMailboxBusy() && !client.searchActive());
+        QVERIFY(!client.openSmartMailbox(id));
+        auto changed = row;
+        changed["revision"] = 2ULL;
+        changed["name"] = "Renamed";
+        const QVariantMap reply{{"savedId", id}, {"mailboxes", QVariantList{changed}}};
+        QVERIFY(QDBusConnection::sessionBus().send(runtime.delayed.createReply(QVariant(reply))));
+        auto replacement = imapSnapshot(2);
+        replacement["profiles"] = QVariantList{replacement.value("profiles").toList().last()};
+        replacement["revision"] = 8ULL;
+        runtime.replaceSnapshot(replacement);
+        emit runtime.AuthorityChanged(true);
+        QTRY_VERIFY(client.available() && !client.smartMailboxBusy() && runtime.smartReads >= 3);
+        QVERIFY(client.smartMailboxes().isEmpty() && !client.openSmartMailbox(id));
+        QCOMPARE(saved.size(), 1);
+        QCOMPARE(runtime.searches.size(), 1);
     }
 
     void searchHistoryIsOptionalBoundedAndEphemeral()

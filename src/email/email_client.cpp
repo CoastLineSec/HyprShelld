@@ -247,6 +247,62 @@ QVariantMap normalizedMap(const QVariantMap &map)
     return result;
 }
 
+QVariantMap smartMailbox(const QVariantList &mailboxes, const QString &id)
+{
+    for (const auto &item : mailboxes)
+        if (item.toMap().value(u"id"_s) == id)
+            return item.toMap();
+    return {};
+}
+
+std::optional<QVariantList> smartMailboxPage(const QVariantMap &page, const QHash<QString, QString> &scopes,
+                                             const QVariantList &arguments)
+{
+    const auto entries = variantList(page.value(u"mailboxes"_s));
+    const bool saving = arguments.size() == 4;
+    if (!entries || entries->size() > MailSearch::maximumMailboxes || page.size() != (saving ? 2 : 1))
+        return {};
+
+    QSet<QString> ids, names;
+    QVariantList rows;
+    for (const auto &entry : *entries) {
+        auto row = normalizedMap(variantMap(entry));
+        const auto id = row.value(u"id"_s);
+        const auto revision = row.value(u"revision"_s);
+        const auto name = row.value(u"name"_s);
+        const auto key = name.toString().normalized(QString::NormalizationForm_C).toCaseFolded();
+        const auto query = normalizedMap(variantMap(row.value(u"query"_s)));
+        const auto parsed = MailSearch::parse(query);
+        const auto profile = query.value(u"profileId"_s).toString();
+        // Require every normalized field, including the account and folder.
+        // An incomplete reply must never become a wider saved search.
+        if (row.size() != 4 || !validUuid(id) || ids.contains(id.toString()) || !unsignedInteger(revision)
+            || !revision.toULongLong() || revision.toULongLong() > std::numeric_limits<qint64>::max()
+            || name.typeId() != QMetaType::QString || !MailSearch::validName(name.toString())
+            || names.contains(key) || !parsed || parsed->fields != query)
+            return {};
+        ids.insert(id.toString());
+        names.insert(key);
+        if (!profile.isEmpty() && !scopes.contains(profile))
+            continue;
+        row.insert(u"query"_s, query);
+        rows.append(row);
+    }
+
+    const auto target = arguments.value(0).toString();
+    if (saving) {
+        const auto savedId = page.value(u"savedId"_s);
+        const auto saved = smartMailbox(rows, savedId.toString());
+        if (!validUuid(savedId) || (!target.isEmpty() && target != savedId.toString())
+            || saved.value(u"revision"_s).toULongLong() != arguments.at(1).toULongLong() + 1
+            || saved.value(u"name"_s) != arguments.at(2) || saved.value(u"query"_s) != arguments.at(3))
+            return {};
+    } else if (ids.contains(target)) {
+        return {};
+    }
+    return rows;
+}
+
 bool validRecipientHistory(const QVariantMap &history, const QString &profile,
                            const QString &action, const QString &address)
 {
@@ -1238,7 +1294,9 @@ bool EmailClient::applySnapshot(const QVariantMap &snapshot)
     }
     // Retain selection across preference and draft updates, never across
     // account replacement or loss of the exact authorization generation.
-    if (mailboxScopes_ != mailboxScopes) {
+    const bool scopesChanged = mailboxScopes_ != mailboxScopes;
+    if (scopesChanged) {
+        resetSmartMailboxes();
         syncStatus_.clear();
         syncStatusCall_ = nullptr;
         loadSearchFolders({});
@@ -1286,9 +1344,12 @@ bool EmailClient::applySnapshot(const QVariantMap &snapshot)
         loadMailbox(selectedFolderId_);
     // A paused selection need not prevent loading another active account's
     // preferences. A failed verification on a readable mailbox still wins.
-    if (available() && !directories_.isEmpty() && (!verifiedOwner_.isEmpty() || (!readable && verifyOwner())))
+    if (available() && !mailboxScopes_.isEmpty() && (!verifiedOwner_.isEmpty() || (!readable && verifyOwner()))) {
         for (const auto &scope : directories_.keys())
             loadIdentities(scope);
+        if (scopesChanged)
+            reloadSmartMailboxes();
+    }
     loadSyncStatus();
     return true;
 }
@@ -2444,6 +2505,122 @@ void EmailClient::loadSearchFolders(const QString &profileId)
     emit searchFoldersChanged();
 }
 
+void EmailClient::resetSmartMailboxes()
+{
+    smartMailboxCall_ = nullptr;
+    smartMailboxes_.clear();
+    smartMailboxError_.clear();
+    activeSmartMailbox_.clear();
+}
+
+void EmailClient::reloadSmartMailboxes()
+{
+    requestSmartMailboxes(u"ListSmartMailboxes"_s);
+}
+
+void EmailClient::saveSmartMailbox(const QString &id, qulonglong revision,
+                                   const QString &name, const QVariantMap &query)
+{
+    const auto parsed = MailSearch::parse(query);
+    const auto profile = query.value(u"profileId"_s).toString();
+    const auto title = name.trimmed();
+    if (!MailSearch::validName(title) || !parsed || (!profile.isEmpty() && !mailboxScopes_.contains(profile))
+        || (id.isEmpty() != (revision == 0)) || revision >= std::numeric_limits<qint64>::max()) {
+        smartMailboxError_ = tr("Check the name, account and filters before saving.");
+        emit changed();
+        return;
+    }
+    requestSmartMailboxes(u"SaveSmartMailbox"_s, {id, revision, title, parsed->fields});
+}
+
+void EmailClient::deleteSmartMailbox(const QString &id, qulonglong revision)
+{
+    if (!id.isEmpty() && revision)
+        requestSmartMailboxes(u"DeleteSmartMailbox"_s, {id, revision});
+}
+
+void EmailClient::requestSmartMailboxes(const QString &method, const QVariantList &arguments)
+{
+    if (smartMailboxBusy())
+        return;
+    const auto id = arguments.value(0).toString();
+    if (!available() || mailboxScopes_.isEmpty() || !verifyOwner()) {
+        smartMailboxError_ = tr("Smart Mailboxes are unavailable. Check account access.");
+        emit changed();
+        return;
+    }
+    if (!id.isEmpty() && smartMailbox(smartMailboxes_, id).value(u"revision"_s) != arguments.value(1)) {
+        smartMailboxError_ = tr("This mailbox changed. Reload Smart Mailboxes and try again.");
+        emit changed();
+        return;
+    }
+
+    auto call = QDBusMessage::createMethodCall(verifiedOwner_, QString::fromLatin1(path),
+        QString::fromLatin1(interface), method);
+    call.setArguments(arguments);
+    call.setAutoStartService(false);
+    smartMailboxError_.clear();
+    auto *watcher = new QDBusPendingCallWatcher(connection_.asyncCall(call, timeout), this);
+    smartMailboxCall_ = watcher;
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, arguments, id] {
+        watcher->deleteLater();
+        if (watcher != smartMailboxCall_)
+            return;
+        smartMailboxCall_ = nullptr;
+        const auto reply = watcher->reply();
+        const auto error = reply.errorName();
+        const auto page = normalizedMap(variantMap(reply.arguments().value(0)));
+        const auto rows = reply.type() == QDBusMessage::ReplyMessage && reply.arguments().size() == 1
+            ? smartMailboxPage(page, mailboxScopes_, arguments) : std::nullopt;
+        if (rows) {
+            smartMailboxes_ = *rows;
+            const auto savedId = page.value(u"savedId"_s).toString();
+            if (!activeSmartMailbox_.isEmpty()
+                && smartMailbox(smartMailboxes_, activeSmartMailbox_).value(u"query"_s) != searchQuery_) {
+                if (activeSmartMailbox_ == savedId || batch_)
+                    activeSmartMailbox_.clear();
+                else
+                    clearSearch();
+            }
+            emit changed();
+            if (!savedId.isEmpty())
+                emit smartMailboxSaved(savedId);
+            else if (!id.isEmpty())
+                emit smartMailboxDeleted(id);
+            return;
+        }
+        if (error == u"org.hyprshelld.Email1.Error.DuplicateMailboxName")
+            smartMailboxError_ = tr("A Smart Mailbox already has this name. Choose another.");
+        else if (error == u"org.hyprshelld.Email1.Error.MailboxLimit")
+            smartMailboxError_ = tr("You have %1 Smart Mailboxes. Delete one before adding another.")
+                .arg(MailSearch::maximumMailboxes);
+        else if (error == u"org.hyprshelld.Email1.Error.Conflict")
+            smartMailboxError_ = tr("This mailbox changed. Reload Smart Mailboxes and try again.");
+        else
+            smartMailboxError_ = arguments.isEmpty() ? tr("Could not load Smart Mailboxes. Try again.")
+                : tr("Could not confirm the change. Reload Smart Mailboxes before trying again.");
+        emit changed();
+    });
+    emit changed();
+}
+
+bool EmailClient::openSmartMailbox(const QString &id)
+{
+    const auto row = smartMailbox(smartMailboxes_, id);
+    if (!available() || batch_ || changingSnooze() || row.isEmpty() || !verifyOwner())
+        return false;
+
+    // Saved searches are sidebar destinations, independent of the previously
+    // selected account, local folder or search history setting.
+    clearSelection();
+    selectedProfileId_ = u"unified-inbox"_s;
+    activeSmartMailbox_ = id;
+    searchQuery_ = row.value(u"query"_s).toMap();
+    loadMailbox({});
+    emit changed();
+    return true;
+}
+
 void EmailClient::setRememberSearches(bool enabled)
 {
     if (rememberSearches_ == enabled)
@@ -2481,6 +2658,7 @@ void EmailClient::searchMessages(const QVariantMap &query)
     }
     if (!searchActive())
         folderHistory_ = std::move(pageHistory_);
+    activeSmartMailbox_.clear();
     searchQuery_ = parsed->fields;
     if (rememberSearches_) {
         searchHistory_.removeAll(searchQuery_);
@@ -2499,6 +2677,7 @@ void EmailClient::searchMessages(const QVariantMap &query)
 
 void EmailClient::leaveSearch()
 {
+    activeSmartMailbox_.clear();
     searchError_.clear();
     if (!searchActive())
         return;
@@ -2562,6 +2741,7 @@ void EmailClient::clearMail()
         syncSave_ = nullptr;
         failSyncSettings();
     }
+    resetSmartMailboxes();
     loadSearchFolders({});
     searchHistory_.clear();
     undoGroups_.clear();
