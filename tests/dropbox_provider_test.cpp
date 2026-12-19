@@ -180,6 +180,9 @@ private slots:
     network.responses.enqueue({200, json(refreshed)}); network.responses.enqueue({200, json(account())});
     network.responses.enqueue({200, json({{QStringLiteral("cursor"), QStringLiteral("fresh-cursor")}})});
     provider.checkService(savedAccount(), credential()); QTRY_COMPARE(authorized.size(), 1);
+    const auto checked = qvariant_cast<Accounts::RegisteredServiceAuthorization>(authorized.front().front());
+    QVERIFY(!checked.mailAccessToken.isEmpty() && checked.mailAccessToken != checked.credential.refreshToken);
+    QVERIFY(checked.mailAccessExpiresAtUnixMs > QDateTime::currentMSecsSinceEpoch());
     QCOMPARE(qvariant_cast<Accounts::RegisteredServiceAuthorization>(authorized.front().front()).credential.refreshToken,
              QByteArray("synthetic-old-refresh"));
     QCOMPARE(QUrlQuery(QString::fromUtf8(network.requests.front().body)).queryItemValue(QStringLiteral("grant_type")),

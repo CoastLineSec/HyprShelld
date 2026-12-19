@@ -21,6 +21,7 @@ ShellAppDialog {
     property var subject: null
     property string downloaded
     property bool openDownload: false
+    property bool loaded: false
     readonly property var current: stack[stack.length - 1] ?? ({path: "/", id: ""})
     readonly property var selected: entries[list.currentIndex] ?? null
     readonly property bool locked: client.busy
@@ -44,6 +45,7 @@ ShellAppDialog {
         message = "";
         entries = [];
         stack = [];
+        loaded = false;
         drive = null;
         subject = null;
         list.currentIndex = -1;
@@ -54,6 +56,8 @@ ShellAppDialog {
         if (!drive) {
             drive = folder;
             load([]);
+        } else if (!loaded || folder.downloadable === false) {
+            return;
         } else if (folder.folder) {
             load(stack.concat([folder]));
         } else {
@@ -61,6 +65,7 @@ ShellAppDialog {
         }
     }
     function load(levels) {
+        loaded = false;
         pending = levels;
         const row = levels[levels.length - 1] ?? {path: "/", id: ""};
         action = "";
@@ -151,6 +156,7 @@ ShellAppDialog {
                     panel.message = qsTr("Enable Show in Files for a supported drive in Settings → Online Accounts.");
             } else if (operation === "list") {
                 panel.stack = panel.pending;
+                panel.loaded = true;
                 panel.entries = result.items;
                 list.currentIndex = -1;
                 panel.message = panel.entries.length ? "" : qsTr("This folder is empty.");
@@ -223,7 +229,13 @@ ShellAppDialog {
                     if (!panel.drive)
                         panel.visit(modelData);
                 }
-                onDoubleClicked: if (panel.drive && panel.entries[index] === modelData) panel.visit(modelData)
+                onDoubleClicked: {
+                    const entry = panel.entries[index];
+                    if (panel.drive && entry?.path && entry.path === modelData.path && entry.id === modelData.id) {
+                        list.currentIndex = index;
+                        panel.visit(entry);
+                    }
+                }
                 contentItem: RowLayout {
                     FileIcon {
                         name: !panel.drive ? "drive" : row.modelData.folder ? "folder" : "file"
@@ -247,12 +259,12 @@ ShellAppDialog {
         Flow {
             Layout.fillWidth: true
             spacing: 5
-            visible: !!panel.drive && !panel.action
+            visible: !!panel.drive && panel.loaded && !panel.action
             enabled: !panel.locked
             ShellButton { text: qsTr("New folder"); onClicked: panel.prepare("mkdir") }
             ShellButton { text: qsTr("Upload selection"); enabled: !!panel.listing.selected && !panel.listing.selected.isFolder && !panel.listing.selected.isLink; onClicked: panel.prepare("upload") }
-            ShellButton { text: qsTr("Open"); enabled: !!panel.selected; onClicked: panel.visit(panel.selected) }
-            ShellButton { text: qsTr("Save a copy"); enabled: !!panel.selected && !panel.selected.folder; onClicked: panel.prepare("download") }
+            ShellButton { text: qsTr("Open"); enabled: !!panel.selected && panel.selected.downloadable !== false; onClicked: panel.visit(panel.selected) }
+            ShellButton { text: qsTr("Save a copy"); enabled: !!panel.selected && !panel.selected.folder && panel.selected.downloadable !== false; onClicked: panel.prepare("download") }
             ShellButton { text: qsTr("Rename"); enabled: !!panel.selected; onClicked: panel.prepare("rename") }
             ShellButton { text: qsTr("Move"); enabled: !!panel.selected; onClicked: panel.prepare("move") }
             ShellButton { text: qsTr("Copy"); enabled: !!panel.selected; onClicked: panel.prepare("copy") }
@@ -263,7 +275,7 @@ ShellAppDialog {
                 objectName: "chooseOffline"
                 onClicked: offline.select(panel.selected)
             }
-            ShellButton { text: qsTr("Delete…"); enabled: !!panel.selected; onClicked: panel.prepare("delete") }
+            ShellButton { text: qsTr("Delete…"); enabled: !!panel.selected && !(panel.drive?.provider === "dropbox" && panel.selected.folder); onClicked: panel.prepare("delete") }
         }
         ColumnLayout {
             visible: !!panel.action

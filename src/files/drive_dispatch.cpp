@@ -1,6 +1,7 @@
 #include "drive_dispatch.h"
 #include "drive_authorization.h"
 #include "dav_drive.h"
+#include "dropbox_drive.h"
 #include "graph_drive.h"
 #include "drive_sync.h"
 #include "drive_schedule.h"
@@ -33,6 +34,8 @@ QVariantMap dispatch(const QVariantMap &drive, const QVariantMap &request, const
         const auto adapter = drive.value("adapter").toString();
         if (adapter == "microsoft-graph-files")
             return graph(*access, task, valid);
+        if (adapter == "dropbox-files-api")
+            return dropbox(*access, task, valid);
         if (adapter == "webdav")
             return dav(*access, task, valid);
         return error(QObject::tr("This drive does not support browsing."));

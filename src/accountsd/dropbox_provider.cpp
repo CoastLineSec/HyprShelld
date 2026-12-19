@@ -5,6 +5,7 @@
 #include "component/strict_json.h"
 
 #include <QJsonObject>
+#include <QDateTime>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QRegularExpression>
@@ -277,6 +278,10 @@ void DropboxProvider::acceptTokens(const QJsonObject &object) {
   }
   tokenIdentity_ = identity.toString();
   accessToken_ = access.toString().toUtf8();
+  if (accessToken_ == credential_.refreshToken || accessToken_ == refresh.toString().toUtf8()) {
+    fail(QStringLiteral("invalid-response")); return;
+  }
+  accessExpiresAtUnixMs_ = QDateTime::currentMSecsSinceEpoch() + expiry.toVariant().toLongLong() * 1000;
   if (!refresh.isUndefined()) {
     clear(credential_.refreshToken);
     credential_.refreshToken = refresh.toString().toUtf8();
@@ -321,8 +326,13 @@ void DropboxProvider::acceptCursor(const QJsonObject &object) {
   result.details.resourceId = rootNamespace_;
   result.details.displayName = QStringLiteral("Dropbox");
   result.details.authorizedOperations = {QStringLiteral("read"), QStringLiteral("write")};
+  if (refresh_) {
+    result.mailAccessToken = std::move(accessToken_);
+    result.mailAccessExpiresAtUnixMs = accessExpiresAtUnixMs_;
+  }
   cancel();
   emit serviceAuthorized(result);
+  clear(result.mailAccessToken);
   clear(result.credential.refreshToken);
 }
 
