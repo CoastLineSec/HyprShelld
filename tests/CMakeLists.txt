@@ -4519,11 +4519,13 @@ target_link_libraries(hyprshelld-files-media-test PRIVATE hyprshelld-files-core 
 add_test(NAME files-media COMMAND hyprshelld-files-media-test)
 set_tests_properties(files-media PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
 
-foreach(part IN ITEMS details recovery library)
+foreach(part IN ITEMS details recovery library archive)
     qt_add_executable(hyprshelld-files-${part}-test file_${part}_test.cpp)
     target_link_libraries(hyprshelld-files-${part}-test PRIVATE hyprshelld-files-core Qt6::Test)
     add_test(NAME files-${part} COMMAND hyprshelld-files-${part}-test)
 endforeach()
+
+target_link_libraries(hyprshelld-files-archive-test PRIVATE libzip::zip)
 
 qt_add_executable(hyprshelld-files-view-test files_view_test.cpp)
 target_link_libraries(hyprshelld-files-view-test PRIVATE

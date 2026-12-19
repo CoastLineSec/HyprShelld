@@ -1,0 +1,150 @@
+#include "files/file_archive.h"
+#include "files/transfer_engine.h"
+
+#include <QDir>
+#include <QFile>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+#include <zip.h>
+
+using namespace HyprShelld;
+
+class FileArchiveTest : public QObject {
+    Q_OBJECT
+    QTemporaryDir location;
+    FileArchive archive;
+
+    QString path(const QString &name = {}) const { return name.isEmpty() ? location.path() : location.filePath(name); }
+    QVariantMap source(const QString &name = {}) const { return Transfers::describe(path(name)); }
+    bool write(const QString &name, const QByteArray &data)
+    {
+        QFile file(path(name));
+        return file.open(QIODevice::WriteOnly) && file.write(data) == data.size();
+    }
+    bool zip(const QString &file, const QStringList &names, bool link = false)
+    {
+        zip_t *handle = zip_open(QFile::encodeName(path(file)).constData(), ZIP_CREATE | ZIP_EXCL, nullptr);
+        if (!handle)
+            return false;
+        for (const auto &name : names) {
+            auto *data = zip_source_buffer(handle, "content", 7, 0);
+            if (!data || zip_file_add(handle, name.toUtf8().constData(), data, ZIP_FL_ENC_UTF_8) < 0)
+                return false;
+        }
+        if (link && zip_file_set_external_attributes(handle, 0, 0, ZIP_OPSYS_UNIX, (S_IFLNK | 0777u) << 16) < 0)
+            return false;
+        return zip_close(handle) == 0;
+    }
+
+private slots:
+    void initTestCase()
+    {
+        QVERIFY(location.isValid());
+        archive.setEnabled(true);
+    }
+    void roundTrip()
+    {
+        QVERIFY(QDir().mkpath(path("Tree/Empty")));
+        QVERIFY(write("Tree/Notes ü.txt", "source"));
+        QVERIFY(write("First", "first"));
+        QVERIFY(write("Blank", ""));
+        QSignalSpy saved(&archive, &FileArchive::saved);
+        archive.create({source("Tree"), source("First"), source("Blank")}, source(), "Files");
+        QTRY_VERIFY(!archive.busy());
+        QVERIFY2(archive.error().isEmpty(), qPrintable(archive.error()));
+        QCOMPARE(saved.size(), 1);
+        const auto item = source("Files.zip");
+        archive.browse(item);
+        QTRY_VERIFY(!archive.busy());
+        QVERIFY2(archive.error().isEmpty(), qPrintable(archive.error()));
+        QCOMPARE(archive.items().size(), 5);
+        archive.extract(item, source(), "Extracted");
+        QTRY_VERIFY(!archive.busy());
+        QVERIFY2(archive.error().isEmpty(), qPrintable(archive.error()));
+        QCOMPARE(saved.size(), 2);
+        QVERIFY(QDir(path("Extracted/Tree/Empty")).exists());
+        QFile file(path("Extracted/Tree/Notes ü.txt"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), "source");
+        archive.extract(item, source(), "Extracted");
+        QTRY_VERIFY(!archive.busy());
+        QVERIFY(!archive.error().isEmpty());
+        archive.create({source("Tree")}, source(), "Files.zip");
+        QTRY_VERIFY(!archive.busy());
+        QVERIFY(!archive.error().isEmpty());
+        QCOMPARE(source("Files.zip"), item);
+    }
+
+    void rejected_data()
+    {
+        QTest::addColumn<QStringList>("names");
+        QTest::addColumn<bool>("link");
+        QTest::newRow("traversal") << QStringList{"ok", "a/../../escape"} << false;
+        QTest::newRow("absolute") << QStringList{"/escape"} << false;
+        QTest::newRow("backslash") << QStringList{"..\\escape"} << false;
+        QTest::newRow("case") << QStringList{"OK", "ok"} << false;
+        QTest::newRow("collision") << QStringList{"ok", "ok/nested"} << false;
+        QTest::newRow("nested") << QStringList{QString("a/").repeated(40) + "item"} << false;
+        QTest::newRow("link") << QStringList{"symbolic"} << true;
+    }
+
+    void rejected()
+    {
+        QFETCH(QStringList, names);
+        QFETCH(bool, link);
+        const auto name = QString(QTest::currentDataTag()) + ".zip";
+        QVERIFY(zip(name, names, link));
+        archive.browse(source(name));
+        QTRY_VERIFY(!archive.busy());
+        QVERIFY(!archive.error().isEmpty());
+        QVERIFY(archive.items().isEmpty());
+        archive.extract(source(name), source(), "Denied");
+        QTRY_VERIFY(!archive.busy());
+        QVERIFY(!archive.error().isEmpty());
+        QVERIFY(!QFile::exists(path("Denied")));
+        QVERIFY(!QFile::exists(path("escape")));
+    }
+
+    void unsafeSources()
+    {
+        QVERIFY(QDir().mkpath(path("links")));
+        QVERIFY(write("original", "original"));
+        QVERIFY(QFile::link(path("original"), path("links/reference")));
+        archive.create({source("links")}, source(), "unsafe");
+        QTRY_VERIFY(!archive.busy());
+        QVERIFY(!archive.error().isEmpty());
+        QVERIFY(!QFile::exists(path("unsafe.zip")));
+        const auto before = source("original");
+        QVERIFY(write("original", "changed contents"));
+        archive.create({before}, source(), "changed");
+        QTRY_VERIFY(!archive.busy());
+        QVERIFY(!archive.error().isEmpty());
+        QVERIFY(!QFile::exists(path("changed.zip")));
+        QVERIFY(write("huge", ""));
+        QVERIFY(QFile::resize(path("huge"), 150LL << 20));
+        archive.create({source("huge")}, source(), "large");
+        QTRY_VERIFY(!archive.busy());
+        QVERIFY(!archive.error().isEmpty());
+        QVERIFY(!QFile::exists(path("large.zip")));
+    }
+
+    void cancellation()
+    {
+        QVERIFY(write("large-input", QByteArray(12 << 20, 'q')));
+        archive.create({source("large-input")}, source(), "cancelled");
+        archive.cancel();
+        QTRY_VERIFY(!archive.busy());
+        QVERIFY(!archive.error().isEmpty());
+        QVERIFY(!QFile::exists(path("cancelled.zip")));
+        QVERIFY(QDir(path()).entryList({".hyprshelld-archive-*"}, QDir::Dirs | QDir::Hidden).isEmpty());
+        archive.setEnabled(false);
+        archive.create({source("large-input")}, source(), "disabled");
+        QVERIFY(!archive.busy());
+        QVERIFY(!QFile::exists(path("disabled.zip")));
+        archive.setEnabled(true);
+    }
+};
+
+QTEST_GUILESS_MAIN(FileArchiveTest)
+#include "file_archive_test.moc"

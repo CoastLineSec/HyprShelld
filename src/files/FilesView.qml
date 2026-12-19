@@ -36,7 +36,7 @@ Item {
         onPressedChanged: if (pressed) root.activated()
     }
     onActiveFocusChanged: if (activeFocus && visible) activated()
-    readonly property bool editing: dialogs.editing || operations.editing || recoveryDialogs.editing
+    readonly property bool editing: archive.busy || dialogs.editing || operations.editing || recoveryDialogs.editing
     readonly property bool compact: width < 760
     readonly property bool narrow: width < 560
     readonly property int rail: ControlMetrics.precise ? 182 : 198
@@ -44,7 +44,7 @@ Item {
     property bool enteringPath: false
     readonly property bool ready: enabled && !files.mutating && !opener.busy && !recovery.busy
     readonly property bool canEdit: ready && files.valid && !files.busy
-    readonly property bool shortcuts: activePane && visible && !browser.previewOpen && !collection.visible && ready && !operations.active && !dialogs.active && !recoveryDialogs.active
+    readonly property bool shortcuts: activePane && visible && !browser.previewOpen && !collection.visible && !archive.visible && ready && !operations.active && !dialogs.active && !recoveryDialogs.active
         && !enteringPath && !drawer.visible && !menu.visible
     readonly property string issue: details.error || recovery.error || operations.error || opener.error || files.error
     readonly property var selection: browser.selected
@@ -83,6 +83,12 @@ Item {
     }
     onCompactChanged: if (!compact) drawer.close()
 
+    ArchiveDialog {
+        id: archive
+        files: root.files
+        listing: browser
+    }
+    Shortcut { sequence: "Ctrl+Shift+Z"; enabled: root.shortcuts && operations.selected; onActivated: archive.create() }
     LibraryDialog {
         id: collection
         library: root.library
@@ -421,6 +427,19 @@ Item {
                     visible: !!root.selection
                     text: qsTr("Add tag…")
                     onClicked: collection.show(2, root.files.snapshot(browser.rows)[0].path)
+                }
+                MenuAction {
+                    objectName: "menuArchive"
+                    visible: operations.selected
+                    text: qsTr("Create ZIP…")
+                    onClicked: archive.create()
+                }
+                MenuAction {
+                    objectName: "menuBrowseZip"
+                    visible: !!root.selection && !root.selection.isFolder && !root.selection.isLink
+                        && root.selection.fileName.toLowerCase().endsWith(".zip")
+                    text: qsTr("Browse and extract…")
+                    onClicked: archive.browse()
                 }
                 MenuAction {
                     objectName: "menuProperties"

@@ -205,3 +205,14 @@ opened documents in your home directory. Hidden paths are excluded.
 Remembering is off initially. Stop remembering to pause collection, or
 choose **Clear recent** to remove old entries. These preferences and saved
 paths stay in your private Files library.
+
+## Create or extract a ZIP
+
+Select files or folders and choose **Create ZIP…** or press **Ctrl+Shift+Z**.
+Right-click a ZIP and choose **Browse and extract…** to review its contents
+before extracting into a new folder. Choose an unused name for the output.
+
+Files supports unencrypted stored and deflated ZIP entries. It rejects
+unsafe paths, links, special files and duplicate destinations. Limits are
+4,096 entries, 32 levels, 128 MiB of input for creation, 160 MiB per ZIP
+and 512 MiB when extracted.

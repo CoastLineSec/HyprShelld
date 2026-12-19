@@ -1,4 +1,5 @@
 #include "file_model.h"
+#include "file_archive.h"
 #include "media_preview.h"
 #include "transfer_engine.h"
 
@@ -532,6 +533,14 @@ void FileModel::setEnabled(bool enabled)
     emit countChanged();
     emit pathChanged();
     emit stateChanged();
+}
+
+QObject *FileModel::archive(QObject *owner)
+{
+    auto *service = new FileArchive(owner);
+    connect(this, &FileModel::enabledChanged, service, &FileArchive::setEnabled);
+    service->setEnabled(d->enabled);
+    return service;
 }
 
 QObject *FileModel::createPane(QObject *owner, const QString &location)

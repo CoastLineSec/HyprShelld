@@ -602,6 +602,25 @@ private slots:
         QCOMPARE(files.path(), folder);
     }
 
+    void zipWorkflow()
+    {
+        const auto folder = home.filePath("Desktop/Archive");
+        QVERIFY(home.mkpath(folder));
+        QVERIFY(write(folder + "/Notes.txt", "Notes"));
+        files.navigate(folder);
+        QTRY_VERIFY(files.valid() && !files.busy() && files.path() == folder && files.count() == 1);
+        click("file-0");
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+        click("archiveCommit");
+        QTRY_VERIFY(!files.busy() && files.count() == 2 && !item("archiveCancel"));
+        const int row = files.entry(0).value("fileName").toString().endsWith(".zip") ? 0 : 1;
+        click(QString("file-%1").arg(row), Qt::RightButton);
+        click("menuBrowseZip");
+        QTRY_VERIFY(item("archiveEntry-0"));
+        capture("archive");
+        click("archiveCancel");
+    }
+
     void folderRouting()
     {
         FolderRequests service;
