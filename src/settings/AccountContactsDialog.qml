@@ -24,11 +24,14 @@ SettingsDialog {
     readonly property bool busy: !!pending || !!client?.busy
     readonly property bool ready: controlsEnabled && available && loaded && !busy
     property bool fastmailRegistered: false
+    property bool googleRegistered: false
     property bool cancelling: false
     readonly property var providers: [
         {key: "fastmail", label: qsTr("Fastmail"), url: "https://carddav.fastmail.com/",
             user: qsTr("Fastmail username"),
             help: qsTr("Use a Fastmail app password with Contacts access. Email and Calendar keep their existing permissions.")},
+        {key: "google", label: qsTr("Google"),
+            help: qsTr("Sign in to share saved contacts and groups. Other Contacts, directories and Gmail stay separate.")},
         {key: "nextcloud", label: qsTr("Nextcloud"), prompt: qsTr("HTTPS server URL, including any installation path"),
             help: qsTr("Use your Nextcloud login and a separate app password. Choose personal or shared books. The system directory is excluded.")},
         {key: "icloud", label: qsTr("iCloud"), url: "https://contacts.icloud.com/",
@@ -44,24 +47,25 @@ SettingsDialog {
     ]
     readonly property var preset: providers[provider.currentIndex] || providers[0]
     readonly property bool fastmail: preset.key === "fastmail"
-    readonly property bool browser: fastmail && method.currentIndex === 1
-    readonly property string route: browser ? "fastmail-jmap" : preset.key
+    readonly property bool google: preset.key === "google"
+    readonly property bool browser: google || (fastmail && method.currentIndex === 1)
+    readonly property string route: browser && fastmail ? "fastmail-jmap" : preset.key
     readonly property string server: preset.url || serverAddress(endpoint.text.trim())
     readonly property bool switching: !!target?.generation && target.provider !== route
     readonly property bool parallel: fastmail && accounts.some(row => row.id !== target?.id
         && row.provider === (browser ? "fastmail" : "fastmail-jmap"))
     readonly property bool authorizing: pending === "discover" && browser
-    readonly property bool supportsBrowser: fastmailRegistered
+    readonly property bool supportsBrowser: google ? googleRegistered : fastmailRegistered
         && (!target || (target.generation ? target.jmapAllowed === true : target.server === "https://api.fastmail.com"))
     onRouteChanged: clearConsent()
     readonly property bool configuring: page === "discover"
     readonly property bool selecting: page === "connect" || page === "select"
-    readonly property bool canDiscover: !!accountLabel.text.trim()
+    readonly property bool canDiscover: provider.currentIndex >= 0 && !!accountLabel.text.trim()
         && (!switching || replace.checked) && (!parallel || separate.checked)
         && (browser ? supportsBrowser : validPassword)
     readonly property bool validPassword: !!login.text.trim()
         && !/[:\x00-\x1f\x7f]/.test(login.text) && !!password.text && !/[\x00-\x1f\x7f]/.test(password.text)
-        && !!server && provider.currentIndex >= 0
+        && !!server
 
     function serverAddress(value) {
         if (!/^https:\/\/[^\s/@?#\\]+(?:\/[^\s?#\\]*)?$/i.test(value))
@@ -156,6 +160,7 @@ SettingsDialog {
         provider.currentIndex = account ? providerIndex(account.provider) : 0;
         method.currentIndex = target?.provider === "fastmail-jmap"
             || (supportsBrowser && !target?.generation) ? 1 : 0;
+        access.currentIndex = google && target?.writable === true ? 1 : 0;
         clearConsent();
         accountLabel.text = account?.label || account?.displayName || "";
         login.text = account?.identity?.includes("@") ? account.identity : "";
@@ -197,6 +202,8 @@ SettingsDialog {
             return;
         if (configuring && canDiscover) {
             const request = {action: "discover", label: accountLabel.text.trim(), provider: route};
+            if (google)
+                request.writable = access.currentIndex === 1;
             if (!browser) {
                 request.url = server;
                 request.login = login.text.trim();
@@ -238,6 +245,7 @@ SettingsDialog {
             if (action === "status") {
                 root.accounts = reply.accounts || [];
                 root.fastmailRegistered = reply.fastmailRegistered === true;
+                root.googleRegistered = reply.googleRegistered === true;
                 root.loaded = true;
                 if (root.refreshQueued)
                     Qt.callLater(root.refresh);
@@ -327,8 +335,10 @@ SettingsDialog {
                                 Line { text: account.modelData.label; font.weight: Font.DemiBold }
                                 Line {
                                     text: [root.connectionLabel(account.modelData.provider),
+                                        account.modelData.provider === "google"
+                                            ? (account.modelData.writable ? qsTr("Read and edit") : qsTr("Read only")) : "",
                                         account.modelData.reconnectRequired ? qsTr("Reconnect required") : account.modelData.paused ? qsTr("Paused") : account.count === 1
-                                            ? qsTr("1 book selected") : qsTr("%1 books selected").arg(account.count)].join(" · ")
+                                            ? qsTr("1 book selected") : qsTr("%1 books selected").arg(account.count)].filter(Boolean).join(" · ")
                                     color: ShellTheme.onSurfaceMuted
                                 }
                                 GridLayout {
@@ -377,6 +387,7 @@ SettingsDialog {
                         Accessible.name: qsTr("Contacts provider")
                         currentIndex: 0
                         onActivated: {
+                            access.currentIndex = 0;
                             login.clear();
                             password.clear();
                             endpoint.clear();
@@ -392,6 +403,24 @@ SettingsDialog {
                         currentIndex: 0
                         Accessible.name: qsTr("Fastmail connection method")
                         onActivated: index => currentIndex = index
+                    }
+                    ShellChoice {
+                        id: access
+                        objectName: "contactsAccountAccess"
+                        visible: root.google && root.googleRegistered
+                        Layout.fillWidth: true
+                        model: [qsTr("Read only"), qsTr("Read and edit")]
+                        currentIndex: 0
+                        Accessible.name: qsTr("Google Contacts permission")
+                        onActivated: index => currentIndex = index
+                    }
+                    Line {
+                        visible: root.google
+                        text: !root.googleRegistered ? qsTr("Google Contacts needs a build configured for Google sign-in.")
+                            : access.currentIndex === 1
+                            ? qsTr("Contacts can add, change and delete saved Google contacts and edit groups.")
+                            : qsTr("Download saved Google contacts and groups. To edit them later, reconnect with Read and edit.")
+                        color: root.googleRegistered ? ShellTheme.onSurfaceMuted : ShellTheme.error
                     }
                     Line {
                         visible: root.fastmail && !root.supportsBrowser
@@ -435,7 +464,8 @@ SettingsDialog {
                         onAccepted: root.submit()
                     }
                     Line {
-                        text: root.browser
+                        visible: !root.google || root.googleRegistered
+                        text: root.browser && root.fastmail
                             ? qsTr("Sign in to Fastmail and authorize Contacts. HyprShelld requests the account identity and Contacts access. Email permissions stay separate.")
                             : root.preset.help
                         color: ShellTheme.onSurfaceMuted
@@ -530,7 +560,8 @@ SettingsDialog {
             highlighted: root.page !== "accounts" && root.page !== "remove"
             enabled: root.page === "accounts" ? root.available && !root.busy : root.ready
                 && (!root.configuring || root.canDiscover) && (root.page !== "connect" || root.selected.length > 0)
-            text: root.configuring && root.browser ? qsTr("Sign in") : root.configuring ? qsTr("Find address books") : root.page === "connect" ? qsTr("Connect")
+            text: root.configuring && root.browser && !root.supportsBrowser ? qsTr("Unavailable")
+                : root.configuring && root.browser ? qsTr("Sign in") : root.configuring ? qsTr("Find address books") : root.page === "connect" ? qsTr("Connect")
                 : root.page === "select" ? qsTr("Apply") : root.page === "remove" ? qsTr("Disconnect")
                 : root.page === "pause" ? (root.target?.paused ? qsTr("Resume") : qsTr("Pause")) : qsTr("Reload")
             onClicked: {

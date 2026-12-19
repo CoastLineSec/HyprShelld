@@ -5,6 +5,9 @@
 #include "fastmail_provider.h"
 #include "fastmail_registration.h"
 #include "jmap_contacts.h"
+#include "google_contacts.h"
+#include "google_provider.h"
+#include "google_registration.h"
 #include <QEventLoop>
 #include "component/strict_json.h"
 #include "contactsd/protocol.h"
@@ -24,9 +27,9 @@ ContactAccountsService::ContactAccountsService(QDBusConnection bus, const QStrin
                                                std::shared_ptr<CredentialVault> vault)
     : bus_(std::move(bus)), accounts_(path, std::move(vault), cardDav,
         {QString::fromUtf8(HYPRSHELLD_FASTMAIL_CLIENT_ID), jmapContacts,
-         [this](const auto &id, const auto &account, const auto &credential, const auto &cancel) {
-             return authorize(id, account, credential, cancel);
-         }})
+         std::bind_front(&ContactAccountsService::authorize, this)},
+        {QString::fromUtf8(HYPRSHELLD_GOOGLE_CLIENT_ID), googleContacts,
+         std::bind_front(&ContactAccountsService::authorize, this)})
 {
     worker_.setMaxThreadCount(1);
     deadline_.setSingleShot(true);
@@ -64,45 +67,61 @@ RegisteredServiceAuthorization ContactAccountsService::authorize(
     const QString &requestId, const ResolvedAccount &account, const Credential &credential,
     const ContactCancellation &cancel)
 {
-    FastmailProvider provider;
-    QEventLoop loop;
-    QTimer interrupted;
-    RegisteredServiceAuthorization result;
-    bool done = false;
-    connect(&provider, &FastmailProvider::authorizationRequired, &loop, [this, requestId](const QUrl &url) {
-        QMetaObject::invokeMethod(this, [this, requestId, url] {
-            if (browserRequest_ != requestId || !active_ || active_->stopped || !admitted(activeOwner_, true))
-                return;
-            auto signal = QDBusMessage::createTargetedSignal(activeOwner_,
-                "/org/hyprshelld/Accounts1/Contacts", "org.hyprshelld.Accounts.Contacts1",
-                "AuthorizationRequired");
-            signal << requestId << url.toString(QUrl::FullyEncoded);
-            bus_.send(signal);
-        }, Qt::QueuedConnection);
-    });
-    connect(&provider, &FastmailProvider::serviceAuthorized, &loop, [&](const auto &grant) {
-        result = grant;
-        done = true;
-        loop.quit();
-    });
-    connect(&provider, &FastmailProvider::failed, &loop, [&] {
-        done = true;
-        loop.quit();
-    });
-    connect(&interrupted, &QTimer::timeout, &loop, [&] {
-        if (cancel.stopped)
+    auto wait = [&]<typename Provider>(Provider &provider, auto begin) -> RegisteredServiceAuthorization {
+        QEventLoop loop;
+        QTimer interrupted;
+        RegisteredServiceAuthorization result;
+        bool done = false;
+        connect(&provider, &Provider::authorizationRequired, &loop, [this, requestId](const QUrl &url) {
+            QMetaObject::invokeMethod(this, [this, requestId, url] {
+                if (browserRequest_ != requestId || !active_ || active_->stopped || !admitted(activeOwner_, true))
+                    return;
+                auto signal = QDBusMessage::createTargetedSignal(activeOwner_,
+                    "/org/hyprshelld/Accounts1/Contacts", "org.hyprshelld.Accounts.Contacts1",
+                    "AuthorizationRequired");
+                signal << requestId << url.toString(QUrl::FullyEncoded);
+                bus_.send(signal);
+            }, Qt::QueuedConnection);
+        });
+        connect(&provider, &Provider::serviceAuthorized, &loop, [&](const auto &grant) {
+            result = grant;
+            done = true;
             loop.quit();
+        });
+        connect(&provider, &Provider::failed, &loop, [&] {
+            done = true;
+            loop.quit();
+        });
+        connect(&interrupted, &QTimer::timeout, &loop, [&] {
+            if (cancel.stopped)
+                loop.quit();
+        });
+        interrupted.start(100);
+        if (cancel.stopped)
+            return {};
+        begin();
+        if (!done)
+            loop.exec();
+        return result;
+    };
+    if (account.providerId == "google") {
+        GoogleProvider provider;
+        const auto kind = account.grantedScopes.last().endsWith(".readonly")
+            ? QStringLiteral("contacts-readonly") : QStringLiteral("contacts");
+        return wait(provider, [&] {
+            if (requestId.isEmpty())
+                provider.checkService(kind, account, account.grantedScopes, credential);
+            else
+                provider.beginService(kind, account.identity, account.identity.isEmpty() ? QString{} : account.server);
+        });
+    }
+    FastmailProvider provider;
+    return wait(provider, [&] {
+        if (requestId.isEmpty())
+            provider.checkService(account, credential, "contacts");
+        else
+            provider.beginService("contacts", account.identity);
     });
-    interrupted.start(100);
-    if (cancel.stopped)
-        return {};
-    if (requestId.isEmpty())
-        provider.checkService(account, credential, "contacts");
-    else
-        provider.beginService("contacts", account.identity);
-    if (!done)
-        loop.exec();
-    return result;
 }
 
 bool ContactAccountsService::dependsOn(const QString &account) const
@@ -164,7 +183,8 @@ void ContactAccountsService::start(Call call)
     owners_.setWatchedServices(discoveryOwner_.isEmpty() || discoveryOwner_ == owner
         ? QStringList{owner} : QStringList{owner, discoveryOwner_});
     active_ = std::make_shared<ContactCancellation>();
-    if (call.settings && action == "discover" && call.request.value("provider") == "fastmail-jmap")
+    if (call.settings && action == "discover"
+        && (call.request.value("provider") == "fastmail-jmap" || call.request.value("provider") == "google"))
         browserRequest_ = call.request.value("requestId").toString();
     deadline_.start(browserRequest_.isEmpty() ? 45000 : 660000);
     worker_.start([this, call = std::move(call), cancel = active_] {

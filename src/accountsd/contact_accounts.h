@@ -30,10 +30,13 @@ public:
         Provider transfer;
         std::function<RegisteredServiceAuthorization(const QString &requestId, const ResolvedAccount &,
             const Credential &, const ContactCancellation &)> authorize;
-        bool configured() const { return validFastmailClientId(clientId) && transfer && authorize; }
+        bool configured(bool google = false) const {
+            return (google ? validGoogleClientId(clientId) : validFastmailClientId(clientId))
+                && transfer && authorize;
+        }
     };
     ContactAccounts(QString registry, std::shared_ptr<CredentialVault> vault, Provider provider,
-                    BrowserRoute fastmail = {});
+                    BrowserRoute fastmail = {}, BrowserRoute google = {});
     bool dependsOn(const QString &account) const;
     QVariantMap status() const;
     QVariantMap request(const QString &owner, bool settings, const QVariantMap &input,
@@ -60,6 +63,7 @@ private:
     std::shared_ptr<CredentialVault> vault_;
     Provider provider_;
     BrowserRoute fastmail_;
+    BrowserRoute google_;
     Access access_;
     Discovery discovery_;
 };

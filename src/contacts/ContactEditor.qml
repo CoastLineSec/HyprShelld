@@ -12,6 +12,7 @@ ColumnLayout {
     property bool company: false
     property string onlineBook: ""
     property bool jmap: false
+    property bool google: false
     property bool dirty: false
     property var photoTool: null
     property string cardPhoto: ""
@@ -38,8 +39,9 @@ ColumnLayout {
         {key: "phoneticOrganization", title: qsTr("Phonetic organization")},
         {key: "pronunciation", title: qsTr("Pronunciation")},
         {key: "custom", title: qsTr("Custom field")}
-    ].filter(type => !jmap || ["nickname", "pronouns", "birthday", "anniversary", "website",
-                              "department", "role", "prefix", "middleName", "suffix"].includes(type.key))
+    ].filter(type => (!jmap && !google)
+                  || ["nickname", "birthday", "anniversary", "website", "department", "prefix", "middleName", "suffix"].includes(type.key)
+                  || (jmap && ["pronouns", "role"].includes(type.key)) || (google && type.key === "relationship"))
     readonly property bool tooLong: notes.length > 8192 || privateNote.length > 8192 || addresses.tooLong
     signal saveRequested()
     signal cancelRequested()
@@ -81,7 +83,7 @@ ColumnLayout {
             delete card.favorite;
             delete card.privateNote;
         }
-        if (jmap)
+        if (jmap || google)
             delete card.photo;
         if (original)
             card.id = original.id;
@@ -125,6 +127,17 @@ ColumnLayout {
         function focusEntry(item: var) {
             if (item)
                 item.focusValue();
+        }
+
+        function canAddDetail(kind: string): bool {
+            if (!canAdd || !kind)
+                return false;
+            if (root.google && !["website", "relationship", "anniversary"].includes(kind)) {
+                for (let i = 0; i < entries.count; ++i)
+                    if (entries.get(i).kind === kind)
+                        return false;
+            }
+            return true;
         }
 
         function add(caption, kind) {
@@ -204,7 +217,9 @@ ColumnLayout {
                     Layout.fillWidth: row.stack
                     Layout.preferredWidth: 110
                     Layout.minimumWidth: 0
-                    placeholderText: qsTr("Label")
+                    readOnly: fields.rich && root.google && !["website", "relationship"].includes(row.kind)
+                    placeholderText: fields.rich && !row.caption
+                        ? root.detailTypes.find(type => type.key === row.kind)?.title || qsTr("Label") : qsTr("Label")
                     Accessible.name: qsTr("%1 label %2").arg(fields.placeholder).arg(row.index + 1)
                     maximumLength: 64
                     text: row.caption
@@ -343,6 +358,7 @@ ColumnLayout {
             spacing: ControlMetrics.panelGap + 3
             ShellChoice {
                 objectName: "contactType"
+                visible: !root.google
                 Layout.fillWidth: true
                 model: [qsTr("Person"), qsTr("Company")]
                 Accessible.name: qsTr("Contact type")
@@ -370,11 +386,11 @@ ColumnLayout {
                 }
             }
             Label {
-                visible: root.jmap
+                visible: root.jmap || root.google
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 color: ShellTheme.onSurfaceMuted
-                text: qsTr("Fastmail keeps the existing photo. Contacts does not download it.")
+                text: qsTr("The existing photo stays on the server. Contacts does not download it.")
                 font.pixelSize: 13
             }
             RowLayout {
@@ -464,10 +480,10 @@ ColumnLayout {
                 ShellButton {
                     objectName: "contactDetailAdd"
                     text: qsTr("Add field")
-                    enabled: details.canAdd && detailType.currentIndex >= 0
+                    enabled: details.canAddDetail(root.detailTypes[detailType.currentIndex]?.key || "")
                     onClicked: {
                         const choice = root.detailTypes[detailType.currentIndex];
-                        details.add(choice.title, choice.key);
+                        details.add(root.google ? "" : choice.title, choice.key);
                     }
                 }
             }

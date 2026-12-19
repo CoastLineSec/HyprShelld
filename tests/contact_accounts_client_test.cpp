@@ -29,14 +29,35 @@ private slots:
             "&redirect_uri=http%3A%2F%2F127.0.0.1%3A47000%2Fhyprshelld%2Ffastmail"
             "&response_type=code&scope=urn%3Aietf%3Aparams%3Ajmap%3Acore%20urn%3Aietf%3Aparams%3Ajmap%3Acontacts"
             "&state=test&code_challenge_method=S256&code_challenge=") + QString(43, 'A');
-        QVERIFY(validFastmailContactsUrl(QUrl(address)));
+        QVERIFY(validContactsAuthorizationUrl(QUrl(address), "fastmail-jmap", false));
         for (const auto &url : {address + "#extra", address + "&scope=mail",
                                 QString(address).replace("contacts", "mail"),
                                 QString(address).replace("127.0.0.1", "example.test"),
                                 QString(address).replace("api.fastmail.com", "login.example.test"),
                                 QString(address).replace("api.fastmail.com", "name@api.fastmail.com"),
                                 QString(address).replace("S256", "other")})
-            QVERIFY(!validFastmailContactsUrl(QUrl(url)));
+            QVERIFY(!validContactsAuthorizationUrl(QUrl(url), "fastmail-jmap", false));
+    }
+
+    void googleAuthorizationChecksReadAndWriteScopes()
+    {
+        const QString address = QStringLiteral("https://accounts.google.com/o/oauth2/v2/auth?client_id=fixture"
+            "&redirect_uri=http://127.0.0.1:41000/oauth2/callback&response_type=code"
+            "&scope=openid%20email%20https://www.googleapis.com/auth/contacts.readonly"
+            "&access_type=offline&prompt=consent%20select_account&state=test&nonce=nonce"
+            "&code_challenge_method=S256&code_challenge=") + QString(43, 'A');
+        const QUrl readOnly(address);
+        const QUrl writable(QString(address).remove(".readonly"));
+        QVERIFY(validContactsAuthorizationUrl(readOnly, "google", false));
+        QVERIFY(validContactsAuthorizationUrl(writable, "google", true));
+        QVERIFY(!validContactsAuthorizationUrl(readOnly, "google", true));
+        QVERIFY(!validContactsAuthorizationUrl(writable, "google", false));
+        QVERIFY(!validContactsAuthorizationUrl(readOnly, "fastmail-jmap", false));
+        for (const auto &url : {address + "&scope=gmail", QString(address).replace("nonce=nonce", "nonce="),
+                                QString(address).replace("contacts.readonly", "contacts.other.readonly"),
+                                QString(address).replace("accounts.google.com", "login.example.test"),
+                                QString(address).replace("/oauth2/callback", "/hyprshelld/fastmail")})
+            QVERIFY(!validContactsAuthorizationUrl(QUrl(url), "google", false));
     }
 
     void cancelBeforeDispatch()

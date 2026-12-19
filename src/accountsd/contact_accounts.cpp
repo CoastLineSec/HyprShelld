@@ -6,6 +6,7 @@
 #include "oauth_provider_utils.h"
 
 #include <QJsonDocument>
+#include <QRegularExpression>
 #include <QSet>
 #include <QUuid>
 
@@ -58,40 +59,75 @@ QString cardDavServer(const QString &provider, QString server, const QString &lo
 
 constexpr auto jmap = "fastmail-jmap";
 constexpr auto fastmailOrigin = "https://api.fastmail.com";
+constexpr auto googleOrigin = "https://accounts.google.com";
+constexpr auto googleWrite = "https://www.googleapis.com/auth/contacts";
+constexpr auto googleRead = "https://www.googleapis.com/auth/contacts.readonly";
 const QStringList contactScopes{"urn:ietf:params:jmap:core", "urn:ietf:params:jmap:contacts"};
 
 bool fastmailRoute(const QString &provider) { return provider == "fastmail" || provider == jmap; }
 
-ResolvedAccount browserAccount(const QString &identity, const QString &client)
+ResolvedAccount browserAccount(const QString &identity, const QString &client, bool google, bool writable)
 {
     ResolvedAccount account;
     account.identity = identity;
-    account.providerId = "fastmail";
-    account.server = fastmailOrigin;
+    account.providerId = google ? "google" : "fastmail";
+    account.server = google ? googleOrigin : fastmailOrigin;
     account.clientId = client;
-    account.grantedScopes = contactScopes;
+    account.grantedScopes = google ? QStringList{"openid", "email", writable ? googleWrite : googleRead}
+                                   : contactScopes;
     return account;
+}
+
+QString credentialRole(const QString &provider, bool writable)
+{
+    if (provider == "google")
+        return writable ? "google-contacts" : "google-contacts-readonly";
+    return provider == jmap ? "fastmail-contacts" : "carddav-password";
+}
+
+bool exactIssuer(const Credential &credential, const QString &issuer)
+{
+    return credential.issuer == issuer
+        || (issuer == googleOrigin && credential.issuer == "accounts.google.com");
 }
 
 Credential browserCredential(const RegisteredServiceAuthorization &grant, const ResolvedAccount &expected)
 {
     const auto &source = grant.credential;
-    if (grant.providerId != "fastmail" || grant.adapter != "fastmail-jmap-contacts"
+    const bool google = expected.providerId == "google";
+    const bool writable = google && expected.grantedScopes.contains(googleWrite);
+    if (google) {
+        const auto operations = writable ? QStringList{"read", "write"} : QStringList{"read"};
+        if (!OAuthProviderUtils::identityText(grant.identity, 255) || grant.details.authorizedOperations != operations)
+            return {};
+    } else if (!validFastmailIdentity(grant.identity)) {
+        return {};
+    }
+    if (grant.providerId != expected.providerId
+        || grant.adapter != (google ? "google-people-api" : "fastmail-jmap-contacts")
         || grant.serviceKind != "contacts" || grant.grantedScopes != expected.grantedScopes
-        || !validFastmailIdentity(grant.identity) || grant.details.resourceId != grant.identity
+        || grant.details.resourceId != grant.identity
         || (!expected.identity.isEmpty() && grant.identity != expected.identity)
-        || source.providerId != "fastmail" || source.issuer != expected.server
+        || source.providerId != expected.providerId || !exactIssuer(source, expected.server)
         || serializeCredential(source).isEmpty() || source.refreshToken == grant.mailAccessToken
         || !OAuthProviderUtils::printable(grant.mailAccessToken, 16384)
         || grant.mailAccessExpiresAtUnixMs <= QDateTime::currentMSecsSinceEpoch())
         return {};
-    // Never store the generic Fastmail envelope. A contacts refresh token
-    // cannot be resolved as a legacy identity or Email credential.
+    // A Contacts credential cannot be resolved as a primary, Calendar or
+    // Email credential, or gain write access by editing the side registry.
     auto bound = source;
-    bound.providerId = "fastmail-contacts";
+    bound.providerId = credentialRole(google ? "google" : jmap, writable);
     bound.identity = grant.identity;
     bound.clientId = expected.clientId;
     return bound;
+}
+
+bool googleIdentity(const AccountSnapshot &legacy, const AccountRecord *base)
+{
+    if (!base || base->providerId != "google" || base->server != googleOrigin || base->removalPending)
+        return false;
+    const auto *grant = findGrant(legacy, base->primaryGrantId);
+    return grant && grant->authType == "google-oauth" && OAuthProviderUtils::identityText(base->identity, 255);
 }
 
 bool browserIdentity(const AccountSnapshot &legacy, const AccountRecord *base)
@@ -115,6 +151,8 @@ bool allowed(const Map &entry, const AccountSnapshot &legacy)
             && entry.value("url") == account->server + "/remote.php/dav/";
     if (provider == "mailbox-org")
         return account->providerId == "mailbox";
+    if (provider == "google")
+        return googleIdentity(legacy, account) && account->identity == entry.value("identity");
     if (provider == jmap)
         return browserIdentity(legacy, account) && account->identity == entry.value("identity");
     return provider == account->providerId || (provider == "custom"
@@ -125,13 +163,18 @@ bool validAccount(const Map &entry)
 {
     const auto url = entry.value("url").toString();
     const auto provider = entry.value("provider").toString();
-    const bool browser = provider == jmap;
-    if (browser && (url != fastmailOrigin || !validFastmailIdentity(entry.value("identity").toString())
-        || !boolean(entry.value("renewalPending"))))
+    const bool google = provider == "google";
+    const bool browser = google || provider == jmap;
+    if (browser && !boolean(entry.value("renewalPending")))
+        return false;
+    if (provider == jmap && (url != fastmailOrigin || !validFastmailIdentity(entry.value("identity").toString())))
+        return false;
+    if (google && (url != googleOrigin || !OAuthProviderUtils::identityText(entry.value("identity").toString(), 255)
+        || !boolean(entry.value("writable"))))
         return false;
     if (!browser && (!validWebDavRoot("webdav", url) || !CardDav::validProvider(provider, url)))
         return false;
-    if (entry.size() != (browser ? 11 : 9) || !validAccountId(entry.value("id").toString())
+    if (entry.size() != (google ? 12 : browser ? 11 : 9) || !validAccountId(entry.value("id").toString())
         || !validAccountId(entry.value("generation").toString())
         || !validAccountId(entry.value("secret").toString())
         || !text(entry.value("label"), 128) || !boolean(entry.value("paused"))
@@ -147,7 +190,9 @@ bool validAccount(const Map &entry)
         if (book.size() != (book.contains("shared") ? 5 : 4)
             || (book.contains("shared") && !boolean(book.value("shared")))
             || ids.contains(id) || book.value("id").typeId() != QMetaType::QString
-            || !(browser ? validFastmailIdentity(id) : CardDav::allowedBook(provider, url, id))
+            || (google && (id != "contacts" || (book.value("writable").toBool() && !entry.value("writable").toBool())))
+            || (provider == jmap && !validFastmailIdentity(id))
+            || (!browser && !CardDav::allowedBook(provider, url, id))
             || !text(book.value("label"), 256) || !boolean(book.value("selected"))
             || !boolean(book.value("writable")))
             return false;
@@ -262,7 +307,9 @@ struct Registry {
             const auto result = vault.read(ref, false, cancel.vault.get());
             if (result.status == VaultStatus::NotFound || (result.status == VaultStatus::Ready
                 && (result.credential.providerId == "carddav-password"
-                    || result.credential.providerId == "fastmail-contacts")
+                    || result.credential.providerId == "fastmail-contacts"
+                    || result.credential.providerId == "google-contacts"
+                    || result.credential.providerId == "google-contacts-readonly")
                 && vault.remove(ref, false, cancel.vault.get()) == VaultStatus::Ready))
                 cleanup.removeAll(ref);
             else
@@ -278,6 +325,13 @@ Map checkRoutes(const Registry &registry, const AccountSnapshot &legacy, const M
                 const ContactCancellation &cancel)
 {
     const auto provider = entry.value("provider").toString();
+    if (provider == "google") {
+        for (const auto &other : registry.accounts)
+            if (other.value("provider") == provider && other.value("id") != entry.value("id")
+                && other.value("identity") == entry.value("identity"))
+                return fail("This Google account already shares contacts. Reconnect the existing entry.", "duplicate");
+        return success();
+    }
     if (!fastmailRoute(provider))
         return success();
     const auto subject = [&](const Map &item) {
@@ -310,8 +364,11 @@ Map checkRoutes(const Registry &registry, const AccountSnapshot &legacy, const M
     return success();
 }
 
-bool validMemberships(const Map &card, const QString &target, const QStringList &selected)
+bool validMemberships(const Map &card, const QString &target, const QStringList &selected, bool google)
 {
+    static const QRegularExpression groupId(QStringLiteral(R"(\AcontactGroups/[a-zA-Z0-9_-]{1,255}\z)"));
+    if (google && card.contains("books"))
+        return false;
     for (const auto field : {"books", "groups"}) {
         if (!card.contains(field)) continue;
         const auto values = card.value(field);
@@ -323,7 +380,8 @@ bool validMemberships(const Map &card, const QString &target, const QStringList 
         QSet<QString> seen;
         for (const auto &value : values.toList()) {
             const auto id = value.toString();
-            if (value.typeId() != QMetaType::QString || !validFastmailIdentity(id)
+            if (value.typeId() != QMetaType::QString
+                || !(google ? groupId.match(id).hasMatch() : validFastmailIdentity(id))
                 || seen.contains(id) || (books && !selected.contains(id)))
                 return false;
             seen.insert(id);
@@ -334,20 +392,20 @@ bool validMemberships(const Map &card, const QString &target, const QStringList 
     return true;
 }
 
-Map providerError(const Map &result, bool browser, bool writing = false)
+Map providerError(const Map &result, const QString &provider, bool writing = false)
 {
     const auto code = result.value("code").toString();
     if (code == "uncertain") return fail("Check the server for changes before trying again.", code);
     if (code == "too-large") return fail("This contact exceeds the book’s size limit. "
         "Try a smaller photo or fewer fields.", code);
-    if (code == "unsupported") return fail("Fastmail cannot save one of these fields. Remove the "
+    if (code == "unsupported") return fail("This provider cannot save one of these fields. Remove the "
         "unsupported field or keep the card on this device.", code);
     if (code == "invalid") return fail("Check the address book, sign-in and server address.", code);
     if (code == "conflict") return fail("The server copy changed. Review both copies.", code);
     if (code == "forbidden") return fail("The server refused access to this address book.", code);
     if (code == "auth" || code == "unauthorized") {
-        if (browser)
-            return fail("Reconnect Fastmail Contacts in Online Accounts.", "unauthorized");
+        if (provider == jmap || provider == "google")
+            return fail("Reconnect Contacts in Online Accounts.", "unauthorized");
         return fail("Check the login and app password and try again.", code);
     }
     if (writing && code != "offline")
@@ -359,9 +417,9 @@ Map providerError(const Map &result, bool browser, bool writing = false)
 } // namespace
 
 ContactAccounts::ContactAccounts(QString registry, std::shared_ptr<CredentialVault> vault, Provider provider,
-                                 BrowserRoute fastmail)
+                                 BrowserRoute fastmail, BrowserRoute google)
     : store_(std::move(registry)), vault_(std::move(vault)), provider_(std::move(provider)),
-      fastmail_(std::move(fastmail))
+      fastmail_(std::move(fastmail)), google_(std::move(google))
 {}
 
 void ContactAccounts::forgetDiscovery() { discovery_ = {}; }
@@ -391,7 +449,8 @@ QVariantMap ContactAccounts::status() const
             current["server"] = findAccount(legacy.snapshot, entry.value("id").toString())->server;
         accounts.append(current);
     }
-    return {{"ok", true}, {"accounts", accounts}, {"fastmailRegistered", fastmail_.configured()}};
+    return {{"ok", true}, {"accounts", accounts}, {"fastmailRegistered", fastmail_.configured()},
+            {"googleRegistered", google_.configured(true)}};
 }
 
 QVariantMap ContactAccounts::request(const QString &owner, bool settings, const Map &input,
@@ -437,24 +496,30 @@ QVariantMap ContactAccounts::request(const QString &owner, bool settings, const 
         Access initial;
         Map reply;
         const bool confirmed = boolean(input.value("confirmParallel")) && input.value("confirmParallel").toBool();
-        if (provider == jmap) {
+        const bool google = provider == "google";
+        if (provider == jmap || google) {
+            const auto &route = google ? google_ : fastmail_;
             const auto requestId = input.value("requestId").toString();
-            if (!fastmail_.configured())
-                return fail("This build has no Fastmail browser registration. Use an app password.");
+            if (!route.configured(google))
+                return fail(google ? "This build has no Google browser registration."
+                                   : "This build has no Fastmail browser registration. Use an app password.");
             if (!validAccountId(requestId) || input.contains("password") || input.contains("url")
-                || input.contains("login"))
+                || input.contains("login") || (google && input.contains("writable") && !boolean(input.value("writable"))))
                 return malformed();
             const auto *base = findAccount(legacy.snapshot, id);
-            if (linked && !browserIdentity(legacy.snapshot, base))
+            if (linked && !(google ? googleIdentity(legacy.snapshot, base) : browserIdentity(legacy.snapshot, base)))
                 return stale();
             const auto identity = linked ? base->identity : old.value("identity").toString();
-            const auto account = browserAccount(identity, fastmail_.clientId);
-            const auto grant = fastmail_.authorize(requestId, account, {}, cancel);
+            const bool writable = google && input.value("writable").toBool();
+            const auto account = browserAccount(identity, route.clientId, google, writable);
+            const auto grant = route.authorize(requestId, account, {}, cancel);
             credential = browserCredential(grant, account);
-            if (cancel.stopped || credential.providerId != "fastmail-contacts")
-                return fail("Fastmail Contacts authorization was not completed. Check the requested account and retry.",
+            if (cancel.stopped || credential.providerId != credentialRole(provider, writable))
+                return fail("Contacts authorization was not completed. Check the requested account and retry.",
                             "authorization");
-            entry["url"] = fastmailOrigin;
+            if (google)
+                entry["writable"] = writable;
+            entry["url"] = account.server;
             entry["identity"] = grant.identity;
             entry["renewalPending"] = false;
             const auto check = checkRoutes(registry, legacy.snapshot, entry, credential, confirmed, *vault_, cancel);
@@ -462,7 +527,10 @@ QVariantMap ContactAccounts::request(const QString &owner, bool settings, const 
                 return check;
             initial = {entry.value("secret").toString(), grant.mailAccessToken,
                        qMin(grant.mailAccessExpiresAtUnixMs, QDateTime::currentMSecsSinceEpoch() + 300000)};
-            reply = fastmail_.transfer({{"action", action}}, grant.identity, initial.token, cancel.stopped);
+            Map probe{{"action", action}};
+            if (google)
+                probe["writable"] = writable;
+            reply = route.transfer(probe, grant.identity, initial.token, cancel.stopped);
         } else {
             if (!text(input.value("login"), 320) || !text(input.value("password"), 4096))
                 return malformed();
@@ -488,7 +556,7 @@ QVariantMap ContactAccounts::request(const QString &owner, bool settings, const 
                               login, credential.password, cancel.stopped);
         }
         if (!reply.value("ok").toBool())
-            return providerError(reply, provider == jmap);
+            return providerError(reply, provider);
         List discovered, books;
         for (const auto &value : reply.value("books").toList()) {
             const auto book = value.toMap();
@@ -573,17 +641,20 @@ QVariantMap ContactAccounts::request(const QString &owner, bool settings, const 
             return storageError();
         access_ = {};
         if (discovery_.account.value("id") == id)
-            access_ = std::move(discovery_.access);
-        forgetDiscovery();
+            forgetDiscovery();
         registry.retire(store_, *vault_, cancel);
         return success();
     }
 
-    const bool browser = entry.value("provider") == jmap;
+    const auto provider = entry.value("provider").toString();
+    const bool google = provider == "google";
+    const bool writable = entry.value("writable").toBool();
+    const bool browser = google || provider == jmap;
+    const auto &route = google ? google_ : fastmail_;
     if (action != "pull" && action != "put" && action != "delete" && !(browser && action == "createGroup"))
         return malformed();
-    if (browser && (entry.value("renewalPending").toBool() || !fastmail_.configured()))
-        return fail("Reconnect this Fastmail account in Online Accounts.", "authorization");
+    if (browser && (entry.value("renewalPending").toBool() || !route.configured(google)))
+        return fail("Reconnect this account in Online Accounts.", "authorization");
     if (entry.value("paused").toBool() || !allowed(entry, legacy.snapshot))
         return stale();
     const auto target = input.value("book").toString();
@@ -595,7 +666,7 @@ QVariantMap ContactAccounts::request(const QString &owner, bool settings, const 
     if (it == books.end())
         return stale();
     const bool read = action == "pull";
-    if (!read && !it->toMap().value("writable").toBool())
+    if (!read && ((google && !writable) || !it->toMap().value("writable").toBool()))
         return fail("This address book is read-only.", "forbidden");
     Map request{{"action", action}, {"provider", entry.value("provider")}, {"book", target}};
     if (action == "createGroup") {
@@ -615,16 +686,25 @@ QVariantMap ContactAccounts::request(const QString &owner, bool settings, const 
             if (book.value("selected").toBool())
                 selected.append(book.value("id").toString());
         }
-        if (action == "put" && !validMemberships(input.value("card").toMap(), target, selected))
+        if (action == "put" && !validMemberships(input.value("card").toMap(), target, selected, google))
             return fail("Choose groups and books from the selected account.", "forbidden");
-        request["selected"] = selected;
+        if (google) {
+            request["writable"] = writable;
+            if (read && !input.value("cursor").toString().isEmpty()) {
+                if (!text(input.value("cursor"), 4096))
+                    return malformed();
+                request["cursor"] = input.value("cursor");
+            }
+        } else {
+            request["selected"] = selected;
+        }
     } else {
         request["url"] = entry.value("url");
     }
     const auto stored = vault_->read(reference(entry), false, cancel.vault.get());
     if (stored.status != VaultStatus::Ready
-        || stored.credential.providerId != (browser ? "fastmail-contacts" : "carddav-password")
-        || stored.credential.issuer != entry.value("url").toString()
+        || stored.credential.providerId != credentialRole(provider, writable)
+        || !exactIssuer(stored.credential, entry.value("url").toString())
         || serializeCredential(stored.credential).isEmpty())
         return unavailable();
     const auto stillGranted = [&] {
@@ -638,46 +718,55 @@ QVariantMap ContactAccounts::request(const QString &owner, bool settings, const 
     Map result;
     if (browser) {
         const auto identity = entry.value("identity").toString();
-        if (stored.credential.clientId != fastmail_.clientId || stored.credential.identity != identity)
-            return fail("Reconnect this Fastmail account in Online Accounts.", "authorization");
+        if (stored.credential.clientId != route.clientId || stored.credential.identity != identity)
+            return fail("Reconnect this account in Online Accounts.", "authorization");
         if (access_.secretId != entry.value("secret") ||
             access_.expiresMs <= QDateTime::currentMSecsSinceEpoch() + 15000) {
             access_ = {};
             const auto old = reference(entry);
             const CredentialReference next{id, uuid()};
-            // Fastmail refreshes are single use. Never send an already consumed
-            // token again, including after a crash between exchange and storage.
-            entry["renewalPending"] = true;
-            registry.accounts.insert(id, entry);
-            registry.cleanup.append(next);
-            if (!registry.save(store_))
-                return storageError();
-            const auto account = browserAccount(identity, fastmail_.clientId);
-            Credential token;
-            token.providerId = "fastmail";
-            token.issuer = fastmailOrigin;
-            token.refreshToken = stored.credential.refreshToken;
-            const auto grant = fastmail_.authorize({}, account, token, cancel);
+            // Fastmail refreshes are single use. Google may retain the same
+            // refresh token. Only the former requires a pre-dispatch barrier.
+            if (!google) {
+                entry["renewalPending"] = true;
+                registry.accounts.insert(id, entry);
+                registry.cleanup.append(next);
+                if (!registry.save(store_))
+                    return storageError();
+            }
+            const auto account = browserAccount(identity, route.clientId, google, writable);
+            auto token = stored.credential;
+            token.providerId = account.providerId;
+            token.clientId.clear();
+            token.identity.clear();
+            const auto grant = route.authorize({}, account, token, cancel);
             const auto credential = browserCredential(grant, account);
-            if (credential.providerId != "fastmail-contacts" || credential.refreshToken == token.refreshToken
-                || !stillGranted())
-                return fail("Fastmail could not renew access safely. Reconnect in Online Accounts.", "authorization");
-            if (vault_->write(next, credential, false, cancel.vault.get()) != VaultStatus::Ready || !stillGranted())
-                return unavailable();
-            entry["secret"] = next.generation;
-            entry["renewalPending"] = false;
-            registry.accounts.insert(id, entry);
-            registry.cleanup.removeAll(next);
-            registry.cleanup.append(old);
-            if (!registry.save(store_))
-                return storageError();
-            registry.retire(store_, *vault_, cancel);
-            if (!stillGranted())
-                return stale();
-            access_ = {next.generation, grant.mailAccessToken,
+            if (credential.providerId != credentialRole(provider, writable)
+                || (!google && credential.refreshToken == token.refreshToken) || !stillGranted())
+                return fail("Could not renew Contacts access. Reconnect in Online Accounts.", "authorization");
+            if (credential != stored.credential) {
+                if (google) {
+                    registry.cleanup.append(next);
+                    if (!registry.save(store_))
+                        return storageError();
+                }
+                if (vault_->write(next, credential, false, cancel.vault.get()) != VaultStatus::Ready || !stillGranted())
+                    return unavailable();
+                entry["secret"] = next.generation;
+                entry["renewalPending"] = false;
+                registry.accounts.insert(id, entry);
+                registry.cleanup.removeAll(next);
+                registry.cleanup.append(old);
+                if (!registry.save(store_))
+                    return storageError();
+                registry.retire(store_, *vault_, cancel);
+                if (!stillGranted())
+                    return stale();
+            }
+            access_ = {entry.value("secret").toString(), grant.mailAccessToken,
                 qMin(grant.mailAccessExpiresAtUnixMs, QDateTime::currentMSecsSinceEpoch() + 300000)};
         }
-        result = fastmail_.transfer(request, identity, access_.token, cancel.stopped);
+        result = route.transfer(request, identity, access_.token, cancel.stopped);
         if (result.value("code") == "unauthorized" || result.value("code") == "auth")
             access_ = {};
     } else {
@@ -686,12 +775,23 @@ QVariantMap ContactAccounts::request(const QString &owner, bool settings, const 
     if (!stillGranted())
         return read ? stale() : fail("Check the server for changes before trying again.", "uncertain");
     if (!result.value("ok").toBool())
-        return providerError(result, browser, !read);
+        return providerError(result, provider, !read);
     if (read) {
         if (!boolean(result.value("writable")) || result.value("records").typeId() != QMetaType::QVariantList)
             return fail("The server did not return a complete address book.", "incomplete");
+        if (browser && (result.value("groups").typeId() != QMetaType::QVariantList
+            || !text(result.value("cursor"), 4096)))
+            return fail("The server did not return a complete address book.", "incomplete");
+        if (google && result.contains("delta") && !boolean(result.value("delta")))
+            return fail("The server returned an invalid set of changes.", "incomplete");
+        if (google && result.value("delta").toBool()) {
+            const auto removed = result.value("removed");
+            if (!request.contains("cursor") || (removed.typeId() != QMetaType::QVariantList
+                && removed.typeId() != QMetaType::QStringList))
+                return fail("The server returned an incomplete set of changes.", "incomplete");
+        }
         auto book = it->toMap();
-        book["writable"] = result.value("writable");
+        book["writable"] = result.value("writable").toBool() && (!google || writable);
         if (boolean(result.value("shared")))
             book["shared"] = result.value("shared");
         if (text(result.value("label"), 256))
@@ -705,14 +805,18 @@ QVariantMap ContactAccounts::request(const QString &owner, bool settings, const 
         }
         Map snapshot{{"ok", true}, {"records", result.value("records")}, {"writable", book.value("writable")}};
         if (browser) {
-            if (result.value("groups").typeId() != QMetaType::QVariantList || !text(result.value("cursor"), 4096))
-                return fail("Fastmail did not return a complete address book.", "incomplete");
+            if (google && result.value("delta").toBool()) {
+                snapshot["delta"] = true;
+                snapshot["removed"] = result.value("removed");
+            }
             snapshot["groups"] = result.value("groups");
             snapshot["cursor"] = result.value("cursor");
         }
         return snapshot;
     }
     Map reply = success();
+    if (google && action == "put" && result.value("record").typeId() == QMetaType::QVariantMap)
+        reply["record"] = result.value("record");
     if (action == "put")
         for (const auto field : {"remote", "etag", "raw"})
             if (result.contains(field))

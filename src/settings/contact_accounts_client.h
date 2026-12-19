@@ -8,7 +8,7 @@
 
 namespace HyprShelld::Settings {
 
-[[nodiscard]] bool validFastmailContactsUrl(const QUrl &url);
+[[nodiscard]] bool validContactsAuthorizationUrl(const QUrl &url, const QString &provider, bool writable);
 
 class ContactAccountsClient final : public QObject
 {
@@ -37,6 +37,8 @@ private:
     QFutureWatcher<QString> watcher_;
     QByteArray payload_;
     QString requestId_;
+    QString provider_;
+    bool writable_ = false;
     QString owner_;
     QString cancelled_;
     bool browserOpened_ = false;

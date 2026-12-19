@@ -33,6 +33,7 @@ TestCase {
                 property bool registered: false
                 property bool holdBrowser: false
                 property bool jmap: false
+                property bool google: false
                 property var lastChange: null
                 property var actions: []
                 property var last: null
@@ -48,7 +49,7 @@ TestCase {
                     actions = actions.concat(operation.action);
                     last = Object.assign({}, operation);
                     delete last.password;
-                    if (operation.action === "discover" && operation.provider === "fastmail-jmap" && holdBrowser)
+                    if (operation.action === "discover" && ["fastmail-jmap", "google"].includes(operation.provider) && holdBrowser)
                         return true;
                     if (["saveOnline", "createGroup"].includes(operation.action))
                         lastChange = last;
@@ -66,12 +67,15 @@ TestCase {
                         if (failed)
                             finished({ok: false, error: "Offline"});
                         else if (operation.action === "status")
-                            finished({ok: true, accounts: connected ? [account] : [], fastmailRegistered: registered});
+                            finished({ok: true, accounts: connected ? [account] : [],
+                                fastmailRegistered: registered, googleRegistered: registered});
+                        else if (operation.action === "discover" && operation.provider === "google")
+                            finished({ok: true, books: [{id: "contacts", label: "Contacts", writable: operation.writable}], token: "preview"});
                         else if (operation.action === "discover")
                             finished({ok: true, books: rows, token: "preview"});
                         else if (operation.action === "books")
                             finished({ok: true, books: [{key: "alpha", label: "Studio", accountLabel: "Fastmail",
-                                provider: jmap ? "fastmail-jmap" : "fastmail", sourceId: "one",
+                                provider: google ? "google" : jmap ? "fastmail-jmap" : "fastmail", sourceId: "one",
                                 siblings: [{id: "two", label: "Shared", writable: true}],
                                 groups: [{id: "staff", label: "Studio", writable: true},
                                          {id: "readonly", label: "Clients", writable: false}],
@@ -236,6 +240,80 @@ TestCase {
         }
     }
 
+    function test_googleConsent_data() {
+        return [{tag: "read only", write: false}, {tag: "edit", write: true}];
+    }
+
+    function test_googleConsent(data) {
+        const window = setup();
+        const fake = window.client;
+        const dialog = findChild(window, "accountContactsDialog");
+        const control = suffix => findChild(dialog.contentItem, "contactsAccount" + suffix) || findChild(dialog, "contactsAccount" + suffix);
+        findChild(window, "onlineAccountsContactsManage").click();
+        tryCompare(dialog, "ready", true);
+        control("Add").click();
+        control("Provider").currentIndex = control("Provider").indexOfValue("google");
+        control("Label").text = "Google";
+        verify(!control("Submit").enabled);
+        verify(!control("Access").visible);
+        verify(!control("Password").visible);
+        control("Back").click();
+        fake.registered = true;
+        fake.refreshNeeded();
+        tryCompare(dialog, "googleRegistered", true);
+        control("Add").click();
+        control("Provider").currentIndex = control("Provider").indexOfValue("google");
+        control("Label").text = "Example";
+        verify(control("Access").visible);
+        compare(control("Access").currentIndex, 0);
+        if (data.write)
+            control("Access").select(1);
+        control("Submit").click();
+        compare(fake.last, {action: "discover", provider: "google", label: "Example", writable: data.write});
+        tryCompare(dialog, "page", "connect");
+        compare(control("Book0").text, data.write ? "Contacts · Can edit" : "Contacts · Read only");
+        verify(!control("Submit").enabled);
+        control("Book0").click();
+        control("Submit").click();
+        compare(fake.last, {action: "connect", token: "preview", selected: ["contacts"]});
+        tryCompare(dialog, "ready", true);
+    }
+
+    function test_googleGroupMembership() {
+        const window = setup();
+        const fake = window.client;
+        fake.google = true;
+        const books = showBook(window);
+        const control = suffix => findChild(books, "online" + suffix);
+        control("Edit").click();
+        const editor = control("Editor");
+        verify(!findChild(editor, "contactType").visible);
+        const add = findChild(editor, "contactDetailAdd");
+        add.click();
+        verify(!add.enabled);
+        const label = findChild(editor, "contactDetailsLabel0");
+        verify(label.readOnly);
+        const field = findChild(editor, "contactDetailsValue0");
+        field.text = "Tay";
+        field.textEdited();
+        control("Membership").click();
+        const dialog = control("MembershipDialog");
+        const item = suffix => findChild(dialog.contentItem, "online" + suffix);
+        tryCompare(dialog, "opened", true);
+        verify(!item("MembershipType").visible);
+        tryVerify(() => !!item("Member0"));
+        item("Member0").click();
+        dialog.standardButton(Dialog.Apply).click();
+        tryCompare(books, "ready", true);
+        findChild(editor, "contactsSave").click();
+        tryVerify(() => !!fake.lastChange);
+        compare(fake.lastChange.card.groups, ["staff"]);
+        compare(fake.lastChange.card.details, [{type: "nickname", value: "Tay", label: ""}]);
+        verify(!("books" in fake.lastChange.card));
+        verify(!("photo" in fake.lastChange.card));
+        tryCompare(books, "editing", false);
+    }
+
     function test_fastmailBrowserConsentAndCancellation() {
         const window = setup();
         const fake = window.client;
@@ -303,10 +381,15 @@ TestCase {
         return books;
     }
 
-    function test_filterAndCreateGroup() {
+    function test_filterAndCreateGroup_data() {
+        return [{tag: "Fastmail", google: false}, {tag: "Google", google: true}];
+    }
+
+    function test_filterAndCreateGroup(data) {
         const window = setup();
         const fake = window.client;
-        fake.jmap = true;
+        fake.jmap = !data.google;
+        fake.google = data.google;
         const books = showBook(window);
         const control = suffix => findChild(books, "online" + suffix);
         books.back();

@@ -273,6 +273,73 @@ private slots:
     QVERIFY(!json({{QStringLiteral("resource"), result.details.resourceId}}).contains("synthetic-access"));
   }
 
+  void contactsGrant_data() {
+    QTest::addColumn<bool>("writable");
+    QTest::addColumn<bool>("linked");
+    QTest::newRow("standalone read only") << false << false;
+    QTest::newRow("linked read only") << false << true;
+    QTest::newRow("standalone editable") << true << false;
+    QTest::newRow("linked editable") << true << true;
+  }
+
+  void contactsGrant() {
+    QFETCH(bool, writable);
+    QFETCH(bool, linked);
+    FakeNetwork network; GoogleProvider provider(&network, options());
+    QSignalSpy browser(&provider, &GoogleProvider::authorizationRequired);
+    QSignalSpy authorized(&provider, &GoogleProvider::serviceAuthorized);
+    QSignalSpy authenticated(&provider, &GoogleProvider::authenticated);
+    QSignalSpy failed(&provider, &GoogleProvider::failed);
+    const auto kind = writable ? QStringLiteral("contacts") : QStringLiteral("contacts-readonly");
+    const auto scope = writable ? QStringLiteral("https://www.googleapis.com/auth/contacts")
+        : QStringLiteral("https://www.googleapis.com/auth/contacts.readonly");
+    const QStringList scopes{QStringLiteral("openid"), QStringLiteral("email"), scope};
+    provider.beginService(kind, linked ? subject : QString{}, linked ? account().server : QString{});
+    QCOMPARE(browser.size(), 1);
+    const auto url = browser.front().front().toUrl();
+    const QUrlQuery query(url);
+    QCOMPARE(query.queryItemValue(QStringLiteral("scope")), scopes.join(u' '));
+    auto body = tokenBody(key_.sign(claims(query.queryItemValue(QStringLiteral("nonce")))), true);
+    body.insert(QStringLiteral("scope"), scopes.join(u' '));
+    network.responses.enqueue({200, json(body), "dpop-nonce"});
+    network.responses.enqueue({200, key_.jwks()});
+    QTcpSocket callback; sendCallback(callback, url);
+    QTRY_COMPARE(authorized.size(), 1);
+    QCOMPARE(network.requests.size(), 2);
+    const auto grant = qvariant_cast<Accounts::RegisteredServiceAuthorization>(authorized.front().front());
+    QCOMPARE(grant.identity, subject);
+    QCOMPARE(grant.serviceKind, QStringLiteral("contacts"));
+    QCOMPARE(grant.adapter, QStringLiteral("google-people-api"));
+    QCOMPARE(grant.grantedScopes, scopes);
+    QCOMPARE(grant.details.resourceId, subject);
+    QCOMPARE(grant.details.authorizedOperations, writable
+        ? (QStringList{QStringLiteral("read"), QStringLiteral("write")}) : QStringList{QStringLiteral("read")});
+    QCOMPARE(grant.mailAccessToken, QByteArray("synthetic-access"));
+    QVERIFY(grant.mailAccessExpiresAtUnixMs > QDateTime::currentMSecsSinceEpoch());
+    QVERIFY(!Accounts::serializeCredential(grant.credential).contains("synthetic-access"));
+
+    auto refreshed = tokenBody();
+    refreshed.insert(QStringLiteral("scope"), scopes.join(u' '));
+    network.responses.enqueue({200, json(refreshed)});
+    network.responses.enqueue({200, userInfo()});
+    provider.checkService(kind, account(), scopes, grant.credential);
+    QTRY_COMPARE(authorized.size(), 2);
+    const auto renewal = qvariant_cast<Accounts::RegisteredServiceAuthorization>(authorized.last().front());
+    QCOMPARE(renewal.details.authorizedOperations, grant.details.authorizedOperations);
+    QCOMPARE(renewal.mailAccessToken, QByteArray("synthetic-access"));
+    QCOMPARE(renewal.identity, subject);
+    QCOMPARE(network.requests.size(), 4);
+    QCOMPARE(failed.size(), 0);
+    QCOMPARE(authenticated.size(), 0);
+
+    refreshed.insert(QStringLiteral("scope"), scopes.join(u' ') + QStringLiteral(" https://www.googleapis.com/auth/gmail.modify"));
+    network.responses.enqueue({200, json(refreshed)});
+    provider.checkService(kind, account(), scopes, grant.credential);
+    QTRY_COMPARE(failed.size(), 1);
+    QCOMPARE(failed.front().front().toString(), QStringLiteral("insufficient-scope"));
+    QCOMPARE(authorized.size(), 2);
+  }
+
   void serviceRejectsPartialScopeAndWrongIdentity() {
     for (const auto &returnedScope : {QStringLiteral("openid email"),
             QStringLiteral("openid email https://www.googleapis.com/auth/drive")}) {
@@ -349,8 +416,13 @@ private slots:
     unavailable.beginService(QStringLiteral("calendar"), subject, QStringLiteral("https://accounts.google.com"));
     QCOMPARE(failed.size(), 1); QCOMPARE(failed.front().front().toString(), QStringLiteral("provider-unavailable"));
     QSignalSpy invalid(&provider, &GoogleProvider::failed);
-    provider.beginService(QStringLiteral("contacts"), subject, QStringLiteral("https://accounts.google.com"));
-    QCOMPARE(invalid.size(), 1); QCOMPARE(network.requests.size(), 3);
+    QSignalSpy prompts(&provider, &GoogleProvider::authorizationRequired);
+    provider.beginService(QStringLiteral("other-contacts"), subject, QStringLiteral("https://accounts.google.com"));
+    provider.beginService(QStringLiteral("contacts"), subject, {});
+    provider.beginService(QStringLiteral("contacts-readonly"), {}, QStringLiteral("https://accounts.google.com"));
+    QCOMPARE(invalid.size(), 3);
+    QCOMPARE(prompts.size(), 0);
+    QCOMPARE(network.requests.size(), 3);
   }
 
   void rateLimitFailsClosedWithoutAutomaticRetry() {

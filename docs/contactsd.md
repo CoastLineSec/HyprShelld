@@ -181,3 +181,23 @@ photo or fields and sync again if it rejects a large card.
 CardDAV group records stay on the server. They do not appear as people
 or editable groups here. Existing provider extensions stay with their
 source when you edit a supported card.
+
+### Google Contacts
+
+The Google book contains saved contacts. Email suggestions learned from
+mail, Google's Other Contacts and your organization's directory stay
+separate. Choose read-only access if you just want to look up people.
+Changing this access requires a new authorization in Online Accounts.
+
+After syncing, filter by a personal group or use **New group** to create
+one immediately. When editing a card, choose **Groups…**, adjust the
+memberships, save and sync. System groups are managed by Google. Changes
+to other fields leave photos at the provider.
+
+Each sync requests changes since your last completed update. When the
+provider expires that history, Contacts downloads a fresh list and compares
+it with pending changes. Your offline edits stay available for review.
+Google may take time to show a new change in its sync feed. After an
+interrupted save, sync before adding the contact again. For deletion,
+Contacts checks the server version just before you delete. An edit made
+between that check and the deletion can still be lost.

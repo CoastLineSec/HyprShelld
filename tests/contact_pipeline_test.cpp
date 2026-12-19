@@ -1,9 +1,12 @@
 #include "accountsd/carddav_provider.h"
 #include "accountsd/contact_accounts.h"
+#include "accountsd/google_contacts.h"
+#include "accountsd/google_crypto.h"
 #include "contactsd/contact_store.h"
 #include "contactsd/protocol.h"
 #include <QTemporaryDir>
 #include <QTest>
+#include <QUrlQuery>
 #include <QUuid>
 
 using namespace HyprShelld;
@@ -233,6 +236,136 @@ private slots:
     QVERIFY(run("sync").value("ok").toBool());
     QVERIFY(item.isEmpty());
     QCOMPARE(writes, 2);
+    QCOMPARE(run("listOnline").value("total").toInt(), 0);
+  }
+
+  void googlePeople() {
+    QTemporaryDir dir;
+    auto vault = std::make_shared<TestVault>();
+    ContactCancellation cancel;
+    const QString subject = "105123456789012345678";
+    int transfers = 0;
+    auto authorize = [&](const QString &, const ResolvedAccount &a,
+                         const Credential &, const ContactCancellation &) {
+      RegisteredServiceAuthorization auth;
+      auth.providerId = "google";
+      auth.serviceKind = "contacts";
+      auth.adapter = "google-people-api";
+      auth.identity = auth.details.resourceId = subject;
+      auth.details.displayName = "Contacts";
+      auth.details.authorizedOperations = {"read", "write"};
+      auth.grantedScopes = a.grantedScopes;
+      auth.credential.providerId = "google";
+      auth.credential.issuer = "https://accounts.google.com";
+      auth.credential.refreshToken = "fixture-refresh";
+      auth.credential.dpopKey = GoogleCrypto::generateDpopPrivateKey();
+      auth.credential.oidcNonce = QString(43, 'n');
+      auth.mailAccessToken = "fixture-access";
+      auth.mailAccessExpiresAtUnixMs =
+          QDateTime::currentMSecsSinceEpoch() + 120000;
+      return auth;
+    };
+    QByteArray name = "Avery", tag = "one";
+    QString after;
+    bool deleted = false;
+    auto mock = [&](const QByteArray &method, const QUrl &url,
+                    const QByteArray &body) -> GoogleContacts::Reply {
+      if (url.host() != "people.googleapis.com")
+        return {};
+      const QUrlQuery query(url);
+      if (url.path() == "/v1/contactGroups" && method == "GET")
+        return {200, "{\"contactGroups\":[{\"resourceName\":\"contactGroups/"
+                     "1\",\"groupType\":\"USER_CONTACT_GROUP\",\"name\":"
+                     "\"Studio\",\"etag\":\"g1\"}]}"};
+      auto person = [&] {
+        return "{\"resourceName\":\"people/c1\",\"etag\":\"top" + tag +
+               "\",\"metadata\":{\"sources\":[{\"type\":\"CONTACT\",\"id\":"
+               "\"1\",\"etag\":\"" +
+               tag + "\"}]},\"names\":[{\"givenName\":\"" + name +
+               "\"}],\"emailAddresses\":[{\"value\":\"work@example.test\","
+               "\"type\":\"work\"}]}";
+      };
+      if (url.path() == "/v1/people/me/connections" && method == "GET" &&
+          query.queryItemValue("sources") == "READ_SOURCE_TYPE_CONTACT") {
+        if (query.queryItemValue("personFields") == "metadata")
+          return {200, "{}"};
+        after = query.queryItemValue("syncToken");
+        ++transfers;
+        const QByteArray entry =
+            deleted ? QByteArray("{\"resourceName\":\"people/"
+                                 "c1\",\"metadata\":{\"deleted\":true}}")
+                    : person();
+        return {200, "{\"connections\":[" + entry +
+                         "],\"nextSyncToken\":\"batch" +
+                         QByteArray::number(transfers) + "\"}"};
+      }
+      if (url.path() == "/v1/people/c1" && method == "GET")
+        return {200, person()};
+      if (url.path() == "/v1/people/c1:updateContact" && method == "PATCH" &&
+          body.contains("Rowan") && body.contains("one")) {
+        name = "Rowan";
+        tag = "two";
+        return {200, person()};
+      }
+      return {};
+    };
+    auto route = [&](const Map &op, const QString &id, const QByteArray &token,
+                     const std::atomic_bool &stop) -> Map {
+      if (id != subject || token != "fixture-access")
+        return Contacts::failure("Wrong token");
+      return GoogleContacts::transfer(op, id, stop, mock);
+    };
+    ContactAccounts accounts(
+        dir.filePath("accounts.json"), vault, {}, {},
+        {"fixture-client.apps.googleusercontent.com", route, authorize});
+    auto manage = [&](Map input) {
+      return wire(accounts.request(":1.9", true, wire(input), cancel));
+    };
+    auto discovery = manage(
+        {{"action", "discover"},
+         {"provider", "google"},
+         {"label", "Work"},
+         {"writable", true},
+         {"requestId", QUuid::createUuid().toString(QUuid::WithoutBraces)}});
+    QVERIFY2(discovery.value("ok").toBool(),
+             qPrintable(discovery.value("error").toString()));
+    const auto grant = manage({{"action", "connect"},
+                               {"token", discovery.value("token")},
+                               {"selected", List{"contacts"}}});
+    QVERIFY2(grant.value("ok").toBool(),
+             qPrintable(grant.value("error").toString()));
+    QCOMPARE(transfers, 0);
+    Contacts::ContactStore store(dir.filePath("contacts"));
+    QString key;
+    auto run = [&](QString action, Map input = Map{}) {
+      input["action"] = action;
+      input["key"] = key;
+      return wire(store.online(input, [&](const Map &op) {
+        return wire(accounts.request(":1.8", false, wire(op), cancel));
+      }));
+    };
+    auto meta = [&] {
+      return run("books").value("books").toList().value(0).toMap();
+    };
+    key = meta().value("key").toString();
+    QVERIFY(!key.isEmpty());
+    const auto initial = run("sync");
+    QVERIFY2(initial.value("ok").toBool(),
+             qPrintable(initial.value("error").toString()));
+    QCOMPARE(meta().value("groups").toList().size(), 1);
+    auto card = run("listOnline").value("items").toList().value(0).toMap();
+    QCOMPARE(card.value("firstName"), "Avery");
+    card["firstName"] = "Rowan";
+    QVERIFY(run("saveOnline", {{"card", card}}).value("ok").toBool());
+    auto changed = run("sync");
+    QVERIFY2(changed.value("ok").toBool(),
+             qPrintable(changed.value("error").toString()));
+    QCOMPARE(after, "batch1");
+    QCOMPARE(name, "Rowan");
+    QCOMPARE(meta().value("pending").toInt(), 0);
+    deleted = true;
+    QVERIFY(run("sync").value("ok").toBool());
+    QCOMPARE(after, "batch2");
     QCOMPARE(run("listOnline").value("total").toInt(), 0);
   }
 

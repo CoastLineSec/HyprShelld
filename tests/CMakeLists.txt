@@ -4488,8 +4488,11 @@ target_link_libraries(hyprshelld-contact-pipeline-test PRIVATE
     hyprshelld-accounts-core hyprshelld-contacts-store Qt6::Test)
 add_test(NAME contact-pipeline COMMAND hyprshelld-contact-pipeline-test)
 
-qt_add_executable(hyprshelld-jmap-contacts-test jmap_contacts_test.cpp)
-target_link_libraries(hyprshelld-jmap-contacts-test PRIVATE
-    hyprshelld-accounts-core Qt6::Network Qt6::Gui Qt6::Test)
-add_test(NAME jmap-contacts COMMAND hyprshelld-jmap-contacts-test)
-set_tests_properties(jmap-contacts PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+foreach(provider IN ITEMS jmap google)
+    set(target "hyprshelld-${provider}-contacts-test")
+    qt_add_executable(${target} "${provider}_contacts_test.cpp")
+    target_link_libraries(${target} PRIVATE
+        hyprshelld-accounts-core Qt6::Network Qt6::Gui Qt6::Test)
+    add_test(NAME ${provider}-contacts COMMAND ${target})
+    set_tests_properties(${provider}-contacts PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endforeach()

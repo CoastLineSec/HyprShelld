@@ -30,7 +30,9 @@ ShellAppDialog {
     readonly property bool ready: !blocked && !pending && !online?.busy && !confirm.visible && !editor.pickingPhoto
         && !membership.visible && !createGroup.visible
     readonly property bool jmap: book?.provider === "fastmail-jmap"
-    readonly property var groups: jmap ? book.groups || [] : []
+    readonly property bool google: book?.provider === "google"
+    readonly property bool grouped: jmap || google
+    readonly property var groups: grouped ? book.groups || [] : []
     property string groupFilterId: ""
     property var memberGroups: []
     property var memberBooks: []
@@ -93,7 +95,7 @@ ShellAppDialog {
             return;
         debounce.stop();
         const command = {action: "listOnline", key, query: search.text, offset, limit: 100};
-        if (jmap && groupFilterId)
+        if (grouped && groupFilterId)
             command.group = groupFilterId;
         request(command);
     }
@@ -144,10 +146,10 @@ ShellAppDialog {
         if (!editing || !ready || !writable || editor.tooLong)
             return;
         const values = editor.value();
-        if (jmap) {
+        if (grouped)
             values.groups = memberGroups;
+        if (jmap)
             values.books = memberBooks;
-        }
         if (card?.conflict) {
             resolve("local", values);
             return;
@@ -320,15 +322,15 @@ ShellAppDialog {
         RowLayout {
             Layout.fillWidth: true
             Line {
-                text: root.account || qsTr("Fastmail and CardDAV")
+                text: root.account || qsTr("Connected accounts")
                 font.weight: Font.DemiBold
                 maximumLineCount: 2
                 elide: Text.ElideRight
             }
             Action {
                 objectName: "onlineMembership"
-                visible: root.editing && root.jmap
-                text: qsTr("Groups and books…")
+                visible: root.editing && root.grouped
+                text: root.google ? qsTr("Groups…") : qsTr("Groups and books…")
                 onClicked: membership.show()
             }
             Action {
@@ -420,7 +422,7 @@ ShellAppDialog {
                 }
             }
             RowLayout {
-                visible: root.jmap
+                visible: root.grouped && (root.writable || !!root.groups.length)
                 Layout.fillWidth: true
                 ShellComboBox {
                     id: groupFilter
@@ -534,7 +536,7 @@ ShellAppDialog {
             }
             Line {
                 visible: !!text
-                text: !root.jmap || !root.shown ? "" : [
+                text: !root.grouped || !root.shown ? "" : [
                     ...root.groups.filter(group => root.shown.groups?.includes(group.id)).map(group => group.label),
                     ...(root.book.siblings || []).filter(entry => root.shown.books?.includes(entry.id)).map(entry => entry.label)
                 ].join(" · ")
@@ -613,7 +615,8 @@ ShellAppDialog {
             enabled: !root.pending && !root.blocked
             onlineBook: root.account || qsTr("Online book")
             jmap: root.jmap
-            photoTool: root.jmap ? null : root.photoTool
+            google: root.google
+            photoTool: root.grouped ? null : root.photoTool
             onSaveRequested: root.save()
             onCancelRequested: root.back()
         }
@@ -636,7 +639,7 @@ ShellAppDialog {
         width: Math.min(440, parent ? parent.width - 32 : 440)
         modal: true
         focus: true
-        title: qsTr("New Fastmail group")
+        title: root.google ? qsTr("New Google group") : qsTr("New Fastmail group")
         onOpened: groupName.forceActiveFocus()
         contentItem: ColumnLayout {
             Line {
@@ -689,12 +692,12 @@ ShellAppDialog {
         height: Math.min(530, parent ? parent.height - 32 : 530)
         modal: true
         focus: true
-        title: qsTr("Groups and address books")
+        title: root.google ? qsTr("Contact groups") : qsTr("Groups and address books")
         standardButtons: Dialog.Cancel | Dialog.Apply
         function show() {
             editedGroups = root.memberGroups;
             editedBooks = root.memberBooks;
-            chooseBooks = !root.groups.length;
+            chooseBooks = root.jmap && !root.groups.length;
             filter.clear();
             open();
         }
@@ -710,6 +713,7 @@ ShellAppDialog {
             spacing: 8
             ShellChoice {
                 objectName: "onlineMembershipType"
+                visible: root.jmap
                 Layout.fillWidth: true
                 model: [qsTr("Groups"), qsTr("Address books")]
                 currentIndex: membership.chooseBooks ? 1 : 0

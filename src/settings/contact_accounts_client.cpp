@@ -42,21 +42,31 @@ QDBusMessage manage(const QString &owner, const QByteArray &payload)
 }
 } // namespace
 
-bool validFastmailContactsUrl(const QUrl &url)
+bool validContactsAuthorizationUrl(const QUrl &url, const QString &provider, bool writable)
 {
-    if (!url.isValid() || url.scheme() != u"https" || url.authority() != u"api.fastmail.com"
-        || url.path(QUrl::FullyEncoded) != u"/oauth/authorize" || url.hasFragment())
+    if (!url.isValid() || url.scheme() != u"https" || url.hasFragment())
         return false;
     const QUrlQuery query(url);
     const auto field = [&query](const QString &key) { return query.queryItemValue(key, QUrl::FullyDecoded); };
     const QUrl redirect(field(u"redirect_uri"_s), QUrl::StrictMode);
-    return query.queryItems().size() == 7 && !field(u"client_id"_s).isEmpty()
-        && field(u"response_type"_s) == u"code" && field(u"code_challenge_method"_s) == u"S256"
-        && field(u"code_challenge"_s).size() == 43 && !field(u"state"_s).isEmpty()
+    if (field(u"client_id"_s).isEmpty() || field(u"state"_s).isEmpty()
+        || field(u"response_type"_s) != u"code" || field(u"code_challenge_method"_s) != u"S256"
+        || field(u"code_challenge"_s).size() != 43 || !redirect.isValid() || redirect.port() <= 0
+        || redirect.scheme() != u"http" || redirect.authority() != u"127.0.0.1:"_s + QString::number(redirect.port())
+        || redirect.hasQuery() || redirect.hasFragment())
+        return false;
+    if (provider == u"google") {
+        const auto scope = writable ? u"openid email https://www.googleapis.com/auth/contacts"_s
+                                    : u"openid email https://www.googleapis.com/auth/contacts.readonly"_s;
+        return url.authority() == u"accounts.google.com" && url.path(QUrl::FullyEncoded) == u"/o/oauth2/v2/auth"
+            && query.queryItems().size() == 10 && !field(u"nonce"_s).isEmpty()
+            && field(u"access_type"_s) == u"offline" && field(u"prompt"_s) == u"consent select_account"
+            && field(u"scope"_s) == scope && redirect.path(QUrl::FullyEncoded) == u"/oauth2/callback";
+    }
+    return provider == u"fastmail-jmap" && url.authority() == u"api.fastmail.com"
+        && url.path(QUrl::FullyEncoded) == u"/oauth/authorize" && query.queryItems().size() == 7
         && field(u"scope"_s) == u"urn:ietf:params:jmap:core urn:ietf:params:jmap:contacts"
-        && redirect.isValid() && redirect.port() > 0 && redirect.scheme() == u"http"
-        && redirect.authority() == u"127.0.0.1:"_s + QString::number(redirect.port())
-        && redirect.path(QUrl::FullyEncoded) == u"/hyprshelld/fastmail" && !redirect.hasQuery() && !redirect.hasFragment();
+        && redirect.path(QUrl::FullyEncoded) == u"/hyprshelld/fastmail";
 }
 
 ContactAccountsClient::ContactAccountsClient(QDBusConnection bus) : bus_(std::move(bus))
@@ -82,7 +92,10 @@ bool ContactAccountsClient::request(const QVariantMap &operation)
     if (busy_)
         return false;
     auto request = operation;
-    if (operation.value(u"action"_s) == u"discover"_s && operation.value(u"provider"_s) == u"fastmail-jmap"_s) {
+    const auto provider = operation.value(u"provider"_s).toString();
+    if (operation.value(u"action"_s) == u"discover"_s && (provider == u"fastmail-jmap" || provider == u"google")) {
+        provider_ = provider;
+        writable_ = operation.value(u"writable"_s).toBool();
         requestId_ = QUuid::createUuid().toString(QUuid::WithoutBraces);
         request.insert(u"requestId"_s, requestId_);
     }
@@ -126,6 +139,8 @@ void ContactAccountsClient::complete(const QVariantMap &result)
     const auto outcome = cancelled_.isEmpty() ? result : failed(cancelled_);
     payload_.clear();
     requestId_.clear();
+    provider_.clear();
+    writable_ = false;
     owner_.clear();
     cancelled_.clear();
     browserOpened_ = false;
@@ -142,9 +157,9 @@ void ContactAccountsClient::authorizationRequired(const QString &requestId, cons
         return;
     browserOpened_ = true;
     const QUrl url(address, QUrl::StrictMode);
-    if (address.size() > 8192 || !validFastmailContactsUrl(url) || !QDesktopServices::openUrl(url)) {
+    if (address.size() > 8192 || !validContactsAuthorizationUrl(url, provider_, writable_) || !QDesktopServices::openUrl(url)) {
         cancelSignIn();
-        cancelled_ = tr("The Fastmail sign-in page could not open. Check the default browser and try again.");
+        cancelled_ = tr("The sign-in page could not open. Check the default browser and try again.");
     }
 }
 

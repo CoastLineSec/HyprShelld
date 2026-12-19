@@ -5,6 +5,7 @@
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDeadlineTimer>
+#include <QJsonArray>
 #include <QScopeGuard>
 #include <QUuid>
 
@@ -114,6 +115,12 @@ Map updateBooks(sqlite3 *db, const Map &status) {
       if (info.isEmpty())
         return storageError();
       if (!found.contains(str(info, "key"))) {
+        // An unselected book loses its complete baseline. Re-enabling it
+        // must restore the missing cards even if the server hasn't changed.
+        info.remove("cursor");
+        info.remove("groups");
+        info.remove("siblings");
+        info.remove("lastSync");
         info["removed"] = true;
         info["writable"] = false;
         found.insert(str(info, "key"), info);
@@ -166,8 +173,14 @@ Map books(sqlite3 *db) {
   return {{"ok", true}, {"books", rows}};
 }
 
-bool grouped(const Map &book) {
+bool multipleBooks(const Map &book) {
   return str(book, "provider") == "fastmail-jmap";
+}
+
+bool incremental(const Map &book) { return str(book, "provider") == "google"; }
+
+bool grouped(const Map &book) {
+  return multipleBooks(book) || str(book, "provider") == "google";
 }
 
 QStringList ids(const Map &record, const char *field) {
@@ -182,6 +195,11 @@ bool memberships(const Map &book, const Map &input, Map &row) {
     return true;
   for (const auto field : {"books", "groups"}) {
     const bool sources = QLatin1StringView(field) == u"books";
+    if (sources && !multipleBooks(book)) {
+      if (!ids(input, field).isEmpty())
+        return false;
+      continue;
+    }
     const auto existing = ids(row, field);
     auto values = input.contains(field) ? ids(input, field) : existing;
     if (sources && !values.contains(str(book, "sourceId")))
@@ -415,7 +433,7 @@ Map localEdit(sqlite3 *db, const Map &book, const Map &request) {
   if (!remove && !has(row, "deleted") && pending(row) &&
       !memberships(book, input, row))
     return failed("Review group and address book permissions.");
-  if (!remove && grouped(book) && pending(row) &&
+  if (!remove && multipleBooks(book) && pending(row) &&
       !row.value("base").toMap().isEmpty()) {
     Statement sibling(db,
                       R"SQL(SELECT 1 FROM records r JOIN books b ON b.key=r.book
@@ -438,7 +456,7 @@ Map localEdit(sqlite3 *db, const Map &book, const Map &request) {
 // A JMAP card can be visible in several selected books. Names and contact
 // methods are shared. Groups, versions and outstanding edits are book-specific.
 bool updateSiblings(sqlite3 *db, const Map &book, const Rows &incoming) {
-  if (!grouped(book) || incoming.isEmpty())
+  if (!multipleBooks(book) || incoming.isEmpty())
     return true;
   QList<QPair<QString, Map>> changes;
   {
@@ -480,26 +498,60 @@ bool updateSiblings(sqlite3 *db, const Map &book, const Rows &incoming) {
   return true;
 }
 
-Map applySnapshot(sqlite3 *db, Map &book, const Map &result) {
+bool normalizeRecord(Map &item) {
+  const auto remote = str(item, "remote");
+  const auto fields = ContactStore::onlineFields(item.value("card").toMap());
+  if (fields.isEmpty() || remote.isEmpty() || remote.size() > 4096 ||
+      str(item, "etag").isEmpty() || encode(item).size() > 240 * 1024)
+    return false;
+  item["card"] = fields;
+  return true;
+}
+
+Map applySnapshot(sqlite3 *db, Map &book, const Map &result,
+                  bool allowDelta = false) {
   const auto key = str(book, "key");
   if (result.value("records").metaType().id() != QMetaType::QVariantList ||
       result.value("writable").metaType().id() != QMetaType::Bool ||
-      has(result, "incomplete"))
+      has(result, "incomplete") ||
+      (result.contains("delta") &&
+       result.value("delta").typeId() != QMetaType::Bool))
     return failed("The server did not return a complete book.");
+  const bool delta = has(result, "delta");
+  const auto cursor = str(result, "cursor");
+  if ((delta &&
+       (!allowDelta || !incremental(book) || str(book, "cursor").isEmpty())) ||
+      (incremental(book) &&
+       (cursor.isEmpty() || cursor.size() > 16384 ||
+        result.value("cursor").typeId() != QMetaType::QString)))
+    return failed("Missing or invalid address book sync token.");
+  QSet<QString> deleted;
+  if (result.contains("removed")) {
+    const auto removed = result.value("removed");
+    if ((removed.typeId() != QMetaType::QVariantList &&
+         removed.typeId() != QMetaType::QStringList) ||
+        (!delta && !removed.toList().isEmpty()))
+      return failed("Invalid list of deleted contacts.");
+    for (const auto &item : removed.toList()) {
+      const auto remote = item.toString();
+      if (item.typeId() != QMetaType::QString || remote.isEmpty() ||
+          remote.size() > 4096 || deleted.contains(remote))
+        return failed("Invalid deleted contact identifier.");
+      deleted.insert(remote);
+    }
+  }
   Rows incoming;
   QMap<QString, QString> uidToId;
   for (const auto &entry : result.value("records").toList()) {
     auto item = entry.toMap();
     const auto remote = str(item, "remote");
-    const auto fields = ContactStore::onlineFields(item.value("card").toMap());
-    if (fields.isEmpty() || remote.isEmpty() || remote.size() > 4096 ||
-        incoming.contains(remote) || str(item, "etag").isEmpty() ||
-        encode(item).size() > 240 * 1024)
+    if (!normalizeRecord(item) || incoming.contains(remote) ||
+        deleted.contains(remote))
       return failed("An invalid or duplicate card stopped this sync. The "
                     "previous book is intact.");
-    item["card"] = fields;
     if (grouped(book)) {
-      if (!ids(item, "books").contains(str(book, "book")))
+      if (multipleBooks(book) &&
+          !ids(item, "books").contains(str(book, "book")))
         return failed("Unexpected address book membership.");
       const auto uid = str(item, "uid");
       if (!uid.isEmpty() && uidToId.contains(uid))
@@ -509,8 +561,8 @@ Map applySnapshot(sqlite3 *db, Map &book, const Map &result) {
     }
     incoming.insert(remote, item);
   }
-  // Commit a fully validated snapshot as a unit. An absent item only means
-  // deletion once every page and every record has been checked.
+  // The new cursor and all of its pages commit together. Omission only
+  // means deletion for a complete snapshot, never a changes feed.
   if (!execute(db, "BEGIN IMMEDIATE"))
     return storageError();
   auto rollback = qScopeGuard([&] { execute(db, "ROLLBACK"); });
@@ -518,8 +570,14 @@ Map applySnapshot(sqlite3 *db, Map &book, const Map &result) {
     return storageError();
   QList<Map> updates, removed;
   {
-    Statement read(db, "SELECT record FROM records WHERE book=?1");
-    if (!read.bind(1, key.toUtf8()))
+    Statement read(db, delta ? "SELECT record FROM records WHERE book=?1 AND "
+                               "remote IN (SELECT value FROM json_each(?2))"
+                             : "SELECT record FROM records WHERE book=?1");
+    if (!read.bind(1, key.toUtf8()) ||
+        (delta &&
+         !read.bind(2, QJsonDocument(QJsonArray::fromStringList(
+                                         incoming.keys() + deleted.values()))
+                           .toJson(QJsonDocument::Compact))))
       return storageError();
     int state;
     while ((state = read.step()) == SQLITE_ROW) {
@@ -608,8 +666,23 @@ Map synchronize(sqlite3 *db, Map book, const ContactStore::Transfer &transfer) {
     return transfer(operation);
   };
   auto pull = [&] {
-    auto data = call({{"action", "pull"}, {"cursor", book.value("cursor")}});
-    return has(data, "ok") ? applySnapshot(db, book, data) : data;
+    auto cursor = str(book, "cursor");
+    if (incremental(book) && !cursor.isEmpty()) {
+      // Recovery after interruption needs to see even an unchanged server
+      // record. An empty delta can never prove whether a write succeeded.
+      Statement check(db, "SELECT 1 FROM records WHERE book=?1 AND pending=1 "
+                          "AND json_extract(record,'$.attempted')=1 LIMIT 1");
+      if (!check.bind(1, key.toUtf8()))
+        return storageError();
+      const auto state = check.step();
+      if (state == SQLITE_ROW)
+        cursor.clear();
+      else if (state != SQLITE_DONE)
+        return storageError();
+    }
+    auto data = call({{"action", "pull"}, {"cursor", cursor}});
+    return has(data, "ok") ? applySnapshot(db, book, data, !cursor.isEmpty())
+                           : data;
   };
   auto fail = [&](const Map &result) {
     book["error"] = result.value("error");
@@ -653,7 +726,8 @@ Map synchronize(sqlite3 *db, Map book, const ContactStore::Transfer &transfer) {
     auto card = row.value("card").toMap();
     if (grouped(book)) {
       for (auto field : {"groups", "books"})
-        card[field] = row.value(field);
+        if (row.contains(field))
+          card[field] = row.value(field);
     }
     const auto result =
         call({{"action", has(row, "deleted") ? "delete" : "put"},
@@ -666,7 +740,9 @@ Map synchronize(sqlite3 *db, Map book, const ContactStore::Transfer &transfer) {
       const auto code = str(result, "code");
       if (code == "offline" || code == "forbidden" || code == "invalid" ||
           code == "unsupported" || code == "too-large" ||
-          code == "unauthorized" || code == "auth") {
+          code == "unauthorized" || code == "auth" || code == "keyring" ||
+          code == "busy" || code == "authorization" || code == "storage" ||
+          code == "stale") {
         row.remove("attempted");
         if (!saveRow(db, key, row))
           return storageError();
@@ -678,6 +754,17 @@ Map synchronize(sqlite3 *db, Map book, const ContactStore::Transfer &transfer) {
     if (has(row, "deleted")) {
       if (!erase(db, key, row))
         return storageError();
+    } else if (incremental(book)) {
+      // Google can delay updates to its sync feed for several minutes.
+      // Accept only the authoritative saved contact, never an assumed echo.
+      auto saved = result.value("record").toMap();
+      const auto remote = str(saved, "remote");
+      if (!normalizeRecord(saved) || remote != str(result, "remote") ||
+          (!base.isEmpty() && str(base, "remote") != remote))
+        return fail(failed(
+            "Could not verify the saved contact. Sync again to review it."));
+      if (!saveRow(db, key, received(saved, row)))
+        return storageError();
     } else {
       if (!str(result, "remote").isEmpty())
         row["remote"] = result.value("remote");
@@ -687,6 +774,8 @@ Map synchronize(sqlite3 *db, Map book, const ContactStore::Transfer &transfer) {
         return storageError();
     }
   }
+  if (incremental(book))
+    return ok();
   status = pull();
   return has(status, "ok") ? status : fail(status);
 }

@@ -15,7 +15,8 @@ class OnlineBooksTest : public QObject {
   }
   struct Server {
     bool selected = true, paused = false, writable = true, interrupt = false,
-         malformed = false, reject = false;
+         malformed = false;
+    QString reject;
     int writes = 0;
     Map data{{"a.vcf", Map{{"remote", "a.vcf"},
                            {"etag", "etag1"},
@@ -42,9 +43,8 @@ class OnlineBooksTest : public QObject {
           rows.append(Map{});
         return {{"ok", true}, {"writable", writable}, {"records", rows}};
       }
-      if (reject)
-        return {
-            {"ok", false}, {"code", "forbidden"}, {"error", "Rights changed"}};
+      if (!reject.isEmpty())
+        return {{"ok", false}, {"code", reject}, {"error", "Access changed"}};
       ++writes;
       const auto remote = r.value("remote").toString();
       const auto previous = data.value(remote).toMap();
@@ -121,6 +121,158 @@ private slots:
     QVERIFY(run("resolveOnline", conflict).value("ok").toBool());
     QCOMPARE(current().value("displayName"), "Another person");
     QCOMPARE(server.writes, 1);
+  }
+
+  void savedPeopleChanges() {
+    QTemporaryDir dir;
+    const auto path = dir.filePath("private");
+    auto engine = std::make_unique<ContactStore>(path);
+    const Map group{
+        {"id", "contactGroups/team"}, {"label", "Team"}, {"writable", true}};
+    const Map book{{"id", "contacts"},
+                   {"label", "Work"},
+                   {"selected", true},
+                   {"writable", true}};
+    Map owner{{"id", "a"},
+              {"provider", "google"},
+              {"generation", "g"},
+              {"books", QVariantList{book}}};
+    auto remote = [](QString id, QString name, QString tag) {
+      return Map{{"remote", id},
+                 {"etag", tag},
+                 {"card", person(name)},
+                 {"groups", QStringList{}}};
+    };
+    auto a = remote("people/a", "Avery", "v1"),
+         b = remote("people/b", "Bailey", "v1");
+    Map reply{{"ok", true},
+              {"writable", true},
+              {"records", QVariantList{a, b}},
+              {"groups", QVariantList{group}},
+              {"cursor", "first"}};
+    QString key, cursor;
+    int writes = 0;
+    bool interrupt = false;
+    auto run = [&](QString action, Map input = Map{}) {
+      input["action"] = action;
+      input["key"] = key;
+      return engine->online(input, [&](const Map &op) -> Map {
+        if (op.value("action") == "status")
+          return {{"ok", true}, {"accounts", QVariantList{owner}}};
+        if (op.value("action") == "pull") {
+          cursor = op.value("cursor").toString();
+          return reply;
+        }
+        if (op.value("action") != "put" ||
+            op.value("card").toMap().contains("books"))
+          return failure("Unexpected write");
+        ++writes;
+        if (interrupt) {
+          a = remote("people/c", "Casey", "v3");
+          a["uid"] = op.value("remote").toString().chopped(4);
+          return {
+              {"ok", false}, {"code", "uncertain"}, {"error", "Interrupted"}};
+        }
+        b["card"] = op.value("card");
+        b["groups"] = op.value("card").toMap().value("groups");
+        b["etag"] = "v2";
+        return {{"ok", true},
+                {"record", b},
+                {"remote", "people/b"},
+                {"etag", "v2"}};
+      });
+    };
+    key = run("books")
+              .value("books")
+              .toList()
+              .value(0)
+              .toMap()
+              .value("key")
+              .toString();
+    QVERIFY(run("sync").value("ok").toBool());
+    QVERIFY(!run("books").value("books").toList().first().toMap().contains(
+        "cursor"));
+    engine = std::make_unique<ContactStore>(path);
+    reply["delta"] = true;
+    reply["removed"] = QStringList{"people/a"};
+    reply["cursor"] = "second";
+    reply["records"] = QVariantList{a};
+    QVERIFY(!run("sync").value("ok").toBool());
+    QCOMPARE(cursor, "first");
+    QCOMPARE(run("listOnline").value("total").toInt(), 2);
+    reply["records"] = QVariantList{};
+    QVERIFY(run("sync").value("ok").toBool());
+    QCOMPARE(cursor, "first");
+    auto first = [&] {
+      return run("listOnline").value("items").toList().value(0).toMap();
+    };
+    QCOMPARE(first().value("firstName"), "Bailey");
+    QCOMPARE(run("listOnline").value("total").toInt(), 1);
+    auto card = first();
+    card["groups"] = QStringList{"unapproved"};
+    QVERIFY(!run("saveOnline", {{"card", card}}).value("ok").toBool());
+    card["groups"] = QStringList{"contactGroups/team"};
+    QVERIFY(run("saveOnline", {{"card", card}}).value("ok").toBool());
+    reply["removed"] = QStringList{};
+    QVERIFY(run("sync").value("ok").toBool());
+    QCOMPARE(cursor, "second");
+    QCOMPARE(writes, 1);
+    QVERIFY(!first().value("pending").toBool());
+    QCOMPARE(run("listOnline", {{"group", "contactGroups/team"}})
+                 .value("total")
+                 .toInt(),
+             1);
+    interrupt = true;
+    QVERIFY(
+        run("saveOnline", {{"card", person("Casey")}}).value("ok").toBool());
+    QVERIFY(!run("sync").value("ok").toBool());
+    engine = std::make_unique<ContactStore>(path);
+    QVERIFY(!run("sync").value("ok").toBool());
+    QVERIFY(cursor.isEmpty());
+    reply["delta"] = false;
+    reply["records"] = QVariantList{a, b};
+    reply["cursor"] = "third";
+    QVERIFY(run("sync").value("ok").toBool());
+    QCOMPARE(writes, 2);
+    QCOMPARE(run("listOnline").value("total").toInt(), 2);
+    QCOMPARE(run("books")
+                 .value("books")
+                 .toList()
+                 .first()
+                 .toMap()
+                 .value("pending")
+                 .toInt(),
+             0);
+    auto edit = first();
+    edit["firstName"] = "Offline";
+    QVERIFY(run("saveOnline", {{"card", edit}}).value("ok").toBool());
+    // An expired token triggers a replacement, including a server-side
+    // deletion.
+    reply["records"] = QVariantList{a};
+    reply["cursor"] = "fourth";
+    QVERIFY(run("sync").value("ok").toBool());
+    QCOMPARE(cursor, "third");
+    QCOMPARE(run("books")
+                 .value("books")
+                 .toList()
+                 .first()
+                 .toMap()
+                 .value("conflicts")
+                 .toInt(),
+             1);
+    QCOMPARE(writes, 2);
+    // Recoverable work survives deselection. Unmodified cards are removed,
+    // so the old cursor cannot be reused when this same book returns.
+    owner["books"] = QVariantList{};
+    const auto detached = run("books").value("books").toList().value(0).toMap();
+    QVERIFY(detached.value("removed").toBool());
+    QVERIFY(!detached.contains("groups"));
+    QCOMPARE(run("listOnline").value("total").toInt(), 1);
+    owner["books"] = QVariantList{book};
+    QVERIFY(run("sync").value("ok").toBool());
+    QVERIFY(cursor.isEmpty());
+    QCOMPARE(run("listOnline").value("total").toInt(), 2);
+    QCOMPARE(writes, 2);
   }
 
   void jmapMemberships() {
@@ -298,6 +450,16 @@ private slots:
     QVERIFY(!run("sync").value("ok").toBool());
     QCOMPARE(server.writes, 0);
     server.writable = true;
+    // A pre-dispatch denial leaves the queue retryable. Only uncertain
+    // outcomes require reconciliation against the provider.
+    for (const auto *reason : {"keyring", "authorization", "storage", "busy",
+                               "stale", "forbidden"}) {
+      server.reject = reason;
+      QCOMPARE(run("sync").value("code").toString(), server.reject);
+      QVERIFY(!current().value("conflict").toBool());
+    }
+    server.reject.clear();
+    QCOMPARE(server.writes, 0);
     server.interrupt = true;
     QVERIFY(!run("sync").value("ok").toBool());
     QCOMPARE(server.writes, 1);

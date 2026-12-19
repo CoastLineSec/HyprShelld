@@ -61,6 +61,7 @@ private:
   void finish(QNetworkReply *, quint64 generation);
   void acceptTokens(const QJsonObject &object, const QByteArray &dpopNonce);
   void verifyIdentity();
+  void completeIdentity();
   void complete();
   void completeService(const QJsonObject &object);
   void fail(const QString &code);

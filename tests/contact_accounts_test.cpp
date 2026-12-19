@@ -1,5 +1,6 @@
 #include "accountsd/contact_accounts.h"
 #include "accountsd/contact_accounts_service.h"
+#include "accountsd/google_crypto.h"
 
 #include <QDBusPendingReply>
 #include <QJsonDocument>
@@ -32,7 +33,7 @@ public:
     }
     VaultStatus write(const CredentialReference &ref, const Credential &credential,
                       bool prompt, GCancellable *) override {
-        if (locked || (!prompt && credential.providerId != "fastmail-contacts")) return VaultStatus::Locked;
+        if (locked || (!prompt && credential.providerId == "carddav-password")) return VaultStatus::Locked;
         data.insert(ref.generation, credential);
         return VaultStatus::Ready;
     }
@@ -153,6 +154,86 @@ struct BrowserFixture {
         auto input = base.operation(action);
         input["book"] = "home";
         return input;
+    }
+};
+
+struct GoogleFixture {
+    Fixture base;
+    QString subject = "sample-subject";
+    QString expected;
+    int calls = 0;
+    int renewals = 0;
+    bool escalate = false;
+    bool rotate = false;
+    Map latest;
+    Map discover{{"action", "discover"}, {"provider", "google"}, {"requestId", uuid()},
+                 {"label", "Example"}};
+    Map pull{{"ok", true}, {"records", List{}}, {"groups", List{}}, {"cursor", "sync-token"}};
+    ContactAccounts::BrowserRoute route{
+        "test-client.apps.googleusercontent.com",
+        [this](const Map &request, const QString &identity, const QByteArray &access,
+               const std::atomic_bool &) -> Map {
+            ++calls;
+            latest = request;
+            if (identity != subject || access != "transient-google-bearer")
+                return {{"ok", false}};
+            const auto writable = request.value("writable").toBool();
+            if (request.value("action") == "discover")
+                return {{"ok", true}, {"books", List{Map{{"id", "contacts"},
+                        {"label", "Contacts"}, {"writable", writable}}}}};
+            if (request.value("action") == "pull") {
+                auto result = pull;
+                result["writable"] = writable;
+                return result;
+            }
+            const Map record{{"remote", "people/p123"}, {"etag", "v2"},
+                             {"card", Map{{"firstName", "Saved"}}}};
+            return {{"ok", true}, {"remote", "people/p123"}, {"record", record}, {"transient", access}};
+        },
+        [this](const QString &request, const ResolvedAccount &account, const Credential &current,
+               const ContactCancellation &) -> RegisteredServiceAuthorization {
+            expected = account.identity;
+            RegisteredServiceAuthorization grant;
+            grant.serviceKind = "contacts";
+            grant.adapter = "google-people-api";
+            grant.providerId = "google";
+            grant.identity = subject;
+            grant.details.resourceId = subject;
+            grant.grantedScopes = account.grantedScopes;
+            grant.details.authorizedOperations = {"read"};
+            if (escalate || !account.grantedScopes.last().endsWith(".readonly"))
+                grant.details.authorizedOperations.append("write");
+            if (request.isEmpty()) {
+                ++renewals;
+                if (current.providerId != "google" || current.refreshToken.isEmpty()
+                    || current.dpopKey.isEmpty() || !current.identity.isEmpty())
+                    return {};
+                grant.credential = current;
+                if (rotate)
+                    grant.credential.refreshToken = "rotated-google-refresh";
+            } else {
+                grant.credential.providerId = "google";
+                grant.credential.issuer = "accounts.google.com";
+                grant.credential.refreshToken = "initial-google-refresh";
+                grant.credential.dpopKey = HyprShelld::GoogleCrypto::generateDpopPrivateKey();
+                grant.credential.oidcNonce = QString::fromLatin1(HyprShelld::GoogleCrypto::randomUrlToken());
+            }
+            grant.mailAccessToken = "transient-google-bearer";
+            grant.mailAccessExpiresAtUnixMs = QDateTime::currentMSecsSinceEpoch() + 120000;
+            return grant;
+        }};
+    ContactAccounts accounts{base.path, base.vault, base.provider, {}, route};
+    Map manage(const Map &input) { return accounts.request(":1.9", true, input, base.cancel); }
+    Map transfer(const Map &input) { return accounts.request(":1.8", false, input, base.cancel); }
+    Map add() {
+        const auto found = manage(discover);
+        if (!found.value("ok").toBool()) return found;
+        return manage({{"action", "connect"}, {"token", found.value("token")}, {"selected", List{"contacts"}}});
+    }
+    Map operation(const QString &action) const {
+        auto item = base.operation(action);
+        item["book"] = "contacts";
+        return item;
     }
 };
 
@@ -502,6 +583,118 @@ private slots:
             QVERIFY(!f.transfer({{"action", "pull"}, {"id", entry.value("id")},
                 {"generation", entry.value("generation")}, {"book", book}}).value("ok").toBool());
         }
+    }
+
+    void unrelatedChangePreservesDiscovery() {
+        Fixture f;
+        QVERIFY(f.add().value("ok").toBool());
+        const auto original = f.operation("pause");
+        f.discover["login"] = "second@example.test";
+        const auto second = f.manage(f.discover);
+        QVERIFY(second.value("ok").toBool());
+        auto pause = original;
+        pause["paused"] = true;
+        QVERIFY(f.manage(pause).value("ok").toBool());
+        QVERIFY(f.manage({{"action", "connect"}, {"token", second.value("token")},
+                          {"selected", List{book}}}).value("ok").toBool());
+        QCOMPARE(f.contacts.status().value("accounts").toList().size(), 2);
+    }
+
+    void googleReadOnlyAndScopedCredentials() {
+        GoogleFixture f;
+        QVERIFY(f.accounts.status().value("googleRegistered").toBool());
+        QVERIFY(!f.base.contacts.status().value("googleRegistered").toBool());
+        f.escalate = true;
+        QVERIFY(!f.add().value("ok").toBool());
+        QCOMPARE(f.calls, 0);
+        f.escalate = false;
+        QVERIFY(f.add().value("ok").toBool());
+        QCOMPARE(f.latest.value("writable"), false);
+        QCOMPARE(f.base.vault->data.size(), 1);
+        const auto saved = f.base.vault->data.first();
+        QCOMPARE(saved.providerId, "google-contacts-readonly");
+        QCOMPARE(saved.identity, f.subject);
+        QCOMPARE(parseCredential(serializeCredential(saved)).credential, saved);
+        auto wrongRole = serializeCredential(saved);
+        wrongRole.replace("google-contacts-readonly", "google");
+        QCOMPARE(parseCredential(wrongRole).status, VaultStatus::Invalid);
+        const auto registry = AccountStore(f.base.path).loadContacts().second;
+        QVERIFY(!registry.contains("initial-google-refresh"));
+        QVERIFY(!registry.contains("transient-google-bearer"));
+        QVERIFY(!json(f.accounts.status()).contains("sample-subject"));
+        for (const auto action : {"put", "delete", "createGroup"}) {
+            auto write = f.operation(action);
+            write["writable"] = true;
+            QCOMPARE(f.transfer(write).value("code"), "forbidden");
+        }
+        QCOMPARE(f.calls, 1);
+        auto pull = f.operation("pull");
+        pull["writable"] = true;
+        QVERIFY(f.transfer(pull).value("ok").toBool());
+        QCOMPARE(f.latest.value("writable"), false);
+        QCOMPARE(f.add().value("code"), "duplicate");
+    }
+
+    void googleDeltaAndRenewal() {
+        GoogleFixture f;
+        QVERIFY(f.add().value("ok").toBool());
+        auto pull = f.operation("pull");
+        f.pull["delta"] = true;
+        f.pull["removed"] = List{"people/old"};
+        QCOMPARE(f.transfer(pull).value("code"), "incomplete");
+        pull["cursor"] = "previous";
+        ContactAccounts restarted(f.base.path, f.base.vault, f.base.provider, {}, f.route);
+        const auto delta = restarted.request(":1.8", false, pull, f.base.cancel);
+        QCOMPARE(f.latest.value("cursor"), "previous");
+        QCOMPARE(delta.value("cursor"), "sync-token");
+        QCOMPARE(delta.value("delta"), true);
+        QCOMPARE(delta.value("removed"), f.pull.value("removed"));
+        QCOMPARE(f.renewals, 1);
+        QVERIFY(!f.base.account().value("reconnectRequired").toBool());
+        f.rotate = true;
+        ContactAccounts rotated(f.base.path, f.base.vault, f.base.provider, {}, f.route);
+        QVERIFY(rotated.request(":1.8", false, pull, f.base.cancel).value("ok").toBool());
+        QCOMPARE(f.base.vault->data.size(), 1);
+        QCOMPARE(f.base.vault->data.first().refreshToken, "rotated-google-refresh");
+        QCOMPARE(f.renewals, 2);
+        pull["cursor"] = QString(4097,'a');
+        QVERIFY(!f.transfer(pull).value("ok").toBool());
+    }
+
+    void googleLinkedSubjectAndWriteReview() {
+        GoogleFixture f;
+        const auto id = uuid(), grant = uuid();
+        AccountSnapshot legacy;
+        legacy.accounts.append({id, "google", "https://accounts.google.com", "linked-user",
+            "Linked", grant, QDateTime::currentDateTimeUtc(), false, false});
+        legacy.grants.append({grant, id, "google-oauth", {id, uuid()}, "test-client.apps.googleusercontent.com",
+                              {"openid", "email"}, false});
+        QCOMPARE(AccountStore(f.base.path).save(legacy), StoreStatus::Ready);
+        f.discover["accountId"] = id;
+        QVERIFY(!f.add().value("ok").toBool());
+        QCOMPARE(f.expected, "linked-user");
+        f.subject = f.expected;
+        QVERIFY(f.add().value("ok").toBool());
+        const auto stale = f.operation("pull");
+        f.discover["writable"] = true;
+        QVERIFY(f.add().value("ok").toBool());
+        QVERIFY(!f.transfer(stale).value("ok").toBool());
+        QCOMPARE(f.base.vault->data.first().providerId, "google-contacts");
+        auto put = f.operation("put");
+        put["card"] = Map{{"groups", List{"contactGroups/team"}}};
+        const auto result = f.transfer(put);
+        QCOMPARE(result.value("record").toMap().value("remote"), "people/p123");
+        QVERIFY(!result.contains("transient"));
+        QCOMPARE(f.latest.value("writable"), true);
+        put["card"] = Map{{"groups", List{"people/not-a-group"}}};
+        QCOMPARE(f.transfer(put).value("code"), "forbidden");
+        auto create = f.operation("createGroup");
+        create["operation"] = uuid();
+        create["label"] = "Team";
+        QVERIFY(f.transfer(create).value("ok").toBool());
+        QCOMPARE(AccountStore(f.base.path).load().snapshot, legacy);
+        f.base.vault->data.first().providerId = "google-contacts-readonly";
+        QVERIFY(!f.transfer(create).value("ok").toBool());
     }
 
     void independentBrowserAuthorization() {

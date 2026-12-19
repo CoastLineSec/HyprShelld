@@ -172,6 +172,15 @@ bool validCredential(const Credential &credential)
             && validPasswordPair(credential, false, 1024);
     }
     if (!credential.sessionState.isEmpty() || !credential.rootBinding.isEmpty()) return false;
+    if (credential.providerId == "google-contacts" || credential.providerId == "google-contacts-readonly") {
+        if (!validGoogleClientId(credential.clientId) || !validPasswordText(credential.identity, 255, true))
+            return false;
+        auto bundle = credential;
+        bundle.providerId = "google";
+        bundle.clientId.clear();
+        bundle.identity.clear();
+        return validCredential(bundle);
+    }
     if (credential.providerId == "fastmail-contacts") {
         if (!credential.loginName.isEmpty() || !credential.password.isEmpty()
             || !credential.dpopKey.isEmpty() || !credential.nonce.isEmpty() || !credential.oidcNonce.isEmpty()
@@ -547,12 +556,21 @@ VaultResult parseCredential(const QByteArray &bytes)
         credential.issuer = object.value("issuer").toString();
         return validCredential(credential) ? VaultResult{VaultStatus::Ready, credential} : VaultResult{VaultStatus::Invalid, {}};
     }
-    if (object.value("version") == QJsonValue(2)) {
-        if (object.size() != 7 || object.value("provider") != "google") return {VaultStatus::Invalid, {}};
+    if (object.value("version") == QJsonValue(2) || object.value("version") == QJsonValue(12)) {
+        const bool contacts = object.value("version") == QJsonValue(12);
+        const auto provider = object.value("provider").toString();
+        if (contacts ? (object.size() != 9 || (provider != "google-contacts" && provider != "google-contacts-readonly")
+                        || !object.value("identity").isString() || !object.value("clientId").isString())
+                     : (object.size() != 7 || provider != "google"))
+            return {VaultStatus::Invalid, {}};
         for (const auto &key : {"refreshToken", "dpopKey", "nonce", "oidcNonce", "issuer"})
             if (!object.value(QLatin1String(key)).isString()) return {VaultStatus::Invalid, {}};
         Credential credential;
-        credential.providerId = "google";
+        credential.providerId = provider;
+        if (contacts) {
+            credential.clientId = object.value("clientId").toString();
+            credential.identity = object.value("identity").toString();
+        }
         const auto encoded = object.value("dpopKey").toString().toLatin1();
         const auto decoded = QByteArray::fromBase64Encoding(encoded, QByteArray::AbortOnBase64DecodingErrors);
         if (!decoded || decoded.decoded.toBase64() != encoded) return {VaultStatus::Invalid, {}};
@@ -613,11 +631,17 @@ QByteArray serializeCredential(const Credential &credential)
         object = {{"version", 3}, {"provider", "microsoft"},
             {"refreshToken", QString::fromUtf8(credential.refreshToken)},
             {"oidcNonce", credential.oidcNonce}, {"issuer", credential.issuer}};
-    } else if (credential.providerId == "google") {
-        object = {{"version", 2}, {"provider", "google"},
+    } else if (credential.providerId == "google" || credential.providerId == "google-contacts"
+               || credential.providerId == "google-contacts-readonly") {
+        const bool contacts = credential.providerId != "google";
+        object = {{"version", contacts ? 12 : 2}, {"provider", credential.providerId},
             {"refreshToken", QString::fromUtf8(credential.refreshToken)},
             {"dpopKey", QString::fromLatin1(credential.dpopKey.toBase64())},
             {"nonce", credential.nonce}, {"oidcNonce", credential.oidcNonce}, {"issuer", credential.issuer}};
+        if (contacts) {
+            object["identity"] = credential.identity;
+            object["clientId"] = credential.clientId;
+        }
     } else {
         object = {{"version", 1}, {"loginName", credential.loginName},
             {"passwordBase64", QString::fromLatin1(credential.password.toBase64())}};

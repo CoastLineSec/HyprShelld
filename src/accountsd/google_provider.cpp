@@ -29,7 +29,13 @@ using OAuthProviderUtils::printable;
 using OAuthProviderUtils::identityText;
 using OAuthProviderUtils::cacheLifetime;
 
+bool contactsService(QStringView kind) {
+  return kind == u"contacts" || kind == u"contacts-readonly";
+}
+
 QString serviceScope(const QString &kind) {
+  if (kind == u"contacts") return QStringLiteral("https://www.googleapis.com/auth/contacts");
+  if (kind == u"contacts-readonly") return QStringLiteral("https://www.googleapis.com/auth/contacts.readonly");
   if (kind == QStringLiteral("calendar")) return QString::fromLatin1(calendarScope);
   if (kind == QStringLiteral("email")) return QString::fromLatin1(emailScope);
   if (kind == QStringLiteral("files")) return QString::fromLatin1(filesScope);
@@ -124,8 +130,9 @@ void GoogleProvider::beginService(const QString &serviceKind, const QString &exp
 void GoogleProvider::beginAuthorization(const QString &serviceKind, const QString &expectedIdentity,
                                          const QString &expectedIssuer) {
   cancel();
+  const bool standalone = contactsService(serviceKind) && expectedIdentity.isEmpty() && expectedIssuer.isEmpty();
   if ((!serviceKind.isEmpty() && serviceScope(serviceKind).isEmpty()) ||
-      (!serviceKind.isEmpty() && (!identityText(expectedIdentity, 255) ||
+      (!serviceKind.isEmpty() && !standalone && (!identityText(expectedIdentity, 255) ||
        expectedIssuer != QStringLiteral("https://accounts.google.com")))) {
     emit failed(QStringLiteral("invalid-credentials"));
     return;
@@ -422,8 +429,7 @@ void GoogleProvider::finish(QNetworkReply *reply, quint64 generation) {
     identity_.email = email.toString();
     identity_.emailVerified = !identity_.email.isEmpty() && verified.toBool();
     identity_.displayName = identity_.email.isEmpty() ? identity_.subject : identity_.email;
-    if (serviceKind_.isEmpty()) complete();
-    else request(Stage::ServiceProbe);
+    completeIdentity();
   }
 }
 
@@ -500,7 +506,7 @@ void GoogleProvider::verifyIdentity() {
   const bool matchingIssuer = identity_.issuer == expectedIssuer_ ||
       (expectedIssuer_ == QStringLiteral("https://accounts.google.com") &&
        identity_.issuer == QStringLiteral("accounts.google.com"));
-  if (!serviceKind_.isEmpty() &&
+  if (!expectedSubject_.isEmpty() &&
       (identity_.subject != expectedSubject_ || !matchingIssuer)) {
     fail(QStringLiteral("identity-mismatch"));
     return;
@@ -509,13 +515,27 @@ void GoogleProvider::verifyIdentity() {
   clear(idToken_);
   if (identity_.email.isEmpty())
     request(Stage::UserInfo);
-  else if (serviceKind_.isEmpty()) complete();
+  else
+    completeIdentity();
+}
+
+void GoogleProvider::completeIdentity() {
+  if (serviceKind_.isEmpty()) complete();
+  // Contacts verifies access during address book discovery before saving.
+  else if (contactsService(serviceKind_)) completeService({});
   else request(Stage::ServiceProbe);
 }
 
 void GoogleProvider::completeService(const QJsonObject &object) {
   Accounts::RegisteredServiceDetails details;
-  if (serviceKind_ == QStringLiteral("calendar")) {
+  const bool contacts = contactsService(serviceKind_);
+  if (contacts) {
+    details.resourceId = identity_.subject;
+    details.displayName = QStringLiteral("Contacts");
+    details.authorizedOperations = {QStringLiteral("read")};
+    if (serviceKind_ == u"contacts")
+      details.authorizedOperations.append(QStringLiteral("write"));
+  } else if (serviceKind_ == QStringLiteral("calendar")) {
     const auto items = object.value(QStringLiteral("items"));
     if (!items.isUndefined() && !items.isArray()) { fail(QStringLiteral("invalid-response")); return; }
     const auto rows = items.toArray();
@@ -555,11 +575,12 @@ void GoogleProvider::completeService(const QJsonObject &object) {
   authorization.emailVerified = identity_.emailVerified;
   authorization.grantedScopes = scopes_;
   authorization.credential = credential_;
-  authorization.serviceKind = serviceKind_;
-  authorization.adapter = serviceKind_ == QStringLiteral("calendar") ? QStringLiteral("google-calendar-api")
+  authorization.serviceKind = contacts ? QStringLiteral("contacts") : serviceKind_;
+  authorization.adapter = contacts ? QStringLiteral("google-people-api")
+      : serviceKind_ == QStringLiteral("calendar") ? QStringLiteral("google-calendar-api")
       : serviceKind_ == QStringLiteral("email") ? QStringLiteral("gmail-api") : QStringLiteral("google-drive-api");
   authorization.details = details;
-  if (refresh_ && serviceKind_ == QStringLiteral("email")) {
+  if (contacts || (refresh_ && serviceKind_ == QStringLiteral("email"))) {
     authorization.mailAccessToken = std::move(accessToken_);
     authorization.mailAccessExpiresAtUnixMs = accessExpiresAtUnixMs_;
   }
