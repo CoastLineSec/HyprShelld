@@ -26,6 +26,9 @@ class EmailClient final : public QObject {
     Q_PROPERTY(bool ready READ ready NOTIFY changed)
     Q_PROPERTY(bool available READ available NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
+    Q_PROPERTY(QVariantMap mailboxOptions READ mailboxOptions NOTIFY mailboxOptionsChanged)
+    Q_PROPERTY(bool mailboxOptionsBusy READ mailboxOptionsBusy NOTIFY mailboxOptionsChanged)
+    Q_PROPERTY(QString mailboxOptionsError READ mailboxOptionsError NOTIFY mailboxOptionsChanged)
     Q_PROPERTY(bool syncSettingsBusy READ syncSettingsBusy NOTIFY changed)
     Q_PROPERTY(QString syncSettingsError READ syncSettingsError NOTIFY changed)
     Q_PROPERTY(bool changingFlags READ changingFlags NOTIFY changed)
@@ -144,6 +147,11 @@ public:
     }
     Q_INVOKABLE void save(const QString &density, const QString &readingPane,
                           const QVariantMap &conversationChanges, int undoSeconds, bool reminders);
+    [[nodiscard]] QVariantMap mailboxOptions() const { return mailboxOptions_; }
+    [[nodiscard]] bool mailboxOptionsBusy() const { return mailboxOptionsCall_ != nullptr; }
+    [[nodiscard]] QString mailboxOptionsError() const { return mailboxOptionsError_; }
+    Q_INVOKABLE void requestMailboxOptions(const QString &scope);
+    Q_INVOKABLE void saveMailboxOptions(const QString &scope, qulonglong revision, const QVariantMap &options);
     [[nodiscard]] bool syncSettingsBusy() const { return syncSave_ != nullptr; }
     [[nodiscard]] QString syncSettingsError() const { return syncSettingsError_; }
     Q_INVOKABLE void saveSyncSettings(const QString &profileId, int interval,
@@ -174,6 +182,8 @@ signals:
     void changed();
     void notificationRequested(const QString &profileId, const QString &scope,
                                const QString &folderId, const QString &messageId);
+    void mailboxOptionsChanged();
+    void mailboxOptionsSaved();
     void syncSettingsSaved();
     void syncSettingsSaveFailed();
     void readingChanged();
@@ -213,6 +223,8 @@ private:
     void loadIdentities(const QString &scope);
     QString replyIdentityId() const;
     void clearMail();
+    void resetMailboxOptions();
+    void submitMailboxOptions(const QString &scope, qulonglong revision, const QVariantMap &changes);
     void clearSelection();
     void leaveSearch();
     void resetSmartMailboxes();
@@ -248,6 +260,10 @@ private:
     QDBusPendingCallWatcher *syncStatusCall_ = nullptr;
     QHash<QString, QVariantMap> syncStatus_;
     QString syncSettingsError_;
+    QDBusPendingCallWatcher *mailboxOptionsCall_ = nullptr;
+    QVariantMap mailboxOptions_;
+    QString mailboxOptionsScope_;
+    QString mailboxOptionsError_;
     QString handledNotification_;
     QHash<QString, QVariantList> draftBindings_;
     QHash<QString, QVariantMap> directories_;

@@ -142,6 +142,20 @@ ApplicationWindow {
         property var profiles: []
         property bool syncSettingsBusy: false
         property string syncSettingsError: ""
+        property var mailboxOptions: ({})
+        property string mailboxOptionsError: ""
+        property bool mailboxOptionsBusy: false
+        signal mailboxOptionsSaved()
+        function requestMailboxOptions(scope) {
+            mailboxOptions = scope ? {
+                scope, profileId: scope, revision: 3, colorSlot: "tertiary",
+                cacheLimit: 128, cachedCount: 42, quietStart: 1350, quietEnd: 420,
+                folders: [
+                    {folderId: "creative", name: "Creative", alias: "Print workshop", muted: true},
+                    {folderId: "inbox", name: "Inbox", alias: "", muted: false}
+                ]
+            } : {};
+        }
         signal syncSettingsSaved()
         signal syncSettingsSaveFailed()
         property var folders: []

@@ -87,6 +87,8 @@ TestCase {
             for (const layout of ["wide", "compact"]) {
                 for (const state of ["smart", "smart-edit", "smart-delete"])
                     rows.push({tag: state + "-" + style + "-" + layout, mode, state, style, layout});
+                for (const state of ["mailbox-options", "mailbox-clear"])
+                    rows.push({tag: state + "-" + style + "-" + layout, mode, state, style, layout});
                 for (const state of ["snooze", "snoozed", "flags", "flag-retry", "organize", "move", "undo", "junk", "not-junk", "all-junk", "conversation", "expanded", "grouping", "search", "filters", "history", "background", "permission", "notifications", "spelling", "suggestions", "dictionary", "signatures", "signed", "autocomplete", "recipients", "mailto", "linked", "templates", "template-editor"])
                     rows.push({tag: state + "-" + style + "-" + layout, mode, state, style, layout});
                 rows.push({tag: "received-" + style + "-" + layout, mode, state: "received", style, layout});
@@ -425,6 +427,49 @@ TestCase {
         }
     }
 
+    function exerciseMailboxOptions(window, clearing) {
+        window.mail.profiles = profiles().map((row, index) => Object.assign(senderProfile(row), {
+            colorSlot: index ? "primary" : "tertiary"
+        }));
+        window.mail.folders = folders();
+        window.mail.messages = messages();
+        tryCompare(window.view, "selectedProfileId", "coastline");
+        const preferences = window.view.preferencesEditor;
+        preferences.showPreferences();
+        tryCompare(preferences, "opened", true);
+        findChild(preferences.contentItem, "emailMailboxOptions").click();
+        const dialog = findChild(window, "emailMailboxOptionsDialog");
+        tryCompare(dialog, "opened", true);
+        const field = name => findChild(dialog.contentItem, "emailMailbox" + name);
+        compare(field("Account").currentText, "CoastLine");
+        compare(field("Folder").currentText, "Creative");
+        compare(field("Alias").text, "Print workshop");
+        verify(field("Muted").checked && field("Quiet").checked);
+        compare(field("QuietStart").text, "22:30");
+        compare(field("QuietEnd").text, "07:00");
+        verify(field("Color-tertiary").highlighted);
+        verify(!dialog.dirty);
+        const save = findChild(dialog, "emailMailboxSave");
+        if (clearing) {
+            field("ClearCache").click();
+            verify(save.enabled);
+            save.click();
+            const confirm = findChild(dialog, "emailMailboxConfirm");
+            tryCompare(confirm, "opened", true);
+            verify(findChild(confirm, "emailMailboxConfirmCancel").activeFocus);
+        } else {
+            field("Color-companion").click();
+            verify(save.enabled && field("Color-companion").highlighted);
+            verify(waitForRendering(dialog.contentItem));
+            for (const control of [field("Account"), field("Color-custom"), field("Folder"),
+                                   field("Alias"), field("Muted"), field("QuietEnd"), save]) {
+                const point = control.mapToItem(window.captureRoot, 0, 0);
+                verify(point.x >= -0.5 && point.x + control.width <= window.width + 0.5);
+                verify(point.y >= -0.5 && point.y + control.height <= window.height + 0.5);
+            }
+        }
+    }
+
     function test_capture(data) {
         ShellTheme.previewMode = data.mode;
         if (data.style) {
@@ -446,7 +491,9 @@ TestCase {
         window.view.LayoutMirroring.enabled = data.layout === "rtl";
         window.view.LayoutMirroring.childrenInherit = true;
 
-        if (["smart", "smart-edit", "smart-delete"].includes(data.state)) {
+        if (["mailbox-options", "mailbox-clear"].includes(data.state)) {
+            exerciseMailboxOptions(window, data.state === "mailbox-clear");
+        } else if (["smart", "smart-edit", "smart-delete"].includes(data.state)) {
             exerciseSmartMailbox(window, data.state);
         } else if (["snooze", "snoozed"].includes(data.state)) {
             exerciseSnooze(window, data.state === "snoozed");

@@ -18,7 +18,7 @@
 
 namespace HyprShelld::Emaild {
 
-inline constexpr quint32 emailStorageSchemaVersion = 24;
+inline constexpr quint32 emailStorageSchemaVersion = 25;
 inline constexpr qsizetype maximumEmailProfiles = 64;
 inline constexpr qsizetype maximumMailTemplates = 64;
 inline constexpr qsizetype maximumTemplateName = 80;
@@ -122,6 +122,7 @@ struct EmailProfileSummary final {
   quint64 pendingMutations = 0;
   SyncSettings syncSettings;
   bool conversationView = true;
+  QString colorSlot = QStringLiteral("auto");
 };
 
 struct EmailStorageSnapshot final {
@@ -334,6 +335,7 @@ struct ImapFolderSnapshot final {
   quint64 oldestUid = 0;
   bool includedInInbox = false;
   std::optional<qint64> oldestHeaderUtcMs;
+  bool muted = false;
 
   bool matchesRole(QStringView role) const {
     return folder.selectable && (folder.specialUse == role ||
@@ -456,6 +458,7 @@ struct ImapMessageQueryResult final : StorageResult {
 struct SnoozeStatus final : StorageResult {
   qint64 nextUtcMs = 0;
   int returned = 0;
+  int reminders = 0;
 };
 
 struct Conversation final {
@@ -678,6 +681,10 @@ public:
   [[nodiscard]] ConversationResult conversations(const ProfileScope &scope,
                                                   const QStringList &anchors) const;
   [[nodiscard]] std::optional<QVector<EmailProfileBinding>> activeSearchProfiles() const;
+  [[nodiscard]] std::optional<QVariantMap> mailboxOptions(const ProfileScope &scope) const;
+  [[nodiscard]] StorageResult setMailboxOptions(const ProfileScope &scope,
+                                                quint64 expectedRevision,
+                                                const QVariantMap &options);
   [[nodiscard]] std::optional<QVariantList> smartMailboxes() const;
   [[nodiscard]] StorageResult saveSmartMailbox(const QString &id, quint64 expectedRevision,
                                                 const QString &name, const QVariantMap &query);

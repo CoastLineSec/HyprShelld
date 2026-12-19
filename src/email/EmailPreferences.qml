@@ -35,7 +35,7 @@ ShellAppDialog {
     readonly property bool generalChanged: draftDensity !== originalDensity || draftReadingPane !== originalReadingPane
         || draftUndoSendSeconds !== originalUndoSendSeconds || draftAttachmentReminders !== originalAttachmentReminders
         || Object.keys(conversationChanges).length > 0
-    readonly property bool dirty: visible && (generalChanged || syncPanel.dirty
+    readonly property bool dirty: visible && (generalChanged || syncPanel.dirty || mailboxDialog.dirty
         || signaturePanel.dirty || Object.keys(senderChanges).length > 0)
     readonly property var densityIds: ["comfortable", "compact"]
     readonly property var readingPaneIds: ["right", "hidden"]
@@ -49,14 +49,17 @@ ShellAppDialog {
     height: Math.min(parent ? parent.height - 24 : 520,
         implicitHeaderHeight + implicitFooterHeight + topPadding + bottomPadding + fields.implicitHeight + 8)
     anchors.centerIn: parent
-    readonly property bool confirmingDiscard: discardDialog.visible || recipientDialog.visible
+    readonly property bool confirmingDiscard: discardDialog.visible || recipientDialog.visible || mailboxDialog.visible
     readonly property bool editable: preferences.available && !preferences.busy && !mail.syncSettingsBusy
         && !awaitingSave && !lifecycleBlocked
     readonly property string savedDensity: preferences.density
     readonly property string savedPane: preferences.readingPane
     readonly property int savedUndoSendSeconds: preferences.undoSendSeconds
     readonly property bool savedAttachmentReminders: preferences.attachmentReminders
-    onClosed: recipientDialog.close()
+    onClosed: {
+        recipientDialog.close();
+        mailboxDialog.close();
+    }
     onSavedDensityChanged: Qt.callLater(refreshChoices)
     onSavedPaneChanged: Qt.callLater(refreshChoices)
     onSavedUndoSendSecondsChanged: Qt.callLater(refreshChoices)
@@ -106,7 +109,7 @@ ShellAppDialog {
     }
 
     function requestClose() {
-        if (preferences.busy || awaitingSave || lifecycleBlocked || recipientDialog.visible)
+        if (preferences.busy || awaitingSave || lifecycleBlocked || confirmingDiscard)
             return;
         if (dirty)
             discardDialog.open();
@@ -556,6 +559,16 @@ ShellAppDialog {
             }
 
             EmailButton {
+                objectName: "emailMailboxOptions"
+                Layout.fillWidth: true
+                text: qsTr("Mailbox options…")
+                visible: tabs.currentIndex === 0 && mailboxDialog.accounts.length > 0 && !!root.mail.requestMailboxOptions
+                enabled: root.editable && root.mail.available && !root.dirty && !mailboxDialog.busy
+                Accessible.description: root.dirty ? qsTr("Save preferences before opening mailbox options.")
+                    : qsTr("Account color, folder names, notifications and offline cache")
+                onClicked: mailboxDialog.show(root.preferredProfileId)
+            }
+            EmailButton {
                 objectName: "emailRecipientManage"
                 Layout.fillWidth: true
                 text: qsTr("Recipient suggestions…")
@@ -564,6 +577,13 @@ ShellAppDialog {
                 onClicked: recipientDialog.show(root.preferredProfileId)
             }
         }
+    }
+
+    EmailMailboxOptions {
+        id: mailboxDialog
+        parent: root.parent
+        mail: root.mail
+        lifecycleBlocked: root.lifecycleBlocked
     }
 
     EmailRecipientPreferences {
@@ -604,7 +624,7 @@ ShellAppDialog {
                 objectName: "emailPreferencesSave"
                 text: root.awaitingSave ? qsTr("Saving…") : qsTr("Save")
                 highlighted: true
-                enabled: root.editable && root.dirty && !syncPanel.waiting && !signaturePanel.problem
+                enabled: root.editable && root.dirty && !syncPanel.waiting && !signaturePanel.problem && !mailboxDialog.visible
                 onClicked: {
                     root.inputMethod.commit();
                     if (signaturePanel.problem)

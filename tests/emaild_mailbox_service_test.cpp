@@ -162,6 +162,7 @@ private slots:
   void mergesUnifiedInboxDeterministically();
   void snoozeAcrossMailboxes();
   void windowSnoozesLocally();
+  void windowManagesPrivateMailboxOptions();
   void smartMailboxesUseLiveScopedSearch();
   void searchesBoundedLocalMailAcrossAccounts();
   void rejectsLateSearchAfterPeerLoss();
@@ -526,6 +527,60 @@ void EmaildMailboxServiceTest::unifiedMailboxesPreserveAliasesAcrossProviders() 
   QCOMPARE(unified("junk").size(), 3);
   QVERIFY(call("GetUnifiedPage", {QStringLiteral("archive"), 0LL, QString{}, 10u})
               .contains("error"));
+}
+
+void EmaildMailboxServiceTest::windowManagesPrivateMailboxOptions() {
+  using namespace Qt::StringLiterals;
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  QVERIFY(storage.open().ok());
+  const auto work = binding(u"Work"_s);
+  const auto office = id(), first = id();
+  seed(storage, work, office, {envelope(first, 1, 1000)});
+  EmailEngineService service(storage, nullptr, [&](const QString &owner) {
+    return owner == app.baseService();
+  });
+  QVERIFY(engine.registerObject(emailObjectPath, &service,
+      QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals));
+  const auto args = QVariantList{work.profileId, work.bindingReceipt, work.bindingGeneration};
+  QVERIFY(call("GetMailboxOptions", {work.profileId, id(), work.bindingGeneration}).contains("error"));
+  HyprShelld::EmailClient client(app, nullptr, [&](const auto &, const auto &owner) {
+    return owner == engine.baseService();
+  });
+  client.start();
+  QTRY_VERIFY(!client.busy() && client.messages().size() == 1);
+  const auto token = client.profiles().first().toMap().value("draftScope").toString();
+  QVERIFY(!token.isEmpty());
+  client.requestMailboxOptions(token);
+  QTRY_VERIFY(!client.mailboxOptionsBusy());
+  QCOMPARE(client.mailboxOptions().value("cacheLimit").toInt(), 128);
+  QSignalSpy saved(&client, &HyprShelld::EmailClient::mailboxOptionsSaved);
+  QVariantMap folder{{"folderId", office}, {"alias", "Studio"}, {"muted", true}};
+  QVariantMap options{{"colorSlot", "companion"}, {"cacheLimit", 64}, {"clearCache", false},
+                     {"quietStart", 1320}, {"quietEnd", 360}, {"folders", QVariantList{folder}}};
+  client.saveMailboxOptions(token, 1, options);
+  QTRY_VERIFY(!client.mailboxOptionsBusy());
+  QVERIFY2(saved.size() == 1, qPrintable(client.mailboxOptionsError()));
+  QTRY_VERIFY(!client.busy() && client.folders().first().toMap().value("name") == u"Studio"_s);
+  QCOMPARE(client.profiles().first().toMap().value("colorSlot"), u"companion"_s);
+  QCOMPARE(client.messages().first().toMap().value("messageId"), first);
+  const auto conflict = call("SetMailboxOptions", args + QVariantList{1ULL, options});
+  QVERIFY(conflict.value("error").toString().endsWith(".RevisionConflict"));
+  options["folders"] = "bad";
+  QVERIFY(call("SetMailboxOptions", args + QVariantList{2ULL, options}).contains("error"));
+  const auto folders = call("ListSearchFolders", args).value("folders").toList();
+  QCOMPARE(folders.first().toMap().value("name"), u"Studio"_s);
+  client.requestMailboxOptions({});
+  client.requestMailboxOptions(token);
+  QTRY_COMPARE(client.mailboxOptions().value("revision").toULongLong(), 2ULL);
+  const auto live = client.mailboxOptions().value("folders").toList().first().toMap();
+  QCOMPARE(live.value("alias"), u"Studio"_s);
+  QVERIFY(live.value("muted").toBool());
+  QVERIFY(live.value("name") != u"Studio"_s);
+  QCOMPARE(client.mailboxOptions().value("quietStart"), 1320);
+  QCOMPARE(client.mailboxOptions().value("quietEnd"), 360);
+  service.setAuthorityAvailable(false);
+  QVERIFY(call("GetMailboxOptions", args).contains("error"));
 }
 
 void EmaildMailboxServiceTest::smartMailboxesUseLiveScopedSearch() {

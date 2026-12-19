@@ -176,12 +176,17 @@ void MailNotifications::post(const ProfileScope &scope, const QStringList &ids,
   if (selection.size() > maximumImapFolders * 50)
     selection = fresh;
   const auto result = storage_.notificationMessages(scope, selection);
-  if (!result.ok() || result.messages.isEmpty())
+  if (!result.ok())
     return;
+  // A muted arrival must never reannounce a previous, still-visible group.
+  const QSet<QString> arrivals(fresh.cbegin(), fresh.cend());
   recent.append(fresh);
   if (recent.size() > 4096)
     recent.remove(0, recent.size() - 4096);
-  present(scope, result, QDeadlineTimer(lifetimeMs), excerptId, excerpt);
+  if (std::ranges::any_of(result.messages, [&](const NotificationMessage &item) {
+        return arrivals.contains(item.messageId);
+      }))
+    present(scope, result, QDeadlineTimer(lifetimeMs), excerptId, excerpt);
 }
 
 void MailNotifications::refresh(const ProfileScope &scope, const QStringList &exclude) {

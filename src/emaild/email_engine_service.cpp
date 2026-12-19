@@ -210,6 +210,7 @@ void addSchedule(QVariantMap &row, const OutboxEntry &entry) {
   return {
       {QStringLiteral("profileId"), profile.binding.profileId},
       {QStringLiteral("conversationView"), profile.conversationView},
+      {QStringLiteral("colorSlot"), profile.colorSlot},
       {QStringLiteral("accountId"), profile.binding.accountId},
       {QStringLiteral("serviceConnectionId"),
        profile.binding.serviceConnectionId},
@@ -871,7 +872,8 @@ void EmailEngineService::reconcileSnoozes(const EmailStorageSnapshot &snapshot) 
   const auto retry = storage_.scheduleNowMs() + 60000;
   if (!snapshot.revision)
     snoozeDeadline_ = retry;
-  QMap<QString, int> returned;
+  bool changed = false;
+  QMap<QString, int> reminders;
   for (const auto &profile : snapshot.profiles) {
     if (!hasMailbox(profile))
       continue;
@@ -881,15 +883,15 @@ void EmailEngineService::reconcileSnoozes(const EmailStorageSnapshot &snapshot) 
     const auto next = result.ok() ? result.nextUtcMs : retry;
     if (next && (!snoozeDeadline_ || next < snoozeDeadline_))
       snoozeDeadline_ = next;
-    if (result.ok() && result.returned)
-      returned.insert(binding.profileId, result.returned);
+    changed |= result.ok() && result.returned;
+    if (result.ok() && result.reminders)
+      reminders.insert(binding.profileId, result.reminders);
   }
   armSnoozes();
-  if (!returned.isEmpty()) {
-    if (notifications_)
-      notifications_->remindReturned(returned);
+  if (notifications_ && !reminders.isEmpty())
+    notifications_->remindReturned(reminders);
+  if (changed)
     emit SnoozedChanged();
-  }
 }
 
 bool EmailEngineService::deliveryBusy(const QString &profileId) const {
@@ -1261,6 +1263,56 @@ QVariantMap EmailEngineService::ListSearchFolders(
       folders.append(QVariantMap{{u"folderId"_s, entry.folder.folderId}, {u"name"_s, displayName(entry)}});
   }
   return {{u"version"_s, emailInterfaceVersion}, {u"profileId"_s, profileId}, {u"folders"_s, folders}};
+}
+
+QVariantMap EmailEngineService::GetMailboxOptions(
+    const QString &profileId, const QString &bindingReceipt, qulonglong generation) {
+  if (!admitApplicationAccess())
+    return {};
+  const auto options = storage_.mailboxOptions({profileId, bindingReceipt, generation});
+  if (!options) {
+    fail(emailError(u"ProfileUnavailable"), tr("Mailbox options are unavailable."));
+    return {};
+  }
+  return *options;
+}
+
+QVariantMap EmailEngineService::SetMailboxOptions(
+    const QString &profileId, const QString &bindingReceipt, qulonglong generation,
+    qulonglong revision, const QVariantMap &options) {
+  using namespace Qt::StringLiterals;
+  if (!admitApplicationAccess())
+    return {};
+  const auto invalid = [this] {
+    fail(emailError(u"InvalidRequest"), tr("Check the folder changes."));
+    return QVariantMap{};
+  };
+  const auto folders = options.value(u"folders"_s);
+  if (folders.metaType().id() != QMetaType::QVariantList &&
+      (folders.metaType() != QMetaType::fromType<QDBusArgument>() ||
+       folders.value<QDBusArgument>().currentSignature() != u"av"))
+    return invalid();
+  auto rows = qdbus_cast<QVariantList>(folders);
+  if (rows.size() > maximumImapFolders)
+    return invalid();
+  for (auto &row : rows) {
+    if (row.metaType().id() != QMetaType::QVariantMap &&
+        (row.metaType() != QMetaType::fromType<QDBusArgument>() ||
+         row.value<QDBusArgument>().currentSignature() != u"a{sv}"))
+      return invalid();
+    row = qdbus_cast<QVariantMap>(row);
+  }
+  auto changes = options;
+  changes.insert(u"folders"_s, rows);
+  const ProfileScope scope{profileId, bindingReceipt, generation};
+  const auto result = storage_.setMailboxOptions(scope, revision, changes);
+  if (!result.ok()) {
+    fail(errorName(result.error), tr("Could not save mailbox options."));
+    return {};
+  }
+  if (notifications_)
+    notifications_->refresh(scope);
+  return GetMailboxOptions(profileId, bindingReceipt, generation);
 }
 
 QVariantMap EmailEngineService::ListSmartMailboxes() {

@@ -33,6 +33,22 @@ TestCase {
             QtObject {
                 id: fakeMail
 
+                property var mailboxOptions: ({})
+                property bool mailboxOptionsBusy: false
+                property string mailboxOptionsError: ""
+                property var optionSaves: []
+                signal mailboxOptionsSaved()
+                function requestMailboxOptions(scope) {
+                    const profile = profiles.find(item => item.draftScope === scope);
+                    mailboxOptions = scope && profile ? {scope, profileId: profile.profileId, revision: 3,
+                        colorSlot: "auto", cacheLimit: 128, cachedCount: 23, quietStart: -1, quietEnd: -1,
+                        folders: [{folderId: "one", name: "Inbox", alias: "", muted: false},
+                                  {folderId: "two", name: "Studio", alias: "Proofs", muted: true}]} : {};
+                }
+                function saveMailboxOptions(scope, revision, values) {
+                    optionSaves = optionSaves.concat([{scope, revision, values}]);
+                    mailboxOptionsSaved();
+                }
                 property var recipientHistory: ({})
                 property var recent: ({})
                 property var pausedRecipients: ({})
@@ -2230,6 +2246,58 @@ TestCase {
         tryCompare(to, "suggestionsOpen", false);
         compare(to.text, "Ada <ada@example.test>, av");
         compare(mail.historyRequests.length, 1);
+    }
+
+    function test_mailboxOptionsConfirmAndPersist() {
+        const window = draftWindow({width: 480, height: 480});
+        const mail = window.mail;
+        mail.profiles = [Object.assign({}, mail.profiles[0], {syncEligible: true}),
+            {profileId: "two", accountName: "Studio", draftScope: "work", syncEligible: true}];
+        const preferences = window.view.preferencesEditor;
+        preferences.showPreferences();
+        tryCompare(preferences, "opened", true);
+        const manage = findChild(preferences.contentItem, "emailMailboxOptions");
+        manage.click();
+        const dialog = findChild(window, "emailMailboxOptionsDialog");
+        tryCompare(dialog, "opened", true);
+        const control = name => findChild(dialog, "emailMailbox" + name);
+        const save = control("Save");
+        verify(!save.enabled);
+        control("Account").activated(1);
+        compare(mail.mailboxOptions.scope, "work");
+        findChild(dialog.contentItem, "emailMailboxColor-companion").click();
+        control("Alias").text = "  Project  ";
+        control("Muted").click();
+        verify(!control("Account").enabled);
+        control("Folder").activated(1);
+        compare(control("Alias").text, "Proofs");
+        verify(control("Muted").checked);
+        control("Folder").activated(0);
+        compare(control("Alias").text, "Project");
+        control("Quiet").click();
+        control("QuietStart").text = "26:00";
+        verify(!save.enabled);
+        control("QuietStart").text = "21:30";
+        control("QuietEnd").text = "21:30";
+        verify(!save.enabled);
+        control("QuietEnd").text = "06:00";
+        control("Limit").activated(0);
+        verify(save.enabled);
+        save.click();
+        const confirm = control("Confirm");
+        tryCompare(confirm, "opened", true);
+        findChild(confirm, "emailMailboxConfirmCancel").click();
+        tryCompare(confirm, "opened", false);
+        compare(mail.optionSaves.length, 0);
+        control("ClearCache").click();
+        save.click();
+        tryCompare(confirm, "opened", true);
+        findChild(confirm, "emailMailboxConfirmAction").click();
+        tryCompare(dialog, "opened", false);
+        compare(mail.optionSaves, [{scope: "work", revision: 3, values: {
+            colorSlot: "companion", cacheLimit: 16, clearCache: true, quietStart: 1290, quietEnd: 360,
+            folders: [{folderId: "one", alias: "Project", muted: true}]}}]);
+        compare(mail.mailboxOptions, {});
     }
 
     function test_recentRecipientPreferences() {

@@ -1,6 +1,7 @@
 #include "email_storage.h"
 #include "camel_imap_adapter.h"
 #include "email_attachment.h"
+#include "email_mailbox_options.h"
 #include "email_organization.h"
 #include "email_recipients.h"
 #include "email_search.h"
@@ -1093,11 +1094,6 @@ CREATE TABLE message_text (
   message_id TEXT PRIMARY KEY REFERENCES messages(message_id) ON DELETE CASCADE,
   plain_text TEXT NOT NULL CHECK(length(CAST(plain_text AS BLOB))<=524288)
 );
-CREATE TRIGGER limit_message_text AFTER INSERT ON message_text
-BEGIN
-  DELETE FROM message_text WHERE rowid IN
-    (SELECT rowid FROM message_text ORDER BY rowid DESC LIMIT -1 OFFSET 128);
-END;
 CREATE TRIGGER discard_changed_message_text AFTER UPDATE ON messages
 WHEN OLD.native_id<>NEW.native_id OR OLD.rfc_message_id<>NEW.rfc_message_id
   OR OLD.rfc_size<>NEW.rfc_size OR OLD.binding_generation<>NEW.binding_generation
@@ -1329,6 +1325,27 @@ BEGIN
 END;
 PRAGMA user_version=24;
 )SQL";
+  constexpr auto mailboxOptions = R"SQL(
+CREATE TABLE IF NOT EXISTS mailbox_options (
+  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+  revision INTEGER NOT NULL CHECK(revision>=1),
+  color_slot TEXT NOT NULL,
+  cache_limit INTEGER NOT NULL CHECK(cache_limit IN (16,64,128,256,512)),
+  quiet_start INTEGER NOT NULL,
+  quiet_end INTEGER NOT NULL,
+  CHECK((quiet_start=-1 AND quiet_end=-1) OR
+        (quiet_start BETWEEN 0 AND 1439 AND quiet_end BETWEEN 0 AND 1439 AND quiet_start<>quiet_end))
+);
+INSERT OR IGNORE INTO mailbox_options VALUES(1,1,'auto',128,-1,-1);
+DROP TRIGGER IF EXISTS limit_message_text;
+CREATE TRIGGER limit_message_text AFTER INSERT ON message_text
+BEGIN
+  DELETE FROM message_text WHERE rowid IN
+    (SELECT rowid FROM message_text ORDER BY rowid DESC LIMIT -1
+     OFFSET (SELECT cache_limit FROM mailbox_options WHERE singleton=1));
+END;
+PRAGMA user_version=25;
+)SQL";
   const bool okay = (version != 0 || createProfileSchema(database)) &&
                     (version != 1 || execute(database, additionalTables)) &&
                     (version >= 3 || execute(database, draftColumns)) &&
@@ -1353,6 +1370,10 @@ PRAGMA user_version=24;
                     execute(database, arrivals) && execute(database, signatures) &&
                     execute(database, recipients) && execute(database, templates) &&
                     execute(database, schedules) && execute(database, snoozes) &&
+                    (hasColumns(database, u"folders", {QStringLiteral("muted")}) ||
+                     execute(database, "ALTER TABLE folders ADD COLUMN muted "
+                                       "INTEGER NOT NULL DEFAULT 0 CHECK(muted IN (0,1))")) &&
+                    execute(database, mailboxOptions) &&
                     execute(database, conversationIndexes) && commit(database);
   if (!okay)
     rollback(database);
@@ -2097,8 +2118,13 @@ SELECT draft_id,revision,subject,plain_body,updated_utc_ms,recipients_to,
                      QStringLiteral("address")}) &&
          hasColumns(database, u"recent_arrivals",
                     {QStringLiteral("digest"), QStringLiteral("binding_generation")}) &&
+         hasColumns(database, u"mailbox_options",
+                    {QStringLiteral("singleton"), QStringLiteral("revision"),
+                     QStringLiteral("color_slot"), QStringLiteral("cache_limit"),
+                     QStringLiteral("quiet_start"), QStringLiteral("quiet_end")}) &&
          hasColumns(database, u"folders",
                     {QStringLiteral("folder_id"), QStringLiteral("arrival_mark"),
+                     QStringLiteral("muted"),
                      QStringLiteral("binding_generation"),
                      QStringLiteral("server_name"),
                      QStringLiteral("delimiter"),
@@ -2573,7 +2599,8 @@ WHERE p.profile_id=? AND p.binding_receipt=? AND p.binding_generation=?
             "('queued','preparing','submitting','accepted','filing','retryable',"
             "'user-action')),(SELECT count(*) FROM outbox WHERE state='unknown'),"
             "(SELECT count(*) FROM offline_mutations WHERE state IN "
-            "('pending','admitted','unknown'))") ||
+            "('pending','admitted','unknown')),color_slot "
+            "FROM mailbox_options WHERE singleton=1") ||
         sqlite3_step(counts.get()) != SQLITE_ROW) {
       result.storageHealth = ProfileStorageHealth::Corrupt;
       return result;
@@ -2582,6 +2609,11 @@ WHERE p.profile_id=? AND p.binding_receipt=? AND p.binding_generation=?
     result.queuedOutbox = readUnsignedColumn(counts.get(), 1);
     result.unknownOutbox = readUnsignedColumn(counts.get(), 2);
     result.pendingMutations = readUnsignedColumn(counts.get(), 3);
+    result.colorSlot = readTextColumn(counts.get(), 4);
+    if (!MailboxOptions::validColor(result.colorSlot)) {
+      result.storageHealth = ProfileStorageHealth::Corrupt;
+      result.colorSlot = QStringLiteral("auto");
+    }
     return result;
   }
 
@@ -5468,7 +5500,7 @@ ImapFolderQueryResult readFolderInventory(sqlite3 *db, quint64 bindingGeneration
           "oldest_uid,included_in_inbox,"
           "(SELECT MIN(internal_date_utc_ms) FROM messages m "
           " WHERE m.binding_generation=folders.binding_generation "
-          " AND m.folder_id=folders.folder_id) "
+          " AND m.folder_id=folders.folder_id),muted "
           "FROM folders WHERE binding_generation=? "
           "ORDER BY COALESCE(NULLIF(display_path,''), server_name) "
           "COLLATE BINARY,folder_id") ||
@@ -5515,6 +5547,7 @@ ImapFolderQueryResult readFolderInventory(sqlite3 *db, quint64 bindingGeneration
     snapshot.includedInInbox = sqlite3_column_int(folders.get(), 16) == 1;
     if (sqlite3_column_type(folders.get(), 17) != SQLITE_NULL)
       snapshot.oldestHeaderUtcMs = sqlite3_column_int64(folders.get(), 17);
+    snapshot.muted = sqlite3_column_int(folders.get(), 18) != 0;
     snapshot.bindingGeneration = bindingGeneration;
     if (!validImapFolder(snapshot.folder) ||
         !validSingleLine(snapshot.localAlias, 256) ||
@@ -5731,6 +5764,27 @@ StorageResult EmailStorage::setSnooze(const ProfileScope &scope, QStringView fol
   return {};
 }
 
+namespace {
+
+bool alertsAllowedNow(sqlite3 *db, qint64 now) {
+  Statement hours;
+  if (!hours.prepare(db, "SELECT quiet_start,quiet_end FROM mailbox_options WHERE singleton=1") ||
+      sqlite3_step(hours.get()) != SQLITE_ROW)
+    return false;
+  const auto start = sqlite3_column_int64(hours.get(), 0);
+  const auto end = sqlite3_column_int64(hours.get(), 1);
+  if (start == -1 && end == -1)
+    return true;
+  if (start < 0 || end < 0 || start >= 1440 || end >= 1440 || start == end)
+    return false;
+  // Scheduled quiet hours follow local wall time, including overnight ranges.
+  const auto time = QDateTime::fromMSecsSinceEpoch(now).time();
+  const int minute = time.hour() * 60 + time.minute();
+  return start < end ? minute < start || minute >= end : minute >= end && minute < start;
+}
+
+} // namespace
+
 SnoozeStatus EmailStorage::reconcileSnoozes(const ProfileScope &scope) {
   QMutexLocker lock(&impl_->mutex);
   const auto now = scheduleNowMs();
@@ -5760,9 +5814,21 @@ SnoozeStatus EmailStorage::reconcileSnoozes(const ProfileScope &scope) {
   if (auto opened = impl_->openBoundProfile(scope, database); !opened.ok())
     return {opened};
   auto *db = database.get();
+  if (!begin(db))
+    return failed;
+  if (alertsAllowedNow(db, now)) {
+    Statement reminders;
+    if (!reminders.prepare(db, "SELECT count(*) FROM message_snoozes s "
+                               "JOIN messages m USING(message_id) JOIN folders f USING(folder_id) "
+                               "WHERE s.binding_generation=? AND s.until_utc_ms<=? AND f.muted=0") ||
+        !bindUnsigned(reminders.get(), 1, scope.generation) ||
+        sqlite3_bind_int64(reminders.get(), 2, now) != SQLITE_OK ||
+        sqlite3_step(reminders.get()) != SQLITE_ROW)
+      return failed;
+    result.reminders = sqlite3_column_int(reminders.get(), 0);
+  }
   Statement consume;
-  if (!begin(db) ||
-      !consume.prepare(db, "DELETE FROM message_snoozes WHERE binding_generation=? AND until_utc_ms<=?") ||
+  if (!consume.prepare(db, "DELETE FROM message_snoozes WHERE binding_generation=? AND until_utc_ms<=?") ||
       !bindUnsigned(consume.get(), 1, scope.generation) ||
       sqlite3_bind_int64(consume.get(), 2, now) != SQLITE_OK || sqlite3_step(consume.get()) != SQLITE_DONE)
     return failed;
@@ -6090,8 +6156,12 @@ NotificationMessages EmailStorage::notificationMessages(
   if (!validPreview(preview))
     return {{StorageError::Conflict, QStringLiteral("notifications-not-granted")}};
 
-  // As for manual filing, an ambiguous destination disables Archive.
   auto *db = database.get();
+  const auto now = scheduleNowMs();
+  if (!alertsAllowedNow(db, now))
+    return {};
+
+  // As for manual filing, an ambiguous destination disables Archive.
   Statement folders;
   if (!folders.prepare(db, "SELECT server_name,special_use FROM folders "
                            "WHERE selectable=1 AND binding_generation=?") ||
@@ -6127,12 +6197,12 @@ NotificationMessages EmailStorage::notificationMessages(
           "FROM messages m JOIN folders f ON f.folder_id=m.folder_id "
           "AND m.binding_generation=f.binding_generation "
           "WHERE m.binding_generation=?1 AND (m.flags & ?2)=0 AND m.message_id=?4 "
-          "AND f.selectable=1 AND f.uid_validity>0 AND m.imap_uid>0 "
+          "AND f.muted=0 AND f.selectable=1 AND f.uid_validity>0 AND m.imap_uid>0 "
           "AND (f.special_use='inbox' OR (f.special_use='none' AND f.included_in_inbox=1)) "
           "AND m.message_id NOT IN (SELECT message_id FROM snoozed_members WHERE until_utc_ms>?5)") ||
       !bindUnsigned(row.get(), 1, scope.generation) ||
       !bindUnsigned(row.get(), 2, excluded) || !bindText(row.get(), 3, preview) ||
-      sqlite3_bind_int64(row.get(), 5, scheduleNowMs()) != SQLITE_OK)
+      sqlite3_bind_int64(row.get(), 5, now) != SQLITE_OK)
     return {{StorageError::StorageFailure, sqliteDetail(db)}};
 
   NotificationMessages result;
@@ -6821,6 +6891,120 @@ ImapFolderQueryResult EmailStorage::searchFolders(const ProfileScope &scope) con
   if (const auto open = impl_->openBoundProfile(scope, database, nullptr, true); !open.ok())
     return {open};
   return readFolderInventory(database.get(), scope.generation);
+}
+
+std::optional<QVariantMap> EmailStorage::mailboxOptions(const ProfileScope &scope) const {
+  using namespace Qt::StringLiterals;
+  QMutexLocker lock(&impl_->mutex);
+  Database database;
+  if (!impl_->openBoundProfile(scope, database, nullptr, true).ok())
+    return {};
+  auto *db = database.get();
+  Statement prefs;
+  if (!prefs.prepare(db, "SELECT revision,color_slot,cache_limit,quiet_start,quiet_end,"
+                         "(SELECT count(*) FROM message_text JOIN messages USING(message_id) "
+                         "WHERE binding_generation=?) FROM mailbox_options WHERE singleton=1") ||
+      !bindUnsigned(prefs.get(), 1, scope.generation) || sqlite3_step(prefs.get()) != SQLITE_ROW)
+    return {};
+  const auto revision = readUnsignedColumn(prefs.get(), 0);
+  const auto color = readTextColumn(prefs.get(), 1);
+  const int limit = sqlite3_column_int(prefs.get(), 2);
+  const int start = sqlite3_column_int(prefs.get(), 3);
+  const int end = sqlite3_column_int(prefs.get(), 4);
+  const int count = sqlite3_column_int(prefs.get(), 5);
+  if (!revision || !MailboxOptions::validColor(color) || !MailboxOptions::validLimit(limit) ||
+      !MailboxOptions::validHours(start, end) || count < 0 || count > limit)
+    return {};
+  const auto inventory = readFolderInventory(db, scope.generation);
+  if (!inventory.ok())
+    return {};
+  QVariantList folders;
+  for (const auto &item : inventory.folders) {
+    if (!item.folder.selectable)
+      continue;
+    const auto &name = item.folder.displayPath.isEmpty() ? item.folder.serverIdentity
+                                                         : item.folder.displayPath;
+    folders.append(QVariantMap{{u"folderId"_s, item.folder.folderId}, {u"name"_s, name},
+                               {u"alias"_s, item.localAlias}, {u"muted"_s, item.muted}});
+  }
+  return QVariantMap{{u"profileId"_s, scope.profileId}, {u"revision"_s, revision},
+                     {u"colorSlot"_s, color}, {u"cacheLimit"_s, limit}, {u"cachedCount"_s, count},
+                     {u"quietStart"_s, start}, {u"quietEnd"_s, end}, {u"folders"_s, folders}};
+}
+
+StorageResult EmailStorage::setMailboxOptions(const ProfileScope &scope, quint64 expectedRevision,
+                                              const QVariantMap &options) {
+  using namespace Qt::StringLiterals;
+  const StorageResult invalid{StorageError::InvalidValue, u"invalid-mailbox-options"_s};
+  const auto color = options.value(u"colorSlot"_s);
+  const auto limit = options.value(u"cacheLimit"_s);
+  const auto start = options.value(u"quietStart"_s);
+  const auto end = options.value(u"quietEnd"_s);
+  const auto clear = options.value(u"clearCache"_s);
+  const auto folders = options.value(u"folders"_s);
+  if (!expectedRevision || !validSqliteUnsigned(expectedRevision) ||
+      !validSqliteUnsigned(expectedRevision + 1) || options.size() != 6 ||
+      color.typeId() != QMetaType::QString || !MailboxOptions::validColor(color.toString()) ||
+      limit.typeId() != QMetaType::Int || !MailboxOptions::validLimit(limit.toInt()) ||
+      start.typeId() != QMetaType::Int || end.typeId() != QMetaType::Int ||
+      !MailboxOptions::validHours(start.toInt(), end.toInt()) || clear.typeId() != QMetaType::Bool ||
+      folders.typeId() != QMetaType::QVariantList || folders.toList().size() > maximumImapFolders)
+    return invalid;
+
+  QMutexLocker lock(&impl_->mutex);
+  Database database;
+  if (const auto opened = impl_->openBoundProfile(scope, database); !opened.ok())
+    return opened;
+  const StorageResult failed{StorageError::StorageFailure, u"mailbox-options-save-failed"_s};
+  const StorageResult conflict{StorageError::Conflict, u"mailbox-options-changed"_s};
+  auto *db = database.get();
+  Statement save;
+  if (!begin(db) || !save.prepare(db,
+          "UPDATE mailbox_options SET revision=revision+1,color_slot=?,cache_limit=?,"
+          "quiet_start=?,quiet_end=? WHERE singleton=1 AND revision=?") ||
+      !bindText(save.get(), 1, color.toString()) ||
+      sqlite3_bind_int(save.get(), 2, limit.toInt()) != SQLITE_OK ||
+      sqlite3_bind_int(save.get(), 3, start.toInt()) != SQLITE_OK ||
+      sqlite3_bind_int(save.get(), 4, end.toInt()) != SQLITE_OK ||
+      !bindUnsigned(save.get(), 5, expectedRevision) || sqlite3_step(save.get()) != SQLITE_DONE)
+    return failed;
+  if (sqlite3_changes(db) != 1)
+    return conflict;
+
+  Statement update;
+  if (!update.prepare(db, "UPDATE folders SET local_alias=?,muted=? WHERE folder_id=? "
+                          "AND binding_generation=? AND selectable=1") ||
+      !bindUnsigned(update.get(), 4, scope.generation))
+    return failed;
+  QSet<QString> seen;
+  for (const auto &entry : folders.toList()) {
+    const auto row = entry.toMap();
+    const auto id = row.value(u"folderId"_s);
+    const auto alias = row.value(u"alias"_s);
+    const auto muted = row.value(u"muted"_s);
+    if (entry.typeId() != QMetaType::QVariantMap || row.size() != 3 ||
+        id.typeId() != QMetaType::QString || !validUuid(id.toString()) || seen.contains(id.toString()) ||
+        alias.typeId() != QMetaType::QString || !MailboxOptions::validAlias(alias.toString()) ||
+        muted.typeId() != QMetaType::Bool)
+      return invalid;
+    seen.insert(id.toString());
+    if (sqlite3_reset(update.get()) != SQLITE_OK || !bindText(update.get(), 1, alias.toString()) ||
+        sqlite3_bind_int(update.get(), 2, muted.toBool()) != SQLITE_OK ||
+        !bindText(update.get(), 3, id.toString()) || sqlite3_step(update.get()) != SQLITE_DONE)
+      return failed;
+    if (sqlite3_changes(db) != 1)
+      return conflict;
+  }
+  // Apply eviction in the same transaction as the settings. A stale edit or
+  // failed commit must never remove cached bodies, HTML or attachment lists.
+  Statement trim;
+  if (!trim.prepare(db, "DELETE FROM message_text WHERE rowid IN "
+                        "(SELECT rowid FROM message_text ORDER BY rowid DESC LIMIT -1 OFFSET ?)") ||
+      sqlite3_bind_int(trim.get(), 1, clear.toBool() ? 0 : limit.toInt()) != SQLITE_OK ||
+      sqlite3_step(trim.get()) != SQLITE_DONE ||
+      impl_->injectFailure(u"mailbox-options-before-commit") || !commit(db))
+    return failed;
+  return {};
 }
 
 std::optional<QVariantList> EmailStorage::smartMailboxes() const {

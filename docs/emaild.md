@@ -85,6 +85,28 @@ Choose **Manual** and save to stop automatic checks. Pausing an account,
 revoking background access or replacing the connection clears its schedule.
 After restoring access, choose the interval again.
 
+## Customize a mailbox
+
+Open **Preferences → General → Mailbox options…** and choose an account.
+Save or discard your changes before switching accounts.
+
+- Choose **Auto** for a stable account color, select a swatch that follows
+  the shell palette, or choose **Custom** and enter a color such as
+  `#2675CD`. The color identifies the account in Emaild.
+- Choose a **Server folder** to give it a local name. Clear the name to
+  show the provider's name again. The original stays in the picker.
+  You can edit several folders before saving. Names stay on this device.
+- **Mute this folder** silences its new mail alerts and Snooze reminders.
+  **Quiet hours** applies to the account. Use local 24-hour times, for
+  example `22:30` to `07:00` for an overnight break. Sync and Snooze
+  returns continue. Suppressed alerts do not queue up for later.
+- **Offline cache** limits how many opened message bodies and attachment
+  lists to keep. The default is 128 per account. Choose 16, 64, 128, 256
+  or 512. Lowering the limit removes older copies when needed. **Clear
+  cached messages on save** removes all these copies for the account.
+  Confirm the change to apply it. Headers, local drafts, downloaded files
+  you saved and messages on the server stay in place.
+
 ## New mail notifications
 
 In **Emaild → Preferences → Background sync**, select an account with a
@@ -251,7 +273,7 @@ invoice, choose the account, enter the vendor under **From**, enter
   be missing from attachment results.
 - **Include cached message text** also checks the readable text saved when
   you opened a message. Turn it off to limit matches to headers. Emaild
-  keeps up to 128 offline copies per account. Search skips attachment
+  keeps up to 128 offline copies per account by default. Search skips attachment
   contents and locally composed drafts. [Find drafts separately](#find-and-organize-drafts).
 
 Search stays on this device. It never requests missing messages from the
@@ -324,8 +346,8 @@ formatted version exceeds the limit, the reader can still show a usable
 plain-text alternative. If neither version is readable, the header stays
 available along with any attachments Emaild could identify. See [Send a message](#send-a-message).
 
-Emaild keeps up to 128 downloaded messages per profile in its private local
-database. Each copy includes plain text, any filtered formatting and a list
+Emaild keeps downloaded messages in its private local database up to the
+[limit for that account](#customize-a-mailbox). Each copy includes plain text, any filtered formatting and a list
 of attachments with names, types and sizes. Emaild does not encrypt this
 database itself. Older copies can be fetched again after eviction. Removing a cached header also removes its body. This
 can happen when refreshing an API folder drops older messages from the

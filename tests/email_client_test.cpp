@@ -133,6 +133,22 @@ QVariantMap cachedMailbox(const QString &selected = inboxId)
             {"messages", selected == inboxId ? QVariantList{cachedHeader()} : QVariantList{}}};
 }
 
+QVariantMap mailboxPage()
+{
+    const QVariantList folders{
+        QVariantMap{{"folderId", inboxId}, {"name", "Inbox"}, {"alias", ""}, {"muted", false}},
+        QVariantMap{{"folderId", archiveId}, {"name", "Archive"}, {"alias", "Past"}, {"muted", true}}};
+    return {{"profileId", profileId}, {"revision", 1ULL}, {"colorSlot", "auto"}, {"quietStart", -1},
+            {"quietEnd", -1}, {"cacheLimit", 128}, {"cachedCount", 17}, {"folders", folders}};
+}
+
+QVariantMap mailboxEdits()
+{
+    return {{"colorSlot", "#79aBe0"}, {"quietStart", 1320.0}, {"quietEnd", 420.0},
+            {"cacheLimit", 16.0}, {"clearCache", true},
+            {"folders", QVariantList{QVariantMap{{"folderId", inboxId}, {"alias", "Today"}, {"muted", true}}}}};
+}
+
 QDBusConnection draftBus()
 {
     return QDBusConnection::connectToBus(QDBusConnection::SessionBus, "draft-test-client");
@@ -203,6 +219,11 @@ public:
     }
 
     QVariantMap syncStatus;
+    QVariantMap optionsReply = mailboxPage();
+    QVariantMap savedOptions;
+    QVariantList optionsBinding;
+    bool delayOptions = false;
+    int optionsWrites = 0;
     QVariantMap lastPreferences;
     QString lastRequestId;
     qulonglong lastExpectedRevision = 0;
@@ -733,6 +754,32 @@ public slots:
         return {};
     }
 
+    QVariantMap GetMailboxOptions(const QString &id, const QString &receipt, qulonglong generation)
+    {
+        optionsBinding = {id, receipt, generation};
+        if (delayOptions) {
+            delayed = message();
+            setDelayedReply(true);
+            return {};
+        }
+        return optionsReply;
+    }
+
+    QVariantMap SetMailboxOptions(const QString &id, const QString &receipt, qulonglong generation,
+                                  qulonglong revision, const QVariantMap &options)
+    {
+        ++optionsWrites;
+        savedOptions = options;
+        if (conflict || revision != 1) {
+            sendErrorReply("org.hyprshelld.Email1.Error.RevisionConflict", "private engine detail");
+            return {};
+        }
+        auto row = snapshot_.value("profiles").toList().first().toMap();
+        row["colorSlot"] = options.value("colorSlot");
+        snapshot_["profiles"] = QVariantList{row};
+        return GetMailboxOptions(id, receipt, generation);
+    }
+
     QVariantMap GetInboxPreferences() { return syncStatus; }
     QVariantMap GetSnapshot()
     {
@@ -801,7 +848,8 @@ private slots:
         QVERIFY(client.folders().isEmpty());
         QVERIFY(client.messages().isEmpty());
         const auto projected = client.profiles().first().toMap();
-        QCOMPARE(projected.size(), 13);
+        QCOMPARE(projected.size(), 14);
+        QCOMPARE(projected.value("colorSlot").toString(), "companion");
         QVERIFY(projected.value("conversationView").toBool());
         QVERIFY(projected.value("backgroundEnabled").toBool());
         QVERIFY(!projected.contains("syncInterval"));
@@ -824,6 +872,129 @@ private slots:
             QVERIFY(!text.contains(connectionId));
             QVERIFY(!text.contains(bindingReceipt));
         }
+    }
+
+    void mailboxOptionsProjectAndSaveScopedChanges()
+    {
+        FakeEmailRuntime runtime(imapSnapshot());
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy saved(&client, &EmailClient::mailboxOptionsSaved);
+        client.start();
+        QTRY_VERIFY(!client.busy() && client.messages().size() == 1);
+        const auto scope = client.profiles().first().toMap().value("draftScope").toString();
+        QCOMPARE(client.messages().first().toMap().value("accountColorSlot").toString(), "companion");
+        QVERIFY(runtime.optionsBinding.isEmpty() && client.mailboxOptions().isEmpty());
+        client.requestMailboxOptions(scope);
+        QTRY_VERIFY(!client.mailboxOptionsBusy());
+        QCOMPARE(runtime.optionsBinding, (QVariantList{profileId, bindingReceipt, 4ULL}));
+        auto options = mailboxPage();
+        options["scope"] = scope;
+        QCOMPARE(client.mailboxOptions(), options);
+
+        client.selectMessage(messageId);
+        QTRY_COMPARE(client.reading().value("state").toString(), "loaded");
+        auto &reply = runtime.optionsReply;
+        reply.insert(QVariantMap{{"revision", 2ULL}, {"colorSlot", "#79aBe0"}, {"cacheLimit", 16},
+                                 {"cachedCount", 0}, {"quietStart", 1320}, {"quietEnd", 420}});
+        auto folders = reply.value("folders").toList();
+        auto inbox = folders.first().toMap();
+        inbox["muted"] = true;
+        inbox["alias"] = "Today";
+        folders[0] = inbox;
+        reply["folders"] = folders;
+        runtime.mailbox = cachedMailbox();
+        auto listed = runtime.mailbox.value("folders").toList();
+        auto renamed = listed.first().toMap();
+        renamed["name"] = "Today";
+        listed[0] = renamed;
+        runtime.mailbox["folders"] = listed;
+        client.saveMailboxOptions(scope, 1, mailboxEdits());
+        client.saveMailboxOptions(scope, 1, mailboxEdits());
+        QTRY_VERIFY(!client.busy() && saved.size() == 1);
+        QCOMPARE(runtime.optionsWrites, 1);
+        QCOMPARE(runtime.savedOptions.value("quietStart").typeId(), QMetaType::Int);
+        QCOMPARE(runtime.savedOptions.value("cacheLimit").toInt(), 16);
+        QCOMPARE(runtime.optionsBinding, (QVariantList{profileId, bindingReceipt, 4ULL}));
+        QCOMPARE(client.mailboxOptions().value("folders").toList(), folders);
+        QCOMPARE(client.mailboxOptions().value("revision").toULongLong(), 2ULL);
+        QCOMPARE(client.mailboxOptions().value("cachedCount").toInt(), 0);
+        QVERIFY(client.mailboxOptionsError().isEmpty() && client.reading().isEmpty());
+        QCOMPARE(client.profiles().first().toMap().value("colorSlot").toString(), "#79aBe0");
+        QCOMPARE(client.messages().first().toMap().value("accountColorSlot").toString(), "#79aBe0");
+        QCOMPARE(client.folders().first().toMap().value("name").toString(), "Today");
+        QCOMPARE(client.activeFolder(), inboxId);
+        QCOMPARE(runtime.bodyRequests.size(), 1);
+        QVERIFY(runtime.moves.isEmpty() && runtime.syncRequests.isEmpty() && runtime.flagRequests.isEmpty());
+        client.requestMailboxOptions({});
+        QVERIFY(client.mailboxOptions().isEmpty());
+    }
+
+    void mailboxOptionsRejectInvalidChangesAndStaleReplies()
+    {
+        FakeEmailRuntime runtime(imapSnapshot());
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy saved(&client, &EmailClient::mailboxOptionsSaved);
+        client.start();
+        QTRY_VERIFY(client.available() && !client.busy());
+        const auto scope = client.profiles().first().toMap().value("draftScope").toString();
+        client.requestMailboxOptions("other");
+        QVERIFY(!client.mailboxOptionsError().isEmpty() && runtime.optionsBinding.isEmpty());
+        const auto original = mailboxPage();
+        for (const auto &invalid : QList<QVariantMap>{{{"profileId", accountId}}, {{"revision", 0ULL}},
+                 {{"private", true}}, {{"colorSlot", "#fff"}}, {{"quietStart", 0}}, {{"cachedCount", 129}}}) {
+            runtime.optionsReply = original;
+            runtime.optionsReply.insert(invalid);
+            client.requestMailboxOptions(scope);
+            QTRY_VERIFY(!client.mailboxOptionsBusy());
+            QVERIFY(!client.mailboxOptionsError().isEmpty() && client.mailboxOptions().isEmpty());
+        }
+        runtime.optionsReply = original;
+        client.requestMailboxOptions(scope);
+        QTRY_VERIFY(!client.mailboxOptionsBusy() && client.mailboxOptionsError().isEmpty());
+        const auto previous = client.mailboxOptions();
+        client.saveMailboxOptions("other", 1, mailboxEdits());
+        client.saveMailboxOptions(scope, 2, mailboxEdits());
+        const auto edit = mailboxEdits().value("folders").toList().first().toMap();
+        for (const auto &invalid : QList<QVariantMap>{{{"quietStart", 420}}, {{"quietEnd", 0.5}},
+                 {{"colorSlot", "#123ABC00"}}, {{"cacheLimit", 10}}, {{"clearCache", "yes"}},
+                 {{"folders", QVariantList{edit, edit}}},
+                 {{"folders", QVariantList{QVariantMap{{"folderId", trashId}, {"alias", ""}, {"muted", true}}}}},
+                 {{"folders", QVariantList{QVariantMap{{"folderId", inboxId}, {"alias", "a\nb"}, {"muted", true}}}}}}) {
+            auto input = mailboxEdits();
+            input.insert(invalid);
+            client.saveMailboxOptions(scope, 1, input);
+            QVERIFY(!client.mailboxOptionsBusy() && !client.mailboxOptionsError().isEmpty());
+        }
+        QCOMPARE(runtime.optionsWrites, 0);
+        for (bool conflict : {true, false}) {
+            runtime.conflict = conflict;
+            client.saveMailboxOptions(scope, 1, mailboxEdits());
+            QTRY_VERIFY(!client.mailboxOptionsBusy());
+            QVERIFY(!client.mailboxOptionsError().isEmpty() && !client.mailboxOptionsError().contains("private"));
+            QCOMPARE(client.mailboxOptions(), previous);
+            QVERIFY(saved.isEmpty());
+        }
+        runtime.delayOptions = true;
+        client.saveMailboxOptions(scope, 1, mailboxEdits());
+        QTRY_COMPARE(runtime.optionsWrites, 3);
+        auto replacement = imapSnapshot();
+        auto account = replacement.value("profiles").toList().first().toMap();
+        account["generation"] = 5ULL;
+        account["bindingReceipt"] = identityId;
+        replacement["profiles"] = QVariantList{account};
+        replacement["revision"] = 8ULL;
+        runtime.replaceSnapshot(replacement);
+        QTRY_VERIFY(client.mailboxOptions().isEmpty() && !client.mailboxOptionsBusy());
+        QVERIFY(QDBusConnection::sessionBus().send(runtime.delayed.createReply(QVariant(original))));
+        QTest::qWait(50);
+        QVERIFY(client.mailboxOptions().isEmpty() && client.mailboxOptionsError().isEmpty() && saved.isEmpty());
+        client.requestMailboxOptions(scope);
+        QVERIFY(!client.mailboxOptionsError().isEmpty());
+        emit runtime.AuthorityChanged(false);
+        QTRY_VERIFY(!client.available());
+        QVERIFY(client.mailboxOptions().isEmpty() && client.mailboxOptionsError().isEmpty());
     }
 
     void syncStatusStaysPrivateAndBoundToTheCurrentAccount()

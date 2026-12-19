@@ -6,6 +6,7 @@
 #include "email_attachment.h"
 #include "email_flags.h"
 #include "email_search.h"
+#include "email_mailbox_options.h"
 #include "email_organization.h"
 #include "email_identity.h"
 #include "email_signature.h"
@@ -183,6 +184,15 @@ bool validPreferences(const QVariantMap &preferences)
                .contains(unwrap(preferences.value(QStringLiteral("readingPane"))).toString());
 }
 
+QString accountColor(const QString &id, const QString &slot)
+{
+    if (slot != u"auto")
+        return slot;
+    // The opaque profile ID remains stable when accounts are renamed or reordered.
+    static const QStringList colors{u"primary"_s, u"companion"_s, u"secondary"_s, u"tertiary"_s};
+    return colors.at(QUuid(id).data1 % colors.size());
+}
+
 bool validProfile(const QVariantMap &profile)
 {
     static const QSet<QString> keys{
@@ -196,6 +206,12 @@ bool validProfile(const QVariantMap &profile)
         QStringLiteral("queuedOutboxCount"), QStringLiteral("unknownSubmissionCount"),
         QStringLiteral("pendingMutationCount")};
     auto fields = keys;
+    if (profile.contains(u"colorSlot"_s)) {
+        const auto slot = profile.value(u"colorSlot"_s);
+        if (slot.typeId() != QMetaType::QString || !MailboxOptions::validColor(slot.toString()))
+            return false;
+        fields.insert(u"colorSlot"_s);
+    }
     if (profile.contains(u"conversationView"_s)) {
         if (!boolean(profile.value(u"conversationView"_s)))
             return false;
@@ -301,6 +317,81 @@ std::optional<QVariantList> smartMailboxPage(const QVariantMap &page, const QHas
         return {};
     }
     return rows;
+}
+
+bool normalizeMailboxOptions(QVariantMap &options, bool saving)
+{
+    const auto color = options.value(u"colorSlot"_s);
+    const auto folders = variantList(options.value(u"folders"_s));
+    if (options.size() != (saving ? 6 : 8) || color.typeId() != QMetaType::QString
+        || !MailboxOptions::validColor(color.toString()) || !folders || folders->size() > 512)
+        return false;
+    for (const auto &key : {u"cacheLimit"_s, u"quietStart"_s, u"quietEnd"_s}) {
+        const auto value = options.value(key);
+        if (value.typeId() == QMetaType::Int)
+            continue;
+        // A JavaScript object can supply an integral number as a double.
+        if (!saving || value.typeId() != QMetaType::Double || value.toDouble() != value.toInt())
+            return false;
+        options.insert(key, value.toInt());
+    }
+    const auto limit = options.value(u"cacheLimit"_s).toInt();
+    if (!MailboxOptions::validLimit(limit)
+        || !MailboxOptions::validHours(options.value(u"quietStart"_s).toInt(), options.value(u"quietEnd"_s).toInt()))
+        return false;
+    if (saving) {
+        if (!boolean(options.value(u"clearCache"_s)))
+            return false;
+    } else {
+        const auto count = options.value(u"cachedCount"_s);
+        const auto revision = options.value(u"revision"_s);
+        if (!validUuid(options.value(u"profileId"_s)) || !unsignedInteger(revision)
+            || !revision.toULongLong() || revision.toULongLong() > std::numeric_limits<qint64>::max()
+            || count.typeId() != QMetaType::Int || count.toInt() < 0 || count.toInt() > limit)
+            return false;
+    }
+
+    QVariantList rows;
+    QSet<QString> known;
+    for (const auto &item : *folders) {
+        const auto row = normalizedMap(variantMap(item));
+        const auto id = row.value(u"folderId"_s);
+        const auto alias = row.value(u"alias"_s);
+        if (row.size() != (saving ? 3 : 4) || !validUuid(id) || known.contains(id.toString())
+            || alias.typeId() != QMetaType::QString || !MailboxOptions::validAlias(alias.toString())
+            || !boolean(row.value(u"muted"_s)) || (!saving && !boundedText(row.value(u"name"_s), 1024, false)))
+            return false;
+        known.insert(id.toString());
+        rows.append(row);
+    }
+    options.insert(u"folders"_s, rows);
+    return true;
+}
+
+bool matchesMailboxOptions(const QVariantMap &page, const QVariantMap &changes, bool checkValues)
+{
+    if (checkValues) {
+        for (const auto &key : {u"colorSlot"_s, u"cacheLimit"_s, u"quietStart"_s, u"quietEnd"_s})
+            if (changes.value(key) != page.value(key))
+                return false;
+        if (changes.value(u"clearCache"_s).toBool() && page.value(u"cachedCount"_s).toInt() != 0)
+            return false;
+    }
+    QHash<QString, QVariantMap> folders;
+    const auto all = page.value(u"folders"_s).toList();
+    for (const auto &item : all) {
+        auto row = item.toMap();
+        row.remove(u"name"_s);
+        folders.insert(row.value(u"folderId"_s).toString(), row);
+    }
+    const auto edits = changes.value(u"folders"_s).toList();
+    for (const auto &item : edits) {
+        const auto row = item.toMap();
+        const auto id = row.value(u"folderId"_s).toString();
+        if (!folders.contains(id) || (checkValues && folders.value(id) != row))
+            return false;
+    }
+    return true;
 }
 
 bool validRecipientHistory(const QVariantMap &history, const QString &profile,
@@ -1264,6 +1355,7 @@ bool EmailClient::applySnapshot(const QVariantMap &snapshot)
         projectedProfiles.push_back(QVariantMap{
             {u"unified"_s, false}, {u"syncEligible"_s, syncEligible}, {u"syncing"_s, false},
             {QStringLiteral("profileId"), profileId},
+            {u"colorSlot"_s, accountColor(profileId, profile.value(u"colorSlot"_s, u"auto"_s).toString())},
             {QStringLiteral("draftScope"), scope},
             {u"sendingProvider"_s, sendingProvider},
             {u"conversationView"_s, profile.value(u"conversationView"_s, preferences.value(u"conversationView"_s))},
@@ -1296,6 +1388,8 @@ bool EmailClient::applySnapshot(const QVariantMap &snapshot)
     // account replacement or loss of the exact authorization generation.
     const bool scopesChanged = mailboxScopes_ != mailboxScopes;
     if (scopesChanged) {
+        if (!mailboxOptionsScope_.isEmpty() && !mailboxScopes.values().contains(mailboxOptionsScope_))
+            resetMailboxOptions();
         resetSmartMailboxes();
         syncStatus_.clear();
         syncStatusCall_ = nullptr;
@@ -1432,6 +1526,97 @@ void EmailClient::loadSyncStatus()
                                        open.at(1), open.at(2));
         }
     });
+}
+
+void EmailClient::resetMailboxOptions()
+{
+    mailboxOptionsCall_ = nullptr;
+    mailboxOptionsScope_.clear();
+    mailboxOptions_.clear();
+    mailboxOptionsError_.clear();
+    emit mailboxOptionsChanged();
+}
+
+void EmailClient::requestMailboxOptions(const QString &scope)
+{
+    if (mailboxOptionsBusy() && !mailboxOptions_.isEmpty())
+        return;
+    if (scope.isEmpty()) {
+        resetMailboxOptions();
+        return;
+    }
+    mailboxOptionsCall_ = nullptr;
+    mailboxOptions_.clear();
+    submitMailboxOptions(scope, 0, {});
+}
+
+void EmailClient::saveMailboxOptions(const QString &scope, qulonglong revision, const QVariantMap &options)
+{
+    if (mailboxOptionsBusy())
+        return;
+    auto changes = options;
+    if (scope != mailboxOptionsScope_ || !revision || revision >= std::numeric_limits<qint64>::max()
+        || mailboxOptions_.value(u"revision"_s).toULongLong() != revision
+        || !normalizeMailboxOptions(changes, true) || !matchesMailboxOptions(mailboxOptions_, changes, false)) {
+        mailboxOptionsError_ = tr("Check the account, folders and mailbox settings before saving.");
+        emit mailboxOptionsChanged();
+        return;
+    }
+    submitMailboxOptions(scope, revision, changes);
+}
+
+void EmailClient::submitMailboxOptions(const QString &scope, qulonglong revision, const QVariantMap &changes)
+{
+    const auto binding = draftBindings_.value(scope);
+    mailboxOptionsScope_ = scope;
+    if (!available() || binding.size() != 3 || mailboxScopes_.value(binding.first().toString()) != scope
+        || !verifyOwner()) {
+        mailboxOptionsError_ = tr("Mailbox settings are unavailable. Check account access.");
+        emit mailboxOptionsChanged();
+        return;
+    }
+    auto call = QDBusMessage::createMethodCall(verifiedOwner_, QString::fromLatin1(path),
+        QString::fromLatin1(interface), revision ? u"SetMailboxOptions"_s : u"GetMailboxOptions"_s);
+    call.setArguments(revision ? binding + QVariantList{revision, changes} : binding);
+    call.setAutoStartService(false);
+    mailboxOptionsError_.clear();
+    auto *watcher = new QDBusPendingCallWatcher(connection_.asyncCall(call, timeout), this);
+    mailboxOptionsCall_ = watcher;
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, scope, binding, revision, changes] {
+        watcher->deleteLater();
+        if (mailboxOptionsCall_ != watcher)
+            return;
+        mailboxOptionsCall_ = nullptr;
+        if (!available() || draftBindings_.value(scope) != binding) {
+            resetMailboxOptions();
+            return;
+        }
+        const auto reply = watcher->reply();
+        auto page = reply.type() == QDBusMessage::ReplyMessage && reply.arguments().size() == 1
+            ? normalizedMap(variantMap(reply.arguments().first())) : QVariantMap{};
+        if (!normalizeMailboxOptions(page, false) || page.value(u"profileId"_s) != binding.first()
+            || (revision && (page.value(u"revision"_s).toULongLong() != revision + 1
+                             || !matchesMailboxOptions(page, changes, true)))) {
+            if (reply.errorName() == u"org.hyprshelld.Email1.Error.RevisionConflict")
+                mailboxOptionsError_ = tr("The account or folders changed. Reopen mailbox options before saving.");
+            else
+                mailboxOptionsError_ = revision ? tr("Could not confirm the changes. Reopen mailbox options to check.")
+                    : tr("Could not load mailbox settings. Try again.");
+            emit mailboxOptionsChanged();
+            return;
+        }
+        page.insert(u"scope"_s, scope);
+        mailboxOptions_ = std::move(page);
+        if (changes.value(u"clearCache"_s).toBool()
+            && messageSources_.value(reading_.value(u"messageId"_s).toString()).profile == binding.first().toString())
+            clearReading();
+        emit mailboxOptionsChanged();
+        if (revision) {
+            emit mailboxOptionsSaved();
+            refresh();
+        }
+    });
+    emit mailboxOptionsChanged();
 }
 
 void EmailClient::failSyncSettings()
@@ -2735,6 +2920,7 @@ void EmailClient::clearSelection()
 
 void EmailClient::clearMail()
 {
+    resetMailboxOptions();
     syncStatus_.clear();
     syncStatusCall_ = nullptr;
     if (syncSave_) {
@@ -3599,6 +3785,7 @@ bool EmailClient::appendConversations(const QVariant &groups, const QString &sel
             row.insert(u"conversationSent"_s, role == u"sent" || role == u"gmailSent");
             row.insert(u"folderName"_s, box.value(u"name"_s));
             row.insert(u"accountName"_s, account->toMap().value(u"accountName"_s));
+            row.insert(u"accountColorSlot"_s, account->toMap().value(u"colorSlot"_s));
             return true;
         };
         for (const auto &id : ids) {
@@ -3748,6 +3935,11 @@ bool EmailClient::applyMailbox(const QVariantMap &mailbox, const QString &reques
         if (!found && (!selected.isEmpty() || !messages->isEmpty()))
             return false;
     }
+    QHash<QString, QString> colors;
+    for (const auto &value : std::as_const(profiles_)) {
+        const auto account = value.toMap();
+        colors.insert(account.value(u"profileId"_s).toString(), account.value(u"colorSlot"_s).toString());
+    }
     QVariantList headers;
     auto previous = pageHistory_.isEmpty() ? PageKey{} : pageHistory_.last();
     QHash<QString, MessageSource> sources;
@@ -3783,6 +3975,7 @@ bool EmailClient::applyMailbox(const QVariantMap &mailbox, const QString &reques
             return false;
         previous = {date, id};
         auto header = projectMessage(std::move(message), selectedProfileId_);
+        header.insert(u"accountColorSlot"_s, colors.value(source));
         header.insert(u"canSnooze"_s, canSnooze);
         if (snoozed)
             header.insert(u"snoozedUntilUtcMs"_s, until);

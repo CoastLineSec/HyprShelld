@@ -300,6 +300,7 @@ ShellSectionBackground {
                     spacing: 10
                     EmailAvatar {
                         name: root.sender
+                        colorSlot: root.message.accountColorSlot || ""
                         accent: root.message.accountColor || ShellTheme.primary
                         implicitWidth: 42
                     }

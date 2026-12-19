@@ -253,6 +253,14 @@ CancelSearch, replacement queries and owner or authority loss interrupt
 outstanding searches. Queries and excerpts never enter GetSnapshot, Searchd,
 account configuration or a provider request.
 
+GetMailboxOptions and SetMailboxOptions require the verified window and
+an active profile, binding receipt and generation. Profile schema 25 uses
+an independent revision for color, mute, alias, alert times and cache policy.
+A write checks every edited folder and applies eviction in the same transaction.
+Folder actions still target the original IDs and roles. The application
+snapshot exposes a color choice. Only the private options response includes
+both local and original folder names, alert times and cache counts.
+
 ListSmartMailboxes, SaveSmartMailbox and DeleteSmartMailbox require the
 verified window. Catalog schema 10 stores up to 64 named filters. The engine
 assigns the ID on creation and checks the exact revision on edit and delete.

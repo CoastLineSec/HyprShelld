@@ -254,6 +254,8 @@ private slots:
   void accountConversationPreferences();
   void syncSettingsFollowBackgroundGrant();
   void notificationOptInAfterUpgrade();
+  void mailboxOptionsPersistenceAndCache();
+  void mailboxAlertHoursAndMute();
   void notificationMessagesRespectScopeAndPreview();
   void snoozeLifecycle();
   void snoozeInboxEligibility();
@@ -711,6 +713,177 @@ void EmaildStorageTest::snoozeNativeCopies() {
   QCOMPARE(expired.returned, 0);
   QCOMPARE(expired.nextUtcMs, 0);
   QCOMPARE(combined(u"inbox").messages.size(), 2);
+}
+
+void EmaildStorageTest::mailboxOptionsPersistenceAndCache() {
+  using namespace Qt::StringLiterals;
+  QTemporaryDir temporary;
+  bool interrupt = false;
+  EmailStorage storage(temporary.filePath("emaild"), [&](QStringView point) {
+    return interrupt && point == u"mailbox-options-before-commit";
+  });
+  const auto profile = binding(), other = binding();
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+  const ProfileScope second{other.profileId, other.bindingReceipt, 1};
+  const auto path = storage.rootPath() + "/profiles/" + scope.profileId + "/mail.sqlite";
+  auto inbox = imapFolder();
+  inbox.totalMessages = 18;
+  QVector<ImapMessageEnvelope> messages;
+  for (int i = 1; i <= 18; ++i)
+    messages.append(imapMessage(i, u"Mail"));
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  QVERIFY(storage.reconcileProfile(other).ok());
+  QVERIFY(storage.replaceImapFolderInventory(scope.profileId, scope.bindingReceipt, 1, {inbox}).ok());
+  QVERIFY(storage.applyImapEnvelopeBatch(scope.profileId, scope.bindingReceipt, 1,
+                                         imapBatch(inbox.folderId, messages)).ok());
+  const auto read = [&](int index) {
+    return storage.readMessage(scope, inbox.folderId, messages[index].messageId);
+  };
+  for (int i = 0; i < 17; ++i)
+    QVERIFY(storage.cacheMessageText(scope, read(i).source, u"Personal", u"<b>Saved</b>").ok());
+  storage.close();
+  QVERIFY(createLegacyDatabase(path, R"SQL(
+DROP TRIGGER limit_message_text;
+DROP TABLE mailbox_options;
+ALTER TABLE folders DROP COLUMN muted;
+CREATE TRIGGER limit_message_text AFTER INSERT ON message_text
+BEGIN
+  DELETE FROM message_text WHERE rowid IN
+    (SELECT rowid FROM message_text ORDER BY rowid DESC LIMIT -1 OFFSET 128);
+END;
+PRAGMA user_version=24;
+)SQL"));
+  QVERIFY(storage.open().ok());
+  QCOMPARE(storage.snapshot().profiles.first().storageHealth, ProfileStorageHealth::Ready);
+  QCOMPARE(userVersion(path), int(emailStorageSchemaVersion));
+  const auto current = [&] { return storage.mailboxOptions(scope).value_or(QVariantMap{}); };
+  const auto initial = current();
+  QCOMPARE(initial["colorSlot"], u"auto"_s);
+  QCOMPARE(initial["revision"].toULongLong(), 1ULL);
+  QCOMPARE(initial["cacheLimit"], 128);
+  QCOMPARE(initial["cachedCount"], 17);
+  QCOMPARE(initial["quietStart"], -1);
+  QCOMPARE(initial["quietEnd"], -1);
+  const ProfileScope stale{scope.profileId, id(), 1};
+  QVERIFY(!storage.mailboxOptions(stale));
+
+  QVariantMap folder{{"folderId", inbox.folderId}, {"alias", u"Dispatch"_s}, {"muted", true}};
+  QVariantMap options{{"colorSlot", u"#abcdef"_s}, {"cacheLimit", 16}, {"clearCache", false},
+                      {"quietStart", 0}, {"quietEnd", 30}, {"folders", QVariantList{folder}}};
+  const auto save = [&](quint64 revision) { return storage.setMailboxOptions(scope, revision, options); };
+  QCOMPARE(storage.setMailboxOptions(stale, 1, options).error, StorageError::Conflict);
+  QCOMPARE(storage.setMailboxOptions(second, 1, options).error, StorageError::Conflict);
+  QCOMPARE(save(2).error, StorageError::Conflict);
+  for (const auto &bad : QList<QVariantMap>{{{"cacheLimit", 0}}, {{"quietEnd", 0}},
+           {{"quietStart", -1}}, {{"quietEnd", 1440}}, {{"clearCache", 1}},
+           {{"colorSlot", "other"}}, {{"unknown", true}}, {{"folders", QVariantList{folder, folder}}}}) {
+    auto modified = options;
+    modified.insert(bad);
+    QCOMPARE(storage.setMailboxOptions(scope, 1, modified).error, StorageError::InvalidValue);
+  }
+  auto invalid = folder;
+  invalid["alias"] = u"Two\nlines"_s;
+  invalid["folderId"] = id();
+  options["folders"] = QVariantList{folder, invalid};
+  QCOMPARE(save(1).error, StorageError::InvalidValue);
+  invalid["alias"] = u"Another"_s;
+  options["folders"] = QVariantList{folder, invalid};
+  QCOMPARE(save(1).error, StorageError::Conflict);
+  options["folders"] = QVariantList{folder};
+  interrupt = true;
+  QVERIFY(!save(1).ok());
+  interrupt = false;
+  QCOMPARE(current(), initial);
+  QCOMPARE(read(0).cachedHtml, u"<b>Saved</b>"_s);
+  QVERIFY(save(1).ok());
+  QVERIFY(!read(0).cachedText);
+  QCOMPARE(read(1).cachedHtml, u"<b>Saved</b>"_s);
+  QVERIFY(storage.cacheMessageText(scope, read(17).source, u"Latest").ok());
+  QVERIFY(!read(1).cachedText);
+  QVERIFY(read(17).cachedText.has_value());
+  QCOMPARE(save(1).error, StorageError::Conflict);
+  QVERIFY(storage.replaceImapFolderInventory(scope.profileId, scope.bindingReceipt, 1, {inbox}).ok());
+  storage.close();
+  QVERIFY(storage.open().ok());
+  QCOMPARE(storage.snapshot().profiles.first().colorSlot, u"#abcdef"_s);
+  QCOMPARE(storage.snapshot().profiles.last().colorSlot, u"auto"_s);
+  const auto persisted = current();
+  QCOMPARE(persisted["revision"].toULongLong(), 2ULL);
+  QCOMPARE(persisted["cachedCount"], 16);
+  folder["name"] = inbox.serverIdentity;
+  QCOMPARE(persisted["folders"].toList(), QVariantList{folder});
+  const auto inventory = storage.searchFolders(scope);
+  QVERIFY(inventory.ok() && inventory.folders.size() == 1);
+  QCOMPARE(inventory.folders.first().localAlias, u"Dispatch"_s);
+  QCOMPARE(inventory.folders.first().folder.serverIdentity, inbox.serverIdentity);
+  QVERIFY(inventory.folders.first().muted);
+  options["folders"] = QVariantList{};
+  options["clearCache"] = true;
+  interrupt = true;
+  QVERIFY(!save(2).ok());
+  interrupt = false;
+  QCOMPARE(current(), persisted);
+  QVERIFY(save(2).ok());
+  QCOMPARE(current()["cachedCount"], 0);
+  QCOMPARE(current()["folders"], persisted["folders"]);
+  QVERIFY(read(17).ok() && !read(17).cachedText);
+}
+
+void EmaildStorageTest::mailboxAlertHoursAndMute() {
+  using namespace Qt::StringLiterals;
+  QTemporaryDir temporary;
+  const auto time = [](int hour, int minute) {
+    return QDateTime(QDate(2026, 1, 7), QTime(hour, minute)).toMSecsSinceEpoch();
+  };
+  auto now = time(21, 59);
+  EmailStorage storage(temporary.filePath("emaild"), {}, [&] { return now; });
+  const auto profile = binding();
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+  const auto inbox = imapFolder(), alias = imapFolder(u"Orders");
+  const auto first = imapMessage(1, u"First"), order = imapMessage(3, u"Order");
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  QVERIFY(storage.setSyncSettings(scope, {5, false, false, true, u"message"_s}).ok());
+  QVERIFY(storage.replaceImapFolderInventory(scope.profileId, scope.bindingReceipt, 1, {inbox, alias}).ok());
+  QVERIFY(storage.applyImapEnvelopeBatch(scope.profileId, scope.bindingReceipt, 1,
+                                         imapBatch(inbox.folderId, {first})).ok());
+  QVERIFY(storage.setInboxFolder(scope.profileId, scope.bindingReceipt, 1, alias.folderId, true).ok());
+  QVERIFY(storage.applyImapEnvelopeBatch(scope.profileId, scope.bindingReceipt, 1,
+                                         imapBatch(alias.folderId, {order})).ok());
+  const auto alerts = [&] { return storage.notificationMessages(scope, {first.messageId, order.messageId}); };
+  QCOMPARE(alerts().messages.size(), 2);
+  const QVariantMap mute{{"folderId", alias.folderId}, {"alias", QString{}}, {"muted", true}};
+  QVariantMap options{{"colorSlot", u"secondary"_s}, {"cacheLimit", 256}, {"clearCache", false},
+                      {"quietStart", 1320}, {"quietEnd", 420}, {"folders", QVariantList{mute}}};
+  QVERIFY(storage.setMailboxOptions(scope, 1, options).ok());
+  const auto day = alerts();
+  QVERIFY(day.ok() && day.textPreview && day.messages.size() == 1);
+  QCOMPARE(day.messages.first().messageId, first.messageId);
+  QVERIFY(storage.setSnooze(scope, inbox.folderId, first.messageId, 0, time(22, 0)).ok());
+  now = time(22, 0);
+  const auto release = storage.reconcileSnoozes(scope);
+  QCOMPARE(release.returned, 1);
+  QCOMPARE(release.reminders, 0);
+  QVERIFY(alerts().ok() && !alerts().textPreview && alerts().messages.isEmpty());
+  now = time(6, 59);
+  QVERIFY(alerts().messages.isEmpty());
+  now = time(7, 0);
+  QCOMPARE(alerts().messages.size(), 1);
+  const auto due = now + 60000;
+  QVERIFY(storage.setSnooze(scope, inbox.folderId, first.messageId, 0, due).ok());
+  QVERIFY(storage.setSnooze(scope, alias.folderId, order.messageId, 0, due).ok());
+  now = due;
+  const auto morning = storage.reconcileSnoozes(scope);
+  QCOMPARE(morning.returned, 2);
+  QCOMPARE(morning.reminders, 1);
+  options["folders"] = QVariantList{};
+  options["quietStart"] = 421;
+  options["quietEnd"] = 422;
+  QVERIFY(storage.setMailboxOptions(scope, 2, options).ok());
+  QVERIFY(alerts().messages.isEmpty());
+  now = time(7, 2);
+  QCOMPARE(alerts().messages.size(), 1);
 }
 
 void EmaildStorageTest::notificationMessagesRespectScopeAndPreview() {

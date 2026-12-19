@@ -269,6 +269,7 @@ ShellSectionBackground {
                                 spacing: 9
                                 EmailAvatar {
                                     name: group.name
+                                    colorSlot: group.modelData.colorSlot || ""
                                     accent: group.modelData.color || ShellTheme.primary
                                     implicitWidth: root.width < 240 ? 30 : 36
                                 }
