@@ -199,6 +199,16 @@ policy and remaining unread messages again before dispatching the same
 provider operations as a foreground edit. A missing confirmation stops the
 remaining work without an automatic retry.
 
+SetSnooze accepts only the verified EmailApp1 owner and an active account
+binding. It resolves the original folder and message and compares the
+expected return time before changing the local deadline. Zero denotes no
+snooze. GetUnifiedPage accepts the local `snoozed` role and returns the real
+source IDs and `snoozedUntilUtcMs` without a provider paging target.
+SnoozedChanged carries no identifiers. Returning mail requires no credential
+lease or provider operation. The engine consumes due deadlines before issuing
+a transient count through the existing notification policy. Missed banners
+are never replayed.
+
 Email1 accepts RequestSync and RequestFolderSync from the verified EmailApp1
 owner for an active matching receipt and generation. Foreground work stops
 when that owner goes away. The worker commits inventory, selected folder

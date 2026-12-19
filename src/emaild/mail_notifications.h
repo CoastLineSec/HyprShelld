@@ -29,6 +29,7 @@ public:
   void refresh(const ProfileScope &scope, const QStringList &exclude = {});
   void withdraw(const QString &profileId);
   void reportFailure(const ProfileScope &scope);
+  void remindReturned(const QMap<QString, int> &counts);
   [[nodiscard]] bool available() const { return !owner_.isEmpty(); }
 
 signals:
@@ -68,6 +69,7 @@ private:
   QHash<QString, Group> groups_;
   QHash<QString, QStringList> delivered_;
   QMap<QString, SyncSchedule> allowed_;
+  QMap<QString, int> pendingReturns_;
 };
 
 } // namespace HyprShelld::Emaild

@@ -29,6 +29,7 @@ class EmailClient final : public QObject {
     Q_PROPERTY(bool syncSettingsBusy READ syncSettingsBusy NOTIFY changed)
     Q_PROPERTY(QString syncSettingsError READ syncSettingsError NOTIFY changed)
     Q_PROPERTY(bool changingFlags READ changingFlags NOTIFY changed)
+    Q_PROPERTY(bool changingSnooze READ changingSnooze NOTIFY changed)
     Q_PROPERTY(bool organizing READ organizing NOTIFY changed)
     Q_PROPERTY(bool canUndoOrganization READ canUndoOrganization NOTIFY changed)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY changed)
@@ -73,8 +74,9 @@ public:
     [[nodiscard]] bool available() const { return ready() && authorityAvailable_; }
     [[nodiscard]] bool changingFlags() const { return batch_ && !batch_->organization; }
     [[nodiscard]] bool organizing() const { return batch_ && batch_->organization; }
-    [[nodiscard]] bool canUndoOrganization() const { return available() && !undoGroups_.isEmpty(); }
-    [[nodiscard]] bool busy() const { return batch_.has_value() || refreshing_ || saving_ || pendingSend_ || draftCall_ || mailboxLoading_ || settingInbox_ || !identityCalls_.isEmpty(); }
+    [[nodiscard]] bool canUndoOrganization() const;
+    [[nodiscard]] bool changingSnooze() const { return snoozeCall_ != nullptr; }
+    [[nodiscard]] bool busy() const { return batch_.has_value() || refreshing_ || saving_ || pendingSend_ || draftCall_ || mailboxLoading_ || settingInbox_ || changingSnooze() || !identityCalls_.isEmpty(); }
     [[nodiscard]] QString errorMessage() const { return error_.isEmpty() ? mailboxError_ : error_; }
     [[nodiscard]] QString notice() const;
     [[nodiscard]] QVariantList profiles() const;
@@ -143,6 +145,7 @@ public:
     Q_INVOKABLE void organizeMessages(const QStringList &ids, const QString &action, const QString &destinationId);
     Q_INVOKABLE void undoOrganization();
     Q_INVOKABLE void setMessageFlag(const QStringList &messageIds, const QString &action);
+    Q_INVOKABLE void setSnooze(const QString &messageId, qint64 untilUtcMs);
     Q_INVOKABLE void selectMessage(const QString &messageId);
     Q_INVOKABLE void checkAttachments();
     Q_INVOKABLE void downloadAttachment(const QString &id);
@@ -168,6 +171,7 @@ signals:
     void organizationFinished(const QString &action, const QStringList &failedIds,
                               const QString &error, bool retryable, int completed);
     void messageFlagsFinished(const QString &action, const QStringList &failedIds, const QString &error);
+    void snoozeFinished(const QString &messageId, const QString &error);
     void transferChanged();
     void saved();
     void saveFailed();
@@ -179,6 +183,7 @@ private slots:
     void loadSyncStatus();
     void snapshotChanged(qulonglong revision);
     void outboxUpdated(const QDBusMessage &message);
+    void snoozedUpdated(const QDBusMessage &message);
     void authorityChanged(bool available);
     void mailboxChanged(const QString &profileId, const QString &state, const QString &errorCode);
 
@@ -335,6 +340,8 @@ private:
     QVariantMap olderProfiles_;
     std::optional<PageKey> awaitingOlder_;
     bool settingInbox_ = false;
+    QDBusPendingCallWatcher *snoozeCall_ = nullptr;
+    QString snoozeMessageId_;
     QHash<QString, QString> syncStates_;
     QHash<QString, QString> syncRequests_;
     struct SyncIntent {

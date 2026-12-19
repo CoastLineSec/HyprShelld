@@ -54,6 +54,7 @@ qt_add_qml_module(hyprshelld-email
         EmailSpellingMarks.qml
         EmailSendReview.qml
         EmailScheduleEditor.qml
+        EmailSnoozeDialog.qml
         EmailOutbox.qml
         EmailDraftActions.qml
         EmailRecipientField.qml

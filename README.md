@@ -128,7 +128,10 @@ Custom delivery folders can join All Inboxes. Each account can
 synced replies from Sent. Optionally
 [schedule inbox checks](docs/emaild.md#schedule-inbox-checks) per account
 with network and battery controls. Choose [grouped new mail alerts](docs/emaild.md#new-mail-notifications)
-and their preview level separately for each account. Press **Ctrl+F** to
+and their preview level separately for each account.
+[Snooze an Inbox message](docs/emaild.md#snooze-a-message) on this device,
+change its return time or bring it back early from **Snoozed**.
+Press **Ctrl+F** to
 [search synced mail](docs/emaild.md#search-synced-mail) across accounts,
 including message text already saved on this device. Opening a message loads its body
 on demand and leaves its read status unchanged. You can

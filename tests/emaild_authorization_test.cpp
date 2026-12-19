@@ -288,6 +288,7 @@ void EmaildAuthorizationTest::exactOwnersAndBootstrapGateAreEnforced() {
            {"SetDefaultIdentity", {profileId, receipt, 1ULL, uuid()}},
            {"SetSignature", {profileId, receipt, 1ULL, uuid(), QVariantMap{}}},
            {"SetInboxFolder", {profileId, receipt, 1ULL, uuid(), true}},
+           {"SetSnooze", {profileId, receipt, 1ULL, uuid(), uuid(), 0LL, 2000000040000LL}},
            {"RequestSync", {uuid(), profileId, receipt, 1ULL}}}) {
     reply = invoke(strangerConnection, query.first, query.second);
     QCOMPARE(reply.errorName(),

@@ -169,7 +169,8 @@ ShellAppDialog {
             visible: active
             sourceComponent: EmailScheduleEditor {
                 mail: root.mail
-                draft: root.draft
+                initialUtcMs: root.draft.scheduledUtcMs || 0
+                initialZone: root.draft.timeZone || ""
                 backgroundAllowed: root.backgroundAllowed
             }
         }

@@ -30,15 +30,19 @@ Item {
     property var flagRequest: null
     property var failedFlags: null
     readonly property bool changingFlags: !!flagRequest || mail.changingFlags === true
+    readonly property bool snoozed: selectedProfile.role === "snoozed"
+    readonly property bool snoozeReady: !!mail.setSnooze && !mail.searchActive && !mail.changingSnooze && !snooze.pending
+        && canRespond && !readingPending && !syncing && !changingFlags && !messageList.selecting
+        && !messageList.filtering && !organization.pending && !organization.visible
     readonly property bool canManage: syncTarget && mail.available && !!mail.setMessageFlag
     readonly property bool canOrganize: canManage && !!mail.organizeMessages
-    readonly property bool flagsReady: canManage && canRespond && !readingPending && !syncing
+    readonly property bool flagsReady: canManage && canRespond && !readingPending && !syncing && !snooze.visible && !snooze.pending
         && !changingFlags && !organization.pending && !organization.visible
     readonly property string flagScope: JSON.stringify([selectedProfileId, selectedFolderId,
         selectedProfile.unified ? profiles.filter(item => item.syncEligible && !item.unified)
             .map(item => item.draftScope).sort() : selectedProfile.draftScope])
-    readonly property bool localBusy: messageList.filtering || changingFlags || organization.pending || organization.visible
-        || drafts.discarding || !!outbox.pending || outbox.confirming
+    readonly property bool localBusy: snooze.visible || snooze.pending || messageList.filtering || changingFlags
+        || organization.pending || organization.visible || drafts.discarding || !!outbox.pending || outbox.confirming
     readonly property bool canOpenMessage: !!mail.messagePreview && !lifecycleBlocked && !drafts.editing && !localBusy
         && !readerModal && !downloading
         && (!drafts.pending || drafts.pending === "list") && !drafts.confirmingDiscard && !previewLoader.active
@@ -57,7 +61,7 @@ Item {
     readonly property bool localDrafts: !!selectedProfile.draftScope && !selectedFolderId && !localOutbox
         && (localSelection === "drafts" || !selectedProfile.syncEligible)
     readonly property bool showDrafts: drafts.editing || (localDrafts && (!compact || compactPage === 1))
-    readonly property bool syncTarget: !localDrafts && !localOutbox && selectedProfile.syncEligible === true
+    readonly property bool syncTarget: !snoozed && !localDrafts && !localOutbox && selectedProfile.syncEligible === true
     readonly property bool syncing: selectedProfile.syncing === true
     readonly property bool readingPending: mail.reading?.state === "loading" || downloading || readerModal
     readonly property var selectedFolder: folderById(selectedProfileId, selectedFolderId)
@@ -303,7 +307,7 @@ Item {
         notification.target = null;
         if (lifecycleBlocked || drafts.editing || localBusy || mail.busy || syncing || readingPending)
             return;
-        if (syncTarget) {
+        if (syncTarget || snoozed) {
             if (mail.available)
                 mail.synchronize(selectedProfileId);
         } else {
@@ -439,10 +443,12 @@ Item {
                 objectName: "emailRefresh"
                 visible: !messageList.results
                 text: organization.pending ? qsTr("Moving…") : root.changingFlags ? qsTr("Updating…") : root.syncing ? qsTr("Syncing…") : root.mail.busy ? qsTr("Working…")
+                    : root.snoozed ? qsTr("Reload")
                     : root.syncTarget ? root.selectedProfile.unified ? qsTr("Sync all")
                     : root.selectedFolderId && root.selectedFolder.role !== "inbox" ? qsTr("Sync folder") : qsTr("Sync inbox")
                     : root.width < 620 ? qsTr("Reload") : qsTr("Reload status")
-                Accessible.description: !root.syncTarget ? qsTr("Reload local status")
+                Accessible.description: root.snoozed ? qsTr("Reload snoozed messages on this device")
+                    : !root.syncTarget ? qsTr("Reload local status")
                     : root.selectedProfile.unified ? qsTr("Refresh %1 across all enabled accounts").arg(root.selectedProfile.accountName)
                     : qsTr("Refresh folders and %1 headers for %2").arg(root.selectedFolder.name || qsTr("Inbox")).arg(root.selectedProfile.accountName)
                 implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding + 2
@@ -604,6 +610,8 @@ Item {
                 Layout.fillHeight: true
                 mail: root.mail
                 messages: root.visibleMessages
+                snoozeReady: root.snoozeReady && !snooze.visible
+                onSnoozeRequested: (messageId, early) => snooze.show(messageId, early)
                 canSearch: root.syncTarget && !!root.mail.searchMessages
                 onSearchRequested: values => {
                     notification.target = null;
@@ -632,7 +640,7 @@ Item {
                 included: root.selectedFolder.includedInInbox === true
                 hasNewer: root.mail.hasNewer === true
                 hasOlder: root.mail.hasOlder === true
-                canFetchOlder: !results && root.mail.canFetchOlder === true
+                canFetchOlder: !root.snoozed && !results && root.mail.canFetchOlder === true
                 busy: root.mail.busy || !root.mail.available || root.readingPending
                 total: root.selectedFolder.totalKnown ? root.selectedFolder.total : -1
                 syncing: root.syncing
@@ -657,6 +665,8 @@ Item {
             }
             EmailReader {
                 id: reader
+                snoozeReady: root.snoozeReady && !snooze.visible
+                onSnoozeRequested: early => snooze.show(root.selectedMessageId, early)
                 canManage: root.canManage
                 canOrganize: root.canOrganize
                 onOrganizeRequested: root.organize([root.selectedMessageId], true)
@@ -672,7 +682,7 @@ Item {
                 message: visible ? root.selectedMessage : ({})
                 reading: visible ? root.mail.reading || {} : ({})
                 onReadRequested: root.selectMessage(root.selectedMessageId)
-                canRespond: root.canRespond
+                canRespond: root.canRespond && !snooze.visible && !snooze.pending
                 onRespondRequested: operation => replyDialog.show(operation)
                 onCheckAttachmentsRequested: root.mail.checkAttachments()
                 sourceAccount: root.selectedProfile.accountName || ""
@@ -682,11 +692,24 @@ Item {
         }
     }
 
+    EmailSnoozeDialog {
+        id: snooze
+        mail: root.mail
+        messages: messageList.visibleMessages
+        scope: root.flagScope
+        ready: root.snoozeReady
+        onSettled: (messageId, removed) => {
+            if (removed && root.selectedMessageId === messageId)
+                root.clearReader();
+        }
+    }
+
     EmailOrganization {
         id: organization
         mail: root.mail
         scope: root.flagScope
         ready: root.canOrganize && root.canRespond && !root.readingPending && !root.syncing && !root.changingFlags
+            && !snooze.visible && !snooze.pending
         available: root.canOrganize
         visibleIds: messageList.visibleIds
         onSettled: (remaining, fromReader, completed) => {
@@ -713,6 +736,14 @@ Item {
             else
                 messageList.showFilters();
         }
+    }
+
+    Shortcut {
+        sequence: "Ctrl+Alt+S"
+        readonly property string targetId: messageList.focusedMessageId
+            || (reader.visible || readingDialog.visible ? root.selectedMessageId : "")
+        enabled: root.snoozeReady && !snooze.visible && root.messageById(targetId).canSnooze === true
+        onActivated: snooze.show(targetId)
     }
 
     Shortcut {
@@ -847,6 +878,8 @@ Item {
         }
         contentItem: EmailReader {
             id: dialogReader
+            snoozeReady: root.snoozeReady && !snooze.visible
+            onSnoozeRequested: early => snooze.show(root.selectedMessageId, early)
             canManage: root.canManage
             canOrganize: root.canOrganize
             onOrganizeRequested: root.organize([root.selectedMessageId], true)
@@ -859,7 +892,7 @@ Item {
             message: readingDialog.visible ? root.selectedMessage : ({})
             reading: readingDialog.visible ? root.mail.reading || {} : ({})
             onReadRequested: root.mail.selectMessage(root.selectedMessageId)
-            canRespond: root.canRespond
+            canRespond: root.canRespond && !snooze.visible && !snooze.pending
             onRespondRequested: operation => replyDialog.show(operation)
             onCheckAttachmentsRequested: root.mail.checkAttachments()
             sourceAccount: root.selectedProfile.accountName || ""

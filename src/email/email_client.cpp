@@ -43,6 +43,7 @@ constexpr auto readTimeout = 145000;
 constexpr auto submissionTimeout = 300000;
 constexpr auto maximumBodyBytes = Emaild::maximumPlainBodyBytes;
 constexpr uint mailboxPageSize = 100;
+constexpr QStringView snoozedMailbox = u"unified-snoozed";
 
 QString unifiedRole(const QString &id)
 {
@@ -54,6 +55,8 @@ QString unifiedRole(const QString &id)
         return u"junk"_s;
     if (id == u"unified-trash")
         return u"trash"_s;
+    if (id == snoozedMailbox)
+        return u"snoozed"_s;
     return {};
 }
 
@@ -1027,6 +1030,8 @@ void EmailClient::start()
     connection_.connect(QString::fromLatin1(service), QString::fromLatin1(path),
         QString::fromLatin1(interface), u"OutboxChanged"_s, this, SLOT(outboxUpdated(QDBusMessage)));
     connection_.connect(QString::fromLatin1(service), QString::fromLatin1(path),
+        QString::fromLatin1(interface), u"SnoozedChanged"_s, this, SLOT(snoozedUpdated(QDBusMessage)));
+    connection_.connect(QString::fromLatin1(service), QString::fromLatin1(path),
         QString::fromLatin1(interface), QStringLiteral("AuthorityChanged"),
         this, SLOT(authorityChanged(bool)));
     connection_.connect(QString::fromLatin1(service), QString::fromLatin1(path),
@@ -1071,7 +1076,8 @@ QString EmailClient::notice() const
 {
     if (ready() && !authorityAvailable_)
         return tr("Emaild is read-only until the configuration service reconnects.");
-    if (isUnified(selectedProfileId_) && syncStates_.values().contains(u"degraded"_s))
+    if (isUnified(selectedProfileId_) && selectedProfileId_ != snoozedMailbox
+        && syncStates_.values().contains(u"degraded"_s))
         return tr("Some accounts could not sync. Check the affected connections in Online Accounts.");
     return notice_.isEmpty() ? mailboxNotice_ : notice_;
 }
@@ -1219,11 +1225,11 @@ bool EmailClient::applySnapshot(const QVariantMap &snapshot)
                 {u"profileId"_s, u"unified-"_s + role}, {u"accountName"_s, title},
                 {u"draftScope"_s, QString{}}, {u"statusText"_s, QString{}},
                 {u"unified"_s, true}, {u"role"_s, role},
-                {u"syncEligible"_s, true}, {u"syncing"_s, false}, {u"unread"_s, 0}};
+                {u"syncEligible"_s, role != u"snoozed"}, {u"syncing"_s, false}, {u"unread"_s, 0}};
         };
         const QVariantList combined{master(u"inbox"_s, tr("All Inboxes")),
             master(u"sent"_s, tr("All Sent")), master(u"trash"_s, tr("All Trash")),
-            master(u"junk"_s, tr("All Junk"))};
+            master(u"junk"_s, tr("All Junk")), master(u"snoozed"_s, tr("Snoozed"))};
         // A single account still opens directly, including its local drafts.
         if (mailboxScopes.size() == 1)
             projectedProfiles.append(combined);
@@ -2317,6 +2323,18 @@ void EmailClient::outboxUpdated(const QDBusMessage &message)
         emit outboxChanged();
 }
 
+void EmailClient::snoozedUpdated(const QDBusMessage &message)
+{
+    // The reply to our own change reloads the same page. A timer wake also
+    // affects Inbox badges and might return a message to an empty folder.
+    if (available() && !changingSnooze() && !searchActive() && !awaitingOlder_
+        && (isUnified(selectedProfileId_) || mailboxScopes_.contains(selectedProfileId_))
+        && message.arguments().isEmpty() && verifyOwner() && message.service() == verifiedOwner_) {
+        loadMailbox(selectedFolderId_);
+        emit changed();
+    }
+}
+
 void EmailClient::authorityChanged(bool available)
 {
     if (authorityAvailable_ == available)
@@ -2452,7 +2470,7 @@ void EmailClient::clearSearchHistory()
 
 void EmailClient::searchMessages(const QVariantMap &query)
 {
-    if (!available() || batch_ || selectedProfileId_.isEmpty())
+    if (!available() || batch_ || changingSnooze() || selectedProfileId_.isEmpty() || selectedProfileId_ == snoozedMailbox)
         return;
     const auto parsed = MailSearch::parse(query);
     const auto profile = query.value(u"profileId"_s).toString();
@@ -2516,6 +2534,11 @@ void EmailClient::clearSearch()
 
 void EmailClient::clearSelection()
 {
+    if (snoozeCall_) {
+        snoozeCall_->deleteLater();
+        snoozeCall_ = nullptr;
+        emit snoozeFinished(std::exchange(snoozeMessageId_, {}), tr("Account access changed. Check Snoozed."));
+    }
     finishChange(true);
     leaveSearch();
     filingFolders_.clear();
@@ -2556,7 +2579,7 @@ void EmailClient::clearMail()
 
 void EmailClient::selectProfile(const QString &profileId)
 {
-    if (!available() || batch_ || !std::ranges::any_of(profiles_, [&](const QVariant &value) {
+    if (!available() || batch_ || changingSnooze() || !std::ranges::any_of(profiles_, [&](const QVariant &value) {
             return value.toMap().value(u"profileId"_s) == profileId;
         }))
         return;
@@ -2570,7 +2593,7 @@ void EmailClient::selectProfile(const QString &profileId)
 
 void EmailClient::selectFolder(const QString &profileId, const QString &folderId)
 {
-    if (!available() || batch_ || profileId != selectedProfileId_)
+    if (!available() || batch_ || changingSnooze() || profileId != selectedProfileId_)
         return;
     for (const auto &entry : std::as_const(folders_)) {
         const auto folder = entry.toMap();
@@ -2611,9 +2634,15 @@ void EmailClient::clearReading()
     }
 }
 
+bool EmailClient::canUndoOrganization() const
+{
+    return available() && selectedProfileId_ != snoozedMailbox && !undoGroups_.isEmpty();
+}
+
 QVariantList EmailClient::moveDestinations(const QStringList &ids) const
 {
-    if (!available() || ids.isEmpty() || ids.size() > mailboxPageSize || !boundedOpaqueIdList(ids))
+    if (!available() || selectedProfileId_ == snoozedMailbox || ids.isEmpty()
+        || ids.size() > mailboxPageSize || !boundedOpaqueIdList(ids))
         return {};
     const auto account = messageSources_.value(ids.first()).profile;
     const auto folders = filingFolders_.value(account);
@@ -2638,7 +2667,8 @@ QVariantList EmailClient::moveDestinations(const QStringList &ids) const
 
 QStringList EmailClient::junkMethods(const QStringList &ids) const
 {
-    if (ids.isEmpty() || ids.size() > mailboxPageSize || !boundedOpaqueIdList(ids))
+    if (selectedProfileId_ == snoozedMailbox || ids.isEmpty()
+        || ids.size() > mailboxPageSize || !boundedOpaqueIdList(ids))
         return {};
     QSet<QString> accounts;
     for (const auto &id : ids) {
@@ -2661,7 +2691,8 @@ QStringList EmailClient::junkMethods(const QStringList &ids) const
 
 QStringList EmailClient::organizationActions(const QStringList &ids) const
 {
-    if (!available() || ids.isEmpty() || ids.size() > mailboxPageSize || !boundedOpaqueIdList(ids))
+    if (!available() || selectedProfileId_ == snoozedMailbox || ids.isEmpty()
+        || ids.size() > mailboxPageSize || !boundedOpaqueIdList(ids))
         return {};
     QStringList actions{u"archive"_s, u"trash"_s, u"restore"_s, u"junk"_s, u"not-junk"_s};
     if (!moveDestinations(ids).isEmpty())
@@ -2744,7 +2775,7 @@ void EmailClient::startChange(const QStringList &messageIds, const QString &acti
         else
             emit messageFlagsFinished(action, messageIds, error);
     };
-    if (!available() || busy() || readCall_ || transferCall_ || !authorityAvailable_
+    if (!available() || selectedProfileId_ == snoozedMailbox || busy() || readCall_ || transferCall_
         || (!organization && !MessageFlagChange::parse(action)) || messageIds.isEmpty()
         || messageIds.size() > mailboxPageSize || !boundedOpaqueIdList(messageIds) || !verifyOwner()) {
         reject();
@@ -3184,6 +3215,58 @@ void EmailClient::olderMessages()
     emit changed();
 }
 
+void EmailClient::setSnooze(const QString &messageId, qint64 untilUtcMs)
+{
+    if (changingSnooze())
+        return;
+    const auto source = messageSources_.value(messageId);
+    const auto scope = mailboxScopes_.value(source.profile);
+    const auto header = std::ranges::find_if(messages_, [&](const auto &entry) {
+        const auto row = entry.toMap();
+        return row.value(u"messageId"_s) == messageId && row.value(u"canSnooze"_s).toBool();
+    });
+    if (!available() || busy() || transferCall_ || searchActive() || awaitingOlder_
+        || header == messages_.end() || scope.isEmpty() || !draftBindings_.contains(scope) || !verifyOwner()) {
+        emit snoozeFinished(messageId, tr("Check the selected message and account, then try again."));
+        return;
+    }
+    // The window only chooses the new time. Resolve the real account, folder
+    // and previous deadline from the verified page, including in Snoozed.
+    const auto expected = header->toMap().value(u"snoozedUntilUtcMs"_s).toLongLong();
+    if (untilUtcMs == expected || (untilUtcMs && (untilUtcMs <= QDateTime::currentMSecsSinceEpoch()
+            || untilUtcMs > lastScheduleMs || untilUtcMs % minuteMs))) {
+        emit snoozeFinished(messageId, tr("Choose a different time in the future."));
+        return;
+    }
+    auto call = QDBusMessage::createMethodCall(verifiedOwner_, QString::fromLatin1(path),
+        QString::fromLatin1(interface), u"SetSnooze"_s);
+    call.setAutoStartService(false);
+    call.setArguments(draftBindings_.value(scope) + QVariantList{source.folder, messageId, expected, untilUtcMs});
+    auto *watcher = new QDBusPendingCallWatcher(connection_.asyncCall(call, timeout), this);
+    snoozeCall_ = watcher;
+    snoozeMessageId_ = messageId;
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, scope, source, messageId] {
+        watcher->deleteLater();
+        if (snoozeCall_ != watcher)
+            return;
+        snoozeCall_ = nullptr;
+        snoozeMessageId_.clear();
+        const auto reply = watcher->reply();
+        QString error;
+        if (!available() || mailboxScopes_.value(source.profile) != scope) {
+            error = tr("Account access changed. Check Snoozed.");
+        } else {
+            if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() != 1
+                || !boolean(reply.arguments().first()) || !reply.arguments().first().toBool())
+                error = tr("Couldn’t confirm the change. Check Snoozed before trying again.");
+            loadMailbox(selectedFolderId_);
+        }
+        emit snoozeFinished(messageId, error);
+        emit changed();
+    });
+    emit changed();
+}
+
 void EmailClient::setInboxFolder(const QString &profileId, const QString &folderId, bool included)
 {
     if (!available() || busy() || profileId != selectedProfileId_ || folderId != selectedFolderId_
@@ -3369,6 +3452,8 @@ bool EmailClient::applyMailbox(const QVariantMap &mailbox, const QString &reques
 {
     const bool search = searchActive();
     const bool unified = isUnified(selectedProfileId_);
+    const bool snoozed = selectedProfileId_ == snoozedMailbox;
+    bool canSnooze = !search && (snoozed || selectedProfileId_ == u"unified-inbox");
     static const QSet<QString> common{u"version"_s, u"state"_s, u"errorCode"_s, u"messages"_s, u"hasMore"_s, u"canFetchOlder"_s};
     static const QSet<QString> specific = common | QSet<QString>{u"profileId"_s, u"selectedFolderId"_s, u"folders"_s};
     static const QSet<QString> combined = common | QSet<QString>{u"olderProfiles"_s};
@@ -3427,7 +3512,8 @@ bool EmailClient::applyMailbox(const QVariantMap &mailbox, const QString &reques
         selected = selectedFolderId_;
     } else if (unified) {
         olderProfiles = normalizedMap(variantMap(mailbox.value(u"olderProfiles"_s)));
-        if (mailbox.value(u"canFetchOlder"_s).toBool() != !olderProfiles.isEmpty())
+        if (mailbox.value(u"canFetchOlder"_s).toBool() != !olderProfiles.isEmpty()
+            || (snoozed && !olderProfiles.isEmpty()))
             return false;
         for (auto it = olderProfiles.cbegin(); it != olderProfiles.cend(); ++it) {
             if (!mailboxScopes_.contains(it.key()) || it.value().metaType().id() != QMetaType::LongLong
@@ -3470,8 +3556,11 @@ bool EmailClient::applyMailbox(const QVariantMap &mailbox, const QString &reques
             if (!validFolder(folder, selectedProfileId_) || ids.contains(id))
                 return false;
             ids.insert(id);
-            if (id == selected)
+            if (id == selected) {
                 found = folder.value(u"selectable"_s).toBool();
+                canSnooze = folder.value(u"role"_s) == u"inbox"_s
+                    || (folder.value(u"canIncludeInInbox"_s).toBool() && folder.value(u"includedInInbox"_s).toBool());
+            }
             if (folder.value(u"role"_s) == u"inbox"_s && folder.value(u"unreadKnown"_s).toBool())
                 unread = folder.value(u"unread"_s).toULongLong();
             folders.append(folder);
@@ -3486,7 +3575,12 @@ bool EmailClient::applyMailbox(const QVariantMap &mailbox, const QString &reques
         auto message = normalizedMap(variantMap(value));
         const auto source = message.value(u"profileId"_s).toString();
         const auto id = message.value(u"messageId"_s).toString();
-        QVariant snippet, attachments;
+        QVariant snippet, attachments, until;
+        if (snoozed) {
+            until = message.take(u"snoozedUntilUtcMs"_s);
+            if (!validDraftTime(until) || until.toLongLong() > lastScheduleMs || until.toLongLong() % minuteMs)
+                return false;
+        }
         if (search) {
             snippet = message.take(u"searchSnippet"_s);
             attachments = message.take(u"hasAttachments"_s);
@@ -3509,6 +3603,9 @@ bool EmailClient::applyMailbox(const QVariantMap &mailbox, const QString &reques
             return false;
         previous = {date, id};
         auto header = projectMessage(std::move(message), selectedProfileId_);
+        header.insert(u"canSnooze"_s, canSnooze);
+        if (snoozed)
+            header.insert(u"snoozedUntilUtcMs"_s, until);
         if (search) {
             // Display across accounts while keeping the real action target private.
             header.insert(u"profileId"_s, selectedProfileId_);
@@ -3519,9 +3616,16 @@ bool EmailClient::applyMailbox(const QVariantMap &mailbox, const QString &reques
         headers.append(std::move(header));
     }
 
-    if (!search && mailbox.contains(u"conversations"_s) &&
-        !appendConversations(mailbox.value(u"conversations"_s), selected, filing, headers, sources))
-        return false;
+    if (!search && mailbox.contains(u"conversations"_s)) {
+        const auto groups = mailbox.value(u"conversations"_s);
+        if (snoozed) {
+            const auto rows = variantList(groups);
+            if (!rows || !rows->isEmpty())
+                return false;
+        } else if (!appendConversations(groups, selected, filing, headers, sources)) {
+            return false;
+        }
+    }
 
     const auto openId = reading_.value(u"messageId"_s).toString();
     if (!openId.isEmpty() && sources.value(openId) != messageSources_.value(openId))
@@ -3601,6 +3705,13 @@ void EmailClient::queueSync(const QString &profileId, bool older)
     if (!available() || profileId != selectedProfileId_ || awaitingOlder_
         || (!isUnified(profileId) && !mailboxScopes_.contains(profileId)))
         return;
+    if (profileId == snoozedMailbox) {
+        if (!older && !busy()) {
+            loadMailbox(selectedFolderId_);
+            emit changed();
+        }
+        return;
+    }
     if (!verifyOwner()) {
         mailboxError_ = tr("Could not verify the local Emaild service.");
         emit changed();
@@ -3705,7 +3816,7 @@ void EmailClient::mailboxChanged(const QString &profileId, const QString &state,
         } else if (next == u"metadata-ready" && !awaitingOlder_) {
             loadMailbox(selectedFolderId_);
         }
-        if (next == u"degraded")
+        if (next == u"degraded" && selectedProfileId_ != snoozedMailbox)
             mailboxError_ = tr("Could not sync message headers. Check the connection in Online Accounts.");
     }
     emit changed();

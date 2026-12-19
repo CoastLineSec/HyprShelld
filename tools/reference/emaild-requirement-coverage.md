@@ -23,7 +23,7 @@ separate acceptance work.
 | --- | --- |
 | Email service | `org.hyprshelld.Email1`, interface version 1 |
 | Online Accounts | Registry version 11 and service-model version 6 |
-| Local storage | Catalog schema version 9 plus isolated profile schema version 23 |
+| Local storage | Catalog schema version 9 plus isolated profile schema version 24 |
 | Product processes | On-demand `hyprshelld-email` window and background `hyprshelld-emaild` engine |
 | Credential channel | Private, bounded AF_UNIX lease protocol version 2 with endpoint and transport binding. No public D-Bus method returns credentials. |
 
@@ -126,6 +126,14 @@ Message-ID and multipart boundary from the original queue timestamp and
 opaque queue identity. It records whether envelope addresses require SMTPUTF8.
 Canonical MIME omits blind recipients. Reply headers follow
 [RFC 5322 section 3.6.4](https://www.rfc-editor.org/rfc/rfc5322.html#section-3.6.4).
+
+Profile schema 24 adds local snooze deadlines for received Inbox messages.
+Stored references follow the original mailbox membership and active binding.
+Aliases of a native message share one deadline. The local Inbox projections
+exclude snoozed messages before pagination. Provider inventory and flags stay
+unchanged. A timer restores due messages independently of provider workers.
+Startup and resume reconcile missed deadlines. Only committed returns from
+accounts with notifications enabled contribute to a transient count.
 
 Profile schema 23 stores an optional schedule per prepared Outbox entry.
 Existing entries acquire no delivery approval during migration. The engine
@@ -363,6 +371,7 @@ mutation rejection, and exact request binding for denial replies.
 | Enforce an exclusive attempt and handle transport failures without replaying a possible acceptance. | **Implemented** | [Loopback simulation](../../tests/emaild_delivery_test.cpp) and [storage tests](../../tests/emaild_storage_test.cpp). |
 | Per-account templates store reusable subject and plain text locally. Preview and revision-checked edits, confirmed deletion, copying from drafts and composing with the current sender keep recipients and attachments separate. | **Implemented** | [Template library](../../src/email/EmailTemplates.qml), [storage](../../src/emaild/email_storage.cpp), `emaild-storage`, `emaild-authorization`, `email-client`, `email-drafts`, `qml-email-basic` and the visual matrix |
 | Review detects English attachment phrases locally, skips signatures and quotes, and offers file selection, one-time dismissal or a preference to disable reminders. | **Implemented** | [Detector](../../src/email/EmailAttachmentReminder.js), [review](../../src/email/EmailSendReview.qml), `qml-email-attachment-reminder-basic`, `qml-email-basic`, `email-drafts`, `email-client`, `emaild-storage`, `emaild-authorization` and the visual matrix |
+| Snooze received Inbox messages, review and adjust their return times in Snoozed, return early, recover after restart and group private reminders. | **Implemented** locally | [Snooze dialog](../../src/email/EmailSnoozeDialog.qml), `emaild-storage`, `emaild-mailbox-service`, `emaild-notifications`, `email-client`, `email-drafts`, `qml-email-basic` and the visual matrix |
 | Schedule reviewed mail in a named time zone, change or cancel it in the Outbox and recover future sends on restart. Missed times require review. | **Implemented** for local background delivery | [Schedule editor](../../src/email/EmailScheduleEditor.qml), [engine](../../src/emaild/email_engine_service.cpp), `email-client`, `email-drafts`, `emaild-storage`, `emaild-authorization`, `emaild-api-mail`, `emaild-smtp-send`, `qml-email-basic` and the visual matrix |
 | Undo Send holds a confirmed message locally, shows remaining time, cancels back to drafts and stops on interruption. The delay is configurable across accounts and can be disabled. | **Implemented** | [Outbox](../../src/email/EmailOutbox.qml), [client](../../src/email/email_client.cpp), [preferences](../../src/email/EmailPreferences.qml), `email-client`, `email-drafts`, `emaild-storage`, `emaild-authorization`, `qml-email-basic` and the visual matrix |
 | Send one confirmed message through Gmail API, Microsoft Graph or Fastmail JMAP, recheck senders, report the submission status and sync Sent. | **Implemented prototype** | [Outbox](../../src/email/EmailOutbox.qml), [service](../../src/emaild/email_engine_service.cpp), [API mail tests](../../tests/emaild_api_mail_test.cpp), `emaild-authorization`, `emaild-storage`, `email-client` and `qml-email-basic`. Real provider qualification remains separate. |

@@ -75,7 +75,8 @@ class EmaildNotificationsTest final : public QObject {
   QDBusConnection bard = QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"bard"_s);
   QProcess daemon;
   QVector<Alert> items;
-  QStringList failures;
+  QStringList plainTitles;
+  QStringList plainBodies;
   int senderClosures = 0;
   int observerClosures = 0;
   MailNotifications::PeerCheck verified = [this](const auto &bus, const auto &owner) {
@@ -97,7 +98,10 @@ public slots:
     QCOMPARE(name, u"Emaild"_s);
     items.append(Alert{number, title, text, token, labels});
   }
-  void plain(uint, QString, QString title, QString) { failures << title; }
+  void plain(uint, QString, QString title, QString body) {
+    plainTitles << title;
+    plainBodies << body;
+  }
   void senderClosed(uint, uint) { ++senderClosures; }
   void observerClosed(uint, uint) { ++observerClosures; }
 
@@ -131,7 +135,8 @@ private slots:
   void cleanup() {
     engine.unregisterObject(emailObjectPath);
     items.clear();
-    failures.clear();
+    plainTitles.clear();
+    plainBodies.clear();
   }
   void cleanupTestCase() {
     daemon.terminate();
@@ -231,6 +236,96 @@ private slots:
     delivery.post(inbox.scope, ids);
     QTest::qWait(60);
     QCOMPARE(items.size(), 2);
+  }
+
+  void snoozeReminders() {
+    QTemporaryDir temporary;
+    const qint64 due = 1'900'000'020'000LL;
+    qint64 now = due - 60000;
+    EmailStorage storage(temporary.filePath(u"emaild"_s), {}, [&] { return now; });
+    QVERIFY(storage.open().ok());
+    Inbox personal, work, muted;
+    personal.seed(storage, u"Private subject"_s, u"message"_s);
+    work.seed(storage, u"Private project"_s, u"subject"_s);
+    muted.seed(storage, u"Do not display"_s, u"count"_s);
+    for (const auto *inbox : {&personal, &work, &muted}) {
+      for (const auto &key : inbox->arrivals)
+        QVERIFY(storage.setSnooze(inbox->scope, inbox->folder, key, 0, due).ok());
+      QVERIFY(storage.notificationMessages(inbox->scope, inbox->arrivals).messages.isEmpty());
+    }
+    QVERIFY(storage.setSyncSettings(muted.scope, {5, false, false, false, u"count"_s}).ok());
+    QVERIFY(storage.setSnooze(personal.scope, personal.folder, personal.arrivals.last(), due, 0).ok());
+    QVERIFY(storage.setSnooze(work.scope, work.folder, work.arrivals.first(), due, due + 60000).ok());
+    storage.close();
+    QVERIFY(storage.open().ok());
+
+    EmailEngineService service(storage, nullptr, [&](const auto &peer) {
+      return peer == app.baseService();
+    });
+    service.setNotificationRuntime(engine, Protocol::shellServer, verified, [] { return false; });
+    int networkCalls = 0;
+    QSignalSpy changed(&service, &EmailEngineService::SnoozedChanged);
+    now = due - 200;
+    service.setSyncRuntime([&](auto, auto, auto) { ++networkCalls; return false; }, {});
+    QVERIFY(engine.registerObject(emailObjectPath, &service,
+        QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals));
+    QVERIFY(plainTitles.isEmpty() && items.isEmpty());
+    now = due;
+    // Let the engine timer fire on its own, even without a network.
+    QTRY_COMPARE(changed.size(), 1);
+    QTRY_COMPARE(plainTitles, QStringList{u"2 snoozed messages returned"_s});
+    QCOMPARE(plainBodies, QStringList{QString{}});
+    QVERIFY(items.isEmpty());
+    // Muting suppresses the banner, not the local return.
+    QVERIFY(storage.notificationMessages(muted.scope, muted.arrivals).messages.isEmpty());
+    const auto page = storage.queryImapMessages(muted.scope.profileId, muted.scope.bindingReceipt,
+                                                 1, muted.folder, 10);
+    QVERIFY(page.ok());
+    QCOMPARE(page.messages.size(), 3);
+    emit service.SnapshotChanged(storage.snapshot().revision);
+    QCOMPARE(changed.size(), 1);
+
+    service.setSyncConditions({.sleeping = true});
+    now += 120000;
+    service.setSyncConditions({.online = false});
+    QTRY_COMPARE(plainTitles.size(), 2);
+    QCOMPARE(plainTitles.last(), u"1 snoozed message returned"_s);
+    QVERIFY(plainBodies.last().isEmpty());
+    QCOMPARE(changed.size(), 2);
+    service.setAuthorityAvailable(false);
+    service.setAuthorityAvailable(true);
+    emit service.SnapshotChanged(storage.snapshot().revision);
+    QTest::qWait(80);
+    QCOMPARE(changed.size(), 2);
+    QCOMPARE(plainTitles.size(), 2);
+    QCOMPARE(networkCalls, 0);
+    QVERIFY(items.isEmpty());
+  }
+
+  void snoozeRecoveryAfterMissedTime() {
+    QTemporaryDir temporary;
+    qint64 now = 1'900'000'020'000LL;
+    EmailStorage storage(temporary.filePath(u"emaild"_s), {}, [&] { return now; });
+    QVERIFY(storage.open().ok());
+    Inbox inbox;
+    inbox.seed(storage, u"Private subject"_s, u"message"_s);
+    for (const auto &key : inbox.arrivals)
+      QVERIFY(storage.setSnooze(inbox.scope, inbox.folder, key, 0, now + 60000).ok());
+    now += 600000;
+    for (int pass = 0; pass < 2; ++pass) {
+      storage.close();
+      QVERIFY(storage.open().ok());
+      EmailEngineService service(storage, nullptr, [](const auto &) { return true; });
+      service.setAuthorityAvailable(false);
+      service.setNotificationRuntime(engine, Protocol::shellServer, verified, [] { return false; });
+      QSignalSpy changed(&service, &EmailEngineService::SnoozedChanged);
+      service.setAuthorityAvailable(true);
+      QCOMPARE(changed.size(), pass ? 0 : 1);
+      QTRY_COMPARE(plainTitles.size(), 1);
+      QCOMPARE(plainTitles.first(), u"2 snoozed messages returned"_s);
+      QVERIFY(plainBodies.first().isEmpty());
+      QVERIFY(items.isEmpty());
+    }
   }
 
   void interruptedReportWithdrawsAfterWindowCloses() {
@@ -353,7 +448,7 @@ private slots:
     QCOMPARE(writes.last().organization->action, u"archive"_s);
     QCOMPARE(writes.last().organization->ids.size(), 2);
     QVERIFY(invoke(byText.value(u"Sender · Fourth"_s), 1));
-    QTRY_COMPARE(failures, QStringList{u"Mail action incomplete"_s});
+    QTRY_COMPARE(plainTitles, QStringList{u"Mail action incomplete"_s});
     QCOMPARE(writes.size(), 3);
     QCOMPARE(opened.size(), 1);
     QVERIFY(app.unregisterService(u"org.hyprshelld.EmailApp1"_s));

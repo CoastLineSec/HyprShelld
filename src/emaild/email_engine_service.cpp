@@ -592,6 +592,14 @@ EmailEngineService::EmailEngineService(EmailStorage &storage, QObject *parent,
     : QObject(parent), storage_(storage),
       verifyApplicationPeer_(std::move(verifyApplicationPeer)) {
   searchPool_.setMaxThreadCount(1);
+  snoozeTimer_.setSingleShot(true);
+  snoozeTimer_.setTimerType(Qt::PreciseTimer);
+  connect(&snoozeTimer_, &QTimer::timeout, this, [this] {
+    if (snoozeDeadline_ && storage_.scheduleNowMs() >= snoozeDeadline_)
+      reconcileSnoozes(storage_.snapshot());
+    else
+      armSnoozes();
+  });
   deliveryTimer_.setSingleShot(true);
   deliveryTimer_.setTimerType(Qt::PreciseTimer);
   deliveryCutoff_ = storage_.scheduleNowMs();
@@ -634,6 +642,8 @@ void EmailEngineService::setAuthorityAvailable(const bool available) {
   if (!available) {
     syncTimer_.stop();
     deliveryTimer_.stop();
+    snoozeTimer_.stop();
+    snoozeDeadline_ = 0;
     deliveries_.clear();
     schedules_.clear();
     openRequest_.reset();
@@ -773,9 +783,14 @@ void EmailEngineService::dispatchNotificationChange(const std::shared_ptr<Notifi
 void EmailEngineService::setSyncConditions(SyncConditions conditions) {
   if (conditions_ == conditions)
     return;
-  if (conditions_.sleeping && !conditions.sleeping)
+  const bool resumed = conditions_.sleeping && !conditions.sleeping;
+  if (resumed)
     deliveryCutoff_ = storage_.scheduleNowMs();
   conditions_ = conditions;
+  if (resumed && authorityAvailable_)
+    reconcileSnoozes(storage_.snapshot());
+  else
+    armSnoozes();
   armDeliveries();
   scheduleNext();
   if (!schedules_.isEmpty())
@@ -817,6 +832,7 @@ void EmailEngineService::reconcileSchedules() {
   });
   if (notifications_)
     notifications_->reconcile(schedules_, schedulesEnabled_);
+  reconcileSnoozes(snapshot);
   if (openRequest_) {
     const auto &scope = openRequest_->scope;
     const auto item = schedules_.constFind(scope.profileId);
@@ -831,6 +847,49 @@ void EmailEngineService::reconcileSchedules() {
   armDeliveries();
   scheduleNext();
   emit SyncStatusChanged();
+}
+
+void EmailEngineService::armSnoozes() {
+  snoozeTimer_.stop();
+  if (snoozeDeadline_ && authorityAvailable_ && !conditions_.sleeping) {
+    // A relative timer alone would miss a forward adjustment of the clock.
+    const auto delay = snoozeDeadline_ - storage_.scheduleNowMs();
+    snoozeTimer_.start(int(std::clamp<qint64>(delay, 0, 60000)));
+  }
+}
+
+void EmailEngineService::reconcileSnoozes(const EmailStorageSnapshot &snapshot) {
+  snoozeTimer_.stop();
+  if (!authorityAvailable_ || conditions_.sleeping)
+    return;
+  snoozeDeadline_ = 0;
+  if (snapshot.quiesced)
+    return;
+
+  // Returning to the local Inbox never needs a network connection, a
+  // provider worker or permission to check for mail in the background.
+  const auto retry = storage_.scheduleNowMs() + 60000;
+  if (!snapshot.revision)
+    snoozeDeadline_ = retry;
+  QMap<QString, int> returned;
+  for (const auto &profile : snapshot.profiles) {
+    if (!hasMailbox(profile))
+      continue;
+    const auto &binding = profile.binding;
+    const auto result = storage_.reconcileSnoozes(
+        {binding.profileId, binding.bindingReceipt, binding.bindingGeneration});
+    const auto next = result.ok() ? result.nextUtcMs : retry;
+    if (next && (!snoozeDeadline_ || next < snoozeDeadline_))
+      snoozeDeadline_ = next;
+    if (result.ok() && result.returned)
+      returned.insert(binding.profileId, result.returned);
+  }
+  armSnoozes();
+  if (!returned.isEmpty()) {
+    if (notifications_)
+      notifications_->remindReturned(returned);
+    emit SnoozedChanged();
+  }
 }
 
 bool EmailEngineService::deliveryBusy(const QString &profileId) const {
@@ -1083,7 +1142,9 @@ QVariantMap EmailEngineService::GetUnifiedPage(
     uint limit) {
   if (!admitApplicationAccess())
     return {};
-  if (!unifiedRole(role) || !validPage(beforeUtcMs, beforeMessageId, limit)) {
+  // Snoozed is local only. Never admit it as a provider sync target.
+  const bool snoozed = role == u"snoozed";
+  if ((!snoozed && !unifiedRole(role)) || !validPage(beforeUtcMs, beforeMessageId, limit)) {
     fail(emailError(u"InvalidRequest"),
          QStringLiteral("The combined mailbox request is outside its bounds."));
     return {};
@@ -1106,7 +1167,7 @@ QVariantMap EmailEngineService::GetUnifiedPage(
       continue;
     const auto folders = storage_.queryImapFolders(
         profile.binding.profileId, profile.binding.bindingReceipt,
-        profile.binding.bindingGeneration);
+        profile.binding.bindingGeneration, true);
     if (!folders.ok()) {
       degraded = true;
       if (firstError.isEmpty())
@@ -1127,9 +1188,9 @@ QVariantMap EmailEngineService::GetUnifiedPage(
       if (folder.folder.specialUse == u"inbox" && folder.folder.unreadMessages)
         inboxUnread.insert(profile.binding.profileId,
                            QVariant::fromValue<qulonglong>(*folder.folder.unreadMessages));
-      if (folder.matchesRole(role)) {
+      if (folder.matchesRole(snoozed ? QStringView(u"inbox") : QStringView(role))) {
         names.insert(folder.folder.folderId, displayName(folder));
-        if (folder.canFetchOlder())
+        if (!snoozed && folder.canFetchOlder())
           resumeDate = std::max(resumeDate, folder.oldestHeaderUtcMs.value_or(
               std::numeric_limits<qint64>::max()));
       }
@@ -1156,6 +1217,8 @@ QVariantMap EmailEngineService::GetUnifiedPage(
       auto projected = messageMap(profile.binding.profileId, message.sourceFolderId, message);
       projected.insert(QStringLiteral("accountName"), profile.binding.displayName);
       projected.insert(QStringLiteral("folderName"), names.value(message.sourceFolderId));
+      if (snoozed)
+        projected.insert(QStringLiteral("snoozedUntilUtcMs"), message.snoozedUntilUtcMs);
       merged.push_back(std::move(projected));
     }
     trimMergedPage(merged, limit);
@@ -1476,6 +1539,25 @@ QVariantMap EmailEngineService::SetSignature(
     return {};
   }
   return GetIdentities(profileId, bindingReceipt, bindingGeneration);
+}
+
+bool EmailEngineService::SetSnooze(
+    const QString &profileId, const QString &bindingReceipt, qulonglong generation,
+    const QString &folderId, const QString &messageId, qlonglong expectedUntilUtcMs,
+    qlonglong untilUtcMs) {
+  if (!admitApplicationAccess())
+    return false;
+  const ProfileScope scope{profileId, bindingReceipt, generation};
+  const auto result = storage_.setSnooze(scope, folderId, messageId, expectedUntilUtcMs, untilUtcMs);
+  if (!result.ok()) {
+    fail(errorName(result.error), QStringLiteral("Check the message and its current snooze time."));
+    return false;
+  }
+  if (untilUtcMs && notifications_)
+    notifications_->refresh(scope, {messageId});
+  reconcileSnoozes(storage_.snapshot());
+  emit SnoozedChanged();
+  return true;
 }
 
 bool EmailEngineService::SetInboxFolder(
@@ -2833,7 +2915,7 @@ QVariantMap EmailEngineService::projectMailbox(
     const EmailProfileBinding &binding, const QStringView requestedFolderId,
     const uint limit, qint64 beforeUtcMs, QStringView beforeMessageId) {
   const auto folders = storage_.queryImapFolders(
-      binding.profileId, binding.bindingReceipt, binding.bindingGeneration);
+      binding.profileId, binding.bindingReceipt, binding.bindingGeneration, true);
   if (!folders.ok()) {
     fail(errorName(folders.error),
          QStringLiteral("The local folder inventory is unavailable."));

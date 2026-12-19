@@ -18,7 +18,7 @@
 
 namespace HyprShelld::Emaild {
 
-inline constexpr quint32 emailStorageSchemaVersion = 23;
+inline constexpr quint32 emailStorageSchemaVersion = 24;
 inline constexpr qsizetype maximumEmailProfiles = 64;
 inline constexpr qsizetype maximumMailTemplates = 64;
 inline constexpr qsizetype maximumTemplateName = 80;
@@ -374,6 +374,7 @@ struct ImapMessageEnvelope final {
   QString sourceFolderId;
   QString nativeId;
   std::optional<ReplyHeaders> replyHeaders;
+  qint64 snoozedUntilUtcMs = 0;
 
   friend bool operator==(const ImapMessageEnvelope &,
                          const ImapMessageEnvelope &) = default;
@@ -450,6 +451,11 @@ struct ImapFolderQueryResult final : StorageResult {
 
 struct ImapMessageQueryResult final : StorageResult {
   QVector<ImapMessageEnvelope> messages;
+};
+
+struct SnoozeStatus final : StorageResult {
+  qint64 nextUtcMs = 0;
+  int returned = 0;
 };
 
 struct Conversation final {
@@ -658,13 +664,17 @@ public:
       CancellationCheck cancelled = {});
   [[nodiscard]] ImapFolderQueryResult queryImapFolders(
       QStringView profileId, QStringView bindingReceipt,
-      quint64 bindingGeneration) const;
+      quint64 bindingGeneration, bool mailboxView = false) const;
   [[nodiscard]] ImapMessageQueryResult queryImapMessages(
       QStringView profileId, QStringView bindingReceipt,
       quint64 bindingGeneration, QStringView folderId,
       qsizetype limit, qint64 beforeUtcMs = 0,
       QStringView beforeMessageId = {}, QStringView unifiedRole = {},
       bool nativeIds = false) const;
+  [[nodiscard]] StorageResult setSnooze(const ProfileScope &scope, QStringView folderId,
+                                         QStringView messageId, qint64 expectedUntilUtcMs,
+                                         qint64 untilUtcMs);
+  [[nodiscard]] SnoozeStatus reconcileSnoozes(const ProfileScope &scope);
   [[nodiscard]] ConversationResult conversations(const ProfileScope &scope,
                                                   const QStringList &anchors) const;
   [[nodiscard]] std::optional<QVector<EmailProfileBinding>> activeSearchProfiles() const;

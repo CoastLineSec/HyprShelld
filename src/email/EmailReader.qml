@@ -19,6 +19,9 @@ ShellSectionBackground {
     property bool canManage: false
     property bool flagsReady: false
     property bool canOrganize: false
+    property bool snoozeReady: false
+    signal snoozeRequested(bool early)
+    readonly property bool snoozed: !!message.snoozedUntilUtcMs
     signal organizeRequested()
     property string flagError: ""
     readonly property bool showFlags: canManage && hasMessage && !!message.metadataOnly
@@ -222,6 +225,65 @@ ShellSectionBackground {
                     font.pixelSize: ControlMetrics.precise || root.width < 400 ? 21 : 25
                     font.weight: Font.DemiBold
                     Accessible.role: Accessible.Heading
+                }
+
+                ColumnLayout {
+                    visible: root.message.canSnooze === true
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Label {
+                        objectName: "emailReaderReturnTime"
+                        visible: root.snoozed
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        text: root.snoozed ? qsTr("Returns %1").arg(ShellTime.formatDateTime(
+                            new Date(root.message.snoozedUntilUtcMs), false, true)) : ""
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        font.weight: Font.Medium
+                        color: ShellTheme.accentText
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        EmailButton {
+                            id: snooze
+                            objectName: "emailSnoozeMessage"
+                            text: root.snoozed ? qsTr("Reschedule…") : qsTr("Snooze…")
+                            enabled: root.snoozeReady
+                            implicitHeight: 34
+                            implicitWidth: contentItem.implicitWidth + 2 * horizontalPadding
+                            horizontalPadding: 10
+                            Accessible.name: text
+                            Accessible.description: qsTr("Ctrl+Alt+S")
+                            ToolTip.text: text + " (Ctrl+Alt+S)"
+                            ToolTip.visible: hovered
+                            ToolTip.delay: 350
+                            contentItem: RowLayout {
+                                spacing: 6
+                                EmailIcon {
+                                    name: "snoozed"
+                                    color: snooze.enabled ? ShellTheme.accentText : ShellTheme.onSurfaceDisabled
+                                }
+                                Label {
+                                    text: snooze.text
+                                    font: snooze.font
+                                    color: snooze.enabled ? ShellTheme.onSurface : ShellTheme.onSurfaceDisabled
+                                }
+                            }
+                            onClicked: root.snoozeRequested(false)
+                        }
+                        EmailButton {
+                            objectName: "emailReturnMessage"
+                            visible: root.snoozed
+                            enabled: root.snoozeReady
+                            text: qsTr("Return now")
+                            implicitHeight: 34
+                            horizontalPadding: 10
+                            onClicked: root.snoozeRequested(true)
+                        }
+                        Item { Layout.fillWidth: true }
+                    }
                 }
 
                 Label {

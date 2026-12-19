@@ -265,6 +265,9 @@ public:
     QList<QVariantList> moves;
     QList<QVariantMap> moveReplies;
     bool delayMove = false;
+    QList<QVariantList> snoozeRequests;
+    QVariantList snoozedMessages;
+    bool delaySnooze = false;
     QList<QVariantList> flagRequests;
     QList<QVariantMap> flagReplies;
     bool delayFlags = false;
@@ -594,6 +597,23 @@ public slots:
         return {{"state", "complete"}, {"confirmed", ids}};
     }
 
+    bool SetSnooze(const QString &id, const QString &receipt, qulonglong generation,
+                    const QString &folder, const QString &key, qlonglong previous, qlonglong until)
+    {
+        snoozeRequests.append(QVariantList{id, receipt, generation, folder, key, previous, until});
+        if (delaySnooze) {
+            delayed = message();
+            setDelayedReply(true);
+            return false;
+        }
+        if (conflict) {
+            sendErrorReply("org.hyprshelld.Email1.Error.RevisionConflict", "private engine detail");
+            return false;
+        }
+        emit SnoozedChanged();
+        return !badAck;
+    }
+
     bool SetInboxFolder(const QString &id, const QString &receipt, qulonglong generation, const QString &folder, bool included)
     {
         if (id != profileId || receipt != bindingReceipt || generation != 4)
@@ -649,6 +669,8 @@ public slots:
                 {"hasMore", false}, {"canFetchOlder", !olderProfiles.isEmpty()},
                 {"olderProfiles", olderProfiles}, {"inboxUnread", inboxUnread},
                 {"messages", combinedMessages.isEmpty() ? QVariantList{header} : combinedMessages}};
+        if (role == "snoozed")
+            result["messages"] = snoozedMessages;
         if (!filingFolders.isEmpty())
             result["filingFolders"] = filingFolders;
         return result;
@@ -703,6 +725,7 @@ signals:
     void AttachmentProgress(const QString &request, int progress);
     void SyncStatusChanged();
     void OutboxChanged();
+    void SnoozedChanged();
     void SnapshotChanged(qulonglong revision);
     void MailboxChanged(const QString &id, const QString &state, const QString &error);
     void AuthorityChanged(bool available);
@@ -736,7 +759,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(client.ready(), 3000);
         QCOMPARE(client.density(), QStringLiteral("comfortable"));
         QCOMPARE(client.readingPane(), QStringLiteral("right"));
-        QCOMPARE(client.profiles().size(), 5);
+        QCOMPARE(client.profiles().size(), 6);
         QVERIFY(client.folders().isEmpty());
         QVERIFY(client.messages().isEmpty());
         const auto projected = client.profiles().first().toMap();
@@ -881,6 +904,7 @@ private slots:
         QCOMPARE(client.searchQuery().value("text").toString(), QStringLiteral("Tuesday"));
         QVERIFY(runtime.searches.last().value("includeBody").toBool());
         QVERIFY(runtime.syncRequests.isEmpty() && runtime.bodyRequests.isEmpty() && runtime.downloads.isEmpty());
+        QVERIFY(!row.value("canSnooze").toBool());
         QVERIFY(!client.rememberSearches() && client.searchHistory().isEmpty());
         QCOMPARE(client.moveDestinations({messageId}).size(), 1);
         client.selectMessage(messageId);
@@ -1619,6 +1643,161 @@ private slots:
         QVERIFY(client.errorMessage().isEmpty());
     }
 
+    void snoozeUsesRealSourcesAndLocalRefresh()
+    {
+        const auto state = imapSnapshot(2);
+        const auto work = state.value("profiles").toList().last().toMap();
+        const auto workId = work.value("profileId").toString();
+        const QVariantList target{workId, work.value("bindingReceipt"), 4ULL, projectsId, messageId};
+        const auto until = (QDateTime::currentMSecsSinceEpoch() / 60000 + 60) * 60000;
+        auto header = cachedHeader();
+        header.insert(QVariantMap{{"profileId", workId}, {"folderId", projectsId},
+                                  {"folderName", "Projects"}, {"accountName", "Studio"}});
+        FakeEmailRuntime runtime(state);
+        runtime.combinedMessages = {header};
+        runtime.filingFolders = {{workId, filingChoices()}};
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy done(&client, &EmailClient::snoozeFinished);
+        client.start();
+        QTRY_VERIFY(client.messages().size() == 1 && !client.busy());
+        const auto row = [&] { return client.messages().value(0).toMap(); };
+        QVERIFY(row().value("canSnooze").toBool());
+        QVERIFY(!row().contains("snoozedUntilUtcMs"));
+        client.setSnooze(messageId, until);
+        QVERIFY(client.changingSnooze() && client.busy());
+        client.setSnooze(messageId, until);
+        client.selectProfile("unified-sent");
+        QTRY_VERIFY(done.size() == 1 && !client.busy());
+        QCOMPARE(client.activeFolder(), "unified-inbox");
+        QCOMPARE(done.last(), (QVariantList{messageId, QString{}}));
+        QCOMPARE(runtime.snoozeRequests.size(), 1);
+        QCOMPARE(runtime.snoozeRequests.last(), target + QVariantList({0LL, until}));
+
+        header["snoozedUntilUtcMs"] = until;
+        runtime.snoozedMessages = {header};
+        client.selectProfile("unified-snoozed");
+        QTRY_VERIFY(client.activeFolder() == "unified-snoozed" && !client.busy());
+        QCOMPARE(runtime.roles.last(), "snoozed");
+        QCOMPARE(client.folders().first().toMap().value("name").toString(), "Snoozed");
+        QCOMPARE(row().value("profileId").toString(), "unified-snoozed");
+        QCOMPARE(row().value("folderId").toString(), "unified-snoozed");
+        QCOMPARE(row().value("snoozedUntilUtcMs").toLongLong(), until);
+        QVERIFY(row().value("canSnooze").toBool());
+        QVERIFY(!client.canFetchOlder() && !client.canUndoOrganization());
+        QVERIFY(client.moveDestinations({messageId}).isEmpty());
+        QVERIFY(client.organizationActions({messageId}).isEmpty());
+        client.organizeMessages({messageId}, "trash", {});
+        client.setMessageFlag({messageId}, "read");
+        client.searchMessages({{"text", "plans"}});
+        client.olderMessages();
+        const auto reads = runtime.unifiedReads;
+        client.synchronize("unified-snoozed");
+        QTRY_VERIFY(!client.busy() && runtime.unifiedReads == reads + 1);
+        client.selectMessage(messageId);
+        QTRY_COMPARE(client.reading().value("state").toString(), "loaded");
+        QCOMPARE(runtime.bodyRequests.last(), target);
+
+        const auto replacement = until + 60000;
+        header["snoozedUntilUtcMs"] = replacement;
+        runtime.snoozedMessages = {header};
+        client.setSnooze(messageId, replacement);
+        QTRY_VERIFY(!client.busy() && done.size() == 2);
+        QCOMPARE(runtime.snoozeRequests.last(), target + QVariantList({until, replacement}));
+        QCOMPARE(row().value("snoozedUntilUtcMs").toLongLong(), replacement);
+        runtime.snoozedMessages.clear();
+        client.setSnooze(messageId, 0);
+        QTRY_VERIFY(!client.busy() && done.size() == 3);
+        QCOMPARE(runtime.snoozeRequests.last(), target + QVariantList({replacement, 0LL}));
+        QVERIFY(client.messages().isEmpty() && client.reading().isEmpty());
+
+        runtime.snoozedMessages = {header};
+        emit runtime.SnoozedChanged();
+        QTRY_COMPARE(client.messages().size(), 1);
+        runtime.snoozedMessages.clear();
+        emit runtime.SnoozedChanged();
+        QTRY_VERIFY(client.messages().isEmpty() && !client.busy());
+        QCOMPARE(runtime.snoozeRequests.size(), 3);
+        QVERIFY(runtime.syncRequests.isEmpty() && runtime.searches.isEmpty());
+        QVERIFY(runtime.moves.isEmpty() && runtime.flagRequests.isEmpty() && runtime.inclusions.isEmpty());
+    }
+
+    void snoozeRejectsStaleOrInvalidRequests()
+    {
+        FakeEmailRuntime runtime(imapSnapshot());
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy done(&client, &EmailClient::snoozeFinished);
+        client.start();
+        QTRY_VERIFY(client.messages().size() == 1 && !client.busy());
+        QVERIFY(client.messages().first().toMap().value("canSnooze").toBool());
+        const auto until = (QDateTime::currentMSecsSinceEpoch() / 60000 + 60) * 60000;
+        client.setSnooze(messageId, 0);
+        client.setSnooze(messageId, 60000);
+        client.setSnooze(messageId, until + 1);
+        client.setSnooze(resourceId, until);
+        QCOMPARE(done.size(), 4);
+        QVERIFY(!client.changingSnooze() && runtime.snoozeRequests.isEmpty());
+        runtime.conflict = true;
+        client.setSnooze(messageId, until);
+        QTRY_VERIFY(done.size() == 5 && !client.busy());
+        QVERIFY(!done.last().at(1).toString().isEmpty());
+        QVERIFY(!done.last().at(1).toString().contains("private"));
+        runtime.conflict = false;
+        runtime.delaySnooze = true;
+        client.setSnooze(messageId, until);
+        QTRY_COMPARE(runtime.snoozeRequests.size(), 2);
+        auto value = imapSnapshot();
+        auto account = profile();
+        account["generation"] = 5ULL;
+        account["bindingReceipt"] = identityId;
+        value["profiles"] = QVariantList{account};
+        value["revision"] = 8ULL;
+        runtime.replaceSnapshot(value);
+        QTRY_VERIFY(!client.busy() && done.size() == 6);
+        QVERIFY(!done.last().at(1).toString().isEmpty());
+        QVERIFY(QDBusConnection::sessionBus().send(runtime.delayed.createReply(QVariant(true))));
+        QTest::qWait(50);
+        QCOMPARE(done.size(), 6);
+        QVERIFY(!client.changingSnooze() && runtime.syncRequests.isEmpty());
+    }
+
+    void snoozedPageRequiresValidDeadline()
+    {
+        FakeEmailRuntime runtime(imapSnapshot());
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        client.start();
+        QTRY_VERIFY(client.messages().size() == 1 && !client.busy());
+        auto header = cachedHeader();
+        header["accountName"] = "Studio";
+        header["folderName"] = "Inbox";
+        const auto until = (QDateTime::currentMSecsSinceEpoch() / 60000 + 60) * 60000;
+        for (const auto &invalid : QVariantList{QString::number(until), double(until), 0LL, -60000LL, until + 1,
+                                                 253402300800000LL, QVariant{}}) {
+            if (invalid.isValid())
+                header["snoozedUntilUtcMs"] = invalid;
+            else
+                header.remove("snoozedUntilUtcMs");
+            runtime.snoozedMessages = {header};
+            client.selectProfile("unified-snoozed");
+            QTRY_VERIFY(!client.busy());
+            QVERIFY(!client.errorMessage().isEmpty());
+            QVERIFY(client.messages().isEmpty());
+        }
+        header["snoozedUntilUtcMs"] = until;
+        runtime.snoozedMessages = {header};
+        runtime.olderProfiles = {{profileId, 100LL}};
+        client.selectProfile("unified-snoozed");
+        QTRY_VERIFY(!client.busy());
+        QVERIFY(client.messages().isEmpty() && !client.canFetchOlder());
+        runtime.olderProfiles.clear();
+        runtime.combinedMessages = {header};
+        client.selectProfile("unified-inbox");
+        QTRY_VERIFY(!client.busy());
+        QVERIFY(!client.errorMessage().isEmpty() && client.messages().isEmpty());
+    }
+
     void unrelatedProfileChangeKeepsFolderAndPendingRequest()
     {
         auto value = imapSnapshot(2);
@@ -1636,7 +1815,7 @@ private slots:
         value["profiles"] = QVariantList{value.value("profiles").toList().first()};
         value["revision"] = QVariant::fromValue(8ULL);
         runtime.replaceSnapshot(value);
-        QTRY_VERIFY(client.profiles().size() == 5 && !client.busy());
+        QTRY_VERIFY(client.profiles().size() == 6 && !client.busy());
         QCOMPARE(runtime.folderRequests.last(), archiveId);
         QVERIFY(client.profiles().first().toMap().value("syncing").toBool());
         client.synchronize(profileId);
@@ -1663,8 +1842,8 @@ private slots:
         client.start();
         QTRY_COMPARE(client.messages().size(), 1);
         const auto projected = client.profiles();
-        QCOMPARE(projected.size(), 9);
-        const QStringList providers{"", "", "", "", "SMTP", "Proton Mail Bridge", "Fastmail", "Gmail", "Microsoft"};
+        QCOMPARE(projected.size(), 10);
+        const QStringList providers{"", "", "", "", "", "SMTP", "Proton Mail Bridge", "Fastmail", "Gmail", "Microsoft"};
         for (int index = 0; index < providers.size(); ++index)
             QCOMPARE(projected.at(index).toMap().value("sendingProvider").toString(), providers.at(index));
         QCOMPARE(runtime.roles.last(), QStringLiteral("inbox"));
@@ -1707,12 +1886,16 @@ private slots:
         alias["name"] = "Photos";
         alias["role"] = "folder";
         alias["canIncludeInInbox"] = true;
+        auto header = cachedHeader();
+        header["folderId"] = archiveId;
+        runtime.mailbox["messages"] = QVariantList{header};
         folders.last() = alias;
         runtime.mailbox["folders"] = folders;
         QVERIFY(runtime.start());
         EmailClient client(draftBus(), nullptr, testEngine);
         client.start();
         QTRY_COMPARE(client.activeFolder(), archiveId);
+        QVERIFY(!client.messages().first().toMap().value("canSnooze").toBool());
         client.setInboxFolder(profileId, inboxId, true);
         client.setInboxFolder(accountId, archiveId, true);
         client.setInboxFolder(profileId, archiveId, false);
@@ -1720,6 +1903,7 @@ private slots:
         QTRY_COMPARE(runtime.inclusions, QStringList{archiveId});
         QTRY_VERIFY(!client.busy());
         QVERIFY(client.folders().last().toMap().value("includedInInbox").toBool());
+        QVERIFY(client.messages().first().toMap().value("canSnooze").toBool());
         QVERIFY(runtime.syncRequests.isEmpty());
         client.selectProfile("unified-inbox");
         QTRY_COMPARE(client.activeFolder(), QStringLiteral("unified-inbox"));
@@ -1745,14 +1929,14 @@ private slots:
         client.start();
         QTRY_VERIFY(client.messages().size() == 100 && !client.busy());
         const auto reads = runtime.unifiedReads;
-        QCOMPARE(client.profiles().at(4).toMap().value("unread").toULongLong(), 204ULL);
+        QCOMPARE(client.profiles().at(5).toMap().value("unread").toULongLong(), 204ULL);
         runtime.inboxUnread[profileId] = 155ULL;
         client.setMessageFlag(ids, "read");
         client.setMessageFlag(ids, "unread");
         QTRY_VERIFY(finished.size() == 1 && !client.busy());
         QCOMPARE(runtime.unifiedReads, reads + 1);
-        QCOMPARE(client.profiles().at(4).toMap().value("unread").toULongLong(), 155ULL);
-        QCOMPARE(client.profiles().at(5).toMap().value("unread").toULongLong(), 19ULL);
+        QCOMPARE(client.profiles().at(5).toMap().value("unread").toULongLong(), 155ULL);
+        QCOMPARE(client.profiles().at(6).toMap().value("unread").toULongLong(), 19ULL);
         QCOMPARE(runtime.flagRequests, (QList<QVariantList>{
             {profileId, bindingReceipt, 4ULL, inboxId, ids.mid(0, 50), "read"},
             {profileId, bindingReceipt, 4ULL, inboxId, ids.mid(50, 1), "read"},
@@ -3793,7 +3977,7 @@ private slots:
         QVERIFY(replacement.start());
         QTRY_VERIFY_WITH_TIMEOUT(client.ready(), 3000);
         QCOMPARE(client.density(), QStringLiteral("compact"));
-        QCOMPARE(client.profiles().size(), 5);
+        QCOMPARE(client.profiles().size(), 6);
     }
 
     void missingServiceDoesNotInventAvailability()

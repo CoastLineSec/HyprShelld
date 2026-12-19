@@ -54,6 +54,7 @@ private slots:
     void previewIntake();
     void attachmentIntake();
     void attachmentSaving();
+    void replyThroughReader_data();
     void replyThroughReader();
     void mailtoThroughWindow();
     void templatesThroughWindow();
@@ -258,8 +259,16 @@ void EmailDraftsTest::attachmentSaving()
     QCOMPARE(QDir(folder.path()).entryList(QDir::Files).size(), 3);
 }
 
+void EmailDraftsTest::replyThroughReader_data()
+{
+    QTest::addColumn<bool>("snoozeFirst");
+    QTest::newRow("inbox") << false;
+    QTest::newRow("after-snooze") << true;
+}
+
 void EmailDraftsTest::replyThroughReader()
 {
+    QFETCH(bool, snoozeFirst);
     QTemporaryDir temporary;
     EmailStorage storage(temporary.filePath(u"emaild"_s));
     QVERIFY(temporary.isValid() && storage.open().ok());
@@ -320,6 +329,49 @@ void EmailDraftsTest::replyThroughReader()
     mail.start();
     QTRY_COMPARE(mail.messages().size(), 1);
     QTRY_VERIFY(!mail.busy());
+    if (snoozeFirst) {
+        const auto control = [&](QStringView name) { return visualChild(window.contentItem(), name); };
+        const auto active = [&](QStringView name) {
+            auto *button = control(name);
+            return button && button->isVisible() && button->isEnabled();
+        };
+        const auto click = [&](QStringView name) {
+            return active(name) && QMetaObject::invokeMethod(control(name), "click");
+        };
+        // Follow an actual received message through the window, engine and
+        // local mailbox. The account has no background access or network worker.
+        QTRY_VERIFY(active(u"emailSnooze-0"));
+        QVERIFY(click(u"emailSnooze-0"));
+        QTRY_VERIFY(active(u"emailScheduleDate") && active(u"emailScheduleZone"));
+        const auto date = QDateTime::currentDateTimeUtc().date().addDays(2);
+        const auto utc = mail.sendTimeZones().indexOf(u"UTC"_s);
+        QVERIFY(utc >= 0);
+        QVERIFY(QMetaObject::invokeMethod(control(u"emailScheduleZone"), "activated", Q_ARG(int, int(utc))));
+        QVERIFY(control(u"emailScheduleDate")->setProperty("text", date.toString(Qt::ISODate)));
+        QVERIFY(control(u"emailScheduleTime")->setProperty("text", u"11:30"_s));
+        QTRY_VERIFY(active(u"emailSnoozeConfirm"));
+        QVERIFY(click(u"emailSnoozeConfirm"));
+        QTRY_VERIFY(!mail.busy() && mail.messages().isEmpty());
+        const auto due = QDateTime(date, QTime(11, 30), QTimeZone::UTC).toMSecsSinceEpoch();
+        QCOMPARE(storage.reconcileSnoozes(scope).nextUtcMs, due);
+        QTRY_VERIFY(active(u"emailProfile-unified-snoozed"));
+        QVERIFY(click(u"emailProfile-unified-snoozed"));
+        QTRY_VERIFY(!mail.busy() && active(u"emailSnoozeUntil-0"));
+        QCOMPARE(mail.messages().first().toMap().value("snoozedUntilUtcMs").toLongLong(), due);
+        QVERIFY(click(u"emailSnooze-0"));
+        QTRY_VERIFY(active(u"emailScheduleTime"));
+        QVERIFY(control(u"emailScheduleTime")->setProperty("text", u"12:15"_s));
+        QTRY_VERIFY(active(u"emailSnoozeConfirm"));
+        QVERIFY(click(u"emailSnoozeConfirm"));
+        QTRY_VERIFY(!mail.busy() && active(u"emailReturnNow-0"));
+        QVERIFY(storage.reconcileSnoozes(scope).nextUtcMs != due);
+        QVERIFY(click(u"emailReturnNow-0"));
+        QTRY_VERIFY(!mail.busy() && mail.messages().isEmpty());
+        QCOMPARE(storage.reconcileSnoozes(scope).nextUtcMs, 0);
+        QVERIFY(click(u"emailProfile-"_s + binding.profileId));
+        QTRY_VERIFY(!mail.busy() && mail.messages().size() == 1);
+        QCOMPARE(mail.messages().first().toMap().value("messageId"), message.messageId);
+    }
     const auto account = [&] { return mail.profiles().first().toMap(); };
     QCOMPARE(account().value("suggestedIdentityId").toString(), primary->id);
     const auto draftScope = account().value("draftScope").toString();

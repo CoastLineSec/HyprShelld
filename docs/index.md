@@ -78,6 +78,7 @@ packages, add a compatible widget to the bar, and update or remove it.
 - [Emaild](emaild.md) — enable mail accounts, combine inboxes, include alias
   folders, [schedule inbox checks](emaild.md#schedule-inbox-checks),
   [customize new mail alerts](emaild.md#new-mail-notifications),
+  [snooze messages and manage their return](emaild.md#snooze-a-message),
   [read conversations](emaild.md#read-conversations),
   [search synced mail](emaild.md#search-synced-mail) across accounts,
   read formatted or plain-text mail online or offline,

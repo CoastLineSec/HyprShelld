@@ -10,6 +10,7 @@
 #include <QUuid>
 
 #include <algorithm>
+#include <utility>
 
 namespace HyprShelld::Emaild {
 namespace {
@@ -84,6 +85,8 @@ void MailNotifications::setOwner(const QString &owner) {
     retry_.start();
   if (available() != before)
     emit availabilityChanged();
+  if (!pendingReturns_.isEmpty() && (available() || !activating_))
+    remindReturned(std::exchange(pendingReturns_, {}));
 }
 
 void MailNotifications::resolve() {
@@ -145,6 +148,7 @@ void MailNotifications::close(uint id) {
 }
 
 void MailNotifications::withdraw(const QString &profileId) {
+  pendingReturns_.remove(profileId);
   close(groups_.take(profileId).id);
 }
 
@@ -296,6 +300,24 @@ void MailNotifications::actionInvoked(uint id, const QString &key, const QDBusMe
 void MailNotifications::notificationClosed(uint id, uint, const QDBusMessage &message) {
   if (id && available() && message.service() == owner_)
     groups_.removeIf([id](const auto &it) { return it.value().id == id; });
+}
+
+void MailNotifications::remindReturned(const QMap<QString, int> &counts) {
+  // Group reminders across opted-in accounts. Never ask for message
+  // content, expose an account name, or attach a provider action.
+  qint64 total = 0;
+  for (auto it = counts.cbegin(); it != counts.cend(); ++it) {
+    if (it.value() <= 0 || !allowed_.contains(it.key()))
+      continue;
+    if (available())
+      total += it.value();
+    else if (activating_)
+      pendingReturns_[it.key()] += it.value();
+  }
+  if (total)
+    bus_.send(notice(owner_, 0, total == 1 ? tr("1 snoozed message returned")
+                                           : tr("%1 snoozed messages returned").arg(total),
+                     {}, {}));
 }
 
 void MailNotifications::reportFailure(const ProfileScope &scope) {

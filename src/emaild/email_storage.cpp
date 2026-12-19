@@ -1272,6 +1272,42 @@ CREATE INDEX IF NOT EXISTS outbox_schedule_due
  ON outbox_schedules(scheduled_utc_ms, outbox_id) WHERE held=0;
 PRAGMA user_version=23;
 )SQL";
+  // The snooze belongs to one cached source. A native provider can project
+  // that source into other labels. Ordinary IMAP UIDs are folder-local.
+  static_assert((imapMessageFlagDeleted | imapMessageFlagDraft | imapMessageFlagJunk) == 38);
+  constexpr auto snoozes = R"SQL(
+CREATE TABLE IF NOT EXISTS message_snoozes (
+  message_id TEXT PRIMARY KEY NOT NULL REFERENCES messages(message_id) ON DELETE CASCADE,
+  binding_generation INTEGER NOT NULL,
+  native_id TEXT NOT NULL,
+  until_utc_ms INTEGER NOT NULL CHECK(until_utc_ms BETWEEN 1 AND 253402300799999
+                                      AND until_utc_ms%60000=0)
+);
+CREATE INDEX IF NOT EXISTS snooze_deadline ON message_snoozes(binding_generation,until_utc_ms);
+CREATE UNIQUE INDEX IF NOT EXISTS snooze_native ON message_snoozes(native_id) WHERE native_id<>'';
+CREATE INDEX IF NOT EXISTS messages_by_native ON messages(native_id) WHERE native_id<>'';
+CREATE VIEW IF NOT EXISTS snoozed_members AS
+  SELECT message_id,until_utc_ms FROM message_snoozes
+  UNION ALL
+  SELECT m.message_id,s.until_utc_ms FROM message_snoozes s
+  CROSS JOIN messages m ON m.native_id=s.native_id AND m.binding_generation=s.binding_generation
+  WHERE s.native_id<>'' AND m.native_id<>'' AND m.message_id<>s.message_id;
+CREATE TRIGGER IF NOT EXISTS discard_changed_snooze AFTER UPDATE ON messages
+WHEN OLD.native_id<>NEW.native_id OR OLD.rfc_message_id<>NEW.rfc_message_id
+  OR OLD.imap_uid<>NEW.imap_uid OR OLD.binding_generation<>NEW.binding_generation
+  OR OLD.folder_id<>NEW.folder_id OR (NEW.flags & 38)<>0
+BEGIN
+  DELETE FROM message_snoozes WHERE message_id=OLD.message_id;
+END;
+CREATE TRIGGER IF NOT EXISTS discard_folder_snoozes AFTER UPDATE ON folders
+WHEN (OLD.special_use='inbox' OR OLD.included_in_inbox=1)
+  AND NOT (NEW.special_use='inbox' OR (NEW.special_use='none' AND NEW.included_in_inbox=1))
+BEGIN
+  DELETE FROM message_snoozes WHERE message_id IN
+    (SELECT message_id FROM messages WHERE folder_id=OLD.folder_id);
+END;
+PRAGMA user_version=24;
+)SQL";
   const bool okay = (version != 0 || createProfileSchema(database)) &&
                     (version != 1 || execute(database, additionalTables)) &&
                     (version >= 3 || execute(database, draftColumns)) &&
@@ -1295,8 +1331,8 @@ PRAGMA user_version=23;
                                        "INTEGER NOT NULL DEFAULT -1 CHECK(arrival_mark>=-1)")) &&
                     execute(database, arrivals) && execute(database, signatures) &&
                     execute(database, recipients) && execute(database, templates) &&
-                    execute(database, schedules) && execute(database, conversationIndexes) &&
-                    commit(database);
+                    execute(database, schedules) && execute(database, snoozes) &&
+                    execute(database, conversationIndexes) && commit(database);
   if (!okay)
     rollback(database);
   return okay;
@@ -2058,6 +2094,9 @@ SELECT draft_id,revision,subject,plain_body,updated_utc_ms,recipients_to,
                      QStringLiteral("display_path"), QStringLiteral("oldest_uid"),
                      QStringLiteral("included_in_inbox"),
                      QStringLiteral("provider_id"), QStringLiteral("local_alias")}) &&
+         hasColumns(database, u"message_snoozes",
+                    {QStringLiteral("message_id"), QStringLiteral("binding_generation"),
+                     QStringLiteral("native_id"), QStringLiteral("until_utc_ms")}) &&
          hasColumns(database, u"messages",
                     {QStringLiteral("message_id"),
                      QStringLiteral("native_id"),
@@ -2966,7 +3005,7 @@ EmailStorage::reconcileProfile(const EmailProfileBinding &binding) {
             impl_->revision()};
 
   bool unchanged = false;
-  bool invalidateSchedules = false;
+  bool connectionChanged = false;
   quint64 pauseGeneration = 0;
   if (present) {
     if (readTextColumn(existing.get(), 0) != binding.accountId)
@@ -2999,11 +3038,10 @@ EmailStorage::reconcileProfile(const EmailProfileBinding &binding) {
                 impl_->revision()};
       pauseGeneration = binding.bindingGeneration;
     }
-    invalidateSchedules = !binding.backgroundEnabled || !sameReceipt ||
-                          priorGeneration != binding.bindingGeneration ||
-                          readTextColumn(existing.get(), 1) != binding.serviceConnectionId ||
-                          readTextColumn(existing.get(), 2) != binding.providerId ||
-                          readTextColumn(existing.get(), 4) != binding.adapterKind;
+    connectionChanged = !sameReceipt || priorGeneration != binding.bindingGeneration ||
+                        readTextColumn(existing.get(), 1) != binding.serviceConnectionId ||
+                        readTextColumn(existing.get(), 2) != binding.providerId ||
+                        readTextColumn(existing.get(), 4) != binding.adapterKind;
     unchanged = readTextColumn(existing.get(), 1) == binding.serviceConnectionId &&
                 readTextColumn(existing.get(), 2) == binding.providerId &&
                 readTextColumn(existing.get(), 3) == binding.displayName &&
@@ -3032,7 +3070,11 @@ EmailStorage::reconcileProfile(const EmailProfileBinding &binding) {
   if (!begin(impl_->catalog.get()))
     return {{StorageError::StorageFailure, sqliteDetail(impl_->catalog.get())},
             current};
-  if (invalidateSchedules && !holdSchedules(profile.get())) {
+  if (connectionChanged && !execute(profile.get(), "DELETE FROM message_snoozes")) {
+    rollback(impl_->catalog.get());
+    return {{StorageError::StorageFailure, QStringLiteral("clear-snoozes-failed")}, current};
+  }
+  if ((connectionChanged || !binding.backgroundEnabled) && !holdSchedules(profile.get())) {
     rollback(impl_->catalog.get());
     return {{StorageError::StorageFailure, QStringLiteral("schedule-hold-failed")}, current};
   }
@@ -5080,8 +5122,9 @@ ImapEnvelopeBatchResult writeImapEnvelopes(
     const auto lastUid = completeRange ? batch.endUid - 1 : maximumUid;
     nextMark = std::max(previousMark, native ? qint64(0) : qint64(lastUid));
   }
-  const bool partialRefresh = native && batch.background && forward &&
-                              batch.cursor.startsWith(u"api:") && batch.cursor.size() > 4;
+  const bool partialHead = native && forward && batch.cursor.startsWith(u"api:") &&
+                           batch.cursor.size() > 4;
+  const bool partialRefresh = partialHead && batch.background;
   bool overlaps = false;
   QStringList junkIds;
   if (!result.uidValidityReset &&
@@ -5108,6 +5151,10 @@ ImapEnvelopeBatchResult writeImapEnvelopes(
       sql += " AND imap_uid>=? AND imap_uid<?";
     else if (partialRefresh)
       sql += " AND internal_date_utc_ms>?";
+    else if (partialHead)
+      // A manual refresh starts a new page sequence. An older snoozed
+      // source may still exist beyond the first page.
+      sql += " AND (internal_date_utc_ms>? OR message_id NOT IN (SELECT message_id FROM message_snoozes))";
     if (!messages.isEmpty()) {
       sql += " AND imap_uid NOT IN (?";
       sql += QByteArray(",?").repeated(messages.size() - 1);
@@ -5121,7 +5168,7 @@ ImapEnvelopeBatchResult writeImapEnvelopes(
                            !bindUnsigned(vanished.get(), 4, batch.endUid))))
       return fail(StorageError::StorageFailure, sqliteDetail(database.get()));
     int index = completeRange ? 5 : 3;
-    if (partialRefresh && !completeRange) {
+    if (partialHead && !completeRange) {
       const auto oldest = std::min_element(messages.cbegin(), messages.cend(),
           [](const auto &a, const auto &b) { return a.internalDateUtcMs < b.internalDateUtcMs; });
       const auto boundary = oldest == messages.cend() ? std::numeric_limits<qint64>::max()
@@ -5470,7 +5517,7 @@ ImapFolderQueryResult readFolderInventory(sqlite3 *db, quint64 bindingGeneration
 
 ImapFolderQueryResult EmailStorage::queryImapFolders(
     QStringView profileId, QStringView bindingReceipt,
-    const quint64 bindingGeneration) const {
+    const quint64 bindingGeneration, bool mailboxView) const {
   QMutexLocker lock(&impl_->mutex);
   ImapFolderQueryResult result;
   const auto mutableState = impl_->ensureMutable();
@@ -5501,7 +5548,33 @@ ImapFolderQueryResult EmailStorage::queryImapFolders(
     result.detail = error;
     return result;
   }
-  return readFolderInventory(database.get(), bindingGeneration);
+  result = readFolderInventory(database.get(), bindingGeneration);
+  if (!mailboxView || !result.ok())
+    return result;
+
+  // Keep the provider counters and sync cursors untouched. Only the local
+  // Inbox badges should exclude unread items currently in Snoozed.
+  Statement hidden;
+  if (!hidden.prepare(database.get(),
+          "SELECT m.folder_id,count(*) FROM snoozed_members s "
+          "CROSS JOIN messages m ON m.message_id=s.message_id "
+          "WHERE s.until_utc_ms>? AND m.binding_generation=? AND (m.flags & ?)=0 GROUP BY m.folder_id") ||
+      sqlite3_bind_int64(hidden.get(), 1, scheduleNowMs()) != SQLITE_OK ||
+      !bindUnsigned(hidden.get(), 2, bindingGeneration) ||
+      !bindUnsigned(hidden.get(), 3, imapMessageFlagSeen))
+    return {{StorageError::StorageFailure, sqliteDetail(database.get())}};
+  int step;
+  while ((step = sqlite3_step(hidden.get())) == SQLITE_ROW) {
+    const auto id = readTextColumn(hidden.get(), 0);
+    for (auto &folder : result.folders) {
+      auto &unread = folder.folder.unreadMessages;
+      if (folder.folder.folderId == id && folder.matchesRole(u"inbox") && unread)
+        *unread -= std::min(*unread, readUnsignedColumn(hidden.get(), 1));
+    }
+  }
+  if (step != SQLITE_DONE)
+    return {{StorageError::StorageFailure, sqliteDetail(database.get())}};
+  return result;
 }
 
 namespace {
@@ -5577,6 +5650,105 @@ MessageSources EmailStorage::messageSources(
   if (const auto opened = impl_->openBoundProfile(scope, database, &adapter); !opened.ok())
     return {opened};
   return resolveMessageSources(database.get(), scope, folderId, ids, !EmailIdentity::usesSmtp(adapter));
+}
+
+StorageResult EmailStorage::setSnooze(const ProfileScope &scope, QStringView folderId,
+                                     QStringView messageId, qint64 expectedUntilUtcMs,
+                                     qint64 untilUtcMs) {
+  QMutexLocker lock(&impl_->mutex);
+  if (!validUuid(folderId) || !validUuid(messageId) || untilUtcMs == expectedUntilUtcMs ||
+      (expectedUntilUtcMs && !validScheduleTime(expectedUntilUtcMs)) ||
+      (untilUtcMs && !validScheduleTime(untilUtcMs)))
+    return {StorageError::InvalidValue, QStringLiteral("invalid-snooze")};
+  Database database;
+  QString adapter;
+  if (auto opened = impl_->openBoundProfile(scope, database, &adapter); !opened.ok())
+    return opened;
+  auto *db = database.get();
+  const StorageResult failed{StorageError::StorageFailure, QStringLiteral("snooze-save-failed")};
+  if (!begin(db))
+    return failed;
+  const auto source = resolveMessageSources(db, scope, folderId, {messageId.toString()},
+                                            !EmailIdentity::usesSmtp(adapter));
+  if (!source.ok())
+    return {source.error, source.detail};
+  const auto now = scheduleNowMs();
+  if (untilUtcMs && untilUtcMs <= now)
+    return {StorageError::InvalidValue, QStringLiteral("snooze-in-past")};
+
+  Statement write;
+  if (!expectedUntilUtcMs) {
+    constexpr auto excluded = imapMessageFlagDeleted | imapMessageFlagDraft | imapMessageFlagJunk;
+    if (!write.prepare(db,
+          "INSERT INTO message_snoozes(message_id,binding_generation,native_id,until_utc_ms) "
+          "SELECT m.message_id,m.binding_generation,m.native_id,? FROM messages m "
+          "JOIN folders f USING(folder_id,binding_generation) WHERE m.message_id=? AND (m.flags & ?)=0 "
+          "AND (f.special_use='inbox' OR (f.special_use='none' AND f.included_in_inbox=1)) "
+          "ON CONFLICT DO NOTHING") ||
+        sqlite3_bind_int64(write.get(), 1, untilUtcMs) != SQLITE_OK ||
+        !bindText(write.get(), 2, messageId) || !bindUnsigned(write.get(), 3, excluded))
+      return failed;
+  } else {
+    // An older window must not overwrite a new deadline or recreate a
+    // reminder which was already returned by the timer.
+    if (untilUtcMs && expectedUntilUtcMs <= now)
+      return {StorageError::Conflict, QStringLiteral("snooze-expired")};
+    const auto sql = untilUtcMs
+        ? "UPDATE message_snoozes SET until_utc_ms=?3 WHERE message_id=?1 AND until_utc_ms=?2"
+        : "DELETE FROM message_snoozes WHERE message_id=?1 AND until_utc_ms=?2";
+    if (!write.prepare(db, sql) || !bindText(write.get(), 1, messageId) ||
+        sqlite3_bind_int64(write.get(), 2, expectedUntilUtcMs) != SQLITE_OK ||
+        (untilUtcMs && sqlite3_bind_int64(write.get(), 3, untilUtcMs) != SQLITE_OK))
+      return failed;
+  }
+  if (sqlite3_step(write.get()) != SQLITE_DONE)
+    return failed;
+  if (sqlite3_changes(db) != 1)
+    return {StorageError::Conflict, QStringLiteral("snooze-unavailable")};
+  if (impl_->injectFailure(u"snooze-before-commit") || !commit(db))
+    return failed;
+  return {};
+}
+
+SnoozeStatus EmailStorage::reconcileSnoozes(const ProfileScope &scope) {
+  QMutexLocker lock(&impl_->mutex);
+  const auto now = scheduleNowMs();
+  SnoozeStatus result;
+  const auto deadline = [&](sqlite3 *db) {
+    Statement next;
+    if (!next.prepare(db, "SELECT min(until_utc_ms) FROM message_snoozes WHERE binding_generation=?") ||
+        !bindUnsigned(next.get(), 1, scope.generation) || sqlite3_step(next.get()) != SQLITE_ROW)
+      return false;
+    result.nextUtcMs = sqlite3_column_int64(next.get(), 0);
+    return sqlite3_column_type(next.get(), 0) == SQLITE_NULL || validScheduleTime(result.nextUtcMs);
+  };
+  const SnoozeStatus failed{{StorageError::StorageFailure, QStringLiteral("snooze-return-failed")}};
+  {
+    // Most snapshot changes have no due work. Use the deadline index
+    // without acquiring a write lock or scanning the mailbox.
+    Database reader;
+    if (auto opened = impl_->openBoundProfile(scope, reader, nullptr, true); !opened.ok())
+      return {opened};
+    if (!deadline(reader.get()))
+      return failed;
+    if (!result.nextUtcMs || result.nextUtcMs > now)
+      return result;
+  }
+
+  Database database;
+  if (auto opened = impl_->openBoundProfile(scope, database); !opened.ok())
+    return {opened};
+  auto *db = database.get();
+  Statement consume;
+  if (!begin(db) ||
+      !consume.prepare(db, "DELETE FROM message_snoozes WHERE binding_generation=? AND until_utc_ms<=?") ||
+      !bindUnsigned(consume.get(), 1, scope.generation) ||
+      sqlite3_bind_int64(consume.get(), 2, now) != SQLITE_OK || sqlite3_step(consume.get()) != SQLITE_DONE)
+    return failed;
+  result.returned = sqlite3_changes(db);
+  if (!deadline(db) || impl_->injectFailure(u"snooze-return-before-commit") || !commit(db))
+    return failed;
+  return result;
 }
 
 namespace {
@@ -5935,9 +6107,11 @@ NotificationMessages EmailStorage::notificationMessages(
           "AND m.binding_generation=f.binding_generation "
           "WHERE m.binding_generation=?1 AND (m.flags & ?2)=0 AND m.message_id=?4 "
           "AND f.selectable=1 AND f.uid_validity>0 AND m.imap_uid>0 "
-          "AND (f.special_use='inbox' OR (f.special_use='none' AND f.included_in_inbox=1))") ||
+          "AND (f.special_use='inbox' OR (f.special_use='none' AND f.included_in_inbox=1)) "
+          "AND m.message_id NOT IN (SELECT message_id FROM snoozed_members WHERE until_utc_ms>?5)") ||
       !bindUnsigned(row.get(), 1, scope.generation) ||
-      !bindUnsigned(row.get(), 2, excluded) || !bindText(row.get(), 3, preview))
+      !bindUnsigned(row.get(), 2, excluded) || !bindText(row.get(), 3, preview) ||
+      sqlite3_bind_int64(row.get(), 5, scheduleNowMs()) != SQLITE_OK)
     return {{StorageError::StorageFailure, sqliteDetail(db)}};
 
   NotificationMessages result;
@@ -6211,7 +6385,7 @@ ImapMessageQueryResult EmailStorage::queryImapMessages(
       (unifiedRole.isEmpty() ? !validUuid(folderId)
                              : (!folderId.isEmpty() || (unifiedRole != u"inbox" &&
                                 unifiedRole != u"sent" && unifiedRole != u"trash" &&
-                                unifiedRole != u"junk"))) ||
+                                unifiedRole != u"junk" && unifiedRole != u"snoozed"))) ||
       beforeUtcMs < 0 || (beforeMessageId.isEmpty() ? beforeUtcMs != 0
                                                     : !validUuid(beforeMessageId)) ||
       limit <= 0 ||
@@ -6235,11 +6409,14 @@ ImapMessageQueryResult EmailStorage::queryImapMessages(
     result.detail = error;
     return result;
   }
+  const bool snoozed = unifiedRole == u"snoozed";
+  bool hideSnoozed = unifiedRole == u"inbox";
   if (unifiedRole.isEmpty()) {
     Statement folder;
     if (!folder.prepare(
             database.get(),
-            "SELECT 1 FROM folders WHERE folder_id=? AND binding_generation=?") ||
+            "SELECT special_use='inbox' OR (special_use='none' AND included_in_inbox=1) "
+            "FROM folders WHERE folder_id=? AND binding_generation=?") ||
         !bindText(folder.get(), 1, folderId) ||
         !bindUnsigned(folder.get(), 2, bindingGeneration)) {
       result.error = StorageError::StorageFailure;
@@ -6257,6 +6434,7 @@ ImapMessageQueryResult EmailStorage::queryImapMessages(
       result.detail = sqliteDetail(database.get());
       return result;
     }
+    hideSnoozed = sqlite3_column_int(folder.get(), 0) != 0;
   }
   // Filter memberships before seeking. A native message may have several
   // labels in one account. Keep classified copies out of combined inboxes.
@@ -6266,11 +6444,14 @@ ImapMessageQueryResult EmailStorage::queryImapMessages(
   const auto excludedInboxFlags = nativeIds ? imapMessageFlagJunk : 0;
   QByteArray sql =
       "SELECT message_id,imap_uid,mod_sequence,internal_date_utc_ms,"
-      "rfc_size,rfc_message_id,thread_id,sender,recipients,subject,flags,folder_id FROM ";
-  if (unifiedRole.isEmpty()) {
-    sql += "messages WHERE folder_id=?1 AND binding_generation=?2 ";
+      "rfc_size,rfc_message_id,thread_id,sender,recipients,subject,flags,folder_id";
+  if (snoozed) {
+    sql += ",until_utc_ms FROM message_snoozes s CROSS JOIN messages m USING(message_id) "
+           "WHERE s.binding_generation=?2 AND s.until_utc_ms>?7 ";
+  } else if (unifiedRole.isEmpty()) {
+    sql += " FROM messages WHERE folder_id=?1 AND binding_generation=?2 ";
   } else {
-    sql += "(SELECT m.*";
+    sql += " FROM (SELECT m.*";
     if (nativeIds)
       sql += ",row_number() OVER(PARTITION BY m.imap_uid ORDER BY "
              "(f.special_use=?1) DESC,m.message_id) AS occurrence";
@@ -6281,6 +6462,8 @@ ImapMessageQueryResult EmailStorage::queryImapMessages(
            "AND (?1<>'inbox' OR (m.flags & ?6)=0)) WHERE ";
     sql += nativeIds ? "occurrence=1 " : "1 ";
   }
+  if (hideSnoozed)
+    sql += "AND message_id NOT IN (SELECT message_id FROM snoozed_members WHERE until_utc_ms>?7) ";
   sql += "AND (?3='' OR internal_date_utc_ms<?4 OR "
          "(internal_date_utc_ms=?4 AND message_id>?3)) "
          "ORDER BY internal_date_utc_ms DESC,message_id COLLATE BINARY LIMIT ?5";
@@ -6291,7 +6474,8 @@ ImapMessageQueryResult EmailStorage::queryImapMessages(
       !bindText(messages.get(), 3, beforeMessageId) ||
       sqlite3_bind_int64(messages.get(), 4, beforeUtcMs) != SQLITE_OK ||
       sqlite3_bind_int64(messages.get(), 5, limit) != SQLITE_OK ||
-      (!unifiedRole.isEmpty() && !bindUnsigned(messages.get(), 6, excludedInboxFlags))) {
+      (!unifiedRole.isEmpty() && !snoozed && !bindUnsigned(messages.get(), 6, excludedInboxFlags)) ||
+      ((snoozed || hideSnoozed) && sqlite3_bind_int64(messages.get(), 7, scheduleNowMs()) != SQLITE_OK)) {
     result.error = StorageError::StorageFailure;
     result.detail = sqliteDetail(database.get());
     return result;
@@ -6302,6 +6486,8 @@ ImapMessageQueryResult EmailStorage::queryImapMessages(
     if (auto read = readMailboxEnvelope(messages.get(), message, !unifiedRole.isEmpty());
         !read.ok())
       return {read};
+    if (snoozed)
+      message.snoozedUntilUtcMs = sqlite3_column_int64(messages.get(), 12);
     result.messages.push_back(std::move(message));
   }
   if (step != SQLITE_DONE) {
@@ -6359,6 +6545,7 @@ ConversationResult EmailStorage::conversations(const ProfileScope &scope,
   QByteArray eligible =
       " JOIN folders f ON f.folder_id=m.folder_id AND f.binding_generation=m.binding_generation "
       "WHERE m.binding_generation=?1 AND f.selectable=1 AND (m.flags & ?2)=0 "
+      "AND m.message_id NOT IN (SELECT message_id FROM snoozed_members WHERE until_utc_ms>?5) "
       "AND f.special_use IN ('inbox','sent','archive','none') AND ";
   if (adapter == u"gmail-api")
     eligible += "(f.server_name IN ('INBOX','SENT','hyprshelld_archive') "
@@ -6367,10 +6554,12 @@ ConversationResult EmailStorage::conversations(const ProfileScope &scope,
       "SELECT m.message_id,m.native_id,m.thread_id,m.rfc_message_id,h.thread_refs,"
       "m.internal_date_utc_ms FROM messages m "
       "LEFT JOIN message_reply_headers h ON h.message_id=m.message_id" + eligible;
+  const auto now = scheduleNowMs();
   const auto prepare = [&](Statement &query, const QByteArray &sql) {
     return query.prepare(db, sql.constData()) &&
            bindUnsigned(query.get(), 1, scope.generation) &&
-           bindUnsigned(query.get(), 2, excluded);
+           bindUnsigned(query.get(), 2, excluded) &&
+           sqlite3_bind_int64(query.get(), 5, now) == SQLITE_OK;
   };
   Statement anchor, relative, replies, peers;
   if (!prepare(anchor, links + "m.message_id=?3") ||

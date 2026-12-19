@@ -189,6 +189,9 @@ ApplicationWindow {
             canUndoOrganization = action !== "junk" && action !== "not-junk";
             organizationFinished(action, [], "", false, ids.length);
         }
+        readonly property bool changingSnooze: false
+        signal snoozeFinished(string messageId, string error)
+        function setSnooze(messageId, untilUtcMs) { snoozeFinished(messageId, ""); }
         property bool changingFlags: false
         signal messageFlagsFinished(string action, var failedIds, string error)
         function setMessageFlag(ids, action) {

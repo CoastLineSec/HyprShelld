@@ -61,6 +61,17 @@ TestCase {
                 property bool ready: true
                 property bool available: true
                 property bool busy: false
+                property bool changingSnooze: false
+                property var snoozes: []
+                signal snoozeFinished(string messageId, string error)
+                function setSnooze(messageId, untilUtcMs) {
+                    changingSnooze = true;
+                    snoozes.push([messageId, untilUtcMs]);
+                }
+                function finishSnooze(error = "") {
+                    changingSnooze = false;
+                    snoozeFinished(snoozes[snoozes.length - 1][0], error);
+                }
                 property bool organizing: false
                 property bool canUndoOrganization: false
                 property var moveRequests: []
@@ -2762,6 +2773,153 @@ TestCase {
         tryCompare(window.view, "selectedFolderId", "all");
         waitForRendering(window.view);
         return window;
+    }
+
+    function snoozeWindow(snoozed, compact = false) {
+        const window = openWindow({width: compact ? 480 : 1160, height: compact ? 480 : 820}, false);
+        const mail = window.mail;
+        const profiles = [
+            {profileId: "unified-inbox", role: "inbox", accountName: "All Inboxes", unified: true, syncEligible: true},
+            {profileId: "unified-snoozed", role: "snoozed", accountName: "Snoozed", unified: true, syncEligible: false}
+        ];
+        mail.profiles = profiles.concat(sampleProfiles().map(row =>
+            Object.assign({}, row, {syncEligible: true, draftScope: row.profileId})));
+        mail.folders = profiles.map(row => Object.assign({}, row, {folderId: row.profileId, name: row.accountName}));
+        const id = profiles[snoozed ? 1 : 0].profileId;
+        mail.messages = sampleMessages().slice(0, 2).map((row, index) => Object.assign({}, row, {
+            profileId: id, folderId: id, accountName: mail.profiles[index + 2].accountName, metadataOnly: true,
+            canSnooze: true, snoozedUntilUtcMs: snoozed ? Date.UTC(2027, 2, 12, 14, 30) : 0
+        }));
+        tryCompare(window.view, "selectedFolderId", "unified-inbox");
+        const sidebar = findChild(window, compact ? "emailCompactSidebar" : "emailWideSidebar");
+        tryVerify(() => !!findChild(sidebar, "emailProfile-" + id));
+        findChild(sidebar, "emailProfile-" + id).click();
+        tryCompare(window.view, "selectedFolderId", id);
+        const list = findChild(window, "emailMessageList");
+        tryVerify(() => !!findChild(list, "emailSnooze-0")?.enabled);
+        return window;
+    }
+
+    function test_snoozeInbox() {
+        const window = snoozeWindow(false, true);
+        const mail = window.mail;
+        const list = findChild(window, "emailMessageList");
+        const button = findChild(list, "emailSnooze-0");
+        mouseClick(button);
+        const dialog = findChild(window, "emailSnoozeDialog");
+        tryCompare(dialog, "opened", true);
+        compare(findChild(dialog, "emailSnoozeSubject").text, "Design notes");
+        compare(findChild(dialog, "emailSnoozeSubject").textFormat, Text.PlainText);
+        verify(findChild(dialog, "emailSnoozeHint").text.includes("count"));
+        const confirm = findChild(dialog, "emailSnoozeConfirm");
+        const day = findChild(dialog, "emailScheduleDate");
+        day.text = "2027-02-29";
+        verify(!confirm.enabled);
+        day.text = "2027-03-12";
+        findChild(dialog, "emailScheduleZoneSearch").text = "tokyo";
+        verify(!confirm.enabled);
+        findChild(dialog, "emailScheduleZone").activated(0);
+        verify(confirm.enabled);
+        waitForRendering(confirm);
+        const position = confirm.mapToItem(window.contentItem, 0, 0);
+        verify(position.y >= 0 && position.y + confirm.height <= window.height);
+        mouseClick(confirm);
+        dialog.submit(false);
+        verify(!window.view.requestClose());
+        compare(mail.snoozes, [["message-1", Date.UTC(2027, 2, 12, 0, 30)]]);
+        mail.finishSnooze();
+        tryCompare(dialog, "visible", false);
+        compare(mail.moveRequests.length, 0);
+        compare(mail.syncRequests.length, 0);
+        compare(mail.writes.length, 0);
+    }
+
+    function test_snoozeReschedule() {
+        const window = snoozeWindow(true);
+        const mail = window.mail;
+        const list = findChild(window, "emailMessageList");
+        compare(findChild(window, "emailRefresh").text, "Reload");
+        verify(!findChild(window, "emailSelectMessages").visible);
+        verify(findChild(list, "emailSnoozeUntil-0").text.includes("Returns"));
+        const reschedule = findChild(list, "emailSnooze-0");
+        compare(reschedule.text, "Reschedule…");
+        reschedule.click();
+        const dialog = findChild(window, "emailSnoozeDialog");
+        tryCompare(dialog, "opened", true);
+        const confirm = findChild(dialog, "emailSnoozeConfirm");
+        verify(!confirm.enabled);
+        verify(findChild(dialog, "emailScheduleSummary").text.includes("new return time"));
+        findChild(dialog, "emailScheduleTime").text = "10:30";
+        tryCompare(confirm, "enabled", true);
+        confirm.click();
+        compare(mail.snoozes, [["message-1", Date.UTC(2027, 2, 12, 15, 30)]]);
+        mail.finishSnooze("Check the current snooze time.");
+        tryCompare(findChild(dialog, "emailSnoozeError"), "visible", true);
+        verify(dialog.opened);
+        confirm.click();
+        mail.finishSnooze();
+        tryCompare(dialog, "visible", false);
+        compare(mail.snoozes.length, 2);
+        compare(mail.moveRequests.length, 0);
+    }
+
+    function test_snoozeEarlyReturn() {
+        const window = snoozeWindow(true, true);
+        const mail = window.mail;
+        const list = findChild(window, "emailMessageList");
+        const action = findChild(list, "emailReturnNow-0");
+        action.click();
+        compare(mail.snoozes, [["message-1", 0]]);
+        verify(!action.enabled);
+        mail.finishSnooze("Not saved");
+        const dialog = findChild(window, "emailSnoozeDialog");
+        tryCompare(dialog, "opened", true);
+        compare(findChild(dialog, "emailSnoozeError").text, "Not saved");
+        findChild(dialog, "emailSnoozeReturn").click();
+        mail.finishSnooze();
+        tryCompare(dialog, "visible", false);
+        compare(mail.snoozes, [["message-1", 0], ["message-1", 0]]);
+        compare(mail.syncRequests.length, 0);
+        compare(mail.moveRequests.length, 0);
+    }
+
+    function test_snoozeStaleKeyboard() {
+        const window = snoozeWindow(true);
+        const mail = window.mail;
+        const list = findChild(window, "emailMessageList");
+        list.currentIndex = 0;
+        list.forceActiveFocus();
+        keyClick(Qt.Key_S, Qt.ControlModifier | Qt.AltModifier);
+        const dialog = findChild(window, "emailSnoozeDialog");
+        tryCompare(dialog, "opened", true);
+        keyClick(Qt.Key_Escape);
+        tryCompare(dialog, "visible", false);
+        findChild(list, "emailSnooze-0").click();
+        tryCompare(dialog, "opened", true);
+        // A timer or account refresh removed this entry while it was being edited.
+        mail.messages = mail.messages.slice(1);
+        tryCompare(dialog, "visible", false);
+        dialog.submit(true);
+        compare(mail.snoozes.length, 0);
+    }
+
+    function test_snoozeReader() {
+        const window = snoozeWindow(false);
+        const mail = window.mail;
+        window.view.selectMessage("message-1");
+        const reader = findChild(window, "emailWideReader");
+        const snooze = findChild(reader, "emailSnoozeMessage");
+        tryVerify(() => snooze.visible && !snooze.enabled);
+        mail.reading = {messageId: "message-1", state: "loaded", sourceScope: "profile-1", replyReady: true};
+        tryCompare(snooze, "enabled", true);
+        snooze.click();
+        const dialog = findChild(window, "emailSnoozeDialog");
+        tryCompare(dialog, "opened", true);
+        findChild(dialog, "emailSnoozeConfirm").click();
+        mail.finishSnooze();
+        tryCompare(dialog, "visible", false);
+        tryCompare(window.view, "selectedMessageId", "");
+        compare(mail.snoozes.length, 1);
     }
 
     function openOrganization(window, button) {

@@ -2,6 +2,7 @@
 #include "emaild/email_storage.h"
 #include "email/email_client.h"
 
+#include <QDateTime>
 #include <QDBusArgument>
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -122,7 +123,7 @@ class EmaildMailboxServiceTest final : public QObject {
     const auto reply = watcher.reply();
     if (reply.type() == QDBusMessage::ErrorMessage)
       return {{QStringLiteral("error"), reply.errorName()}};
-    if (method == u"SetInboxFolder" || method == u"CancelAttachment")
+    if (method == u"SetInboxFolder" || method == u"SetSnooze" || method == u"CancelAttachment")
       return {{QStringLiteral("accepted"), reply.arguments().value(0)}};
     if (method == u"SaveDraft")
       return {{QStringLiteral("revision"), reply.arguments().value(0)}};
@@ -159,6 +160,8 @@ private slots:
   void cleanup() { engine.unregisterObject(emailObjectPath); }
   void projectsBoundedMetadataWithoutAuthorityIdentifiers();
   void mergesUnifiedInboxDeterministically();
+  void snoozeAcrossMailboxes();
+  void windowSnoozesLocally();
   void searchesBoundedLocalMailAcrossAccounts();
   void rejectsLateSearchAfterPeerLoss();
   void windowSearchesAndPagesThroughTheEngine();
@@ -276,6 +279,142 @@ void EmaildMailboxServiceTest::mergesUnifiedInboxDeterministically() {
            QStringLiteral("Second"));
   QCOMPARE(messages.at(1).toMap().value(QStringLiteral("messageId")).toString(),
            firstMessage);
+}
+
+void EmaildMailboxServiceTest::snoozeAcrossMailboxes() {
+  using namespace Qt::StringLiterals;
+  QTemporaryDir temp;
+  qint64 now = 1'900'000'020'000LL;
+  const auto until = now + 60000;
+  EmailStorage storage(temp.filePath(u"mail"_s), {}, [&] { return now; });
+  QVERIFY(storage.open().ok());
+  const auto home = binding(u"Home"_s);
+  auto work = binding(u"Work"_s);
+  work.backgroundEnabled = false;
+  const auto f1 = id(), f2 = id(), first = id(), second = id(), other = id();
+  seed(storage, home, f1, {envelope(first, 1, 3000), envelope(other, 2, 2000, true)});
+  seed(storage, work, f2, {envelope(second, 1, 4000)});
+  EmailEngineService service(storage, nullptr, [&](const auto &owner) {
+    return owner == app.baseService();
+  });
+  int workers = 0;
+  service.setSyncRuntime([&](auto, auto, auto) { ++workers; return false; }, {});
+  QVERIFY(engine.registerObject(emailObjectPath, &service,
+      QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals));
+  const auto snooze = [&](const EmailProfileBinding &account, const QString &folder,
+                           const QString &key, qint64 expected, qint64 next) {
+    return call(u"SetSnooze"_s, {account.profileId, account.bindingReceipt, account.bindingGeneration,
+                                 folder, key, expected, next}).value("accepted").toBool();
+  };
+  const auto page = [&](const QString &role, qint64 before = 0, const QString &cursor = {}) {
+    return call(u"GetUnifiedPage"_s, {role, before, cursor, 1u});
+  };
+  const auto inboxPage = [&] {
+    return call(u"GetMailboxPage"_s, {home.profileId, f1, 0LL, QString{}, 10u});
+  };
+  QSignalSpy changed(&service, &EmailEngineService::SnoozedChanged);
+  auto stale = home;
+  ++stale.bindingGeneration;
+  QVERIFY(!snooze(stale, f1, first, 0, until));
+  QVERIFY(!snooze(home, f2, second, 0, until));
+  QVERIFY(snooze(home, f1, first, 0, until));
+  QVERIFY(snooze(work, f2, second, 0, until));
+  QVERIFY(!snooze(home, f1, first, 0, until));
+  QCOMPARE(changed.size(), 2);
+  QCOMPARE(inboxPage()["messages"].toList().size(), 1);
+  QCOMPARE(inboxPage()["folders"].toList().first().toMap()["unread"].toULongLong(), 0ULL);
+  const auto ordinary = page(u"inbox"_s);
+  QVERIFY(!ordinary["hasMore"].toBool());
+  QCOMPARE(ordinary["messages"].toList().first().toMap()["messageId"], other);
+  const auto combined = page(u"snoozed"_s);
+  QVERIFY(combined["hasMore"].toBool());
+  QVERIFY(!combined["canFetchOlder"].toBool());
+  QCOMPARE(combined["messages"].toList().size(), 1);
+  const auto latest = combined["messages"].toList().first().toMap();
+  QCOMPARE(latest["messageId"], second);
+  QCOMPARE(latest["folderId"], f2);
+  QCOMPARE(latest["snoozedUntilUtcMs"].toLongLong(), until);
+  QVERIFY(!latest.contains("bindingReceipt") && !latest.contains("nativeId"));
+  const auto next = page(u"snoozed"_s, 4000, second);
+  QVERIFY(!next["hasMore"].toBool());
+  QCOMPARE(next["messages"].toList().first().toMap()["messageId"], first);
+  QVERIFY(call("RequestFolderSync", {id(), home.profileId, home.bindingReceipt,
+      home.bindingGeneration, u"snoozed"_s, false}).contains("error"));
+
+  QVERIFY(snooze(home, f1, first, until, until + 60000));
+  QVERIFY(!snooze(home, f1, first, until, 0));
+  QVERIFY(snooze(work, f2, second, until, 0));
+  QVERIFY(!snooze(work, f2, second, until, 0));
+  service.setSyncConditions({.sleeping = true});
+  now = until + 60000;
+  emit service.SnapshotChanged(storage.snapshot().revision);
+  QCOMPARE(changed.size(), 4);
+  service.setSyncConditions({.online = false});
+  QCOMPARE(changed.size(), 5);
+  QVERIFY(page(u"snoozed"_s)["messages"].toList().isEmpty());
+  QCOMPARE(inboxPage()["messages"].toList().size(), 2);
+  QCOMPARE(inboxPage()["folders"].toList().first().toMap()["unread"].toULongLong(), 1ULL);
+  emit service.SnapshotChanged(storage.snapshot().revision);
+  QCOMPARE(changed.size(), 5);
+  QCOMPARE(workers, 0);
+}
+
+void EmaildMailboxServiceTest::windowSnoozesLocally() {
+  using namespace Qt::StringLiterals;
+  QTemporaryDir temp;
+  qint64 now = QDateTime::currentMSecsSinceEpoch();
+  const auto until = (now / 60000 + 10) * 60000;
+  EmailStorage storage(temp.filePath(u"mail"_s), {}, [&] { return now; });
+  QVERIFY(storage.open().ok());
+  const auto account = binding(u"Local"_s);
+  const auto folder = id(), key = id();
+  const ProfileScope scope{account.profileId, account.bindingReceipt, account.bindingGeneration};
+  seed(storage, account, folder, {envelope(key, 1, now - 1000)});
+  const auto cached = storage.readMessage(scope, folder, key);
+  QVERIFY(cached.ok());
+  QVERIFY(storage.cacheMessageText(scope, cached.source, u"Read offline"_s).ok());
+  EmailEngineService service(storage, nullptr, [&](const auto &owner) {
+    return owner == app.baseService();
+  });
+  int workers = 0;
+  service.setSyncRuntime([&](auto, auto, auto) { ++workers; return false; }, {});
+  QVERIFY(engine.registerObject(emailObjectPath, &service,
+      QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals));
+  HyprShelld::EmailClient client(app, nullptr, [&](const auto &, const auto &owner) {
+    return owner == engine.baseService();
+  });
+  QSignalSpy completed(&client, &HyprShelld::EmailClient::snoozeFinished);
+  client.start();
+  QTRY_VERIFY(!client.busy() && client.messages().size() == 1);
+  QVERIFY(client.messages().first().toMap().value("canSnooze").toBool());
+  client.setSnooze(key, until);
+  QTRY_COMPARE(completed.size(), 1);
+  QCOMPARE(completed.last(), QVariantList({key, QString{}}));
+  QTRY_VERIFY(!client.busy() && client.messages().isEmpty());
+  client.selectProfile(u"unified-snoozed"_s);
+  QTRY_VERIFY(!client.busy() && client.messages().size() == 1);
+  QCOMPARE(client.messages().first().toMap().value("snoozedUntilUtcMs").toLongLong(), until);
+  client.synchronize(u"unified-snoozed"_s);
+  QTRY_VERIFY(!client.busy());
+  client.selectMessage(key);
+  QTRY_COMPARE(client.reading().value("state").toString(), u"cached"_s);
+  client.setSnooze(key, until + 60000);
+  QTRY_COMPARE(completed.size(), 2);
+  QTRY_VERIFY(!client.busy() && client.messages().size() == 1 &&
+       client.messages().first().toMap().value("snoozedUntilUtcMs").toLongLong() == until + 60000);
+  client.setSnooze(key, 0);
+  QTRY_COMPARE(completed.size(), 3);
+  QTRY_VERIFY(!client.busy() && client.messages().isEmpty());
+  client.selectProfile(account.profileId);
+  QTRY_VERIFY(!client.busy() && client.messages().size() == 1);
+  client.setSnooze(key, until);
+  QTRY_COMPARE(completed.size(), 4);
+  QTRY_VERIFY(!client.busy() && client.messages().isEmpty());
+  now = until;
+  emit service.SnapshotChanged(storage.snapshot().revision);
+  QTRY_VERIFY(!client.busy() && client.messages().size() == 1);
+  QCOMPARE(storage.readMessage(scope, folder, key).source, cached.source);
+  QCOMPARE(workers, 0);
 }
 
 void EmaildMailboxServiceTest::unifiedMailboxesPreserveAliasesAcrossProviders() {

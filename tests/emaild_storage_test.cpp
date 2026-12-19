@@ -180,9 +180,20 @@ void requirePrivateTree(const QString &root, const QString &profileId) {
   QCOMPARE(mode(profile + QStringLiteral("/recovery")), mode_t(0700));
 }
 
+[[nodiscard]] bool restoreBeforeSnoozes(const QString &database) {
+  return createLegacyDatabase(database, R"SQL(
+DROP TRIGGER discard_changed_snooze;
+DROP TRIGGER discard_folder_snoozes;
+DROP VIEW snoozed_members;
+DROP TABLE message_snoozes;
+DROP INDEX messages_by_native;
+PRAGMA user_version=23;
+)SQL");
+}
+
 // Undo only the mailbox migration when constructing older draft fixtures.
 [[nodiscard]] bool restoreLegacyMailboxSchema(const QString &database) {
-  return createLegacyDatabase(database, R"SQL(
+  return restoreBeforeSnoozes(database) && createLegacyDatabase(database, R"SQL(
 DROP TABLE message_keywords;
 DROP INDEX messages_imap_uid;
 DROP INDEX messages_recent;
@@ -243,6 +254,9 @@ private slots:
   void syncSettingsFollowBackgroundGrant();
   void notificationOptInAfterUpgrade();
   void notificationMessagesRespectScopeAndPreview();
+  void snoozeLifecycle();
+  void snoozeInboxEligibility();
+  void snoozeNativeCopies();
   void arrivalBaselineOnUpgradeAndRestart();
   void imapArrivalsCommitOnce();
   void apiArrivalAliasesAndBackgroundPaging();
@@ -452,6 +466,249 @@ void EmaildStorageTest::notificationOptInAfterUpgrade() {
   storage.close();
   QVERIFY(storage.open().ok());
   QCOMPARE(storage.snapshot().profiles.first().syncSettings, enabled);
+}
+
+void EmaildStorageTest::snoozeLifecycle() {
+  QTemporaryDir temporary;
+  qint64 now = 1'800'000'000'000LL;
+  const auto due = now + 60'000;
+  const auto later = due + 60'000;
+  QString fault;
+  EmailStorage storage(temporary.filePath("emaild"), [&](QStringView point) {
+    return point == fault;
+  }, [&] { return now; });
+  const auto profile = binding();
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+  const auto path = storage.rootPath() + "/profiles/" + scope.profileId + "/mail.sqlite";
+  const auto inbox = imapFolder();
+  const auto first = imapMessage(1, u"First", 500);
+  const auto second = imapMessage(2, u"Second", 400);
+  const auto third = imapMessage(3, u"Third", 300);
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  QVERIFY(storage.replaceImapFolderInventory(scope.profileId, scope.bindingReceipt, 1, {inbox}).ok());
+  QVERIFY(storage.applyImapEnvelopeBatch(scope.profileId, scope.bindingReceipt, 1,
+      imapBatch(inbox.folderId, {first, second, third})).ok());
+  const auto before = storage.queryImapFolders(scope.profileId, scope.bindingReceipt, 1);
+  QVERIFY(before.ok());
+  storage.close();
+  QVERIFY(restoreBeforeSnoozes(path));
+  QVERIFY(storage.open().ok());
+  const auto check = [&] { return storage.reconcileSnoozes(scope); };
+  const auto set = [&](const auto &message, qint64 expected, qint64 next) {
+    return storage.setSnooze(scope, inbox.folderId, message.messageId, expected, next);
+  };
+  const auto page = [&](QStringView role, qint64 cursor = 0, QStringView id = {}) {
+    return storage.queryImapMessages(scope.profileId, scope.bindingReceipt, 1, {}, 1, cursor, id, role);
+  };
+  const auto visible = [&](bool mailbox) {
+    return storage.queryImapFolders(scope.profileId, scope.bindingReceipt, 1, mailbox);
+  };
+  QVERIFY(visible(false).ok());
+  QCOMPARE(userVersion(path), int(emailStorageSchemaVersion));
+  QVERIFY(check().ok());
+  QCOMPARE(check().nextUtcMs, 0);
+  QCOMPARE(set(first, 0, now).error, StorageError::InvalidValue);
+  QCOMPARE(set(first, 0, due + 1).error, StorageError::InvalidValue);
+  QCOMPARE(set(first, 0, 0).error, StorageError::InvalidValue);
+  QCOMPARE(storage.setSnooze({profile.profileId, id(), 1}, inbox.folderId, first.messageId, 0, due).error,
+           StorageError::Conflict);
+  QVERIFY(set(first, 0, due).ok());
+  QCOMPARE(set(first, 0, later).error, StorageError::Conflict);
+  QCOMPARE(set(first, later, 0).error, StorageError::Conflict);
+  fault = "snooze-before-commit";
+  QVERIFY(!set(first, due, later).ok());
+  QCOMPARE(check().nextUtcMs, due);
+  fault.clear();
+  QVERIFY(set(first, due, later).ok());
+  QVERIFY(!set(first, due, 0).ok());
+  QVERIFY(set(second, 0, due).ok());
+
+  storage.close();
+  QVERIFY(storage.open().ok());
+  const auto resumed = check();
+  QVERIFY(resumed.ok());
+  QCOMPARE(resumed.nextUtcMs, due);
+  QCOMPARE(resumed.returned, 0);
+  const auto hidden = page(u"snoozed");
+  QVERIFY2(hidden.ok(), qPrintable(hidden.detail));
+  QCOMPARE(hidden.messages.size(), 1);
+  QCOMPARE(hidden.messages.first().messageId, first.messageId);
+  QCOMPARE(hidden.messages.first().sourceFolderId, inbox.folderId);
+  QCOMPARE(hidden.messages.first().snoozedUntilUtcMs, later);
+  const auto next = page(u"snoozed", first.internalDateUtcMs, first.messageId);
+  QCOMPARE(next.messages.size(), 1);
+  QCOMPARE(next.messages.first().messageId, second.messageId);
+  QCOMPARE(next.messages.first().snoozedUntilUtcMs, due);
+  const auto active = page(u"inbox");
+  QCOMPARE(active.messages.size(), 1);
+  QCOMPARE(active.messages.first().messageId, third.messageId);
+  const auto local = storage.queryImapMessages(scope.profileId, scope.bindingReceipt, 1, inbox.folderId, 1);
+  QCOMPARE(local.messages, QVector<ImapMessageEnvelope>{third});
+  QCOMPARE(visible(false).folders, before.folders);
+  const auto badges = visible(true);
+  QCOMPARE(badges.folders.size(), 1);
+  QCOMPARE(badges.folders.first().folder.unreadMessages.value_or(0), 2ULL);
+  QVERIFY(set(second, due, 0).ok());
+  QCOMPARE(check().nextUtcMs, later);
+  now = due;
+  QCOMPARE(check().returned, 0);
+
+  storage.close();
+  now = later + 1;
+  QVERIFY(storage.open().ok());
+  const auto overdue = page(u"snoozed");
+  QVERIFY(overdue.ok() && overdue.messages.isEmpty());
+  const auto restored = page(u"inbox");
+  QCOMPARE(restored.messages.size(), 1);
+  QCOMPARE(restored.messages.first().messageId, first.messageId);
+  QCOMPARE(visible(true).folders, before.folders);
+  QVERIFY(!set(first, later, later + 60'000).ok());
+  fault = "snooze-return-before-commit";
+  const auto interrupted = check();
+  QVERIFY(!interrupted.ok());
+  QCOMPARE(interrupted.returned, 0);
+  fault.clear();
+  QCOMPARE(check().returned, 1);
+  QCOMPARE(check().returned, 0);
+  QCOMPARE(check().nextUtcMs, 0);
+  QCOMPARE(visible(false).folders, before.folders);
+  QCOMPARE(scalar(path, "SELECT count(*) FROM offline_mutations"), 0);
+  QCOMPARE(storage.queryImapMessages(scope.profileId, scope.bindingReceipt, 1, inbox.folderId, 3).messages,
+           (QVector<ImapMessageEnvelope>{first, second, third}));
+}
+
+void EmaildStorageTest::snoozeInboxEligibility() {
+  QTemporaryDir temporary;
+  qint64 now = 1'800'000'000'000LL;
+  const auto due = now + 60'000;
+  EmailStorage storage(temporary.filePath("emaild"), {}, [&] { return now; });
+  auto profile = binding();
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+  auto inbox = imapFolder();
+  const auto label = imapFolder(u"Receipts");
+  const auto other = imapFolder(u"Other");
+  auto sent = imapFolder(u"Sent");
+  sent.specialUse = "sent";
+  auto candidate = imapMessage(1, u"Candidate");
+  auto junk = imapMessage(3, u"Junk");
+  junk.systemFlags = imapMessageFlagJunk;
+  auto deleted = imapMessage(5, u"Deleted");
+  deleted.systemFlags = imapMessageFlagDeleted;
+  auto draft = imapMessage(7, u"Draft");
+  draft.systemFlags = imapMessageFlagDraft;
+  const auto copy = imapMessage(1, u"Other copy");
+  const auto outbound = imapMessage(1, u"Outbound");
+  const auto inventory = [&] {
+    return storage.replaceImapFolderInventory(scope.profileId, scope.bindingReceipt, 1,
+                                              {inbox, label, other, sent});
+  };
+  const auto save = [&](const auto &folder, const QVector<ImapMessageEnvelope> &messages) {
+    return storage.applyImapEnvelopeBatch(scope.profileId, scope.bindingReceipt, 1,
+                                          imapBatch(folder.folderId, messages, folder.uidValidity));
+  };
+  const auto snooze = [&](const auto &folder, const auto &message) {
+    return storage.setSnooze(scope, folder.folderId, message.messageId, 0, due);
+  };
+  const auto next = [&] { return storage.reconcileSnoozes(scope); };
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  QVERIFY(inventory().ok());
+  QVERIFY(save(inbox, {candidate, junk, deleted, draft}).ok());
+  QVERIFY(save(label, {copy}).ok());
+  QVERIFY(save(sent, {outbound}).ok());
+  for (const auto &excluded : {junk, deleted, draft})
+    QVERIFY(!snooze(inbox, excluded).ok());
+  QVERIFY(!snooze(label, copy).ok());
+  QVERIFY(!snooze(sent, outbound).ok());
+  QVERIFY(!snooze(other, candidate).ok());
+  QVERIFY(storage.setInboxFolder(scope.profileId, scope.bindingReceipt, 1, label.folderId, true).ok());
+  QVERIFY(snooze(label, copy).ok());
+  QVERIFY(snooze(inbox, candidate).ok());
+  ++inbox.uidValidity;
+  QVERIFY(inventory().ok());
+  const auto pending = storage.queryImapMessages(scope.profileId, scope.bindingReceipt, 1, {},
+                                                  5, 0, {}, u"snoozed");
+  QCOMPARE(pending.messages.size(), 1);
+  QCOMPARE(pending.messages.first().messageId, copy.messageId);
+  QVERIFY(storage.setInboxFolder(scope.profileId, scope.bindingReceipt, 1, label.folderId, false).ok());
+  QCOMPARE(next().nextUtcMs, 0);
+  candidate.messageId = id();
+  QVERIFY(save(inbox, {candidate}).ok());
+  QVERIFY(snooze(inbox, candidate).ok());
+  candidate.systemFlags = imapMessageFlagJunk;
+  QVERIFY(save(inbox, {candidate}).ok());
+  now = due;
+  const auto status = next();
+  QVERIFY(status.ok());
+  QCOMPARE(status.returned, 0);
+  QCOMPARE(status.nextUtcMs, 0);
+}
+
+void EmaildStorageTest::snoozeNativeCopies() {
+  QTemporaryDir temporary;
+  qint64 now = 1'800'000'000'000LL;
+  const auto due = now + 60'000;
+  EmailStorage storage(temporary.filePath("emaild"), {}, [&] { return now; });
+  auto profile = binding();
+  profile.adapterKind = QStringLiteral("gmail-api");
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+  const auto inbox = imapFolder();
+  const auto label = imapFolder(u"Orders");
+  auto candidate = imapMessage(1, u"Order details", 1'700'000'000'000LL);
+  candidate.nativeId = "provider-1";
+  auto copy = candidate;
+  copy.messageId = id();
+  auto other = imapMessage(3, u"Delivery", 1'700'000'060'000LL);
+  other.nativeId = "provider-3";
+  other.threadId = candidate.threadId;
+  const auto save = [&](const auto &folder, const QVector<ImapMessageEnvelope> &messages) {
+    auto batch = imapBatch(folder.folderId, messages, 41, u"api:");
+    batch.apiPage = ImapEnvelopeBatch::ApiPage::First;
+    return storage.applyImapSync(scope.profileId, scope.bindingReceipt, 1, {inbox, label}, batch);
+  };
+  const auto combined = [&](QStringView role) {
+    return storage.queryImapMessages(scope.profileId, scope.bindingReceipt, 1, {}, 10, 0, {}, role, true);
+  };
+  const auto alerts = [&] { return storage.notificationMessages(scope, {candidate.messageId, copy.messageId}); };
+  const auto thread = [&] { return storage.conversations(scope, {other.messageId}); };
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  QVERIFY(storage.setSyncSettings(scope, {5, false, false, true, QStringLiteral("subject")}).ok());
+  QVERIFY(save(inbox, {candidate, other}).ok());
+  QVERIFY(storage.setInboxFolder(scope.profileId, scope.bindingReceipt, 1, label.folderId, true).ok());
+  QVERIFY(save(label, {copy}).ok());
+  QCOMPARE(thread().groups.size(), 1);
+  QVERIFY(!alerts().messages.isEmpty());
+  QVERIFY(storage.setSnooze(scope, inbox.folderId, candidate.messageId, 0, due).ok());
+  QVERIFY(!storage.setSnooze(scope, label.folderId, copy.messageId, 0, due).ok());
+  const auto hidden = combined(u"snoozed");
+  QCOMPARE(hidden.messages.size(), 1);
+  QCOMPARE(hidden.messages.first().messageId, candidate.messageId);
+  const auto visible = combined(u"inbox");
+  QCOMPARE(visible.messages.size(), 1);
+  QCOMPARE(visible.messages.first().messageId, other.messageId);
+  const auto alias = storage.queryImapMessages(scope.profileId, scope.bindingReceipt, 1, label.folderId, 10);
+  QVERIFY(alias.ok() && alias.messages.isEmpty());
+  const auto suppressed = alerts();
+  QVERIFY(suppressed.ok() && suppressed.messages.isEmpty());
+  const auto collapsed = thread();
+  QVERIFY(collapsed.ok() && collapsed.groups.isEmpty());
+  QVERIFY(save(inbox, {candidate, other}).ok());
+  // The older source is outside a partial refresh, then absent from a
+  // complete result. Only the latter can invalidate the local reminder.
+  auto head = imapBatch(inbox.folderId, {other}, 41, u"api:next");
+  head.apiPage = ImapEnvelopeBatch::ApiPage::First;
+  QVERIFY(storage.applyImapSync(scope.profileId, scope.bindingReceipt, 1, {inbox, label}, head).ok());
+  QCOMPARE(combined(u"snoozed").messages.size(), 1);
+  QCOMPARE(storage.reconcileSnoozes(scope).nextUtcMs, due);
+  QVERIFY(save(inbox, {other}).ok());
+  now = due;
+  const auto expired = storage.reconcileSnoozes(scope);
+  QVERIFY(expired.ok());
+  QCOMPARE(expired.returned, 0);
+  QCOMPARE(expired.nextUtcMs, 0);
+  QCOMPARE(combined(u"inbox").messages.size(), 2);
 }
 
 void EmaildStorageTest::notificationMessagesRespectScopeAndPreview() {
@@ -4892,6 +5149,7 @@ void EmaildStorageTest::pagesLargeMailboxAcrossMigration() {
   const auto database = root + QStringLiteral("/profiles/") + profile.profileId +
                         QStringLiteral("/mail.sqlite");
   QCOMPARE(scalar(database, "SELECT count(*) FROM recent_arrivals"), qint64(4096));
+  QVERIFY(restoreBeforeSnoozes(database));
   QVERIFY(createLegacyDatabase(database, R"SQL(
 DROP TRIGGER discard_changed_message_text;
 DROP TABLE message_text;
@@ -5103,6 +5361,7 @@ void EmaildStorageTest::upgradedHeadersGainNativeIdsWithoutLosingTheirLocalIds()
   const auto database = storage.rootPath() + QStringLiteral("/profiles/") +
                         scope.profileId + QStringLiteral("/mail.sqlite");
   storage.close();
+  QVERIFY(restoreBeforeSnoozes(database));
   QVERIFY(createLegacyDatabase(database, R"SQL(
 DROP TRIGGER discard_changed_message_text;
 DROP TABLE message_text;

@@ -217,6 +217,16 @@
       <arg name="directory" type="a{sv}" direction="out"/>
       <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
     </method>
+    <method name="SetSnooze">
+      <arg name="profileId" type="s" direction="in"/>
+      <arg name="bindingReceipt" type="s" direction="in"/>
+      <arg name="generation" type="t" direction="in"/>
+      <arg name="folderId" type="s" direction="in"/>
+      <arg name="messageId" type="s" direction="in"/>
+      <arg name="expectedUntilUtcMs" type="x" direction="in"/>
+      <arg name="untilUtcMs" type="x" direction="in"/>
+      <arg name="accepted" type="b" direction="out"/>
+    </method>
     <method name="SetInboxFolder">
       <arg name="profileId" type="s" direction="in"/>
       <arg name="bindingReceipt" type="s" direction="in"/>
@@ -415,6 +425,7 @@
     </method>
     <signal name="SyncStatusChanged"/>
     <signal name="OutboxChanged"/>
+    <signal name="SnoozedChanged"/>
     <signal name="SnapshotChanged">
       <arg name="revision" type="t"/>
     </signal>

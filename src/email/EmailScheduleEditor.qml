@@ -9,8 +9,10 @@ ColumnLayout {
     id: root
 
     required property var mail
-    required property var draft
-    required property bool backgroundAllowed
+    property double initialUtcMs: 0
+    property string initialZone: ""
+    property bool snoozing: false
+    property bool backgroundAllowed: false
     property string selectedZone: ""
     property int refresh: 0
     readonly property var zones: {
@@ -24,19 +26,19 @@ ColumnLayout {
             return {};
         return mail.scheduleTime(day.text, clock.draftText, selectedZone);
     }
-    readonly property bool unchanged: !!draft.scheduleId && draft.timeZone === selectedZone
-        && draft.scheduledUtcMs === proposed.scheduledUtcMs
-    readonly property string problem: !backgroundAllowed
+    readonly property bool unchanged: initialUtcMs > 0 && initialUtcMs === proposed.scheduledUtcMs
+        && (snoozing || initialZone === selectedZone)
+    readonly property string problem: !snoozing && !backgroundAllowed
         ? qsTr("Enable background access for this account in Online Accounts to schedule email.")
         : !zones.length ? qsTr("No matching time zones. Try a city, region or UTC.")
         : search.text.trim() ? qsTr("Choose a matching time zone or clear the search.")
-        : proposed.error || (unchanged ? qsTr("Choose a new delivery time.") : "")
+        : proposed.error || (unchanged ? (snoozing ? qsTr("Choose a new return time.") : qsTr("Choose a new delivery time.")) : "")
     readonly property bool valid: !problem && !!proposed.scheduledUtcMs && !!proposed.label
         && !day.inputMethodComposing && !search.inputMethodComposing && !zonePicker.popup.visible
 
     spacing: 8
     Component.onCompleted: {
-        const initial = mail.scheduleFields(draft.scheduledUtcMs || 0, draft.timeZone || "");
+        const initial = mail.scheduleFields(initialUtcMs, initialZone);
         day.text = initial.date;
         clock.text = initial.time;
         selectedZone = initial.timeZone;
@@ -80,7 +82,7 @@ ColumnLayout {
             Layout.preferredWidth: 164
             implicitHeight: 44
             placeholderText: qsTr("YYYY-MM-DD")
-            Accessible.name: qsTr("Delivery date, year-month-day")
+            Accessible.name: root.snoozing ? qsTr("Return date, year-month-day") : qsTr("Delivery date, year-month-day")
             selectByMouse: true
         }
         TimeInput {
@@ -89,7 +91,7 @@ ColumnLayout {
             Layout.fillWidth: true
             Layout.minimumWidth: 210
             Layout.preferredWidth: 248
-            accessibleLabel: qsTr("Delivery time")
+            accessibleLabel: root.snoozing ? qsTr("Return time") : qsTr("Delivery time")
         }
         Caption {
             text: qsTr("Time zone")
@@ -124,7 +126,7 @@ ColumnLayout {
             onModelChanged: currentIndex = Qt.binding(() => root.zones.indexOf(root.selectedZone))
             displayText: search.text.trim() ? qsTr("Matches (%1)").arg(root.zones.length)
                 : root.selectedZone.replace(/_/g, " ")
-            Accessible.name: qsTr("Delivery time zone")
+            Accessible.name: root.snoozing ? qsTr("Return time zone") : qsTr("Delivery time zone")
             onActivated: index => {
                 if (root.zones[index]) {
                     root.selectedZone = root.zones[index];

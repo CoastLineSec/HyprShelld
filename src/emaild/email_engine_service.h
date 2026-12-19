@@ -177,6 +177,10 @@ public slots:
                                           qulonglong bindingGeneration,
                                           const QString &identityId,
                                           const QVariantMap &signature);
+  [[nodiscard]] bool SetSnooze(
+      const QString &profileId, const QString &bindingReceipt, qulonglong generation,
+      const QString &folderId, const QString &messageId, qlonglong expectedUntilUtcMs,
+      qlonglong untilUtcMs);
   [[nodiscard]] bool SetInboxFolder(
       const QString &profileId, const QString &bindingReceipt,
       qulonglong bindingGeneration, const QString &folderId, bool included);
@@ -258,6 +262,7 @@ public slots:
 signals:
   void SyncStatusChanged();
   void OutboxChanged();
+  void SnoozedChanged();
   void SnapshotChanged(qulonglong revision);
   void AuthorityChanged(bool available);
   void MailboxChanged(const QString &profileId, const QString &state,
@@ -353,6 +358,10 @@ private:
   void armDeliveries();
   void runScheduledSends();
   QTimer deliveryTimer_;
+  void reconcileSnoozes(const EmailStorageSnapshot &snapshot);
+  void armSnoozes();
+  qint64 snoozeDeadline_ = 0;
+  QTimer snoozeTimer_;
   QMap<QString, ScheduledSend> deliveries_;
   QMap<QString, QString> attemptedDeliveries_;
   qint64 deliveryCutoff_ = 0;

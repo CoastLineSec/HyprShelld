@@ -85,7 +85,7 @@ TestCase {
         for (const style of ["fluid", "structured", "precise", "simple"]) {
             const mode = ["fluid", "precise"].includes(style) ? "dark" : "light";
             for (const layout of ["wide", "compact"]) {
-                for (const state of ["flags", "flag-retry", "organize", "move", "undo", "junk", "not-junk", "all-junk", "conversation", "expanded", "grouping", "search", "filters", "history", "background", "permission", "notifications", "spelling", "suggestions", "dictionary", "signatures", "signed", "autocomplete", "recipients", "mailto", "linked", "templates", "template-editor"])
+                for (const state of ["snooze", "snoozed", "flags", "flag-retry", "organize", "move", "undo", "junk", "not-junk", "all-junk", "conversation", "expanded", "grouping", "search", "filters", "history", "background", "permission", "notifications", "spelling", "suggestions", "dictionary", "signatures", "signed", "autocomplete", "recipients", "mailto", "linked", "templates", "template-editor"])
                     rows.push({tag: state + "-" + style + "-" + layout, mode, state, style, layout});
                 rows.push({tag: "received-" + style + "-" + layout, mode, state: "received", style, layout});
                 rows.push({tag: "reply-" + style + "-" + layout, mode, state: "reply", style, layout});
@@ -300,6 +300,68 @@ TestCase {
         wait(ControlMetrics.popupDuration);
     }
 
+    function exerciseSnooze(window, snoozed) {
+        const mail = window.mail;
+        const role = snoozed ? "snoozed" : "inbox";
+        const profileId = "unified-" + role;
+        const folderId = profileId;
+        const names = {inbox: "All Inboxes", sent: "All Sent", trash: "All Trash", junk: "All Junk", snoozed: "Snoozed"};
+        mail.profiles = Object.keys(names).map(key => ({profileId: "unified-" + key,
+            accountName: names[key], role: key, unified: true, syncEligible: key !== "snoozed"}))
+            .concat(profiles().map(senderProfile));
+        mail.folders = [{profileId, folderId, name: names[role], role}];
+        const subjects = ["Paper samples for Saturday", "Mountain wallpaper studies", "This week at a glance", "Final proofs for the gallery"];
+        mail.messages = messages().map((row, index) => Object.assign({}, row, {
+            profileId, folderId, subject: subjects[index], canSnooze: true, metadataOnly: true,
+            accountName: row.profileId === "studio" ? "Studio" : "CoastLine",
+            folderName: index === 0 ? "Creative" : "Inbox",
+            snoozedUntilUtcMs: snoozed ? mail.workshopTime + 86400000 * index : 0
+        }));
+        window.view.selectProfile(profileId);
+        tryCompare(window.view, "selectedFolderId", folderId);
+        const list = findChild(window, "emailMessageList");
+        tryVerify(() => !!findChild(list, "emailSnooze-0")?.enabled);
+        const action = findChild(list, "emailSnooze-0");
+        if (!window.view.compact) {
+            window.view.selectMessage("design");
+            mail.reading = {messageId: "design", state: "loaded", sourceScope: "coastline",
+                replyReady: true, plainText: "Hi Alex,\n\nThe samples are ready. Can you pick them up on Friday? I’ll be at the studio all morning.\n\nThanks,\nAvery"};
+            const reader = findChild(window, "emailWideReader");
+            tryVerify(() => findChild(reader, "emailSnoozeMessage").enabled);
+            compare(findChild(reader, "emailReturnMessage").visible, snoozed);
+            compare(findChild(reader, "emailToggleStar").visible, !snoozed);
+        }
+        if (snoozed) {
+            compare(findChild(window, "emailRefresh").text, "Reload");
+            verify(!findChild(window, "emailSelectMessages").visible);
+            verify(findChild(list, "emailSnoozeUntil-0").text.includes("Returns"));
+            compare(action.text, "Reschedule…");
+            const early = findChild(list, "emailReturnNow-0");
+            verify(early.visible && early.enabled);
+            verify(waitForRendering(list));
+            const point = early.mapToItem(list, 0, 0);
+            verify(point.x >= -0.5 && point.x + early.width <= list.width + 0.5);
+            verify(point.y >= -0.5 && point.y + early.height <= list.height + 0.5);
+        } else {
+            tryVerify(() => action.contentItem.width >= 16 && action.contentItem.height >= 16);
+            action.click();
+            const dialog = findChild(window, "emailSnoozeDialog");
+            tryCompare(dialog, "opened", true);
+            verify(waitForRendering(dialog.contentItem));
+            compare(findChild(dialog, "emailSnoozeSubject").text, subjects[0]);
+            compare(findChild(dialog, "emailScheduleSummary").text, mail.scheduleFields(0, "").label);
+            verify(findChild(dialog, "emailSnoozeConfirm").enabled);
+            for (const name of ["emailScheduleDate", "emailScheduleTime", "emailScheduleZone",
+                                "emailSnoozeHint", "emailSnoozeConfirm"]) {
+                const control = findChild(dialog, name);
+                verify(control.visible);
+                const point = control.mapToItem(window.captureRoot, 0, 0);
+                verify(point.x >= -0.5 && point.x + control.width <= window.width + 0.5);
+                verify(point.y >= -0.5 && point.y + control.height <= window.height + 0.5);
+            }
+        }
+    }
+
     function test_capture(data) {
         ShellTheme.previewMode = data.mode;
         if (data.style) {
@@ -321,7 +383,9 @@ TestCase {
         window.view.LayoutMirroring.enabled = data.layout === "rtl";
         window.view.LayoutMirroring.childrenInherit = true;
 
-        if (["mailto", "linked"].includes(data.state)) {
+        if (["snooze", "snoozed"].includes(data.state)) {
+            exerciseSnooze(window, data.state === "snoozed");
+        } else if (["mailto", "linked"].includes(data.state)) {
             exerciseMailto(window, data.state);
         } else if (["recipients", "autocomplete"].includes(data.state)) {
             exerciseRecipients(window, data.state);

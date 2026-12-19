@@ -35,6 +35,10 @@ ShellSectionBackground {
     property bool canManage: false
     property bool canOrganize: false
     signal organizeRequested(var ids)
+    property bool snoozeReady: false
+    signal snoozeRequested(string messageId, bool early)
+    readonly property string focusedMessageId: list.visible && list.activeFocus && list.currentIndex >= 0
+        ? rows[list.currentIndex]?.messageId || "" : ""
     property bool changingFlags: false
     property bool selecting: false
     property var selection: []
@@ -567,6 +571,10 @@ ShellSectionBackground {
                 readonly property bool selected: summary
                     ? (!modelData.opened && !root.selecting && modelData.memberIds.includes(root.selectedMessageId))
                     : root.selecting ? root.selection.includes(modelData.messageId) : root.selectedMessageId === modelData.messageId
+                readonly property bool showSnooze: !root.results && !root.selecting && modelData.canSnooze === true
+                readonly property bool snoozed: root.role === "snoozed" && !!modelData.snoozedUntilUtcMs
+                readonly property string returnLabel: snoozed
+                    ? qsTr("Returns %1").arg(ShellTime.formatDateTime(new Date(modelData.snoozedUntilUtcMs), false)) : ""
                 readonly property bool sent: !root.results && !summary
                     && (childMessage ? modelData.conversationSent === true : root.role === "sent")
                 readonly property bool hasAttachment: modelData.hasAttachment === true || modelData.hasAttachments === true
@@ -606,12 +614,13 @@ ShellSectionBackground {
                 horizontalPadding: ControlMetrics.precise ? 8 : 10
                 verticalPadding: root.density === "compact" ? 5 : ControlMetrics.precise ? 7 : ControlMetrics.fluid ? 11 : 9
                 Accessible.name: [summary ? (modelData.opened ? qsTr("Collapse conversation") : qsTr("Expand conversation"))
-                    : modelData.unread ? qsTr("Unread") : "", context, sender, subject, snippet, received,
+                    : modelData.unread ? qsTr("Unread") : "", context, sender, subject, snippet, received, returnLabel,
                     hasAttachment ? qsTr("Has attachment") : "", modelData.flagged ? qsTr("Starred") : ""].filter(Boolean).join(" · ")
                 Accessible.selected: selected
                 Accessible.description: summary ? modelData.partial
                     ? qsTr("Choose individual messages in this conversation.")
-                    : qsTr("Right expands, Left collapses. Ctrl+Space selects the expanded conversation.") : ""
+                    : qsTr("Right expands, Left collapses. Ctrl+Space selects the expanded conversation.")
+                    : showSnooze ? (snoozed ? qsTr("Ctrl+Alt+S to reschedule or return now.") : qsTr("Ctrl+Alt+S to snooze.")) : ""
                 Keys.onSpacePressed: event => {
                     if ((event.modifiers & Qt.ControlModifier) && root.canSelect)
                         root.toggle(index);
@@ -765,6 +774,53 @@ ShellSectionBackground {
                             font.pixelSize: 12
                         }
                         RowLayout {
+                            Layout.fillWidth: true
+                            Layout.topMargin: 3
+                            spacing: 6
+                            visible: row.snoozed
+                            EmailIcon {
+                                name: "snoozed"
+                                color: ShellTheme.accentText
+                                implicitWidth: 15
+                                implicitHeight: 15
+                            }
+                            Label {
+                                objectName: "emailSnoozeUntil-" + row.index
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                text: row.returnLabel
+                                textFormat: Text.PlainText
+                                color: ShellTheme.accentText
+                                font.pixelSize: 12
+                                font.weight: Font.Medium
+                                wrapMode: Text.Wrap
+                            }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Layout.topMargin: 4
+                            visible: row.snoozed && row.showSnooze
+                            spacing: 6
+                            EmailButton {
+                                objectName: row.snoozed ? "emailSnooze-" + row.index : ""
+                                text: qsTr("Reschedule…")
+                                Accessible.description: qsTr("Change return time · Ctrl+Alt+S")
+                                implicitHeight: 32
+                                horizontalPadding: 10
+                                enabled: root.snoozeReady
+                                onClicked: root.snoozeRequested(row.modelData.messageId, false)
+                            }
+                            EmailButton {
+                                objectName: "emailReturnNow-" + row.index
+                                text: qsTr("Return now")
+                                implicitHeight: 32
+                                horizontalPadding: 10
+                                enabled: root.snoozeReady
+                                onClicked: root.snoozeRequested(row.modelData.messageId, true)
+                            }
+                            Item { Layout.fillWidth: true }
+                        }
+                        RowLayout {
                             visible: row.summary && !!row.modelData.opened && root.canManage
                             Layout.fillWidth: true
                             Label {
@@ -796,6 +852,32 @@ ShellSectionBackground {
                             }
                         }
                     }
+                    EmailButton {
+                        id: snoozeButton
+                        objectName: row.snoozed ? "" : "emailSnooze-" + row.index
+                        visible: row.showSnooze && !row.snoozed
+                        enabled: root.snoozeReady
+                        flat: true
+                        implicitWidth: 32
+                        implicitHeight: 32
+                        horizontalPadding: 7
+                        verticalPadding: 7
+                        focusPolicy: Qt.NoFocus
+                        Accessible.name: qsTr("Snooze %1").arg(row.subject)
+                        Accessible.description: qsTr("Ctrl+Alt+S")
+                        ToolTip.text: qsTr("Snooze… (Ctrl+Alt+S)")
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 350
+                        contentItem: EmailIcon {
+                            name: "snoozed"
+                            color: snoozeButton.enabled ? ShellTheme.accentText : ShellTheme.onSurfaceDisabled
+                        }
+                        onClicked: {
+                            list.currentIndex = row.index;
+                            list.forceActiveFocus(Qt.MouseFocusReason);
+                            root.snoozeRequested(row.modelData.messageId, false);
+                        }
+                    }
                 }
             }
 
@@ -809,6 +891,7 @@ ShellSectionBackground {
                     : root.results && root.mail.searchError ? qsTr("Try searching again.")
                     : root.results ? qsTr("No matches in synced mail. Try fewer filters or sync more messages.")
                     : root.query.trim() ? qsTr("No messages match this search.")
+                    : root.role === "snoozed" ? qsTr("No snoozed messages. Choose the clock beside an Inbox message to bring it back later.")
                     : root.syncing ? qsTr("Syncing message headers…")
                     : root.total === 0 ? qsTr("This folder is empty.")
                     : root.canFetchOlder ? qsTr("Load older messages to look further back.")
