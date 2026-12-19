@@ -25,7 +25,15 @@ class ContactAccounts final {
 public:
     using Provider = std::function<QVariantMap(const QVariantMap &, const QString &,
                                                 const QByteArray &, const std::atomic_bool &)>;
-    ContactAccounts(QString registry, std::shared_ptr<CredentialVault> vault, Provider provider);
+    struct BrowserRoute {
+        QString clientId;
+        Provider transfer;
+        std::function<RegisteredServiceAuthorization(const QString &requestId, const ResolvedAccount &,
+            const Credential &, const ContactCancellation &)> authorize;
+        bool configured() const { return validFastmailClientId(clientId) && transfer && authorize; }
+    };
+    ContactAccounts(QString registry, std::shared_ptr<CredentialVault> vault, Provider provider,
+                    BrowserRoute fastmail = {});
     bool dependsOn(const QString &account) const;
     QVariantMap status() const;
     QVariantMap request(const QString &owner, bool settings, const QVariantMap &input,
@@ -33,6 +41,12 @@ public:
     void forgetDiscovery();
 
 private:
+    struct Access {
+        QString secretId;
+        QByteArray token;
+        qint64 expiresMs = 0;
+    };
+
     struct Discovery {
         QString owner;
         QString token;
@@ -40,10 +54,13 @@ private:
         QVariantMap account;
         Credential credential;
         QString previous;
+        Access access;
     };
     AccountStore store_;
     std::shared_ptr<CredentialVault> vault_;
     Provider provider_;
+    BrowserRoute fastmail_;
+    Access access_;
     Discovery discovery_;
 };
 

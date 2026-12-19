@@ -23,6 +23,34 @@ class ContactAccountsClientTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void fastmailContactsPromptIsBoundToTheExpectedGrant()
+    {
+        const QString address = QStringLiteral("https://api.fastmail.com/oauth/authorize?client_id=fixture"
+            "&redirect_uri=http%3A%2F%2F127.0.0.1%3A47000%2Fhyprshelld%2Ffastmail"
+            "&response_type=code&scope=urn%3Aietf%3Aparams%3Ajmap%3Acore%20urn%3Aietf%3Aparams%3Ajmap%3Acontacts"
+            "&state=test&code_challenge_method=S256&code_challenge=") + QString(43, 'A');
+        QVERIFY(validFastmailContactsUrl(QUrl(address)));
+        for (const auto &url : {address + "#extra", address + "&scope=mail",
+                                QString(address).replace("contacts", "mail"),
+                                QString(address).replace("127.0.0.1", "example.test"),
+                                QString(address).replace("api.fastmail.com", "login.example.test"),
+                                QString(address).replace("api.fastmail.com", "name@api.fastmail.com"),
+                                QString(address).replace("S256", "other")})
+            QVERIFY(!validFastmailContactsUrl(QUrl(url)));
+    }
+
+    void cancelBeforeDispatch()
+    {
+        ContactAccountsClient client(QDBusConnection::sessionBus());
+        QSignalSpy response(&client, &ContactAccountsClient::finished);
+        QVERIFY(client.request({{"action", "discover"}, {"provider", "fastmail-jmap"}, {"label", "Fixture"}}));
+        client.cancelSignIn();
+        QTRY_COMPARE(response.count(), 1);
+        const auto result = response.first().first().toMap();
+        QVERIFY(!result.value("ok").toBool());
+        QVERIFY(result.value("error").toString().contains("cancelled"));
+    }
+
     void discoveryRequiresVerifiedOwner()
     {
         auto bus = QDBusConnection::sessionBus();

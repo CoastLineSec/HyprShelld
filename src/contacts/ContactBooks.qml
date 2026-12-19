@@ -28,7 +28,15 @@ ShellAppDialog {
     readonly property bool active: visible || !!pending || editor.pickingPhoto || confirm.visible
     readonly property bool unsavedChanges: (editing && editor.dirty) || (!!pending && !["books", "listOnline"].includes(pending.action))
     readonly property bool ready: !blocked && !pending && !online?.busy && !confirm.visible && !editor.pickingPhoto
-    readonly property bool connected: !!book && !book.removed && !book.paused
+        && !membership.visible && !createGroup.visible
+    readonly property bool jmap: book?.provider === "fastmail-jmap"
+    readonly property var groups: jmap ? book.groups || [] : []
+    property string groupFilterId: ""
+    property var memberGroups: []
+    property var memberBooks: []
+    readonly property var shown: server ? card?.remoteCard || null : card
+    readonly property bool shared: jmap && (card?.books?.length > 1 || memberBooks.length > 1)
+    readonly property bool connected: !!book && !book.removed && !book.paused && !book.reconnectRequired
     readonly property bool writable: connected && !!book.writable
     readonly property bool pair: !!card?.conflict && !!card.remoteCard && !card.deleted
     readonly property bool listing: !!book && !card && !editing
@@ -52,6 +60,8 @@ ShellAppDialog {
         key = "";
         card = null;
         requestedId = "";
+        groupFilterId = "";
+        memberGroups = memberBooks = [];
         server = false;
         editing = false;
         items = [];
@@ -82,7 +92,10 @@ ShellAppDialog {
         if (!book || !ready || editing || card)
             return;
         debounce.stop();
-        request({action: "listOnline", key, query: search.text, offset, limit: 100});
+        const command = {action: "listOnline", key, query: search.text, offset, limit: 100};
+        if (jmap && groupFilterId)
+            command.group = groupFilterId;
+        request(command);
     }
 
     function back() {
@@ -110,12 +123,15 @@ ShellAppDialog {
             return;
         error = notice = "";
         server = false;
+        memberGroups = record?.groups || [];
+        memberBooks = record?.books || (jmap ? [book.sourceId] : []);
         editing = true;
         editor.load(record);
     }
 
     function cancelEdit() {
         editing = false;
+        memberGroups = memberBooks = [];
         editor.load(null);
         error = "";
     }
@@ -127,10 +143,21 @@ ShellAppDialog {
     function save() {
         if (!editing || !ready || !writable || editor.tooLong)
             return;
-        if (card?.conflict)
-            resolve("local", editor.value());
+        const values = editor.value();
+        if (jmap) {
+            values.groups = memberGroups;
+            values.books = memberBooks;
+        }
+        if (card?.conflict) {
+            resolve("local", values);
+            return;
+        }
+        const command = {action: "saveOnline", key, card: values};
+        if (shared)
+            confirm.show(qsTr("Save to multiple books?"),
+                qsTr("This is one contact. Edits will appear in every book that contains it. Check the selected books before syncing."), command);
         else
-            request({action: "saveOnline", key, card: editor.value()});
+            request(command);
     }
 
     function resolve(choice, combined) {
@@ -145,7 +172,8 @@ ShellAppDialog {
             : card.deleted ? qsTr("Delete the updated server contact on the next sync.")
             : !card.remoteCard ? qsTr("Recreate this deleted contact on the next sync.")
             : qsTr("Replace the server version with these changes on the next sync.");
-        confirm.show(qsTr("Resolve conflict?"), explanation, command);
+        confirm.show(qsTr("Resolve conflict?"), shared && choice !== "remote"
+            ? explanation + " " + qsTr("Changes may affect this contact in other books.") : explanation, command);
     }
 
     function request(command) {
@@ -174,6 +202,8 @@ ShellAppDialog {
         }
         if (command.action === "books") {
             books = reply.books;
+            if (groupFilterId && !groups.some(group => group.id === groupFilterId))
+                groupFilterId = "";
             if (key && !book) {
                 key = requestedId = "";
                 search.clear();
@@ -214,7 +244,8 @@ ShellAppDialog {
         server = false;
         firstPage();
         search.clear();
-        notice = command.action === "sync" ? qsTr("Sync finished.")
+        notice = command.action === "createGroup" ? qsTr("Group created.")
+            : command.action === "sync" ? qsTr("Sync finished.")
             : command.action === "recoverOnline" ? qsTr("Copy saved on this device.")
             : command.action === "resolveOnline" ? qsTr("Conflict resolved. Sync to apply pending changes.")
             : command.action === "purgeOnline" ? qsTr("Book removed.")
@@ -228,7 +259,7 @@ ShellAppDialog {
         if (!entry)
             return "";
         const stamp = entry.lastSync ? new Date(entry.lastSync) : null;
-        return [entry.removed ? qsTr("Disconnected") : entry.paused ? qsTr("Paused")
+        return [entry.removed ? qsTr("Disconnected") : entry.reconnectRequired ? qsTr("Reconnect required") : entry.paused ? qsTr("Paused")
                 : entry.writable ? qsTr("Can edit") : qsTr("Read only"),
             entry.pending ? qsTr("%1 pending").arg(entry.pending) : "",
             entry.conflicts === 1 ? qsTr("1 conflict") : entry.conflicts ? qsTr("%1 conflicts").arg(entry.conflicts) : "",
@@ -241,7 +272,7 @@ ShellAppDialog {
         function onFinished(reply) { root.finish(reply); }
     }
     Timer { id: debounce; interval: 180; onTriggered: root.browse() }
-    Shortcut { sequence: "Escape"; enabled: root.visible && root.ready; onActivated: root.back() }
+    Shortcut { sequence: "Escape"; enabled: root.visible && root.ready && !groupFilter.popup.visible; onActivated: root.back() }
     Shortcut { sequences: [StandardKey.Save]; enabled: root.visible && root.ready && root.editing; onActivated: root.save() }
 
     component Line: Label {
@@ -292,6 +323,12 @@ ShellAppDialog {
                 font.weight: Font.DemiBold
                 maximumLineCount: 2
                 elide: Text.ElideRight
+            }
+            Action {
+                objectName: "onlineMembership"
+                visible: root.editing && root.jmap
+                text: qsTr("Groups and books…")
+                onClicked: membership.show()
             }
             Action {
                 objectName: "onlineBooksBack"
@@ -381,6 +418,32 @@ ShellAppDialog {
                     onClicked: root.request({action: "purgeOnline", key: root.key})
                 }
             }
+            RowLayout {
+                visible: root.jmap
+                Layout.fillWidth: true
+                ShellComboBox {
+                    id: groupFilter
+                    objectName: "onlineGroupFilter"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    implicitHeight: 38
+                    enabled: !root.pending && !!root.groups.length
+                    Accessible.name: qsTr("Filter contacts by group")
+                    model: [qsTr("All groups")].concat(root.groups.map(item => item.label.replace(/</g, "＜")))
+                    currentIndex: 1 + root.groups.findIndex(row => row.id === root.groupFilterId)
+                    onActivated: index => {
+                        root.groupFilterId = root.groups[index - 1]?.id || "";
+                        root.firstPage();
+                        Qt.callLater(root.browse);
+                    }
+                }
+                Action {
+                    visible: root.writable
+                    objectName: "onlineNewGroup"
+                    text: qsTr("New group…")
+                    onClicked: { groupName.clear(); createGroup.open(); }
+                }
+            }
             ShellSearchField {
                 id: search
                 objectName: "onlineSearch"
@@ -468,10 +531,21 @@ ShellAppDialog {
                 currentIndex: root.server ? 1 : 0
                 onActivated: index => root.server = index === 1
             }
+            Line {
+                visible: !!text
+                text: !root.jmap || !root.shown ? "" : [
+                    ...root.groups.filter(group => root.shown.groups?.includes(group.id)).map(group => group.label),
+                    ...(root.book.siblings || []).filter(entry => root.shown.books?.includes(entry.id)).map(entry => entry.label)
+                ].join(" · ")
+                maximumLineCount: 2
+                elide: Text.ElideRight
+                font.pixelSize: 13
+                color: ShellTheme.onSurfaceMuted
+            }
             ContactCard {
                 combined: true
                 online: true
-                card: root.server ? root.card?.remoteCard || null : root.card
+                card: root.shown
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.minimumHeight: 0
@@ -537,16 +611,162 @@ ShellAppDialog {
             visible: root.editing
             enabled: !root.pending && !root.blocked
             onlineBook: root.account || qsTr("Online book")
-            photoTool: root.photoTool
+            jmap: root.jmap
+            photoTool: root.jmap ? null : root.photoTool
             onSaveRequested: root.save()
             onCancelRequested: root.back()
         }
     }
 
     function confirmDelete() {
-        confirm.show(qsTr("Delete contact?"),
-            qsTr("Remove this card and any pending edits. If it already exists on the server, the next sync will delete it there too."),
+        const multiple = jmap && card.books?.length > 1;
+        confirm.show(multiple ? qsTr("Remove from this book?") : qsTr("Delete contact?"),
+            multiple ? qsTr("The next sync will remove this contact from the current address book only. It stays in the other books.")
+                : qsTr("Remove this card and any pending edits. If it already exists on the server, the next sync will delete it there too."),
             editRequest("deleteOnline"));
+    }
+
+    ShellAppDialog {
+        id: createGroup
+        objectName: "onlineCreateGroup"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(440, parent ? parent.width - 32 : 440)
+        modal: true
+        focus: true
+        title: qsTr("New Fastmail group")
+        onOpened: groupName.forceActiveFocus()
+        contentItem: ColumnLayout {
+            Line {
+                text: qsTr("This creates a group on the server now. Other pending edits stay on this device.")
+            }
+            ShellTextField {
+                id: groupName
+                objectName: "onlineGroupName"
+                Layout.fillWidth: true
+                maximumLength: 256
+                placeholderText: qsTr("Group name")
+                Accessible.name: placeholderText
+                onAccepted: if (create.enabled) create.click()
+            }
+        }
+        footer: RowLayout {
+            Item { Layout.fillWidth: true }
+            ShellButton {
+                Layout.margins: 10
+                text: qsTr("Cancel")
+                onClicked: createGroup.close()
+            }
+            ShellButton {
+                id: create
+                objectName: "onlineGroupSubmit"
+                Layout.margins: 10
+                text: qsTr("Create group")
+                highlighted: true
+                enabled: root.writable && !!groupName.text.trim() && !root.blocked
+                onClicked: {
+                    const command = {action: "createGroup", key: root.key, label: groupName.text.trim()};
+                    createGroup.close();
+                    Qt.callLater(() => root.request(command));
+                }
+            }
+        }
+    }
+
+    ShellAppDialog {
+        id: membership
+        objectName: "onlineMembershipDialog"
+        property bool chooseBooks: false
+        property var editedGroups: []
+        property var editedBooks: []
+        readonly property var choices: chooseBooks ? root.book?.siblings || [] : root.groups
+        readonly property var selected: chooseBooks ? editedBooks : editedGroups
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(464, parent ? parent.width - 32 : 464)
+        height: Math.min(530, parent ? parent.height - 32 : 530)
+        modal: true
+        focus: true
+        title: qsTr("Groups and address books")
+        standardButtons: Dialog.Cancel | Dialog.Apply
+        function show() {
+            editedGroups = root.memberGroups;
+            editedBooks = root.memberBooks;
+            chooseBooks = !root.groups.length;
+            filter.clear();
+            open();
+        }
+        onApplied: {
+            if (root.editing && !root.blocked) {
+                root.memberGroups = editedGroups;
+                root.memberBooks = editedBooks;
+                editor.dirty = true;
+            }
+            close();
+        }
+        contentItem: ColumnLayout {
+            spacing: 8
+            ShellChoice {
+                objectName: "onlineMembershipType"
+                Layout.fillWidth: true
+                model: [qsTr("Groups"), qsTr("Address books")]
+                currentIndex: membership.chooseBooks ? 1 : 0
+                onActivated: index => { membership.chooseBooks = index === 1; filter.clear(); }
+            }
+            Line {
+                text: membership.chooseBooks ? qsTr("The current book stays selected. This card is shared across all selected books.")
+                    : qsTr("Group changes in this book upload with the contact on the next sync.")
+                color: ShellTheme.onSurfaceMuted
+            }
+            ShellSearchField {
+                id: filter
+                Layout.fillWidth: true
+                placeholderText: qsTr("Filter by name")
+                Accessible.name: placeholderText
+            }
+            ListView {
+                id: entries
+                objectName: "onlineMembershipList"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ShellScrollBar {}
+                model: membership.visible ? membership.choices.filter(row => row.label.toLowerCase().includes(filter.text.trim().toLowerCase())) : []
+                delegate: ShellCheckBox {
+                    id: option
+                    required property var modelData
+                    required property int index
+                    objectName: "onlineMember" + index
+                    width: entries.width - 10
+                    enabled: modelData.writable && (membership.chooseBooks || membership.selected.length < 256 || checked)
+                    checked: membership.selected.includes(modelData.id)
+                    text: modelData.writable ? modelData.label : qsTr("%1 · Read only").arg(modelData.label)
+                    contentItem: Line {
+                        leftPadding: option.indicator.width + option.spacing
+                        text: option.text
+                        color: option.enabled ? ShellTheme.onSurface : ShellTheme.onSurfaceMuted
+                    }
+                    onToggled: {
+                        const next = checked ? membership.selected.concat([modelData.id])
+                            : membership.selected.filter(id => id !== modelData.id);
+                        if (membership.chooseBooks)
+                            membership.editedBooks = next;
+                        else
+                            membership.editedGroups = next;
+                    }
+                }
+                Line {
+                    anchors.centerIn: parent
+                    width: parent.width
+                    visible: !entries.count
+                    horizontalAlignment: Text.AlignHCenter
+                    text: filter.text ? qsTr("No matches.") : membership.chooseBooks
+                        ? qsTr("No other books selected in Online Accounts.")
+                        : qsTr("No groups yet. Use New group from the address book.")
+                }
+            }
+        }
     }
 
     ShellAppDialog {

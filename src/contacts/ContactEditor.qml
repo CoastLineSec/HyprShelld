@@ -11,6 +11,7 @@ ColumnLayout {
     property var original: null
     property bool company: false
     property string onlineBook: ""
+    property bool jmap: false
     property bool dirty: false
     property var photoTool: null
     property string cardPhoto: ""
@@ -37,7 +38,8 @@ ColumnLayout {
         {key: "phoneticOrganization", title: qsTr("Phonetic organization")},
         {key: "pronunciation", title: qsTr("Pronunciation")},
         {key: "custom", title: qsTr("Custom field")}
-    ]
+    ].filter(type => !jmap || ["nickname", "pronouns", "birthday", "anniversary", "website",
+                              "department", "role", "prefix", "middleName", "suffix"].includes(type.key))
     readonly property bool tooLong: notes.length > 8192 || privateNote.length > 8192 || addresses.tooLong
     signal saveRequested()
     signal cancelRequested()
@@ -79,6 +81,8 @@ ColumnLayout {
             delete card.favorite;
             delete card.privateNote;
         }
+        if (jmap)
+            delete card.photo;
         if (original)
             card.id = original.id;
         return card;
@@ -364,6 +368,14 @@ ColumnLayout {
                     text: qsTr("Favorite")
                     onToggled: root.dirty = true
                 }
+            }
+            Label {
+                visible: root.jmap
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                color: ShellTheme.onSurfaceMuted
+                text: qsTr("Fastmail keeps the existing photo. Contacts does not download it.")
+                font.pixelSize: 13
             }
             RowLayout {
                 Layout.fillWidth: true

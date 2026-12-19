@@ -4,8 +4,11 @@
 #include "component/strict_json.h"
 
 #include <QDBusConnectionInterface>
-#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDesktopServices>
 #include <QJsonDocument>
+#include <QUrlQuery>
+#include <QUuid>
 #include <QtConcurrentRun>
 
 namespace HyprShelld::Settings {
@@ -21,42 +24,52 @@ QVariantMap failed(const QString &message)
     return {{u"ok"_s, false}, {u"error"_s, message}};
 }
 
-QVariantMap manage(const QDBusConnection &bus, const QByteArray &payload)
+QString verifiedOwner(const QDBusConnection &bus)
 {
-    auto *registry = bus.interface();
-    if (!registry || payload.isEmpty() || payload.size() > 1024 * 1024)
-        return failed(ContactAccountsClient::tr("Could not contact Online Accounts."));
-    const auto owner = registry->serviceOwner(name).value();
-    // Address the verified unique owner directly. A replacement service
-    // must never receive the password meant for this discovery request.
-    if (!isSessionBusPeer(bus, owner, "hyprshelld-accountsd.service", HYPRSHELLD_ACCOUNTSD_PATH))
-        return failed(ContactAccountsClient::tr("Could not verify Online Accounts. Reload accounts and try again."));
+    if (!bus.interface())
+        return {};
+    const auto owner = bus.interface()->serviceOwner(name).value();
+    return isSessionBusPeer(bus, owner, "hyprshelld-accountsd.service", HYPRSHELLD_ACCOUNTSD_PATH)
+        ? owner : QString{};
+}
 
+QDBusMessage manage(const QString &owner, const QByteArray &payload)
+{
     auto call = QDBusMessage::createMethodCall(owner, path, interface, u"Manage"_s);
     call.setAutoStartService(false);
     call << payload;
-    const auto reply = bus.call(call, QDBus::Block, 55000);
-    if (reply.type() == QDBusMessage::ReplyMessage && reply.service() == owner
-        && reply.signature() == u"ay" && registry->serviceOwner(name).value() == owner) {
-        const auto result = Components::parseStrictJsonObject(reply.arguments().first().toByteArray(),
-                                                              {16 * 1024 * 1024, 12});
-        if (result && result.value->value(u"ok").isBool())
-            return result.value->toVariantMap();
-    }
-    return failed(ContactAccountsClient::tr("Online Accounts did not confirm the result. Reload before trying again."));
+    return call;
 }
-
 } // namespace
+
+bool validFastmailContactsUrl(const QUrl &url)
+{
+    if (!url.isValid() || url.scheme() != u"https" || url.authority() != u"api.fastmail.com"
+        || url.path(QUrl::FullyEncoded) != u"/oauth/authorize" || url.hasFragment())
+        return false;
+    const QUrlQuery query(url);
+    const auto field = [&query](const QString &key) { return query.queryItemValue(key, QUrl::FullyDecoded); };
+    const QUrl redirect(field(u"redirect_uri"_s), QUrl::StrictMode);
+    return query.queryItems().size() == 7 && !field(u"client_id"_s).isEmpty()
+        && field(u"response_type"_s) == u"code" && field(u"code_challenge_method"_s) == u"S256"
+        && field(u"code_challenge"_s).size() == 43 && !field(u"state"_s).isEmpty()
+        && field(u"scope"_s) == u"urn:ietf:params:jmap:core urn:ietf:params:jmap:contacts"
+        && redirect.isValid() && redirect.port() > 0 && redirect.scheme() == u"http"
+        && redirect.authority() == u"127.0.0.1:"_s + QString::number(redirect.port())
+        && redirect.path(QUrl::FullyEncoded) == u"/hyprshelld/fastmail" && !redirect.hasQuery() && !redirect.hasFragment();
+}
 
 ContactAccountsClient::ContactAccountsClient(QDBusConnection bus) : bus_(std::move(bus))
 {
     bus_.connect(name, path, interface, u"Changed"_s, this, SLOT(changed()));
-    connect(&watcher_, &QFutureWatcher<QVariantMap>::finished, this, [this] {
-        const auto result = watcher_.result();
-        busy_ = false;
-        emit busyChanged();
-        emit finished(result);
-    });
+    bus_.connect(name, path, interface, u"AuthorizationRequired"_s, this,
+                 SLOT(authorizationRequired(QString,QString,QDBusMessage)));
+    connect(&watcher_, &QFutureWatcher<QString>::finished, this, &ContactAccountsClient::dispatch);
+}
+
+ContactAccountsClient::~ContactAccountsClient()
+{
+    cancelSignIn();
 }
 
 void ContactAccountsClient::changed()
@@ -68,11 +81,82 @@ bool ContactAccountsClient::request(const QVariantMap &operation)
 {
     if (busy_)
         return false;
-    const auto payload = QJsonDocument::fromVariant(operation).toJson(QJsonDocument::Compact);
+    auto request = operation;
+    if (operation.value(u"action"_s) == u"discover"_s && operation.value(u"provider"_s) == u"fastmail-jmap"_s) {
+        requestId_ = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        request.insert(u"requestId"_s, requestId_);
+    }
+    payload_ = QJsonDocument::fromVariant(request).toJson(QJsonDocument::Compact);
     busy_ = true;
     emit busyChanged();
-    watcher_.setFuture(QtConcurrent::run(manage, bus_, payload));
+    watcher_.setFuture(QtConcurrent::run(verifiedOwner, bus_));
     return true;
+}
+
+void ContactAccountsClient::dispatch()
+{
+    // Use the unique owner throughout, including browser prompts and
+    // cancellation. A replacement must never receive a pending password.
+    owner_ = watcher_.result();
+    if (owner_.isEmpty() || payload_.isEmpty() || payload_.size() > 512 * 1024 || !cancelled_.isEmpty()) {
+        complete(failed(tr("Could not verify Online Accounts. Reload accounts and try again.")));
+        return;
+    }
+    auto *call = new QDBusPendingCallWatcher(
+        bus_.asyncCall(manage(owner_, payload_), requestId_.isEmpty() ? 55000 : 705000), this);
+    payload_.clear();
+    connect(call, &QDBusPendingCallWatcher::finished, this, [this, call] {
+        call->deleteLater();
+        const auto reply = call->reply();
+        if (reply.type() == QDBusMessage::ReplyMessage && reply.service() == owner_
+            && reply.signature() == u"ay" && bus_.interface() && bus_.interface()->serviceOwner(name).value() == owner_) {
+            const auto parsed = Components::parseStrictJsonObject(reply.arguments().first().toByteArray(),
+                                                                 {16 * 1024 * 1024, 12});
+            if (parsed && parsed.value->value(u"ok").isBool()) {
+                complete(parsed.value->toVariantMap());
+                return;
+            }
+        }
+        complete(failed(tr("Online Accounts did not confirm the result. Reload before trying again.")));
+    });
+}
+
+void ContactAccountsClient::complete(const QVariantMap &result)
+{
+    const auto outcome = cancelled_.isEmpty() ? result : failed(cancelled_);
+    payload_.clear();
+    requestId_.clear();
+    owner_.clear();
+    cancelled_.clear();
+    browserOpened_ = false;
+    busy_ = false;
+    emit busyChanged();
+    emit finished(outcome);
+}
+
+void ContactAccountsClient::authorizationRequired(const QString &requestId, const QString &address,
+                                                  const QDBusMessage &message)
+{
+    if (requestId_.isEmpty() || requestId != requestId_ || message.service() != owner_ || browserOpened_
+        || !cancelled_.isEmpty() || !bus_.interface() || bus_.interface()->serviceOwner(name).value() != owner_)
+        return;
+    browserOpened_ = true;
+    const QUrl url(address, QUrl::StrictMode);
+    if (address.size() > 8192 || !validFastmailContactsUrl(url) || !QDesktopServices::openUrl(url)) {
+        cancelSignIn();
+        cancelled_ = tr("The Fastmail sign-in page could not open. Check the default browser and try again.");
+    }
+}
+
+void ContactAccountsClient::cancelSignIn()
+{
+    if (requestId_.isEmpty() || !cancelled_.isEmpty())
+        return;
+    cancelled_ = tr("Sign-in cancelled. Existing connections are unchanged.");
+    if (!owner_.isEmpty()) {
+        const QJsonObject operation{{u"action"_s, u"cancel"_s}, {u"requestId"_s, requestId_}};
+        bus_.asyncCall(manage(owner_, QJsonDocument(operation).toJson(QJsonDocument::Compact)), 5000);
+    }
 }
 
 } // namespace HyprShelld::Settings

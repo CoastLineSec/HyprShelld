@@ -4467,7 +4467,7 @@ foreach(check IN ITEMS online_books contact_accounts carddav_provider contact_ac
         target_sources(${target} PRIVATE ../src/settings/contact_accounts_client.cpp ../src/settings/contact_accounts_client.h)
         target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/src")
         target_compile_definitions(${target} PRIVATE HYPRSHELLD_ACCOUNTSD_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-accountsd")
-        target_link_libraries(${target} PRIVATE Qt6::DBus Qt6::Concurrent hyprshelld-application-gate)
+        target_link_libraries(${target} PRIVATE Qt6::Gui Qt6::DBus Qt6::Concurrent hyprshelld-application-gate)
         add_test(NAME ${name} COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
             "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" -- "$<TARGET_FILE:${target}>")
         continue()
@@ -4482,3 +4482,14 @@ foreach(check IN ITEMS online_books contact_accounts carddav_provider contact_ac
     endif()
     set_tests_properties(${name} PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endforeach()
+
+qt_add_executable(hyprshelld-contact-pipeline-test contact_pipeline_test.cpp)
+target_link_libraries(hyprshelld-contact-pipeline-test PRIVATE
+    hyprshelld-accounts-core hyprshelld-contacts-store Qt6::Test)
+add_test(NAME contact-pipeline COMMAND hyprshelld-contact-pipeline-test)
+
+qt_add_executable(hyprshelld-jmap-contacts-test jmap_contacts_test.cpp)
+target_link_libraries(hyprshelld-jmap-contacts-test PRIVATE
+    hyprshelld-accounts-core Qt6::Network Qt6::Gui Qt6::Test)
+add_test(NAME jmap-contacts COMMAND hyprshelld-jmap-contacts-test)
+set_tests_properties(jmap-contacts PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

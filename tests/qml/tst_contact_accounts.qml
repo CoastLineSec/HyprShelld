@@ -30,23 +30,35 @@ TestCase {
                 property bool remoteGone: false
                 property bool connected: true
                 property bool failed: false
+                property bool registered: false
+                property bool holdBrowser: false
+                property bool jmap: false
+                property var lastChange: null
                 property var actions: []
                 property var last: null
                 signal finished(var reply)
                 signal refreshNeeded()
+                function cancelSignIn() {
+                    busy = false;
+                    finished({ok: false, error: "Cancelled"});
+                }
                 function request(operation) {
                     if (busy) return false;
                     busy = true;
                     actions = actions.concat(operation.action);
                     last = Object.assign({}, operation);
                     delete last.password;
+                    if (operation.action === "discover" && operation.provider === "fastmail-jmap" && holdBrowser)
+                        return true;
+                    if (["saveOnline", "createGroup"].includes(operation.action))
+                        lastChange = last;
                     const rows = [{id: "one", label: "Studio <b>group</b>", selected: true, writable: true},
                                   {id: "two", label: "Clients", selected: false, writable: false}];
                     const account = {id: "a", generation: "stamp", label: "Studio", provider: "fastmail",
-                        books: rows, paused: false};
+                        books: rows, paused: false, jmapAllowed: true};
                     const contact = {id: "first", revision: 8, displayName: "Taylor", firstName: "Taylor",
                         notes: "Local changes", emails: [], phones: [], addresses: [], details: [],
-                        bookKey: "alpha", pending: true, conflict,
+                        bookKey: "alpha", pending: true, conflict, groups: [], books: ["one"],
                         remoteCard: remoteGone ? null : {displayName: "Server name", emails: [], phones: [], addresses: []}};
                     Qt.callLater(() => {
                         if (!fake) return;
@@ -54,11 +66,15 @@ TestCase {
                         if (failed)
                             finished({ok: false, error: "Offline"});
                         else if (operation.action === "status")
-                            finished({ok: true, accounts: connected ? [account] : []});
+                            finished({ok: true, accounts: connected ? [account] : [], fastmailRegistered: registered});
                         else if (operation.action === "discover")
                             finished({ok: true, books: rows, token: "preview"});
                         else if (operation.action === "books")
                             finished({ok: true, books: [{key: "alpha", label: "Studio", accountLabel: "Fastmail",
+                                provider: jmap ? "fastmail-jmap" : "fastmail", sourceId: "one",
+                                siblings: [{id: "two", label: "Shared", writable: true}],
+                                groups: [{id: "staff", label: "Studio", writable: true},
+                                         {id: "readonly", label: "Clients", writable: false}],
                                 paused, removed, writable, pending: 1, conflicts: conflict ? 1 : 0}]});
                         else if (operation.action === "listOnline")
                             finished({ok: true, items: [contact], total: 1});
@@ -137,6 +153,42 @@ TestCase {
         tryCompare(dialog, "ready", true);
     }
 
+    function test_fastmailBrowserConsentAndCancellation() {
+        const window = setup();
+        const fake = window.client;
+        const dialog = findChild(window, "accountContactsDialog");
+        const control = suffix => findChild(dialog.contentItem, "contactsAccount" + suffix) || findChild(dialog, "contactsAccount" + suffix);
+        fake.registered = true;
+        fake.refreshNeeded();
+        tryCompare(dialog, "fastmailRegistered", true);
+        findChild(window, "onlineAccountsContactsManage").click();
+        tryCompare(dialog, "ready", true);
+        control("Reconnect0").click();
+        control("Method").select(1);
+        verify(!control("Submit").enabled);
+        control("Replace").click();
+        fake.holdBrowser = true;
+        control("Submit").click();
+        compare(fake.last, {action: "discover", accountId: "a", label: "Studio", provider: "fastmail-jmap", replaceRoute: true});
+        verify(dialog.authorizing);
+        control("Back").click();
+        tryCompare(dialog, "error", "Cancelled");
+        control("Back").click();
+        control("Add").click();
+        control("Label").text = "Other";
+        verify(!control("Submit").enabled);
+        control("Separate").click();
+        fake.holdBrowser = false;
+        control("Submit").click();
+        compare(fake.last, {action: "discover", label: "Other", provider: "fastmail-jmap", confirmParallel: true});
+        tryCompare(dialog, "page", "connect");
+        verify(!control("Submit").enabled);
+        control("Book0").click();
+        control("Submit").click();
+        compare(fake.last, {action: "connect", token: "preview", selected: ["one"]});
+        tryCompare(dialog, "ready", true);
+    }
+
     function test_linkAndCancelDiscovery() {
         const window = setup();
         const fake = window.client;
@@ -166,6 +218,68 @@ TestCase {
         books.show({bookKey: "alpha", id: "first", displayName: "Taylor"});
         tryVerify(() => !!books.card && books.ready);
         return books;
+    }
+
+    function test_filterAndCreateGroup() {
+        const window = setup();
+        const fake = window.client;
+        fake.jmap = true;
+        const books = showBook(window);
+        const control = suffix => findChild(books, "online" + suffix);
+        books.back();
+        tryVerify(() => books.ready && books.listing);
+        control("GroupFilter").activated(1);
+        tryVerify(() => fake.last.group === "staff" && books.ready);
+        control("NewGroup").click();
+        const group = control("CreateGroup");
+        tryCompare(group, "opened", true);
+        const submit = findChild(group.footer, "onlineGroupSubmit");
+        verify(!submit.enabled);
+        findChild(group.contentItem, "onlineGroupName").text = "  Friends ";
+        submit.click();
+        tryVerify(() => !!fake.lastChange);
+        compare(fake.lastChange, {action: "createGroup", key: "alpha", label: "Friends"});
+        tryVerify(() => books.ready && fake.last.action === "listOnline");
+    }
+
+    function test_groupAndSharedBookEdit() {
+        const window = setup();
+        const fake = window.client;
+        fake.jmap = true;
+        const books = showBook(window);
+        const control = suffix => findChild(books, "online" + suffix);
+        control("Edit").click();
+        control("Membership").click();
+        const dialog = control("MembershipDialog");
+        const item = suffix => findChild(dialog.contentItem, "online" + suffix);
+        tryCompare(dialog, "opened", true);
+        tryVerify(() => !!item("Member1"));
+        verify(!item("Member1").enabled);
+        item("Member0").click();
+        dialog.reject();
+        tryCompare(books, "ready", true);
+        compare(books.memberGroups, []);
+        control("Membership").click();
+        tryCompare(dialog, "opened", true);
+        tryVerify(() => !!item("Member0"));
+        item("Member0").click();
+        item("MembershipType").select(1);
+        tryVerify(() => item("Member0")?.modelData.id === "two");
+        item("Member0").click();
+        dialog.standardButton(Dialog.Apply).click();
+        tryCompare(books, "ready", true);
+        compare(books.memberGroups, ["staff"]);
+        compare(books.memberBooks, ["one", "two"]);
+        findChild(control("Editor"), "contactsSave").click();
+        const confirm = control("Confirm");
+        tryCompare(confirm, "opened", true);
+        verify(!fake.lastChange);
+        confirm.accept();
+        tryVerify(() => !!fake.lastChange);
+        compare(fake.lastChange.action, "saveOnline");
+        compare(fake.lastChange.card.books, ["one", "two"]);
+        compare(fake.lastChange.card.groups, ["staff"]);
+        tryCompare(books, "editing", false);
     }
 
     function test_offlineEdit() {

@@ -19,6 +19,7 @@ constexpr auto authorizationEndpoint = "https://api.fastmail.com/oauth/authorize
 constexpr auto tokenEndpoint = "https://api.fastmail.com/oauth/refresh";
 constexpr auto sessionEndpoint = "https://api.fastmail.com/jmap/session";
 constexpr auto coreScope = "urn:ietf:params:jmap:core";
+constexpr auto contactsScope = "urn:ietf:params:jmap:contacts";
 constexpr auto mailScope = "urn:ietf:params:jmap:mail";
 constexpr auto submissionScope = "urn:ietf:params:jmap:submission";
 using OAuthProviderUtils::clear;
@@ -34,15 +35,26 @@ bool displayText(const QString &value) {
   return true;
 }
 
-QStringList serviceScopes() {
-  return {QString::fromLatin1(coreScope), QString::fromLatin1(mailScope),
-          QString::fromLatin1(submissionScope)};
+QStringList scopesFor(QStringView service) {
+  if (service == u"contacts")
+    return {QString::fromLatin1(coreScope), QString::fromLatin1(contactsScope)};
+  if (service == u"email")
+    return {QString::fromLatin1(coreScope), QString::fromLatin1(mailScope),
+            QString::fromLatin1(submissionScope)};
+  return {QString::fromLatin1(coreScope)};
 }
 
-bool exactServiceScopes(const QStringList &scopes) {
-  if (scopes.size() != 3) return false;
-  for (const auto &scope : serviceScopes()) if (scopes.count(scope) != 1) return false;
+bool exactScopes(const QStringList &scopes, QStringView service) {
+  const auto expected = scopesFor(service);
+  if (scopes.size() != expected.size()) return false;
+  for (const auto &scope : expected) if (scopes.count(scope) != 1) return false;
   return true;
+}
+
+bool contactsCapability(const QJsonObject &capability) {
+  const auto count = capability.value(QStringLiteral("maxAddressBooksPerCard"));
+  return capability.value(QStringLiteral("mayCreateAddressBook")).isBool()
+      && (count.isNull() || (count.isDouble() && count.toInteger() >= 1));
 }
 
 QString oauthFailure(const QJsonObject &object) {
@@ -108,9 +120,7 @@ void FastmailProvider::beginAuthorization() {
   // IDs. Encode the original bytes once, just as for the token POST below.
   const QByteArray query = "client_id=" + QUrl::toPercentEncoding(options_.clientId) +
       "&redirect_uri=" + redirect_.toEncoded().toPercentEncoding() +
-      "&response_type=code&scope=" + QByteArray(service_ ?
-          "urn:ietf:params:jmap:core urn:ietf:params:jmap:mail urn:ietf:params:jmap:submission"
-          : coreScope).toPercentEncoding() +
+      "&response_type=code&scope=" + QUrl::toPercentEncoding(scopesFor(serviceKind_).join(u' ')) +
       "&state=" + state.toPercentEncoding() +
       "&code_challenge_method=S256&code_challenge=" + OAuthCrypto::pkceChallenge(verifier_).toPercentEncoding();
   url.setQuery(QString::fromLatin1(query), QUrl::StrictMode);
@@ -121,11 +131,11 @@ void FastmailProvider::beginAuthorization() {
 
 void FastmailProvider::beginService(const QString &serviceKind, const QString &expectedIdentity) {
   cancel();
-  if (serviceKind != QStringLiteral("email") ||
+  if ((serviceKind != u"email" && serviceKind != u"contacts") ||
       (!expectedIdentity.isEmpty() && !Accounts::validFastmailIdentity(expectedIdentity))) {
     emit failed(QStringLiteral("invalid-credentials")); return;
   }
-  service_ = true;
+  serviceKind_ = serviceKind;
   expectedIdentity_ = expectedIdentity;
   beginAuthorization();
 }
@@ -158,12 +168,12 @@ void FastmailProvider::checkService(const Accounts::ResolvedAccount &account,
                                     const Accounts::Credential &credential,
                                     const QString &serviceKind) {
   cancel();
-  if (serviceKind != QStringLiteral("email") || !exactServiceScopes(account.grantedScopes)) {
+  if ((serviceKind != u"email" && serviceKind != u"contacts") || !exactScopes(account.grantedScopes, serviceKind)) {
     emit failed(QStringLiteral("insufficient-scope")); return;
   }
   auto scoped = account;
   scoped.grantedScopes = {QString::fromLatin1(coreScope)};
-  service_ = true;
+  serviceKind_ = serviceKind;
   checkAuthorization(scoped, credential);
 }
 
@@ -186,7 +196,7 @@ void FastmailProvider::cancel() {
   redirect_.clear();
   refresh_ = false;
   accessExpiresAtUnixMs_ = 0;
-  service_ = false;
+  serviceKind_.clear();
 }
 
 void FastmailProvider::request(Stage stage) {
@@ -273,9 +283,7 @@ void FastmailProvider::acceptTokens(const QJsonObject &object) {
       (refresh_ && refresh.toString().toLatin1() == credential_.refreshToken)) {
     fail(QStringLiteral("invalid-response")); return;
   }
-  if (!scope.isString() || (service_ ?
-      !exactServiceScopes(scope.toString().split(u' ', Qt::KeepEmptyParts))
-      : scope.toString() != QString::fromLatin1(coreScope))) {
+  if (!scope.isString() || !exactScopes(scope.toString().split(u' ', Qt::KeepEmptyParts), serviceKind_)) {
     fail(QStringLiteral("insufficient-scope")); return;
   }
   accessToken_ = access.toString().toLatin1();
@@ -315,29 +323,36 @@ void FastmailProvider::acceptSession(const QJsonObject &object) {
   }
   if (identity.isEmpty()) { fail(QStringLiteral("fastmail-identity-unavailable")); return; }
   if (!expectedIdentity_.isEmpty() && identity != expectedIdentity_) { fail(QStringLiteral("identity-mismatch")); return; }
-  if (service_) {
+  if (!serviceKind_.isEmpty()) {
+    const bool contacts = serviceKind_ == u"contacts";
     const auto entry = records.value(identity).toObject();
-    const auto accountCapabilities = entry.value(QStringLiteral("accountCapabilities"));
-    const auto top = capabilities.toObject();
-    if (!accountCapabilities.isObject() || entry.value(QStringLiteral("isReadOnly")) != QJsonValue(false)
-        || !top.value(QString::fromLatin1(mailScope)).isObject()
-        || !top.value(QString::fromLatin1(submissionScope)).isObject()
-        || !accountCapabilities.toObject().value(QString::fromLatin1(mailScope)).isObject()
-        || !accountCapabilities.toObject().value(QString::fromLatin1(submissionScope)).isObject()) {
+    const auto perAccount = entry.value(QStringLiteral("accountCapabilities")).toObject();
+    const auto readOnly = entry.value(QStringLiteral("isReadOnly"));
+    const auto scopes = scopesFor(serviceKind_);
+    for (const auto &scope : scopes) {
+      if (scope != QString::fromLatin1(coreScope)
+          && (!capabilities.toObject().value(scope).isObject() || !perAccount.value(scope).isObject())) {
+        fail(QStringLiteral("insufficient-scope")); return;
+      }
+    }
+    if (!readOnly.isBool() || (!contacts && readOnly.toBool())
+        || (contacts && !contactsCapability(perAccount.value(QString::fromLatin1(contactsScope)).toObject()))) {
       fail(QStringLiteral("insufficient-scope")); return;
     }
     Accounts::RegisteredServiceAuthorization result;
     result.providerId = QStringLiteral("fastmail");
     result.identity = identity;
     result.accountDisplayName = label;
-    result.grantedScopes = serviceScopes();
+    result.grantedScopes = scopes;
     result.credential = credential_;
-    result.serviceKind = QStringLiteral("email");
-    result.adapter = QStringLiteral("fastmail-jmap-mail");
+    result.serviceKind = serviceKind_;
+    result.adapter = contacts ? QStringLiteral("fastmail-jmap-contacts") : QStringLiteral("fastmail-jmap-mail");
     result.details.resourceId = identity;
     result.details.displayName = label;
-    result.details.authorizedOperations = {QStringLiteral("read"), QStringLiteral("send"), QStringLiteral("write")};
-    if (refresh_) {
+    result.details.authorizedOperations = {QStringLiteral("read")};
+    if (!contacts) result.details.authorizedOperations.append(QStringLiteral("send"));
+    if (!readOnly.toBool()) result.details.authorizedOperations.append(QStringLiteral("write"));
+    if (refresh_ || contacts) {
       result.mailAccessToken = std::move(accessToken_);
       result.mailAccessExpiresAtUnixMs = accessExpiresAtUnixMs_;
     }

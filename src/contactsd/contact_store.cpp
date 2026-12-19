@@ -546,9 +546,14 @@ QVariantMap listCards(sqlite3 *db, const QJsonObject &r, bool onlineReady) {
     predicate.replace("FROM cards c", R"SQL(FROM (
         SELECT id,card,deleted,favorite,sort_key,search_key FROM cards
         UNION ALL
-        SELECT r.id,json_set(r.card,'$.bookKey',b.key,'$.bookLabel',json_extract(b.info,'$.label'),
-          '$.accountLabel',json_extract(b.info,'$.accountLabel')),0,0,r.sort_key,r.search_key
-        FROM records r JOIN books b ON b.key=r.book WHERE b.active=1 AND r.deleted=0
+        SELECT id,card,0,0,sort_key,search_key FROM (
+          SELECT r.id,json_set(r.card,'$.bookKey',b.key,'$.bookLabel',json_extract(b.info,'$.label'),
+            '$.accountLabel',json_extract(b.info,'$.accountLabel')) AS card,r.sort_key,r.search_key,
+            row_number() OVER (PARTITION BY CASE json_extract(b.info,'$.provider')
+              WHEN 'fastmail-jmap' THEN json_extract(b.info,'$.generation') ELSE b.key END, r.remote
+              ORDER BY r.pending DESC,json_extract(b.info,'$.lastSync') DESC,r.id) AS position
+          FROM records r JOIN books b ON b.key=r.book WHERE b.active=1 AND r.deleted=0
+        ) WHERE position=1
     ) c)SQL");
   }
   // A link is presentation metadata. Searches still find each matching

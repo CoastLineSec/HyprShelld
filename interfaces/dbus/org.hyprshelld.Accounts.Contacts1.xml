@@ -12,6 +12,11 @@
       <arg name="request" type="ay" direction="in"/>
       <arg name="result" type="ay" direction="out"/>
     </method>
+    <!-- Unicast only to the Settings connection that requested browser sign-in. -->
+    <signal name="AuthorizationRequired">
+      <arg name="requestId" type="s"/>
+      <arg name="url" type="s"/>
+    </signal>
     <signal name="Changed"/>
   </interface>
 </node>

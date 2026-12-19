@@ -56,7 +56,7 @@ add_subdirectory("${PROJECT_SOURCE_DIR}/third_party/jwt-cpp" "${CMAKE_CURRENT_BI
 qt_add_library(hyprshelld-accounts-core STATIC
     account_store.cpp account_store.h credential_vault.cpp credential_vault.h
     contact_accounts.cpp contact_accounts.h contact_accounts_service.cpp contact_accounts_service.h
-    carddav_provider.cpp carddav_provider.h
+    carddav_provider.cpp carddav_provider.h jmap_contacts.cpp jmap_contacts.h
     nextcloud_provider.cpp nextcloud_provider.h accounts_service.cpp accounts_service.h
     google_crypto.cpp google_crypto.h google_provider.cpp google_provider.h
     google_callback.cpp google_callback.h oauth_crypto.cpp oauth_crypto.h oauth_provider_utils.h

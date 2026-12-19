@@ -172,6 +172,16 @@ bool validCredential(const Credential &credential)
             && validPasswordPair(credential, false, 1024);
     }
     if (!credential.sessionState.isEmpty() || !credential.rootBinding.isEmpty()) return false;
+    if (credential.providerId == "fastmail-contacts") {
+        if (!credential.loginName.isEmpty() || !credential.password.isEmpty()
+            || !credential.dpopKey.isEmpty() || !credential.nonce.isEmpty() || !credential.oidcNonce.isEmpty()
+            || !credential.authorities.isEmpty() || credential.issuer != "https://api.fastmail.com"
+            || !validFastmailClientId(credential.clientId) || !validFastmailIdentity(credential.identity)
+            || credential.refreshToken.isEmpty() || credential.refreshToken.size() > 16384) return false;
+        for (const auto c : credential.refreshToken)
+            if (static_cast<unsigned char>(c) < 0x21 || static_cast<unsigned char>(c) > 0x7e) return false;
+        return true;
+    }
     if (credential.providerId == "dropbox") {
         static const QRegularExpression identityPattern(QStringLiteral("\\Adbid:[A-Za-z0-9_-]{1,255}\\z"));
         if (!credential.loginName.isEmpty() || !credential.password.isEmpty()
@@ -454,13 +464,15 @@ VaultResult parseCredential(const QByteArray &bytes)
         return validCredential(credential) ? VaultResult{VaultStatus::Ready, credential}
                                            : VaultResult{VaultStatus::Invalid, {}};
     }
-    if (object.value("version") == QJsonValue(8)) {
-        if (object.size() != 6 || object.value("provider") != QJsonValue("dropbox"))
+    if (object.value("version") == QJsonValue(8) || object.value("version") == QJsonValue(11)) {
+        const QString provider = object.value("version") == QJsonValue(8)
+            ? QStringLiteral("dropbox") : QStringLiteral("fastmail-contacts");
+        if (object.size() != 6 || object.value("provider") != QJsonValue(provider))
             return {VaultStatus::Invalid, {}};
         for (const auto &key : {"clientId", "identity", "refreshToken", "issuer"})
             if (!object.value(QLatin1String(key)).isString()) return {VaultStatus::Invalid, {}};
         Credential credential;
-        credential.providerId = "dropbox";
+        credential.providerId = provider;
         credential.clientId = object.value("clientId").toString();
         credential.identity = object.value("identity").toString();
         credential.refreshToken = object.value("refreshToken").toString().toUtf8();
@@ -576,8 +588,9 @@ QByteArray serializeCredential(const Credential &credential)
             {"loginName", credential.loginName},
             {"passwordBase64", QString::fromLatin1(credential.password.toBase64())},
             {"rootBinding", credential.rootBinding}};
-    } else if (credential.providerId == "dropbox") {
-        object = {{"version", 8}, {"provider", "dropbox"}, {"clientId", credential.clientId},
+    } else if (credential.providerId == "dropbox" || credential.providerId == "fastmail-contacts") {
+        object = {{"version", credential.providerId == "dropbox" ? 8 : 11},
+            {"provider", credential.providerId}, {"clientId", credential.clientId},
             {"identity", credential.identity}, {"refreshToken", QString::fromUtf8(credential.refreshToken)},
             {"issuer", credential.issuer}};
     } else if (credential.providerId == "mail-password") {

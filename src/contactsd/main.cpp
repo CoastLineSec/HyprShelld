@@ -105,7 +105,7 @@ public slots:
         if (!parsed)
             return encode(failure(tr("Invalid contact request.")));
         const auto action = parsed.value->value("action").toString();
-        if (action=="books" || action=="sync" || action.endsWith("Online") || action=="onlineGrants") {
+        if (action=="books" || action=="createGroup" || action=="sync" || action.endsWith("Online") || action=="onlineGrants") {
             if (working_) {
                 if (action=="books" && background_ && waiting_.isEmpty()) {
                     setDelayedReply(true);

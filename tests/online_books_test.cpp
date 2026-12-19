@@ -123,6 +123,127 @@ private slots:
     QCOMPARE(server.writes, 1);
   }
 
+  void jmapMemberships() {
+    QTemporaryDir dir;
+    ContactStore engine(dir.filePath("private"));
+    auto book = [](const QString &id) {
+      return Map{
+          {"id", id}, {"label", id}, {"selected", true}, {"writable", true}};
+    };
+    const Map account{{"id", "abc"},
+                      {"provider", "fastmail-jmap"},
+                      {"label", "Personal"},
+                      {"generation", "grant"},
+                      {"books", QVariantList{book("A"), book("B")}}};
+    const QStringList both{"A", "B"};
+    const Map original{{"remote", "people-id"}, {"uid", "person"},
+                       {"etag", "e1"},          {"card", person("Avery")},
+                       {"books", both},         {"groups", QStringList{}}};
+    QVariantList records{original}, groups{book("Team")};
+    int writes = 0;
+    bool interrupt = false;
+    auto transport = [&](const Map &request) -> Map {
+      const auto op = request.value("action").toString();
+      if (op == "status")
+        return {{"ok", true}, {"accounts", QVariantList{account}}};
+      if (op == "pull")
+        return {{"ok", true},
+                {"records", records},
+                {"writable", true},
+                {"groups", groups},
+                {"cursor", "a"}};
+      if (op == "createGroup") {
+        groups.append(book(request.value("label").toString()));
+        return {{"ok", true}};
+      }
+      ++writes;
+      auto fields = request.value("card").toMap();
+      Map changed{{"card", fields},
+                  {"etag", "updated"},
+                  {"remote", "people-id"},
+                  {"uid", "person"},
+                  {"groups", fields.value("groups")},
+                  {"books", fields.value("books")}};
+      if (request.value("etag").toString().isEmpty()) {
+        changed["uid"] = request.value("remote").toString().chopped(4);
+        changed["remote"] = "new-on-server";
+        records.append(changed);
+      } else {
+        records[0] = changed;
+      }
+      if (interrupt)
+        return failure("Confirmation unavailable");
+      return {{"ok", true}, {"remote", changed.value("remote")}};
+    };
+    QString key;
+    auto run = [&](QString action, Map args = Map{}) {
+      args["key"] = key;
+      args["action"] = action;
+      return engine.online(args, transport);
+    };
+    auto entry = [&] {
+      return run("listOnline").value("items").toList().value(0).toMap();
+    };
+    auto books = run("books").value("books").toList();
+    QCOMPARE(books.size(), 2);
+    const auto a = books[0].toMap().value("key").toString(),
+               b = books[1].toMap().value("key").toString();
+    for (const auto &source : {a, b}) {
+      key = source;
+      QVERIFY(run("sync").value("ok").toBool());
+      QCOMPARE(entry().value("books").toStringList(), both);
+    }
+    QCOMPARE(engine.request({{"action", "list"}, {"unified", true}})
+                 .value("total")
+                 .toInt(),
+             1);
+    key = a;
+    auto card = entry();
+    card["groups"] = QStringList{"Unknown"};
+    QVERIFY(!run("saveOnline", {{"card", card}}).value("ok").toBool());
+    card["firstName"] = "New shared name";
+    card["groups"] = QStringList{"Team"};
+    QVERIFY(run("saveOnline", {{"card", card}}).value("ok").toBool());
+    key = b;
+    QVERIFY(!run("saveOnline", {{"card", entry()}}).value("ok").toBool());
+    key = a;
+    QVERIFY(run("sync").value("ok").toBool());
+    QCOMPARE(writes, 1);
+    key = b;
+    QCOMPARE(entry().value("displayName"), "New shared name");
+    QVERIFY(entry().value("groups").toStringList().isEmpty());
+    QVERIFY(!run("saveOnline", {{"card", entry()}}).value("ok").toBool());
+    key = a;
+    QCOMPARE(run("listOnline", {{"group", "Team"}}).value("total").toInt(), 1);
+    QCOMPARE(run("listOnline", {{"group", "Elsewhere"}}).value("total").toInt(),
+             0);
+    QVERIFY(run("createGroup", {{"label", "Studio"}}).value("ok").toBool());
+    QCOMPARE(run("books")
+                 .value("books")
+                 .toList()
+                 .first()
+                 .toMap()
+                 .value("groups")
+                 .toList()
+                 .size(),
+             2);
+    QVERIFY(run("saveOnline", {{"card", person("New")}}).value("ok").toBool());
+    interrupt = true;
+    QVERIFY(!run("sync").value("ok").toBool());
+    interrupt = false;
+    QVERIFY(run("sync").value("ok").toBool());
+    QCOMPARE(writes, 2);
+    QCOMPARE(run("listOnline").value("total").toInt(), 2);
+    QCOMPARE(run("books")
+                 .value("books")
+                 .toList()
+                 .first()
+                 .toMap()
+                 .value("pending")
+                 .toInt(),
+             0);
+  }
+
   void recoveryAndRights() {
     QTemporaryDir dir;
     Server server;

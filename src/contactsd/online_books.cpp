@@ -84,8 +84,21 @@ Map updateBooks(sqlite3 *db, const Map &status) {
                       {"accountLabel", account.value("label")},
                       {"generation", account.value("generation")},
                       {"paused", has(account, "paused")},
+                      {"reconnectRequired", has(account, "reconnectRequired")},
                       {"removed", false},
                       {"writable", has(book, "writable")}});
+      if (str(account, "provider") == "fastmail-jmap") {
+        info["sourceId"] = book.value("id");
+        QVariantList siblings;
+        for (const auto &item : account.value("books").toList()) {
+          const auto other = item.toMap();
+          if (has(other, "selected") && str(other, "id") != str(book, "id"))
+            siblings.append(Map{{"id", other.value("id")},
+                                {"label", other.value("label")},
+                                {"writable", other.value("writable")}});
+        }
+        info["siblings"] = siblings;
+      }
       found.insert(key, info);
     }
   }
@@ -152,8 +165,51 @@ Map books(sqlite3 *db) {
   return {{"ok", true}, {"books", rows}};
 }
 
+bool grouped(const Map &book) {
+  return str(book, "provider") == "fastmail-jmap";
+}
+
+QStringList ids(const Map &record, const char *field) {
+  auto values = record.value(field).toStringList();
+  values.removeDuplicates();
+  values.sort();
+  return values;
+}
+
+bool memberships(const Map &book, const Map &input, Map &row) {
+  if (!grouped(book))
+    return true;
+  for (const auto field : {"books", "groups"}) {
+    const bool sources = QLatin1StringView(field) == u"books";
+    const auto existing = ids(row, field);
+    auto values = input.contains(field) ? ids(input, field) : existing;
+    if (sources && !values.contains(str(book, "sourceId")))
+      values.append(str(book, "sourceId"));
+    values.sort();
+    if (values.size() > (sources ? 64 : 256))
+      return false;
+    QSet<QString> editable;
+    if (sources)
+      editable.insert(str(book, "sourceId"));
+    for (auto entry : book.value(sources ? "siblings" : "groups").toList()) {
+      const auto item = entry.toMap();
+      if (has(item, "writable"))
+        editable.insert(str(item, "id"));
+    }
+    for (const auto &value : existing + values)
+      if (existing.contains(value) != values.contains(value) &&
+          !editable.contains(value))
+        return false;
+    row[field] = values;
+  }
+  return true;
+}
+
 Map publicCard(const Map &record) {
   auto card = record.value("card").toMap();
+  for (auto field : {"groups", "books"})
+    if (record.contains(field))
+      card[field] = record.value(field);
   card["id"] = record.value("id");
   card["revision"] = record.value("revision");
   card["deleted"] = has(record, "deleted");
@@ -195,19 +251,25 @@ bool erase(sqlite3 *db, const QString &key, const Map &record) {
 }
 
 Map listing(sqlite3 *db, const QString &key, const Map &request) {
+  const auto group = str(request, "group").toUtf8();
+  if (group.size() > 1024)
+    return failed("Invalid group.");
   const auto query = ContactStore::searchKey(str(request, "query")).toUtf8();
   const auto offset = request.value("offset").toInt();
   const auto limit = request.value("limit", 100).toInt();
   if (offset < 0 || limit < 1 || limit > 100 || query.size() > 1024)
     return failed("Invalid book search.");
-  Statement count(
-      db,
-      "SELECT count(*) FROM records WHERE book=?1 AND instr(search_key,?2)>0");
+  Statement count(db, "SELECT count(*) FROM records WHERE book=?1 AND "
+                      "instr(search_key,?2)>0 AND (?5='' OR EXISTS(SELECT 1 "
+                      "FROM json_each(card,'$.groups') WHERE value=?5))");
   Statement read(
       db, "SELECT record FROM records WHERE book=?1 AND instr(search_key,?2)>0 "
+          "AND (?5='' OR EXISTS(SELECT 1 FROM json_each(card,'$.groups') WHERE "
+          "value=?5)) "
           "ORDER BY conflict DESC,sort_key,id LIMIT ?3 OFFSET ?4");
   for (auto *statement : {&count, &read})
-    if (!statement->bind(1, key.toUtf8()) || !statement->bind(2, query))
+    if (!statement->bind(1, key.toUtf8()) || !statement->bind(2, query) ||
+        !statement->bind(5, group))
       return storageError();
   if (count.step() != SQLITE_ROW || !read.bind(3, limit) ||
       !read.bind(4, offset))
@@ -222,10 +284,16 @@ Map listing(sqlite3 *db, const QString &key, const Map &request) {
       return storageError();
     card["bookKey"] = key;
     if (has(record, "conflict")) {
-      const auto other = record.value("theirs").toMap().value("card").toMap();
-      card["remoteCard"] = other.isEmpty()
-                               ? QVariant{}
-                               : QVariant(ContactStore::onlineFields(other));
+      const auto remote = record.value("theirs").toMap();
+      auto other = ContactStore::onlineFields(remote.value("card").toMap());
+      if (other.isEmpty())
+        card["remoteCard"] = QVariant{};
+      else {
+        for (auto field : {"groups", "books"})
+          if (remote.contains(field))
+            other[field] = ids(remote, field);
+        card["remoteCard"] = other;
+      }
     }
     size += encode(card).size();
     rows.append(card);
@@ -247,11 +315,15 @@ Map fresh(const Map &card) {
 }
 
 Map received(const Map &server, const Map &existing) {
-  return {{"remote", server.value("remote")},
-          {"base", server},
-          {"card", server.value("card")},
-          {"id", existing.value("id", uuid())},
-          {"revision", existing.value("revision").toInt() + 1}};
+  Map saved{{"remote", server.value("remote")},
+            {"base", server},
+            {"card", server.value("card")},
+            {"id", existing.value("id", uuid())},
+            {"revision", existing.value("revision").toInt() + 1}};
+  for (auto field : {"groups", "books"})
+    if (server.contains(field))
+      saved[field] = ids(server, field);
+  return saved;
 }
 
 Map localEdit(sqlite3 *db, const Map &book, const Map &request) {
@@ -275,6 +347,9 @@ Map localEdit(sqlite3 *db, const Map &book, const Map &request) {
     if (row.isEmpty() ||
         row.value("revision").toInt() != ref.value("revision").toInt())
       return stale();
+    if (has(row, "refresh"))
+      return failed("This contact changed in another book. Sync this book "
+                    "before editing.");
     row["revision"] = row.value("revision").toInt() + 1;
   } else if (action != "saveOnline" || ref.value("revision").toInt() != 0)
     return stale();
@@ -286,10 +361,12 @@ Map localEdit(sqlite3 *db, const Map &book, const Map &request) {
     const auto choice = str(request, "choice");
     auto other = row.value("theirs").toMap();
     if (choice == "remote" || choice == "both") {
-      if (choice == "both" &&
-          (has(row, "deleted") || other.isEmpty() ||
-           !saveRow(db, key, fresh(row.value("card").toMap()))))
-        return failed("Cannot keep both versions.");
+      if (choice == "both") {
+        auto copy = fresh(row.value("card").toMap());
+        if (has(row, "deleted") || other.isEmpty() ||
+            !memberships(book, row, copy) || !saveRow(db, key, copy))
+          return failed("Cannot keep both versions.");
+      }
       remove = other.isEmpty();
       if (!remove)
         row = received(other, row);
@@ -334,11 +411,72 @@ Map localEdit(sqlite3 *db, const Map &book, const Map &request) {
       }
     }
   }
+  if (!remove && !has(row, "deleted") && pending(row) &&
+      !memberships(book, input, row))
+    return failed("Review group and address book permissions.");
+  if (!remove && grouped(book) && pending(row) &&
+      !row.value("base").toMap().isEmpty()) {
+    Statement sibling(db,
+                      R"SQL(SELECT 1 FROM records r JOIN books b ON b.key=r.book
+       WHERE b.active=1 AND r.pending=1 AND r.book!=?1 AND r.remote=?2
+       AND json_extract(b.info,'$.generation')=?3 LIMIT 1)SQL");
+    if (!sibling.bind(1, key.toUtf8()) ||
+        !sibling.bind(2, str(row, "remote").toUtf8()) ||
+        !sibling.bind(3, str(book, "generation").toUtf8()) ||
+        sibling.step() != SQLITE_DONE)
+      return failed(
+          "Sync the pending changes to this contact in its other book first.");
+  }
   if (!(remove ? erase(db, key, row) : saveRow(db, key, row)) ||
       !execute(db, "COMMIT"))
     return storageError();
   rollback.dismiss();
   return {{"ok", true}, {"card", publicCard(row)}};
+}
+
+// A JMAP card can be visible in several selected books. Names and contact
+// methods are shared. Groups, versions and outstanding edits are book-specific.
+bool updateSiblings(sqlite3 *db, const Map &book, const Rows &incoming) {
+  if (!grouped(book) || incoming.isEmpty())
+    return true;
+  QList<QPair<QString, Map>> changes;
+  {
+    Statement read(db, R"SQL(
+       SELECT r.book,r.record,json_extract(b.info,'$.book')
+       FROM records r JOIN books b ON r.book=b.key
+       WHERE b.active AND r.book!=?1 AND json_extract(b.info,'$.generation')=?2
+          AND r.pending=0
+    )SQL");
+    if (!read.bind(1, str(book, "key").toUtf8()) ||
+        !read.bind(2, str(book, "generation").toUtf8()))
+      return false;
+    int state;
+    while ((state = read.step()) == SQLITE_ROW) {
+      auto previous = decode(read.text(1));
+      const auto it = incoming.constFind(str(previous, "remote"));
+      if (it == incoming.cend())
+        continue;
+      const auto key = QString::fromUtf8(read.text());
+      const auto books = ids(*it, "books");
+      if (!books.contains(QString::fromUtf8(read.text(2)))) {
+        previous["removed"] = true;
+      } else if (previous.value("card") != it->value("card") ||
+                 ids(previous, "books") != books) {
+        previous["card"] = it->value("card");
+        previous["books"] = books;
+        previous["revision"] = previous.value("revision").toInt() + 1;
+        previous["refresh"] = true;
+      } else
+        continue;
+      changes.append({key, previous});
+    }
+    if (state != SQLITE_DONE)
+      return false;
+  }
+  for (const auto &[key, row] : std::as_const(changes))
+    if (!(has(row, "removed") ? erase(db, key, row) : saveRow(db, key, row)))
+      return false;
+  return true;
 }
 
 Map applySnapshot(sqlite3 *db, Map &book, const Map &result) {
@@ -348,6 +486,7 @@ Map applySnapshot(sqlite3 *db, Map &book, const Map &result) {
       has(result, "incomplete"))
     return failed("The server did not return a complete book.");
   Rows incoming;
+  QMap<QString, QString> uidToId;
   for (const auto &entry : result.value("records").toList()) {
     auto item = entry.toMap();
     const auto remote = str(item, "remote");
@@ -358,6 +497,15 @@ Map applySnapshot(sqlite3 *db, Map &book, const Map &result) {
       return failed("An invalid or duplicate card stopped this sync. The "
                     "previous book is intact.");
     item["card"] = fields;
+    if (grouped(book)) {
+      if (!ids(item, "books").contains(str(book, "book")))
+        return failed("Unexpected address book membership.");
+      const auto uid = str(item, "uid");
+      if (!uid.isEmpty() && uidToId.contains(uid))
+        return failed("Duplicate contact identity. Review this book online.");
+      if (!uid.isEmpty())
+        uidToId.insert(uid, remote);
+    }
     incoming.insert(remote, item);
   }
   // Commit a fully validated snapshot as a unit. An absent item only means
@@ -365,6 +513,8 @@ Map applySnapshot(sqlite3 *db, Map &book, const Map &result) {
   if (!execute(db, "BEGIN IMMEDIATE"))
     return storageError();
   auto rollback = qScopeGuard([&] { execute(db, "ROLLBACK"); });
+  if (!updateSiblings(db, book, incoming))
+    return storageError();
   QList<Map> updates, removed;
   {
     Statement read(db, "SELECT record FROM records WHERE book=?1");
@@ -375,12 +525,18 @@ Map applySnapshot(sqlite3 *db, Map &book, const Map &result) {
       auto row = decode(read.text());
       if (row.isEmpty())
         return storageError();
-      const auto server = incoming.take(str(row, "remote"));
       const auto base = row.value("base").toMap();
+      auto remote = str(row, "remote");
+      if (base.isEmpty() && has(row, "attempted") && !incoming.contains(remote))
+        remote = uidToId.value(remote.chopped(4), remote);
+      const auto server = incoming.take(remote);
       if (!pending(row)) {
         if (server.isEmpty())
           removed.append(row);
-        else if (str(base, "etag") != str(server, "etag"))
+        else if (has(row, "refresh") ||
+                 str(base, "etag") != str(server, "etag") ||
+                 ids(row, "groups") != ids(server, "groups") ||
+                 ids(row, "books") != ids(server, "books"))
           updates.append(received(server, row));
         continue;
       }
@@ -389,17 +545,23 @@ Map applySnapshot(sqlite3 *db, Map &book, const Map &result) {
         continue;
       }
       if (!server.isEmpty() && !has(row, "deleted") &&
+          ids(row, "groups") == ids(server, "groups") &&
+          ids(row, "books") == ids(server, "books") &&
           (server.value("card") == row.value("card") ||
            str(server, "etag") == str(row, "confirmed"))) {
         updates.append(received(server, row));
         continue;
       }
       if (!has(row, "attempted") && !has(row, "conflict") &&
-          str(server, "etag") == str(base, "etag"))
+          str(server, "etag") == str(base, "etag") &&
+          ids(server, "groups") == ids(base, "groups") &&
+          ids(server, "books") == ids(base, "books"))
         continue;
       if (has(row, "conflict") && row.value("theirs").toMap() == server)
         continue;
       row["conflict"] = true;
+      if (!server.isEmpty())
+        row["remote"] = str(server, "remote");
       row["theirs"] = server;
       row["revision"] = row.value("revision").toInt() + 1;
       updates.append(row);
@@ -417,6 +579,12 @@ Map applySnapshot(sqlite3 *db, Map &book, const Map &result) {
     if (!saveRow(db, key, received(row, {})))
       return storageError();
   auto updated = book;
+  if (grouped(book)) {
+    if (result.value("groups").metaType().id() != QMetaType::QVariantList ||
+        result.value("groups").toList().size() > 512)
+      return failed("Incomplete address book groups.");
+    updated["groups"] = result.value("groups");
+  }
   updated["writable"] = has(result, "writable");
   updated["lastSync"] = now();
   updated["error"] = QString();
@@ -481,16 +649,22 @@ Map synchronize(sqlite3 *db, Map book, const ContactStore::Transfer &transfer) {
     row["attempted"] = true;
     if (!saveRow(db, key, row))
       return storageError();
+    auto card = row.value("card").toMap();
+    if (grouped(book)) {
+      for (auto field : {"groups", "books"})
+        card[field] = row.value(field);
+    }
     const auto result =
         call({{"action", has(row, "deleted") ? "delete" : "put"},
               {"remote", row.value("remote")},
               {"operation", row.value("operation")},
               {"etag", str(base, "etag")},
               {"raw", str(base, "raw")},
-              {"card", row.value("card")}});
+              {"card", card}});
     if (!has(result, "ok")) {
       const auto code = str(result, "code");
-      if (code == "offline" || code == "forbidden" || code == "invalid") {
+      if (code == "offline" || code == "forbidden" || code == "invalid" ||
+          code == "unsupported" || code == "unauthorized" || code == "auth") {
         row.remove("attempted");
         if (!saveRow(db, key, row))
           return storageError();
@@ -540,7 +714,8 @@ QVariantMap ContactStore::online(const Map &request, const Transfer &transfer) {
   const auto key = str(request, "key");
   if (action == "onlineGrants")
     return grantList(db_);
-  if (action == "books" || action == "sync" || action == "shareOnline") {
+  if (action == "books" || action == "sync" || action == "createGroup" ||
+      action == "shareOnline") {
     const auto status = updateBooks(db_, transfer({{"action", "status"}}));
     onlineReady_ = has(status, "ok");
     if (!onlineReady_)
@@ -565,6 +740,30 @@ QVariantMap ContactStore::online(const Map &request, const Transfer &transfer) {
         (allow && !change.bind(3, label.toUtf8())) ||
         change.step() != SQLITE_DONE)
       return storageError();
+    return ok();
+  }
+  if (action == "createGroup") {
+    const auto label = str(request, "label").trimmed();
+    if (!grouped(book) || !active(book) || !has(book, "writable") ||
+        label.isEmpty() || label.size() > 256)
+      return failed("Choose a name and a writable address book.");
+    const auto result = transfer({{"action", "createGroup"},
+                                  {"id", book.value("id")},
+                                  {"generation", book.value("generation")},
+                                  {"book", book.value("book")},
+                                  {"label", label},
+                                  {"operation", uuid()}});
+    if (!has(result, "ok"))
+      return result;
+    auto updated = book;
+    const auto snapshot = transfer({{"action", "pull"},
+                                    {"id", book.value("id")},
+                                    {"generation", book.value("generation")},
+                                    {"book", book.value("book")}});
+    if (!has(snapshot, "ok") ||
+        !has(applySnapshot(db_, updated, snapshot), "ok"))
+      return failed(
+          "The group was created. Sync the book to refresh its groups.");
     return ok();
   }
   if (action == "sync")

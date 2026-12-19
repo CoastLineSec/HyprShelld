@@ -141,3 +141,24 @@ in Contacts. Each approval covers one book. Use **Allow another address
 book** in Emaild to add another. **Organize → Emaild access** lets you
 revoke individual books. Revoking in Emaild removes all book approvals
 for the selected sending profile.
+
+### Fastmail groups and shared cards
+
+With Fastmail browser sign-in, select a book and choose **Sync now** to
+load contacts and groups. Use the group selector to narrow the list. In
+a writable book, **New group** creates a group on Fastmail immediately.
+When editing a person, use **Groups and books** to change membership.
+Save the card and sync to send those changes.
+
+A person in multiple Fastmail books appears once in All Contacts. Editing
+a shared person's name or contact methods changes that record in the other
+books too. Each book has its own groups. A deletion removes the card from
+the current book. If it is the last book, the server deletes the card.
+Only selected books are offered for editing. Server photos are preserved
+when you edit other fields. The browser connection does not download or
+edit those photos.
+
+Finish syncing any pending edits before switching between browser and
+app-password access. After an interrupted browser authorization, reconnect
+in Online Accounts if asked. Recheck the selected books and Emaild
+permissions after replacing a connection.

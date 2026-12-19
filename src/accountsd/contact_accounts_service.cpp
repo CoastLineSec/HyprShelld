@@ -2,6 +2,10 @@
 
 #include "application/session_bus_peer.h"
 #include "carddav_provider.h"
+#include "fastmail_provider.h"
+#include "fastmail_registration.h"
+#include "jmap_contacts.h"
+#include <QEventLoop>
 #include "component/strict_json.h"
 #include "contactsd/protocol.h"
 
@@ -18,7 +22,11 @@ QByteArray failure(const QString &text, const QString &code = "invalid")
 
 ContactAccountsService::ContactAccountsService(QDBusConnection bus, const QString &path,
                                                std::shared_ptr<CredentialVault> vault)
-    : bus_(std::move(bus)), accounts_(path, std::move(vault), cardDav)
+    : bus_(std::move(bus)), accounts_(path, std::move(vault), cardDav,
+        {QString::fromUtf8(HYPRSHELLD_FASTMAIL_CLIENT_ID), jmapContacts,
+         [this](const auto &id, const auto &account, const auto &credential, const auto &cancel) {
+             return authorize(id, account, credential, cancel);
+         }})
 {
     worker_.setMaxThreadCount(1);
     deadline_.setSingleShot(true);
@@ -52,6 +60,51 @@ ContactAccountsService::~ContactAccountsService()
     worker_.waitForDone();
 }
 
+RegisteredServiceAuthorization ContactAccountsService::authorize(
+    const QString &requestId, const ResolvedAccount &account, const Credential &credential,
+    const ContactCancellation &cancel)
+{
+    FastmailProvider provider;
+    QEventLoop loop;
+    QTimer interrupted;
+    RegisteredServiceAuthorization result;
+    bool done = false;
+    connect(&provider, &FastmailProvider::authorizationRequired, &loop, [this, requestId](const QUrl &url) {
+        QMetaObject::invokeMethod(this, [this, requestId, url] {
+            if (browserRequest_ != requestId || !active_ || active_->stopped || !admitted(activeOwner_, true))
+                return;
+            auto signal = QDBusMessage::createTargetedSignal(activeOwner_,
+                "/org/hyprshelld/Accounts1/Contacts", "org.hyprshelld.Accounts.Contacts1",
+                "AuthorizationRequired");
+            signal << requestId << url.toString(QUrl::FullyEncoded);
+            bus_.send(signal);
+        }, Qt::QueuedConnection);
+    });
+    connect(&provider, &FastmailProvider::serviceAuthorized, &loop, [&](const auto &grant) {
+        result = grant;
+        done = true;
+        loop.quit();
+    });
+    connect(&provider, &FastmailProvider::failed, &loop, [&] {
+        done = true;
+        loop.quit();
+    });
+    connect(&interrupted, &QTimer::timeout, &loop, [&] {
+        if (cancel.stopped)
+            loop.quit();
+    });
+    interrupted.start(100);
+    if (cancel.stopped)
+        return {};
+    if (requestId.isEmpty())
+        provider.checkService(account, credential, "contacts");
+    else
+        provider.beginService("contacts", account.identity);
+    if (!done)
+        loop.exec();
+    return result;
+}
+
 bool ContactAccountsService::dependsOn(const QString &account) const
 {
     // A connect may publish its journal and replace the grant between reads.
@@ -81,6 +134,11 @@ QByteArray ContactAccountsService::receive(const QByteArray &request, bool setti
         return Contacts::encode(accounts_.status());
     Call call{message(), settings, parsed.value->toVariantMap()};
     if (active_) {
+        if (settings && action == "cancel" && !browserRequest_.isEmpty()
+            && call.request.value("requestId") == browserRequest_ && activeOwner_ == message().service()) {
+            active_->cancel();
+            return Contacts::encode({{"ok", true}});
+        }
         if (!settings || managing_ || pending_ || call.request.value("id") != activeId_
             || (action != "pause" && action != "remove" && action != "select"))
             return failure(tr("Another address book operation is running. Try again."), "busy");
@@ -106,7 +164,9 @@ void ContactAccountsService::start(Call call)
     owners_.setWatchedServices(discoveryOwner_.isEmpty() || discoveryOwner_ == owner
         ? QStringList{owner} : QStringList{owner, discoveryOwner_});
     active_ = std::make_shared<ContactCancellation>();
-    deadline_.start(45000);
+    if (call.settings && action == "discover" && call.request.value("provider") == "fastmail-jmap")
+        browserRequest_ = call.request.value("requestId").toString();
+    deadline_.start(browserRequest_.isEmpty() ? 45000 : 660000);
     worker_.start([this, call = std::move(call), cancel = active_] {
         const auto reply = accounts_.request(call.message.service(), call.settings, call.request, *cancel);
         QMetaObject::invokeMethod(this, [this, call, reply] { finished(call, reply); }, Qt::QueuedConnection);
@@ -137,10 +197,11 @@ void ContactAccountsService::finished(const Call &call, const QVariantMap &reply
     }
     active_.reset();
     activeOwner_.clear();
+    browserRequest_.clear();
     activeId_.clear();
     connecting_ = managing_ = false;
     if ((call.settings && (action == "connect" || action == "remove" || action == "pause" || action == "select"))
-        || (ok && action == "pull"))
+        || (ok && action == "pull") || reply.value("code") == "authorization")
         emit Changed();
     if (pending_) {
         auto next = std::move(*pending_);

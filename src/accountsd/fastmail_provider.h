@@ -67,7 +67,7 @@ private:
   Stage stage_ = Stage::Idle;
   quint64 generation_ = 0;
   bool refresh_ = false;
-  bool service_ = false;
+  QString serviceKind_;
   QUrl redirect_;
   QByteArray verifier_;
   QByteArray code_;

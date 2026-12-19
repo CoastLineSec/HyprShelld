@@ -1372,11 +1372,12 @@ Page {
                             iconName: "contacts"
                             statusText: !contactsDialog.loaded ? qsTr("Unavailable")
                                 : !root.contactAccount ? qsTr("Not connected")
+                                : root.contactAccount.reconnectRequired ? qsTr("Reconnect required")
                                 : root.contactAccount.paused ? qsTr("Paused") : qsTr("Connected")
                             statusTone: root.contactAccount && !root.contactAccount.paused ? "positive" : "neutral"
                             summaryText: root.contactAccount
                                 ? qsTr("Sync selected address books in Contacts. Disconnect Contacts before removing this account.")
-                                : qsTr("Choose CardDAV address books with a separate app password.")
+                                : qsTr("Authorize Contacts separately and choose address books to sync.")
                             ShellButton {
                                 objectName: "onlineAccountsContactsConnect"
                                 text: root.contactAccount ? qsTr("Choose address books…") : qsTr("Connect Contacts…")

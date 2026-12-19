@@ -26,6 +26,8 @@ public slots:
 
 signals:
     void Changed();
+    // Introspection only. The sign-in link is sent to its requesting peer.
+    void AuthorizationRequired(const QString &requestId, const QString &url);
 
 private:
     struct Call {
@@ -49,6 +51,9 @@ private:
     bool managing_ = false;
     bool connecting_ = false;
     QString discoveryOwner_;
+    QString browserRequest_;
+    RegisteredServiceAuthorization authorize(const QString &requestId, const ResolvedAccount &account,
+        const Credential &credential, const ContactCancellation &cancel);
     std::optional<Call> pending_;
 };
 

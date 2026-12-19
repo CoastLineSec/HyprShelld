@@ -92,13 +92,20 @@ index cloud account metadata or content merely because a connection is saved.
    then **Add Contacts account**. To link Contacts to an existing Fastmail or
    compatible custom account, select that account and choose **Connect Contacts**
    on its Contacts card.
-2. Give the connection a name. For Fastmail, enter your Fastmail username and
-   an app password with Contacts access. For **Custom CardDAV server**, check
-   the HTTPS server or address book URL before entering your username and
-   password. Use a dedicated app password when available.
-3. Choose **Find address books**. Review the book names and edit permissions.
-   Select only the books you want and choose **Connect**. Settings stores the
-   credential in the system keyring.
+2. Name the connection and choose how to sign in.
+   - For **Fastmail** with **Browser sign-in**, choose **Sign in** and
+     approve Contacts in your browser. This method supports Fastmail groups
+     and contacts in multiple address books. **Cancel sign-in** stops setup
+     before you save the connection.
+   - For **Fastmail** with **App password**, enter your full username and
+     an app password with Contacts access. Choose **Find address books**.
+     This uses CardDAV and works without a Fastmail browser registration.
+   - For **Custom CardDAV server**, check the HTTPS server or address book
+     URL before entering your username and password. Use a dedicated app
+     password when available, then choose **Find address books**.
+3. Review the book names and edit permissions. Select only the books you want
+   and choose **Connect**. Online Accounts stores the credential in the system
+   keyring.
 4. In [Contacts](contactsd.md), open **Organize → Online address books**.
    Choose a book and **Sync now**. Sync can upload changes from writable
    books. Sharing suggestions with Emaild requires a separate approval.
@@ -106,15 +113,25 @@ index cloud account metadata or content merely because a connection is saved.
 **Contacts accounts** lets you change selected books, pause, resume, reconnect
 or disconnect each Contacts connection. Pausing retains downloaded contacts
 and pending edits. Resuming lets those edits upload during sync. Use
-**Reconnect** to discover additional books or replace a credential. Review
-pending edits first.
+**Reconnect** to discover additional books, replace a credential or renew
+a connection marked **Reconnect required**.
+
+To switch a Fastmail connection between browser sign-in and an app password,
+sync pending edits first. Choose **Reconnect** on the original entry, select
+the new method, confirm **Replace this connection** and review the books
+again. Browser sign-in requires a registered build and either a standalone
+Contacts connection or a linked Fastmail browser account. If another entry
+uses a different method, only confirm **This is a different Fastmail account**
+when the accounts really are separate. Two connections to the same address
+book can show duplicate contacts.
 
 Disconnect Contacts before removing a linked account. Disconnecting revokes
 the local grant and queues its credential for removal. A locked keyring can
 delay cleanup. Deselecting or disconnecting a book removes unchanged local
 copies when Contacts refreshes its book list. Recover pending edits with
 **Save a local copy**. Remote contacts stay on the server. For provider-side
-revocation, remove the app password in the provider's account settings.
+revocation, remove the app password or withdraw the browser grant in the
+provider's account settings.
 
 ## Before connecting
 
@@ -609,8 +626,9 @@ Fastmail revoked an authorization already approved in the browser.
 After saving a Google or Microsoft identity, select the account and use
 **Connect Calendar**, **Connect Email** or **Connect Files** on the matching
 service card. A saved Fastmail browser account can similarly use **Connect
-Email** for JMAP Mail. Each action opens a separate consent review and requests
-exactly one service:
+Email** for JMAP Mail or **Connect Contacts** for
+[JMAP Contacts](https://www.rfc-editor.org/rfc/rfc9610.html#section-1.4.1).
+Each action requests access to a single service.
 
 | Provider service | Requested access | Validation performed before saving |
 | --- | --- | --- |
@@ -620,6 +638,7 @@ exactly one service:
 | Microsoft Calendar | Identity plus `Calendars.ReadWrite` | Bounded Graph calendar metadata; no event is read. |
 | Microsoft Mail | Identity plus `Mail.ReadWrite`, `Mail.Send` and `User.Read` | Bounded Graph mail-folder metadata; no message is read or sent. |
 | Microsoft Files | Identity plus `Files.ReadWrite` | Bounded Graph drive metadata; no file is listed or transferred. |
+| Fastmail Contacts | JMAP Core and Contacts | Personal account, Contacts capability and address book metadata. Mail remains separate. |
 | Fastmail Email | JMAP Core, Mail and Submission | JMAP session and personal Mail/Submission capabilities; no mailbox or message is read. |
 
 Microsoft Email requests profile access (`User.Read`) to verify your primary

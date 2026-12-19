@@ -19,6 +19,7 @@ Q_DECLARE_METATYPE(Accounts::Credential)
 
 namespace {
 const QString clientId = QStringLiteral("synthetic-native-client");
+const QString contacts = QStringLiteral("urn:ietf:params:jmap:contacts");
 const QString core = QStringLiteral("urn:ietf:params:jmap:core");
 const QString origin = QStringLiteral("https://api.fastmail.com");
 const QString identity = QStringLiteral("u_synthetic-account");
@@ -101,6 +102,17 @@ QJsonObject session() {
           {QStringLiteral("username"), QStringLiteral("mutable@example.test")},
           {QStringLiteral("apiUrl"), QStringLiteral("https://never-contact.example.test/mail")}};
 }
+QJsonObject contactsSession(bool readOnly = false) {
+  auto data = session();
+  auto entry = personal();
+  entry["isReadOnly"] = readOnly;
+  entry["accountCapabilities"] = QJsonObject{{contacts, QJsonObject{
+      {"maxAddressBooksPerCard", QJsonValue::Null}, {"mayCreateAddressBook", !readOnly}}}};
+  data["accounts"] = QJsonObject{{identity, entry}};
+  data["capabilities"] = QJsonObject{{core, QJsonObject{}}, {contacts, QJsonObject{}}};
+  return data;
+}
+
 Accounts::ResolvedAccount account() {
   Accounts::ResolvedAccount value;
   value.providerId = QStringLiteral("fastmail"); value.server = origin; value.identity = identity;
@@ -129,6 +141,79 @@ private slots:
   void initTestCase() {
     qRegisterMetaType<Accounts::Credential>();
     qRegisterMetaType<Accounts::RegisteredServiceAuthorization>();
+  }
+
+  void contactsGrantAndRenewalAreIndependent() {
+    FakeNetwork network; FastmailProvider provider(&network, options());
+    QSignalSpy browser(&provider, &FastmailProvider::authorizationRequired);
+    QSignalSpy authorized(&provider, &FastmailProvider::serviceAuthorized);
+    QSignalSpy accepted(&provider, &FastmailProvider::authenticated);
+    provider.beginService("contacts", identity);
+    QCOMPARE(browser.size(), 1);
+    const auto url = browser.front().front().toUrl();
+    QCOMPARE(QUrlQuery(url).queryItemValue("scope", QUrl::FullyDecoded), core + " " + contacts);
+    auto token = tokens();
+    token["scope"] = contacts + " " + core;
+    network.responses.enqueue({200, json(token)});
+    network.responses.enqueue({200, json(contactsSession())});
+    QTcpSocket socket;
+    callback(socket, url);
+    QTRY_COMPARE(authorized.size(), 1);
+    auto grant = qvariant_cast<Accounts::RegisteredServiceAuthorization>(authorized.first().first());
+    QCOMPARE(grant.serviceKind, "contacts");
+    QCOMPARE(grant.adapter, "fastmail-jmap-contacts");
+    QCOMPARE(grant.details.authorizedOperations, (QStringList{"read", "write"}));
+    QCOMPARE(grant.grantedScopes, (QStringList{core, contacts}));
+    QCOMPARE(grant.identity, identity);
+    QCOMPARE(grant.mailAccessToken, "synthetic-access");
+    QVERIFY(grant.mailAccessExpiresAtUnixMs > QDateTime::currentMSecsSinceEpoch());
+    QVERIFY(!Accounts::serializeCredential(grant.credential).contains("synthetic-access"));
+    auto scoped = account();
+    scoped.grantedScopes = grant.grantedScopes;
+    token["refresh_token"] = "rotated-test-refresh";
+    token["access_token"] = "renewed-test-access";
+    network.responses.enqueue({200, json(token)});
+    network.responses.enqueue({200, json(contactsSession(true))});
+    provider.checkService(scoped, grant.credential, "contacts");
+    QTRY_COMPARE(authorized.size(), 2);
+    const auto renewed = qvariant_cast<Accounts::RegisteredServiceAuthorization>(authorized.last().first());
+    QCOMPARE(renewed.mailAccessToken, "renewed-test-access");
+    QCOMPARE(renewed.credential.refreshToken, "rotated-test-refresh");
+    QCOMPARE(renewed.details.authorizedOperations, QStringList{"read"});
+    QCOMPARE(accepted.size(), 0);
+  }
+
+  void contactsRejectsWrongGrantAndSession() {
+    for (const auto &kind : {"mail", "extra", "missing", "account", "capability", "identity", "duplicate"}) {
+      FakeNetwork network; FastmailProvider provider(&network, options());
+      QSignalSpy failed(&provider, &FastmailProvider::failed);
+      QSignalSpy authorized(&provider, &FastmailProvider::serviceAuthorized);
+      auto record = account();
+      record.grantedScopes = {core, contacts};
+      auto token = tokens();
+      token["scope"] = core + " " + contacts;
+      auto data = contactsSession();
+      const QString problem(kind);
+      if (problem == "mail")
+        record.grantedScopes = {core, "urn:ietf:params:jmap:mail", "urn:ietf:params:jmap:submission"};
+      if (problem == "extra") token["scope"] = core + " " + contacts + " urn:ietf:params:jmap:mail";
+      if (problem == "duplicate") token["scope"] = core + " " + core;
+      if (problem == "missing") data["capabilities"] = QJsonObject{{core, QJsonObject{}}};
+      if (problem == "account") data["accounts"] = session().value("accounts");
+      if (problem == "identity") record.identity = "other-user";
+      if (problem == "capability") {
+        auto entry = personal();
+        entry["accountCapabilities"] = QJsonObject{{contacts, QJsonObject{{"maxAddressBooksPerCard", 0},
+                                                                           {"mayCreateAddressBook", true}}}};
+        data["accounts"] = QJsonObject{{identity, entry}};
+      }
+      network.responses.enqueue({200, json(token)});
+      network.responses.enqueue({200, json(data)});
+      provider.checkService(record, credential(), "contacts");
+      QTRY_COMPARE(failed.size(), 1);
+      QCOMPARE(authorized.size(), 0);
+      if (problem == "mail") QVERIFY(network.requests.isEmpty());
+    }
   }
 
   void emailAuthorizationRequiresExactScopesAndCapabilities() {

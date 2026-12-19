@@ -23,10 +23,24 @@ SettingsDialog {
     property bool loaded: false
     readonly property bool busy: !!pending || !!client?.busy
     readonly property bool ready: controlsEnabled && available && loaded && !busy
+    property bool fastmailRegistered: false
+    property bool cancelling: false
     readonly property bool fastmail: provider.currentIndex === 0
+    readonly property bool browser: fastmail && method.currentIndex === 1
+    readonly property string route: browser ? "fastmail-jmap" : fastmail ? "fastmail" : "custom"
+    readonly property bool switching: !!target?.generation && target.provider !== route
+    readonly property bool parallel: fastmail && accounts.some(row => row.id !== target?.id
+        && row.provider === (browser ? "fastmail" : "fastmail-jmap"))
+    readonly property bool authorizing: pending === "discover" && browser
+    readonly property bool supportsBrowser: fastmailRegistered
+        && (!target || (target.generation ? target.jmapAllowed === true : target.server === "https://api.fastmail.com"))
+    onRouteChanged: clearConsent()
     readonly property bool configuring: page === "discover"
     readonly property bool selecting: page === "connect" || page === "select"
-    readonly property bool canDiscover: !!accountLabel.text.trim() && !!login.text.trim()
+    readonly property bool canDiscover: !!accountLabel.text.trim()
+        && (!switching || replace.checked) && (!parallel || separate.checked)
+        && (browser ? supportsBrowser : validPassword)
+    readonly property bool validPassword: !!login.text.trim()
         && !/[:\x00-\x1f\x7f]/.test(login.text) && !!password.text && !/[\x00-\x1f\x7f]/.test(password.text)
         && (fastmail || /^https:\/\/[^\s/@?#]+(?:\/[^\s#]*)?$/i.test(endpoint.text.trim()))
 
@@ -47,6 +61,8 @@ SettingsDialog {
         if (available)
             refresh();
         else {
+            if (authorizing)
+                client?.cancelSignIn();
             accounts = [];
             loaded = false;
             resetView();
@@ -84,11 +100,19 @@ SettingsDialog {
             refresh();
     }
 
+    function clearConsent() {
+        replace.checked = separate.checked = false;
+        password.clear();
+    }
+
     function discover(account) {
         target = account;
-        provider.currentIndex = !account || account.provider === "fastmail" ? 0 : 1;
+        provider.currentIndex = !account || ["fastmail", "fastmail-jmap"].includes(account.provider) ? 0 : 1;
+        method.currentIndex = target?.provider === "fastmail-jmap"
+            || (supportsBrowser && !target?.generation) ? 1 : 0;
+        clearConsent();
         accountLabel.text = account?.label || account?.displayName || "";
-        login.text = account?.identity || "";
+        login.text = account?.identity?.includes("@") ? account.identity : "";
         password.clear();
         endpoint.clear();
         page = "discover";
@@ -127,10 +151,16 @@ SettingsDialog {
         if (!ready)
             return;
         if (configuring && canDiscover) {
-            const request = {action: "discover", label: accountLabel.text.trim(),
-                provider: fastmail ? "fastmail" : "custom",
-                url: fastmail ? "https://carddav.fastmail.com/" : endpoint.text.trim(),
-                login: login.text.trim(), password: password.text};
+            const request = {action: "discover", label: accountLabel.text.trim(), provider: route};
+            if (!browser) {
+                request.url = fastmail ? "https://carddav.fastmail.com/" : endpoint.text.trim();
+                request.login = login.text.trim();
+                request.password = password.text;
+            }
+            if (switching)
+                request.replaceRoute = true;
+            if (parallel)
+                request.confirmParallel = true;
             if (target)
                 request.accountId = target.id;
             password.clear();
@@ -151,6 +181,7 @@ SettingsDialog {
         function onFinished(reply) {
             const action = root.pending;
             root.pending = "";
+            root.cancelling = false;
             if (!action || !root.available)
                 return;
             if (!reply.ok) {
@@ -161,6 +192,7 @@ SettingsDialog {
             }
             if (action === "status") {
                 root.accounts = reply.accounts || [];
+                root.fastmailRegistered = reply.fastmailRegistered === true;
                 root.loaded = true;
                 if (root.refreshQueued)
                     Qt.callLater(root.refresh);
@@ -202,7 +234,9 @@ SettingsDialog {
         Line {
             visible: root.busy || !!root.error
             color: root.error ? ShellTheme.error : ShellTheme.onSurfaceMuted
-            text: root.error || (root.pending === "discover" ? qsTr("Finding address books…") : qsTr("Checking accounts…"))
+            text: root.error || (root.cancelling ? qsTr("Cancelling sign-in…")
+                : root.authorizing ? qsTr("Complete sign-in in your browser. You can cancel here.")
+                : root.pending === "discover" ? qsTr("Finding address books…") : qsTr("Checking accounts…"))
             Accessible.role: Accessible.StatusBar
         }
         SettingsScrollView {
@@ -247,8 +281,9 @@ SettingsDialog {
                                 spacing: 8
                                 Line { text: account.modelData.label; font.weight: Font.DemiBold }
                                 Line {
-                                    text: [account.modelData.provider === "fastmail" ? qsTr("Fastmail") : qsTr("CardDAV"),
-                                        account.modelData.paused ? qsTr("Paused") : account.count === 1
+                                    text: [account.modelData.provider === "fastmail-jmap" ? qsTr("Fastmail · Browser")
+                                        : account.modelData.provider === "fastmail" ? qsTr("Fastmail · App password") : qsTr("CardDAV"),
+                                        account.modelData.reconnectRequired ? qsTr("Reconnect required") : account.modelData.paused ? qsTr("Paused") : account.count === 1
                                             ? qsTr("1 book selected") : qsTr("%1 books selected").arg(account.count)].join(" · ")
                                     color: ShellTheme.onSurfaceMuted
                                 }
@@ -266,6 +301,7 @@ SettingsDialog {
                                         onClicked: { root.target = account.modelData; root.page = "pause"; }
                                     }
                                     Action {
+                                        objectName: "contactsAccountReconnect" + account.index
                                         text: qsTr("Reconnect…")
                                         onClicked: root.discover(account.modelData)
                                     }
@@ -294,6 +330,23 @@ SettingsDialog {
                         currentIndex: 0
                         onActivated: index => { currentIndex = index; password.clear(); }
                     }
+                    ShellChoice {
+                        id: method
+                        objectName: "contactsAccountMethod"
+                        visible: root.fastmail && (root.supportsBrowser || root.browser)
+                        Layout.fillWidth: true
+                        model: [qsTr("App password"), qsTr("Browser sign-in")]
+                        currentIndex: 0
+                        Accessible.name: qsTr("Fastmail connection method")
+                        onActivated: index => currentIndex = index
+                    }
+                    Line {
+                        visible: root.fastmail && !root.supportsBrowser
+                        text: root.fastmailRegistered
+                            ? qsTr("This account uses a password. Browser sign-in requires a standalone Contacts account or an account linked through the browser.")
+                            : qsTr("This build lacks a Fastmail browser registration. Connect with an app password instead.")
+                        color: ShellTheme.onSurfaceMuted
+                    }
                     Field {
                         id: accountLabel
                         objectName: "contactsAccountLabel"
@@ -312,6 +365,7 @@ SettingsDialog {
                     Field {
                         id: login
                         objectName: "contactsAccountLogin"
+                        visible: !root.browser
                         maximumLength: 320
                         placeholderText: root.fastmail ? qsTr("Fastmail username") : qsTr("Username")
                         inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
@@ -319,6 +373,7 @@ SettingsDialog {
                     Field {
                         id: password
                         objectName: "contactsAccountPassword"
+                        visible: !root.browser
                         maximumLength: 4096
                         echoMode: TextInput.Password
                         placeholderText: qsTr("App password")
@@ -326,14 +381,35 @@ SettingsDialog {
                         onAccepted: root.submit()
                     }
                     Line {
-                        text: root.fastmail
-                            ? qsTr("Use a Fastmail app password with Contacts access. Email and Calendar keep their existing permissions.")
+                        text: root.browser
+                            ? qsTr("Sign in to Fastmail and authorize Contacts. HyprShelld requests the account identity and Contacts access. Email permissions stay separate.")
+                            : root.fastmail ? qsTr("Use a Fastmail app password with Contacts access. Email and Calendar keep their existing permissions.")
                             : qsTr("Verify the HTTPS address before entering a password. Use an app password with Contacts access where available.")
                         color: ShellTheme.onSurfaceMuted
                     }
                     Line {
-                        visible: !!root.target?.generation
+                        visible: !!root.target?.generation && !root.switching
                         text: qsTr("Reconnecting replaces this grant. Review pending changes in Contacts first.")
+                    }
+                    Line {
+                        visible: root.switching
+                        text: qsTr("Changing the connection method replaces the selected books. Sync outstanding edits first to avoid losing changes or creating duplicate contacts.")
+                    }
+                    ShellCheckBox {
+                        id: replace
+                        objectName: "contactsAccountReplace"
+                        visible: root.switching
+                        text: qsTr("Replace this connection")
+                    }
+                    Line {
+                        visible: root.parallel
+                        text: qsTr("A Fastmail account already uses the other connection method. If this is the same account, use Reconnect there to avoid syncing it twice.")
+                    }
+                    ShellCheckBox {
+                        id: separate
+                        objectName: "contactsAccountSeparate"
+                        visible: root.parallel
+                        text: qsTr("This is a different Fastmail account")
                     }
                 }
                 ColumnLayout {
@@ -383,10 +459,13 @@ SettingsDialog {
         ShellButton {
             objectName: "contactsAccountBack"
             Layout.margins: 12
-            enabled: !root.busy
-            text: root.page === "accounts" ? qsTr("Done") : qsTr("Cancel")
+            enabled: !root.busy || (root.authorizing && !root.cancelling)
+            text: root.authorizing ? qsTr("Cancel sign-in") : root.page === "accounts" ? qsTr("Done") : qsTr("Cancel")
             onClicked: {
-                if (root.page === "accounts") root.close();
+                if (root.authorizing) {
+                    root.cancelling = true;
+                    root.client.cancelSignIn();
+                } else if (root.page === "accounts") root.close();
                 else root.resetView();
             }
         }
@@ -397,7 +476,7 @@ SettingsDialog {
             highlighted: root.page !== "accounts" && root.page !== "remove"
             enabled: root.page === "accounts" ? root.available && !root.busy : root.ready
                 && (!root.configuring || root.canDiscover) && (root.page !== "connect" || root.selected.length > 0)
-            text: root.configuring ? qsTr("Find address books") : root.page === "connect" ? qsTr("Connect")
+            text: root.configuring && root.browser ? qsTr("Sign in") : root.configuring ? qsTr("Find address books") : root.page === "connect" ? qsTr("Connect")
                 : root.page === "select" ? qsTr("Apply") : root.page === "remove" ? qsTr("Disconnect")
                 : root.page === "pause" ? (root.target?.paused ? qsTr("Resume") : qsTr("Pause")) : qsTr("Reload")
             onClicked: {
