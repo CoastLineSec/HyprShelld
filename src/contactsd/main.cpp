@@ -7,6 +7,7 @@
 #include <QCoreApplication>
 #include <QDBusConnectionInterface>
 #include <QDBusContext>
+#include <QDBusServiceWatcher>
 #include <QStandardPaths>
 #include <QTimer>
 #include <sys/stat.h>
@@ -25,7 +26,20 @@ public:
         connect(&disableTimeout_, &QTimer::timeout, &authority_,
                 &ApplicationAvailabilityObserver::refresh);
         idle_.setInterval(120000);
-        connect(&idle_, &QTimer::timeout, qApp, &QCoreApplication::quit);
+        connect(&idle_, &QTimer::timeout, this, [this] {
+            if (!sharing_)
+                qApp->quit();
+        });
+        auto *mail = new QDBusServiceWatcher(emaildBus, QDBusConnection::sessionBus(),
+                                            QDBusServiceWatcher::WatchForOwnerChange, this);
+        connect(mail, &QDBusServiceWatcher::serviceOwnerChanged, this,
+                [this](const QString &, const QString &oldOwner) {
+            if (oldOwner == subscriber_) {
+                subscriber_.clear();
+                sharing_ = false;
+            }
+        });
+        connect(&authority_, &ApplicationAvailabilityObserver::changed, this, &Engine::invalidate);
         idle_.start();
     }
 
@@ -43,8 +57,30 @@ public slots:
         const auto parsed = Components::parseStrictJsonObject(operation, {requestLimit, 12});
         if (!parsed)
             return encode(failure(tr("Invalid contact request.")));
-        auto reply = encode(store_.request(parsed.value->toVariantMap()));
+        const auto result = store_.request(parsed.value->toVariantMap());
+        const auto action = parsed.value->value("action").toString();
+        if (result.value("ok").toBool() && (action == "save" || action == "trash" || action == "restore"
+            || action == "shareEmail" || action == "restoreBackup" || action == "import"))
+            invalidate();
+        const auto reply = encode(result);
         return reply.size() <= responseLimit ? reply : encode(failure(tr("Contact result is too large.")));
+    }
+
+    QByteArray EmailSuggestions(const QString &profile, bool revoke)
+    {
+        if (!calledFromDBus() || !connection().interface()
+            || connection().interface()->serviceOwner(emaildBus).value() != message().service()
+            || !isSessionBusPeer(connection(), message().service(), "hyprshelld-email.service",
+                                 HYPRSHELLD_EMAIL_PATH)
+            || disableTimeout_.isActive() || !authority_.state().available || !authority_.state().enabled)
+            return {};
+        idle_.start();
+        subscriber_ = message().service();
+        const auto result = store_.emailSuggestions(profile, revoke);
+        sharing_ = result.value("granted").toBool();
+        if (revoke && result.value("ok").toBool())
+            invalidate();
+        return encode(result);
     }
 
     bool PrepareDisable()
@@ -53,16 +89,28 @@ public slots:
             return false;
         // A failed configuration transaction may never send CancelDisable.
         disableTimeout_.start(15000);
+        invalidate();
         return true;
     }
 
     void CancelDisable()
     {
-        if (configCaller())
+        if (configCaller()) {
             disableTimeout_.stop();
+            invalidate();
+        }
     }
 
 private:
+    void invalidate()
+    {
+        if (subscriber_.isEmpty())
+            return;
+        auto bus = QDBusConnection::sessionBus();
+        bus.send(QDBusMessage::createTargetedSignal(subscriber_, enginePath, engineName,
+                                                    "EmailSuggestionsChanged"));
+    }
+
     bool configCaller() const
     {
         return calledFromDBus() && connection().interface()
@@ -73,6 +121,8 @@ private:
     ContactStore store_;
     QTimer disableTimeout_;
     QTimer idle_;
+    QString subscriber_;
+    bool sharing_ = false;
 };
 
 } // namespace HyprShelld::Contacts

@@ -1673,12 +1673,15 @@ private slots:
         client.selectMessage(messageId);
         QTRY_COMPARE(client.reading().value("state").toString(), "loaded");
         QVERIFY(!client.reading().value("replyReady").toBool());
+        QVERIFY(!client.reading().contains("contactMailboxes"));
         headers.remove("bcc");
         runtime.bodyOverrides = {{"replyHeaders", headers}, {"plainText", "Private plain text"},
                                  {"htmlText", "<p>never quote HTML</p>"}, {"state", "cached"}};
         client.selectMessage(messageId);
         QTRY_VERIFY(client.reading().value("replyReady").toBool());
         QCOMPARE(client.reading().value("sourceScope").toString(), source);
+        QCOMPARE(client.reading().value("contactMailboxes").toStringList(),
+                 QStringList({"alex@example.test", "me@example.test", "team@example.test", "colleague@example.test"}));
         QVERIFY(!client.reading().contains("replyHeaders"));
         QVERIFY(!client.messages().first().toMap().contains("replyTo"));
         client.requestDraft("replyAll", scope, {{"messageId", accountId}, {"fileIds", QVariantList{}}});

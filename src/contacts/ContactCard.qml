@@ -42,6 +42,7 @@ ColumnLayout {
         required property string heading
         required property var rows
         property bool addresses: false
+        property bool email: false
         property bool preferredFirst: false
         Layout.fillWidth: true
         Layout.minimumWidth: 0
@@ -116,6 +117,23 @@ ColumnLayout {
                             font.pixelSize: ControlMetrics.precise ? 14 : 15
                             font.family: ShellTheme.fontFamily
                             Accessible.name: row.modelData.label || group.heading
+                        }
+                        ShellButton {
+                            visible: group.email && !root.card?.deleted
+                            text: qsTr("Write email…")
+                            Accessible.name: qsTr("Write email to %1").arg(row.modelData.value)
+                            onClicked: {
+                                if (!Qt.openUrlExternally("mailto:" + encodeURIComponent(row.modelData.value).replace("%40", "@")))
+                                    handlerError.visible = true;
+                            }
+                        }
+                        Label {
+                            id: handlerError
+                            visible: false
+                            Layout.fillWidth: true
+                            wrapMode: Text.Wrap
+                            text: qsTr("Check your default email application or copy this address.")
+                            color: ShellTheme.error
                         }
                         Loader {
                             Layout.fillWidth: true
@@ -231,7 +249,7 @@ ColumnLayout {
                     }
                 }
             }
-            Group { heading: qsTr("Email"); preferredFirst: true; rows: root.card?.emails || [] }
+            Group { heading: qsTr("Email"); email: true; preferredFirst: true; rows: root.card?.emails || [] }
             Group { heading: qsTr("Phone"); preferredFirst: true; rows: root.card?.phones || [] }
             Group { heading: qsTr("Addresses"); preferredFirst: true; addresses: true; rows: root.card?.addresses || [] }
             Group { heading: qsTr("Details"); rows: root.card?.details || [] }

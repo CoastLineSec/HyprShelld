@@ -82,15 +82,19 @@ function parse(text) {
 
 // The source supplies mailboxes in preference order. Keep that order within
 // each group and compare the same address keys used by duplicate warnings.
-function suggestions(candidates, query, excludedKeys) {
+function suggestions(candidates, query, excludedKeys, contacts = []) {
     const needle = query.trim().toLowerCase().normalize();
     if (!needle)
         return [];
     const seen = new Set(excludedKeys);
     const prefix = [];
     const other = [];
-    for (const raw of candidates) {
-        const item = parse(raw);
+    // A saved contact wins over a recently used spelling of the same
+    // address. Prefix matches still rank ahead of substring matches.
+    for (let i = 0; i < contacts.length + candidates.length; ++i) {
+        const fromContacts = i < contacts.length;
+        const item = parse(fromContacts ? contacts[i] : candidates[i - contacts.length]);
+        item.fromContacts = fromContacts;
         if (!item.valid || seen.has(item.key))
             continue;
         seen.add(item.key);

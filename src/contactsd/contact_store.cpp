@@ -1,5 +1,6 @@
 #include "contact_store.h"
 #include "email_recipients.h"
+#include "protocol.h"
 
 #include <QBuffer>
 #include <QCoreApplication>
@@ -186,7 +187,20 @@ bool initialize(sqlite3 *db) {
       COMMIT;
     )SQL"))
       return false;
-  } else if (version != 2)
+    version = 2;
+  }
+  if (version == 2) {
+    if (!execute(db, R"SQL(
+      BEGIN IMMEDIATE;
+      CREATE TABLE email_grants(
+         profile TEXT PRIMARY KEY,
+         label TEXT NOT NULL
+      ) STRICT;
+      PRAGMA user_version=3;
+      COMMIT;
+    )SQL"))
+      return false;
+  } else if (version != 3)
     return false;
   return execute(db, "PRAGMA journal_mode=WAL");
 }
@@ -630,8 +644,49 @@ QVariantMap setLink(sqlite3 *db, const QJsonObject &r) {
   return {{"ok", true}};
 }
 
+QVariantMap shareEmail(sqlite3 *db, const QJsonObject &r) {
+  const auto key = r.value("profile").toString();
+  if (!validEmailProfile(key) || !r.value("allowed").isBool())
+    return error("Select an active email profile.");
+  if (!r.value("allowed").toBool()) {
+    Statement revoke(db, "DELETE FROM email_grants WHERE profile=?1");
+    if (!revoke.bind(1, key.toLatin1()) || revoke.step() != SQLITE_DONE)
+      return unavailable();
+  } else {
+    const auto label = r.value("label").toString().simplified();
+    if (label.isEmpty() || !validText(r.value("label"), 256))
+      return error("Check this email profile name.");
+    Statement grant(db, "INSERT OR REPLACE INTO email_grants VALUES(?1,?2)");
+    if (!grant.bind(1, key.toLatin1()) || !grant.bind(2, label.toUtf8()) ||
+        grant.step() != SQLITE_DONE)
+      return unavailable();
+    Statement count(db, "SELECT count(*) FROM email_grants");
+    if (count.step() != SQLITE_ROW)
+      return unavailable();
+    if (count.number() > 128)
+      return error("Remove an old email permission before adding another.");
+  }
+  return {{"ok", true}};
+}
+
+QVariantMap emailGrants(sqlite3 *db) {
+  Statement rows(db, "SELECT profile,label FROM email_grants ORDER BY "
+                     "label,profile LIMIT 128");
+  QVariantList grants;
+  int state;
+  while ((state = rows.step()) == SQLITE_ROW) {
+    grants.append(QVariantMap{{"profile", QString::fromLatin1(rows.text())},
+                              {"label", QString::fromUtf8(rows.text(1))}});
+  }
+  if (state != SQLITE_DONE)
+    return unavailable();
+  return {{"ok", true}, {"grants", grants}};
+}
+
 QVariantMap organize(sqlite3 *db, const QJsonObject &r) {
   const auto action = r.value("action").toString();
+  if (action == "shareEmail")
+    return shareEmail(db, r);
   if (action == "link" || action == "unlink")
     return setLink(db, r);
   if (action == "myCard") {
@@ -1090,7 +1145,8 @@ QVariantMap ContactStore::transfer(const QJsonObject &request) {
             {"token", preview_.token},
             {"duplicates", duplicates}};
   }
-  if (restore && !execute(db_, "DELETE FROM cards;DELETE FROM smart_lists;"))
+  if (restore && !execute(db_, "DELETE FROM cards;DELETE FROM "
+                               "smart_lists;DELETE FROM email_grants;"))
     return unavailable();
   int imported = 0;
   for (qsizetype i = 0; i < prepared.size(); ++i) {
@@ -1111,10 +1167,83 @@ QVariantMap ContactStore::transfer(const QJsonObject &request) {
   return {{"ok", true}, {"imported", imported}, {"total", imported}};
 }
 
+QVariantMap ContactStore::emailSuggestions(const QString &profile,
+                                           bool revoke) {
+  if (!validEmailProfile(profile))
+    return error("Select an active email profile.");
+  if (revoke) {
+    const auto result = request(
+        {{"action", "shareEmail"}, {"profile", profile}, {"allowed", false}});
+    if (!result.value("ok").toBool())
+      return result;
+  }
+  if (!db_)
+    db_ = openStore(dataDir_);
+  if (!db_)
+    return unavailable();
+  Statement grant(db_, "SELECT 1 FROM email_grants WHERE profile=?1");
+  if (!grant.bind(1, profile.toLatin1()))
+    return unavailable();
+  const auto state = grant.step();
+  if (state != SQLITE_ROW && state != SQLITE_DONE)
+    return unavailable();
+  const bool granted = state == SQLITE_ROW;
+  QStringList candidates;
+  if (granted) {
+    // Keep the grant and its projection in one read snapshot. Do not join
+    // linked sources or expose any other card fields to the composer.
+    Statement rows(db_, R"SQL(
+      SELECT json_extract(card,'$.displayName'),json_extract(card,'$.emails')
+      FROM cards WHERE deleted=0 AND json_array_length(card,'$.emails')>0
+      ORDER BY sort_key,id LIMIT 2000
+    )SQL");
+    QSet<QString> seen;
+    qsizetype bytes = 0;
+    while (candidates.size() < maximumEmailCandidates) {
+      const auto step = rows.step();
+      if (step == SQLITE_DONE)
+        break;
+      if (step != SQLITE_ROW)
+        return unavailable();
+      auto name = QString::fromUtf8(rows.text());
+      if (name.contains('@'))
+        name.clear();
+      if (name.contains(QRegularExpression(R"([",;<>:\\])"))) {
+        name.replace("\\", "\\\\").replace("\"", "\\\"");
+        name = '"' + name + '"';
+      }
+      const auto values = QJsonDocument::fromJson(rows.text(1)).array();
+      for (const auto &value : values) {
+        const auto address = value.toObject().value("value").toString();
+        const auto mail = EmailRecipients::mailbox(address);
+        if (mail.key.isEmpty() || mail.address != address ||
+            seen.contains(mail.key))
+          continue;
+        auto text = name + " <" + address + ">";
+        if (name.isEmpty() ||
+            text.size() > EmailRecipients::maximumRecipientText ||
+            EmailRecipients::mailbox(text).key != mail.key)
+          text = address;
+        bytes += text.toUtf8().size();
+        if (bytes > 512 * 1024)
+          break;
+        seen.insert(mail.key);
+        candidates.append(text);
+        if (candidates.size() >= maximumEmailCandidates)
+          break;
+      }
+      if (bytes > 512 * 1024)
+        break;
+    }
+  }
+  return {{"ok", true}, {"granted", granted}, {"candidates", candidates}};
+}
+
 QVariantMap ContactStore::request(const QVariantMap &request) {
   const auto r = QJsonObject::fromVariantMap(request);
   const auto action = r.value("action").toString();
-  const bool metadata = action == "myCard" || action == "link" ||
+  const bool metadata = action == "shareEmail" || action == "emailGrants" ||
+                        action == "myCard" || action == "link" ||
                         action == "unlink" || action == "saveSmartList" ||
                         action == "deleteSmartList";
   const bool batch = action == "backup" || action == "previewRestore" ||
@@ -1127,6 +1256,8 @@ QVariantMap ContactStore::request(const QVariantMap &request) {
     db_ = openStore(dataDir_);
   if (!db_)
     return unavailable();
+  if (action == "emailGrants")
+    return emailGrants(db_);
   if (batch)
     return transfer(r);
   if (metadata) {

@@ -16,6 +16,8 @@ ShellSectionBackground {
     property bool lifecycleBlocked: false
     property bool showBackButton: false
     property bool canRespond: false
+    property bool contactsAvailable: false
+    signal contactsRequested()
     property bool canManage: false
     property bool flagsReady: false
     property bool canOrganize: false
@@ -377,7 +379,7 @@ ShellSectionBackground {
                     readonly property bool showJump: attachmentArea.visible
                         && (formatted.showing ? formatted.implicitHeight : body.implicitHeight) > scroll.availableHeight / 2
                     Layout.fillWidth: true
-                    visible: !!root.message.recipients || showJump
+                    visible: !!root.message.recipients || showJump || contactButton.visible
                     Label {
                         objectName: "emailReaderRecipients"
                         Layout.fillWidth: true
@@ -388,6 +390,17 @@ ShellSectionBackground {
                         wrapMode: Text.Wrap
                         color: ShellTheme.onSurface
                         font.pixelSize: 13
+                    }
+                    EmailButton {
+                        id: contactButton
+                        objectName: "emailReaderContacts"
+                        visible: root.contactsAvailable && root.showActions && !!root.reading.contactMailboxes?.length
+                        enabled: root.canRespond
+                        text: qsTr("Contacts…")
+                        Accessible.name: qsTr("View or save the sender or a visible recipient in Contacts")
+                        implicitHeight: ControlMetrics.precise ? 30 : 34
+                        horizontalPadding: 10
+                        onClicked: root.contactsRequested()
                     }
                     EmailButton {
                         objectName: "emailJumpAttachments"

@@ -16,6 +16,10 @@ FocusScope {
     required property var warnings
     property string placeholderText: ""
     property var candidates: []
+    property var contactCandidates: []
+    property bool pickerAvailable: false
+    property bool pickerBusy: false
+    signal pickRequested()
     property var excludedKeys: []
     readonly property bool suggestionsOpen: menu.visible
     property bool offering: false
@@ -26,7 +30,7 @@ FocusScope {
         const excluded = chips.filter((_, index) => index !== editIndex).map(item => item.key);
         if (editing && tail)
             excluded.push(Recipients.parse(tail).key);
-        return Recipients.suggestions(candidates, input.text, excluded.concat(excludedKeys));
+        return Recipients.suggestions(candidates, input.text, excluded.concat(excludedKeys), contactCandidates);
     }
     readonly property int highlightedIndex: suggestions.findIndex(item => item.key === selectedKey)
     readonly property int length: text.length
@@ -51,10 +55,11 @@ FocusScope {
     property bool updating: false
     property string previous: ""
     property int offset: 0
-    readonly property int capacity: Math.max(1, Math.floor((width - 140) / 150))
+    readonly property real fieldWidth: width - (pickerAvailable ? pick.implicitWidth + 4 : 0)
+    readonly property int capacity: Math.max(1, Math.floor((fieldWidth - 140) / 150))
     readonly property bool paged: chipCount > capacity
     readonly property int first: Math.min(offset, Math.max(0, chipCount - capacity))
-    readonly property real room: Math.max(64, width - (paged ? 70 : 16) - Math.min(154, width * 0.29))
+    readonly property real room: Math.max(64, fieldWidth - (paged ? 70 : 16) - Math.min(154, fieldWidth * 0.29))
     readonly property real chipWidth: Math.min(210, Math.floor(room / Math.max(1, Math.min(capacity, chipCount))) - 4)
 
     implicitHeight: compact ? 34 : 42
@@ -176,6 +181,27 @@ FocusScope {
         }
         reviewTail = true;
         updating = false;
+    }
+
+    function appendPicked(raw) {
+        if (readOnly || editing || inputMethodComposing || updating || !visible)
+            return qsTr("Choose a recipient again when this field is ready.");
+        const item = Recipients.parse(raw);
+        if (!item.valid || Recipients.split(raw).length !== 1)
+            return qsTr("Contacts returned an invalid address.");
+        if (excludedKeys.includes(item.key) || recipients.some(row => row.key === item.key))
+            return qsTr("This address is already a recipient.");
+        // Keep unfinished text after the new chip, even a half-quoted name.
+        const parts = chips.map(chip => chip.raw).concat(item.raw);
+        if (tail)
+            parts.push(tail);
+        const value = serialize(parts);
+        if (value.length > 4096)
+            return qsTr("Entry too long. Limit each field to 4,096 characters.");
+        text = value;
+        offset = Math.max(0, chipCount - capacity);
+        input.forceActiveFocus(Qt.TabFocusReason);
+        return "";
     }
 
     function chooseSuggestion(key) {
@@ -308,7 +334,8 @@ FocusScope {
                 verticalPadding: 3
                 highlighted: root.highlightedIndex === index
                 selectedOption: highlighted
-                Accessible.name: modelData.raw
+                readonly property string sourceName: modelData.fromContacts ? qsTr("Contacts") : qsTr("Recent")
+                Accessible.name: modelData.raw + " · " + sourceName
                 Accessible.selected: highlighted
                 onClicked: root.chooseSuggestion(modelData.key)
                 AddressTip {
@@ -328,14 +355,23 @@ FocusScope {
                         font.weight: Font.Medium
                         color: ShellTheme.onSurface
                     }
-                    Label {
-                        id: addressText
+                    RowLayout {
                         Layout.fillWidth: true
-                        text: option.modelData.address
-                        textFormat: Text.PlainText
-                        elide: Text.ElideMiddle
-                        font.pixelSize: 13
-                        color: ShellTheme.onSurface
+                        Label {
+                            id: addressText
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            text: option.modelData.address
+                            textFormat: Text.PlainText
+                            elide: Text.ElideMiddle
+                            font.pixelSize: 13
+                            color: ShellTheme.onSurface
+                        }
+                        Label {
+                            text: option.sourceName
+                            font.pixelSize: 11
+                            color: ShellTheme.onSurfaceMuted
+                        }
                     }
                 }
             }
@@ -516,6 +552,19 @@ FocusScope {
                 }
                 event.accepted = true;
             }
+        }
+        SmallButton {
+            id: pick
+            objectName: root.objectName + "Pick"
+            visible: root.pickerAvailable && !root.editing
+            enabled: !root.readOnly && !root.pickerBusy && !root.inputMethodComposing
+            text: "+"
+            Accessible.name: qsTr("Choose a %1 recipient from Contacts").arg(root.caption)
+            ToolTip.text: Accessible.name
+            ToolTip.visible: hovered
+            Keys.onReturnPressed: event => { if (!event.isAutoRepeat) click(); }
+            Keys.onEnterPressed: event => { if (!event.isAutoRepeat) click(); }
+            onClicked: root.pickRequested()
         }
         SmallButton {
             visible: root.editing

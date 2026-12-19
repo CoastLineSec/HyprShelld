@@ -194,6 +194,19 @@ TestCase {
         compare(Recipients.suggestions(rows, "unknown", []), []);
     }
 
+    function test_largeContactSetAndIndependentRecentAliases() {
+        const contacts = Array.from({length: 999}, (_, index) => "archive-" + index + "@example.test");
+        const saved = "Anna <anna@example.test>";
+        contacts.push(saved);
+        const recent = ["Recent <ANNA@example.test>", "Anna <anna+personal@example.test>",
+            "Ann <ann@example.test>", "Annika <annika@example.test>", "Joanne <joanne@example.test>",
+            "Annie <annie@example.test>"];
+        const matches = Recipients.suggestions(recent, "ann", ["ann@example.test"], contacts);
+        compare(matches.map(row => row.raw), [saved, recent[1], recent[3], recent[5], recent[4]]);
+        compare(matches.map(row => row.fromContacts), [true, false, false, false, false]);
+        compare(Recipients.suggestions(recent, "ann", [])[0].raw, recent[0]);
+    }
+
     function test_suggestionsUseOnlyValidUniqueMailboxes() {
         const rows = ['"Vega, Marta" <Marta@example.test>', "MARTA@EXAMPLE.TEST", "Marion <unfinished",
             "marie@example.test", "first@example.test, marilyn@example.test", "marco@example.test"];

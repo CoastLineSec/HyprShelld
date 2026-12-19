@@ -340,13 +340,17 @@ def display_parts(uid: int, mode: str) -> tuple[str, dict[str, bytes]]:
     if mode == "body-limit":
         body = b"x" * (512 * 1024 + 1)
         return f'("TEXT" "PLAIN" NIL NIL NIL "7BIT" {len(body)} 1)', {"1": body}
-    if mode == "body-calendar":
+    if mode in ("body-calendar", "body-vcard"):
         body = b"Meeting notice"
-        data = base64.b64encode(b"BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n")
+        contact = mode == "body-vcard"
+        data = base64.b64encode(b"BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Alex\r\nEND:VCARD\r\n"
+                                if contact else b"BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n")
         text = f'("TEXT" "PLAIN" NIL NIL NIL "7BIT" {len(body)} 1)'
         calendar = ('("TEXT" "CALENDAR" ("METHOD" "REQUEST") NIL NIL '
                     f'"BASE64" {len(data)} 1 NIL ("INLINE" NIL) NIL NIL)')
         signature = '("APPLICATION" "PKCS7-SIGNATURE" NIL NIL NIL "BASE64" 4)'
+        if contact:
+            calendar = calendar.replace('"CALENDAR" ("METHOD" "REQUEST")', '"VCARD" NIL')
         return (f'(({text}{calendar} "ALTERNATIVE"){signature} "SIGNED")',
                 {"1.1": body, "1.2": data})
     if mode == "body-named":
@@ -816,7 +820,7 @@ def main() -> None:
                  "refresh", "refresh-starttls", "rotate-before-login",
                  "body", "body-starttls", "body-wrong-uid", "body-wrong-part",
                  "body-short", "body-stall", "body-oversized", "body-limit",
-                 "body-named", "body-calendar", "body-bad-display", "body-related", "body-html-invalid",
+                 "body-named", "body-calendar", "body-vcard", "body-bad-display", "body-related", "body-html-invalid",
                  "body-html-limit", "body-html-oversized", "body-html-wrong-uid",
                  "body-files", "body-files-starttls", "body-files-wrong-uid",
                  "body-files-wrong-part", "body-files-short", "body-files-invalid",
@@ -852,7 +856,7 @@ def main() -> None:
         COMMAND_LIMITS.update(AUTH=2, FLAG_STORE=1, FLAG_VERIFY=1)
     if arguments.mode.startswith("refresh"):
         COMMAND_LIMITS["AUTH"] = 2
-    if arguments.mode == "body-calendar":
+    if arguments.mode in ("body-calendar", "body-vcard"):
         COMMAND_LIMITS.update(AUTH=2, STRUCTURE=2)
     if arguments.mode == "body" or arguments.mode.startswith("body-files"):
         COMMAND_LIMITS.update(CONNECT=6, TLS=6, CAPABILITY=12, AUTH=3,

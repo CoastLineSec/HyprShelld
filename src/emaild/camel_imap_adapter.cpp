@@ -1223,6 +1223,10 @@ void collectFiles(const QList<FetchField> &fields, QList<FilePart> &files,
   if (fields.size() < 7 || fields[6].kind != imapxNumber)
     return;
   const auto type = fields[0].text.toLower();
+  const auto mime = QString::fromLatin1(type + '/' + fields[1].text.toLower());
+  if (!name && HyprShelld::EmailAttachment::contactPart(mime) &&
+      (kind.isEmpty() || kind == "inline" || kind == "attachment"))
+    name = QStringLiteral("contact.vcf");
   // An invitation can be an unnamed alternative to the message body.
   // Give it a file entry without fetching it as display text.
   if (!name && type == "text" && fields[1].text.toLower() == "calendar" &&
@@ -1238,7 +1242,6 @@ void collectFiles(const QList<FetchField> &fields, QList<FilePart> &files,
     return;
   const auto section = path.isEmpty() ? QByteArray("1") : path;
   const auto encoding = fields[5].text.toLower();
-  const auto mime = QString::fromLatin1(type + '/' + fields[1].text.toLower());
   const bool encoded = encoding == "base64" || encoding == "quoted-printable";
   // Encoded octets include line folding. Enforce the exact cap again after
   // decoding.

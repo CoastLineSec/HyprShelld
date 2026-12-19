@@ -11,6 +11,9 @@ ApplicationWindow {
     required property var contacts
     required property var contactPhoto
     required property var contactExchange
+    required property var mailStore
+    required property var mailReview
+    function reviewEmail(request: var): bool { return view.reviewEmail(request); }
     property bool lifecycleBlocked: false
     property bool confirmedClose: false
     readonly property bool unsavedChanges: view.unsavedChanges
@@ -42,6 +45,8 @@ ApplicationWindow {
         contacts: root.contacts
         photoTool: root.contactPhoto
         exchange: root.contactExchange
+        mailStore: root.mailStore
+        mailReview: root.mailReview
         lifecycleBlocked: root.lifecycleBlocked
         onCloseRequested: {
             root.confirmedClose = true;

@@ -9,6 +9,7 @@ ApplicationWindow {
     id: root
 
     required property var mail
+    property var contactBook: null
     required property var preferences
     property bool htmlAvailable: false
     property bool lifecycleBlocked: false
@@ -41,6 +42,7 @@ ApplicationWindow {
         id: view
         anchors.fill: parent
         mail: root.mail
+        contactBook: root.contactBook
         htmlAvailable: root.htmlAvailable
         preferences: root.preferences
         lifecycleBlocked: root.lifecycleBlocked
@@ -53,6 +55,10 @@ ApplicationWindow {
 
     function openMailto(fields: var): bool {
         return !confirmedClose && view.openMailto(fields);
+    }
+
+    function shareContact(bytes: var): bool {
+        return !confirmedClose && view.openMailto({contact: bytes});
     }
 
     function openMessage(file: url): bool {

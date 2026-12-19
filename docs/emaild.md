@@ -1359,3 +1359,21 @@ Open Emaild to inspect the engine's current local status. **Emaild pause not
 confirmed** means new credential leases are blocked but the exact engine pause
 acknowledgement is still missing; choose **Retry pause** before disconnecting
 Email or removing the Online Account.
+
+## Use Contacts
+
+Under **Preferences → Recipient suggestions**, choose the sending profile
+and select **Use Contacts**. Review the permission in Contacts. Use **Revoke
+access** to remove these suggestions. Recent recipients have a separate
+control. Names and addresses are matched in the composer, including when you
+type in Bcc. Contacts does not receive the typed text or other recipients.
+
+Use the address picker beside a recipient field to choose one address without
+granting continuing access. If Contacts is unavailable, enter an address as
+usual. Changing profiles clears Contacts suggestions for the previous profile.
+
+For a received message, choose **Contacts** to review the sender or
+a visible To or Cc address. Check the actual address before creating or
+updating a card. A name match does not verify a sender. On a downloaded vCard,
+select **Review in Contacts** and check the cards and possible duplicates
+before importing.

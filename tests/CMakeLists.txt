@@ -4447,3 +4447,11 @@ qt_add_executable(hyprshelld-contact-exchange-test contact_exchange_test.cpp)
 target_link_libraries(hyprshelld-contact-exchange-test PRIVATE
     hyprshelld-contact-exchange hyprshelld-contacts-store Qt6::Test)
 add_test(NAME contact-exchange COMMAND hyprshelld-contact-exchange-test)
+
+qt_add_executable(hyprshelld-email-contacts-test email_contacts_test.cpp)
+target_link_libraries(hyprshelld-email-contacts-test PRIVATE hyprshelld-email-client Qt6::Test)
+target_include_directories(hyprshelld-email-contacts-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
+add_test(NAME email-contacts COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- "$<TARGET_FILE:hyprshelld-email-contacts-test>")
+set_tests_properties(email-contacts PROPERTIES TIMEOUT 45 LABELS "email;dbus")

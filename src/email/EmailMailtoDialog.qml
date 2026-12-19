@@ -12,6 +12,7 @@ ShellAppDialog {
     required property var profiles
     required property bool blocked
     property var fields: ({})
+    readonly property bool sharing: !!fields.contact
     property string scope: ""
     property string identityId: ""
     property string address: ""
@@ -26,7 +27,7 @@ ShellAppDialog {
     anchors.centerIn: parent
     width: Math.min(546, parent ? parent.width - 28 : 546)
     height: Math.min(implicitHeight, parent ? parent.height - 28 : 600)
-    title: qsTr("Review email link")
+    title: sharing ? qsTr("Attach contact to a new draft?") : qsTr("Review email link")
     modal: true
     focus: true
     closePolicy: Popup.CloseOnEscape
@@ -84,7 +85,8 @@ ShellAppDialog {
         spacing: 12
 
         Detail {
-            text: qsTr("Check the details from this link. You can edit the draft before sending.")
+            text: root.sharing ? qsTr("Attach the vCard you reviewed in Contacts. Choose a sender and add recipients in the new draft.")
+                : qsTr("Check the details from this link. You can edit the draft before sending.")
             color: ShellTheme.onSurfaceMuted
         }
         GridLayout {
@@ -153,6 +155,12 @@ ShellAppDialog {
                     columns: 2
                     columnSpacing: 10
                     rowSpacing: 8
+                    Caption { visible: root.sharing; text: qsTr("File") }
+                    Detail {
+                        visible: root.sharing
+                        objectName: "emailSharedContact"
+                        text: "contact.vcf"
+                    }
                     Caption { text: qsTr("To"); Layout.alignment: Qt.AlignTop }
                     Detail {
                         objectName: "emailMailtoTo"
@@ -215,7 +223,7 @@ ShellAppDialog {
             }
             EmailButton {
                 objectName: "emailMailtoCreate"
-                text: qsTr("Create draft")
+                text: root.sharing ? qsTr("Attach to new draft") : qsTr("Create draft")
                 highlighted: true
                 enabled: root.ready
                 onClicked: {
@@ -224,8 +232,9 @@ ShellAppDialog {
                     root.created(root.account.profileId, {
                         draftId: root.mail.newDraftId(), revision: "0", fresh: "mailto",
                         identityId: root.identityId, identityAddress: root.address,
-                        to: root.fields.to, cc: root.fields.cc, bcc: "",
-                        subject: root.fields.subject, plainBody: root.fields.plainBody
+                        to: root.fields.to || "", cc: root.fields.cc || "", bcc: "",
+                        subject: root.fields.subject || "", plainBody: root.fields.plainBody || "",
+                        contact: root.fields.contact
                     });
                     root.close();
                 }

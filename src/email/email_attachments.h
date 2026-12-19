@@ -53,6 +53,8 @@ public:
 
     Q_INVOKABLE void clear();
     Q_INVOKABLE void begin(const QString &scope, const QString &draftId);
+    Q_INVOKABLE bool attachContact(const QString &scope, const QString &draftId, const QByteArray &bytes);
+    Q_INVOKABLE bool reviewContact(const QString &id, QObject *contactBook);
     Q_INVOKABLE void copyTo(const QString &draftId);
     Q_INVOKABLE void addFiles(const QList<QUrl> &urls);
     Q_INVOKABLE void remove(const QString &id);
@@ -93,6 +95,8 @@ private:
     bool importing_ = false;
     quint64 generation_ = 0;
     quint64 previewRequest_ = 0;
+    QString contactId_;
+    quint64 contactGeneration_ = 0;
     quint64 calendarGeneration_ = 0;
     QString calendarDate_;
     QString calendarError_;

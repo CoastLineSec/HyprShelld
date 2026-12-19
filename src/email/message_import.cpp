@@ -295,7 +295,8 @@ QString Decoder::readPart(QByteArrayView part, int depth, bool alternative)
         camel_content_disposition_decode(disposition.constData()), camel_content_disposition_unref);
     const auto filename = info ? camel_header_param(info->params, "filename") : nullptr;
     const auto name = filename ? filename : camel_content_type_param(type.get(), "name");
-    const bool file = name || (info && info->disposition && !g_ascii_strcasecmp(info->disposition, "attachment"));
+    const bool contact = EmailAttachment::contactPart(QString::fromLatin1(content));
+    const bool file = contact || name || (info && info->disposition && !g_ascii_strcasecmp(info->disposition, "attachment"));
     if (camel_content_type_is(type.get(), "multipart", "*")) {
         const bool choose = camel_content_type_is(type.get(), "multipart", "alternative");
         if (alternative || file || !unencoded(encoding)
@@ -306,8 +307,9 @@ QString Decoder::readPart(QByteArrayView part, int depth, bool alternative)
     if (file) {
         if (protectName && (!filename || !g_str_has_prefix(filename, "_=?")))
             return tr("An attachment has an invalid filename.");
-        const auto safeName = utf8(protectName ? filename + 1 : name);
-        if (alternative || !EmailAttachment::validName(safeName))
+        const auto safeName = contact && (!name || !*name) ? u"contact.vcf"_s
+            : utf8(protectName ? filename + 1 : name);
+        if ((alternative && !contact) || !EmailAttachment::validName(safeName))
             return tr("An attachment has a missing or unsafe filename.");
         if (result.files.size() >= EmailAttachment::maxFiles)
             return tr("The message contains more than 10 attachments.");
@@ -318,6 +320,8 @@ QString Decoder::readPart(QByteArrayView part, int depth, bool alternative)
             return tr("Attachments must fit within 10 MiB each and 25 MiB combined.");
         remaining -= data->size();
         result.files += QVariantMap{{u"name"_s, safeName}, {u"data"_s, *data}};
+        if (contact && depth == 0)
+            result.fields.insert(u"plainBody"_s, QString{});
         return {};
     }
 

@@ -42,6 +42,24 @@ class EmailMessageImportTest final : public QObject {
 private slots:
     void exportAndReopen();
     void multipart();
+    void contactAttachments()
+    {
+        const QByteArray data = "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Alice\r\nEND:VCARD\r\n";
+        for (const auto &mime : {"text/vcard", "TEXT/X-VCARD; charset=utf-8", "application/vcard", "application/x-vcard"}) {
+            const auto result = MessageImport::decode(QByteArray("Subject: Contact\r\nContent-Type: ") + mime
+                + "\r\nContent-Transfer-Encoding: base64\r\n\r\n" + data.toBase64());
+            QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+            QCOMPARE(result.files, QVariantList{file(u"contact.vcf"_s, data)});
+            QVERIFY(result.fields.value(u"plainBody"_s).toString().isEmpty());
+        }
+        const QVariantMap fields{{u"to"_s, QString{}}, {u"cc"_s, QString{}},
+                                 {u"subject"_s, u"Contact"_s}, {u"plainBody"_s, u"Hello"_s}};
+        const QVariantList files{file(u"contact.vcf"_s, data)};
+        const auto encoded = DraftMessage::encode(fields, files);
+        QVERIFY(encoded && encoded->contains("Content-Type: text/vcard; charset=UTF-8"));
+        roundTrip(fields, files);
+    }
+
     void exportedFormatting()
     {
         const QVariantMap fields{{u"to"_s, QString{}}, {u"cc"_s, QString{}},

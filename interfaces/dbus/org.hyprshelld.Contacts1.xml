@@ -4,6 +4,12 @@
       <arg type="ay" name="operation" direction="in"/>
       <arg type="ay" name="result" direction="out"/>
     </method>
+    <method name="EmailSuggestions">
+      <arg type="s" name="profile" direction="in"/>
+      <arg type="b" name="revoke" direction="in"/>
+      <arg type="ay" name="result" direction="out"/>
+    </method>
+    <signal name="EmailSuggestionsChanged"/>
     <method name="PrepareDisable">
       <arg type="b" name="ready" direction="out"/>
     </method>

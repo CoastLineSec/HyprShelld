@@ -1,5 +1,8 @@
 #include "contacts/contact_exchange_client.h"
 #include "contactsd/contact_store.h"
+#include "contacts/mail_handoff.h"
+#include "contactsd/protocol.h"
+#include <QUuid>
 
 #include <QFile>
 #include <QSignalSpy>
@@ -12,6 +15,26 @@ using namespace HyprShelld::Contacts;
 class ExchangeTest : public QObject {
     Q_OBJECT
 private slots:
+    void mailValidation()
+    {
+        QVariantMap base{{"profile", QString(64, 'a')}, {"token", QUuid::createUuid().toString()},
+                         {"label", "Personal"}, {"action", "add"}, {"mailbox", "Avery <avery@example.test>"}};
+        QCOMPARE(emailReview(encode(base)).value("address").toString(), "avery@example.test");
+        for (const auto &address : {"a@b.test, c@d.test", "Avery", "a@b.test\nBcc:x@y.test"}) {
+            base["mailbox"] = address;
+            QVERIFY(emailReview(encode(base)).isEmpty());
+        }
+        base["action"] = "import";
+        base["vcard"] = "!!";
+        QVERIFY(emailReview(encode(base)).isEmpty());
+        base["vcard"] = QString::fromLatin1(QByteArray("card").toBase64());
+        QCOMPARE(emailReview(encode(base)).value("vcard").toByteArray(), "card");
+        base["action"] = "access";
+        QVERIFY(!emailReview(encode(base)).contains("mailbox"));
+        base["profile"] = "";
+        QVERIFY(emailReview(encode(base)).isEmpty());
+    }
+
     void reviewAndRecovery()
     {
         QTemporaryDir dir;
@@ -40,6 +63,9 @@ private slots:
         file.close();
         QVERIFY(client.saveCard(vcf, other, 3, true).value("exists").toBool());
         QVERIFY(client.saveCard(vcf, one, 3, true).value("ok").toBool());
+        client.previewMail("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Mail\r\nEND:VCARD\r\n");
+        QVERIFY(okay());
+        client.cancel();
         client.previewImport(vcf);
         auto preview = result();
         QVERIFY2(preview.value("ok").toBool(), qPrintable(preview.value("error").toString()));

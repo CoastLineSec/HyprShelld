@@ -13,6 +13,49 @@ Item {
     property bool lifecycleBlocked: false
     property var photoTool: null
     property var exchange: null
+    property var mailStore: null
+    property var mailReview: null
+    function manageEmail() { mailSheet.start({action: "manage"}); }
+    function reviewEmail(request): bool {
+        if (!mailReview || !mailStore || mailStore.busy || lifecycleBlocked || editing || writing || linking ||
+            exchanging || library.visible || mailSheet.visible || linkReview.visible || trash.visible)
+            return false;
+        if (request.action === "import") {
+            if (!transfer)
+                return false;
+            transfer.showFiles();
+            exchange.previewMail(request.vcard);
+            mailReview.finishEmail(true, "");
+            return true;
+        }
+        mailSheet.start(request);
+        return true;
+    }
+
+    ContactMail {
+        id: mailSheet
+        store: root.mailStore
+        bridge: root.mailReview
+        onShowCard: (card, address) => {
+            if (root.pending) {
+                root.deferredMail = {card, address};
+                return;
+            }
+            root.filterIndex = 0;
+            root.listName = root.smartName = "";
+            search.clear();
+            root.resetPage();
+            root.selected = card;
+            root.viewing = true;
+            if (address) {
+                const emails = (card?.emails || []).concat([{label: qsTr("Email"), value: address}]);
+                root.edit(Object.assign({}, card || {}, {emails}));
+                editor.dirty = true;
+            } else {
+                Qt.callLater(root.reload);
+            }
+        }
+    }
     readonly property ContactExchange transfer: exchangeDialog.item as ContactExchange
     readonly property bool exchanging: !!transfer?.active
     function shareCard(card) { transfer?.share(card); }
@@ -29,6 +72,7 @@ Item {
             })
         }
     }
+    property var deferredMail: null
     property var selected: null
     property var linked: []
     property int source: 0
@@ -102,7 +146,7 @@ Item {
     readonly property bool unsavedChanges: writing || (editing && editor.dirty)
     readonly property bool compact: width < 760
     readonly property bool threePanes: width >= 1000
-    readonly property bool ready: !root.exchanging && !pending && !contacts.busy && !lifecycleBlocked
+    readonly property bool ready: !mailSheet.visible && !root.exchanging && !pending && !contacts.busy && !lifecycleBlocked
         && !discard.visible && !trash.visible && !linkReview.visible && !editor.pickingPhoto
     readonly property var filters: [qsTr("All Contacts"), qsTr("Favorites"), qsTr("Trash"), qsTr("My Card")]
     signal closeRequested()
@@ -182,7 +226,7 @@ Item {
     }
 
     function requestClose(): bool {
-        if (exchanging || writing || discard.visible || trash.visible || editor.pickingPhoto || linkReview.visible || library.visible)
+        if (mailSheet.visible || exchanging || writing || discard.visible || trash.visible || editor.pickingPhoto || linkReview.visible || library.visible)
             return false;
         if (!unsavedChanges)
             return true;
@@ -209,6 +253,12 @@ Item {
         if (!command)
             return;
         pending = null;
+        if (deferredMail) {
+            const open = deferredMail;
+            deferredMail = null;
+            mailSheet.showCard(open.card, open.address);
+            return;
+        }
         if (command.action === "list" && command.query !== search.text) {
             Qt.callLater(root.reload);
             return;
@@ -293,7 +343,7 @@ Item {
     }
     Shortcut {
         sequences: [StandardKey.Find]
-        enabled: !root.exchanging && !root.editing && !root.writing && !trash.visible
+        enabled: !mailSheet.visible && !root.exchanging && !root.editing && !root.writing && !trash.visible
         onActivated: {
             root.viewing = false;
             search.forceActiveFocus(Qt.ShortcutFocusReason);

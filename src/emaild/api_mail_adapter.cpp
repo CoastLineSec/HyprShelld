@@ -384,6 +384,11 @@ bool Operation::recordFile(const QString &key, const QString &name,
     if (name.isEmpty())
       file.name = u"invitation.ics"_s;
   }
+  if (EmailAttachment::contactPart(type)) {
+    file.mimeType = u"text/vcard"_s;
+    if (name.isEmpty())
+      file.name = u"contact.vcf"_s;
+  }
   body.attachments.append(file);
   return selectingFile() && file.id == request_.body->attachmentId;
 }
@@ -887,7 +892,7 @@ bool Operation::gmailPart(const QJsonObject &part, const QString &messageUrl,
     }
   }
 
-  if (attached || !filename.isEmpty() || calendarPart(type) ||
+  if (attached || !filename.isEmpty() || calendarPart(type) || EmailAttachment::contactPart(type) ||
       (!resource && !type.startsWith(u"text/") &&
        !type.startsWith(u"multipart/") && !type.startsWith(u"message/"))) {
     if (type.startsWith(u"multipart/"))
@@ -1030,7 +1035,7 @@ bool Operation::graphAttachments(const QString &messageUrl) {
       // Outlook objects. Neither is a file that we should download.
       const auto type = item[u"contentType"].toString();
       if (item[u"@odata.type"] != "#microsoft.graph.fileAttachment" ||
-          !item[u"isInline"].isBool() || (item[u"isInline"].toBool() && !calendarPart(type)))
+          !item[u"isInline"].isBool() || (item[u"isInline"].toBool() && !calendarPart(type) && !EmailAttachment::contactPart(type)))
         continue;
       const auto id = item[u"id"].toString();
       const auto size = item[u"size"].toInteger(-1);

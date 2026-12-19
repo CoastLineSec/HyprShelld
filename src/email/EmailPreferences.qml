@@ -11,6 +11,8 @@ ShellAppDialog {
     required property var preferences
     required property var mail
     property string preferredProfileId: ""
+    property var contactBook: null
+    readonly property var contactProfile: recipientDialog.visible ? recipientDialog.profile || null : null
     property bool lifecycleBlocked: false
     property string originalDensity: "comfortable"
     property string originalReadingPane: "right"
@@ -588,6 +590,7 @@ ShellAppDialog {
 
     EmailRecipientPreferences {
         id: recipientDialog
+        contactBook: root.contactBook
         parent: root.parent
         mail: root.mail
         lifecycleBlocked: root.lifecycleBlocked

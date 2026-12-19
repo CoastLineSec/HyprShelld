@@ -1,5 +1,6 @@
 #include "application_lifecycle.h"
 #include "mailto_link.h"
+#include "email_attachment.h"
 #include "application/session_bus_peer.h"
 
 #include <QDBusConnectionInterface>
@@ -41,7 +42,10 @@ public:
                 if (!reply_)
                     return;
                 bool accepted = false;
-                const bool invoked = fields_.isValid()
+                const bool invoked = contact_.isValid()
+                    ? QMetaObject::invokeMethod(window, "shareContact", Qt::DirectConnection,
+                        Q_RETURN_ARG(bool, accepted), Q_ARG(QVariant, contact_))
+                    : fields_.isValid()
                     ? QMetaObject::invokeMethod(window, "openMailto", Qt::DirectConnection,
                         Q_RETURN_ARG(bool, accepted), Q_ARG(QVariant, fields_))
                     : QMetaObject::invokeMethod(window, "openMessage", Qt::DirectConnection,
@@ -55,22 +59,31 @@ public:
     bool handleMessage(const QDBusMessage &call, const QDBusConnection &bus) override
     {
         const bool mailto = call.member() == u"OpenMailto";
-        if (call.interface() != QLatin1String(openerInterface) || (!mailto && call.member() != u"OpenMessage")
-            || call.signature() != u"s" || !call.isReplyRequired())
+        const bool contact = call.member() == u"ShareContact";
+        if (call.interface() != QLatin1String(openerInterface)
+            || (!contact && !mailto && call.member() != u"OpenMessage")
+            || call.signature() != (contact ? u"ay" : u"s") || !call.isReplyRequired())
             return false;
-        if (reply_ || !isSessionBusPeer(bus, call.service(), nullptr, HYPRSHELLD_EMAIL_INSTALL_PATH))
+        const auto *unit = contact ? firstPartyApplicationDescriptor(FirstPartyApplication::Contactsd).systemdUnit : nullptr;
+        const auto *path = contact ? HYPRSHELLD_CONTACTS_INSTALL_PATH : HYPRSHELLD_EMAIL_INSTALL_PATH;
+        if (reply_ || !isSessionBusPeer(bus, call.service(), unit, path))
             return bus.send(call.createReply(QVariant(false)));
 
-        const auto item = call.arguments().first().toString();
-        if (mailto) {
-            const auto fields = MailtoLink::parse(item);
+        const auto item = call.arguments().first();
+        if (contact) {
+            const auto bytes = item.toByteArray();
+            if (bytes.size() > 64 * 1024 || !EmailAttachment::contactEnvelope(bytes))
+                return bus.send(call.createReply(QVariant(false)));
+            contact_ = bytes;
+        } else if (mailto) {
+            const auto fields = MailtoLink::parse(item.toString());
             if (!fields)
                 return bus.send(call.createReply(QVariant(false)));
             fields_ = *fields;
         } else {
-            if (!localMessagePath(item))
+            if (!localMessagePath(item.toString()))
                 return bus.send(call.createReply(QVariant(false)));
-            file_ = QUrl::fromLocalFile(item);
+            file_ = QUrl::fromLocalFile(item.toString());
         }
         call.setDelayedReply(true);
         reply_ = [bus, call](bool accepted) { bus.send(call.createReply(QVariant(accepted))); };
@@ -86,6 +99,7 @@ private:
         deadline_.stop();
         file_.clear();
         fields_.clear();
+        contact_.clear();
         if (auto send = std::exchange(reply_, {}))
             send(accepted);
     }
@@ -93,6 +107,7 @@ private:
     EmailApplicationLifecycle *lifecycle_;
     QUrl file_;
     QVariant fields_;
+    QVariant contact_;
     QTimer deadline_;
     std::function<void(bool)> reply_;
 };

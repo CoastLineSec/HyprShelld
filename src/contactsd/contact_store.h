@@ -14,6 +14,8 @@ public:
   ContactStore(const ContactStore &) = delete;
   ContactStore &operator=(const ContactStore &) = delete;
 
+  [[nodiscard]] QVariantMap emailSuggestions(const QString &profile,
+                                             bool revoke);
   [[nodiscard]] QVariantMap request(const QVariantMap &request);
 
 private:

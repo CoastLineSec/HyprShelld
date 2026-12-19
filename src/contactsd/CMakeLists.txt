@@ -4,6 +4,7 @@ target_link_libraries(hyprshelld-contacts-store PUBLIC Qt6::Core PRIVATE SQLite3
 
 qt_add_executable(hyprshelld-contactsd main.cpp)
 target_compile_definitions(hyprshelld-contactsd PRIVATE
+    HYPRSHELLD_EMAIL_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-email"
     HYPRSHELLD_CONTACTS_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-contacts")
 target_link_libraries(hyprshelld-contactsd PRIVATE
     hyprshelld-contacts-store hyprshelld-application-gate)

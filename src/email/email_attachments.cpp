@@ -185,6 +185,7 @@ QVariantMap makePreview(QByteArray data, int page)
     if (const auto invitation = calendarPreview(data); !invitation.isEmpty())
         return invitation;
 
+    const bool contact = contactEnvelope(data);
     constexpr qsizetype maxPreview = 16 * 1024;
     const bool truncated = data.size() > maxPreview;
     if (truncated) {
@@ -200,7 +201,10 @@ QVariantMap makePreview(QByteArray data, int page)
         if (ch.category() == QChar::Other_Control && ch != u'\n' && ch != u'\r' && ch != u'\t')
             return {};
     }
-    return {{u"text"_s, text}, {u"truncated"_s, truncated}};
+    QVariantMap preview{{u"text"_s, text}, {u"truncated"_s, truncated}};
+    if (contact)
+        preview.insert(u"kind"_s, u"vcard"_s);
+    return preview;
 }
 
 } // namespace
@@ -349,6 +353,18 @@ void EmailAttachments::begin(const QString &scope, const QString &draftId)
     restore(scope, draftId, {});
 }
 
+bool EmailAttachments::attachContact(const QString &scope, const QString &draftId, const QByteArray &bytes)
+{
+    if (scope.isEmpty() || draftId.isEmpty() || scope_ != scope || draftId_ != draftId
+        || importing_ || exporting_ || !files_.isEmpty() || bytes.size() > 64 * 1024 || !contactEnvelope(bytes))
+        return false;
+    files_.append(QVariantMap{{u"id"_s, QUuid::createUuid().toString(QUuid::WithoutBraces)},
+                              {u"name"_s, u"contact.vcf"_s}, {u"data"_s, bytes}});
+    emit changed();
+    emit edited();
+    return true;
+}
+
 void EmailAttachments::copyTo(const QString &draftId)
 {
     resetExport();
@@ -421,6 +437,7 @@ void EmailAttachments::remove(const QString &id)
 void EmailAttachments::preview(const QString &id, int page)
 {
     const auto request = ++previewRequest_;
+    contactId_.clear();
     calendarDate_.clear();
     calendarError_.clear();
     emit calendarChanged();
@@ -439,11 +456,36 @@ void EmailAttachments::preview(const QString &id, int page)
                 calendarGeneration_ = generation;
                 calendarDate_ = content.value(u"date"_s).toString();
             }
+            if (content.value(u"kind"_s) == u"vcard"_s) {
+                contactId_ = id;
+                contactGeneration_ = generation;
+            }
             emit previewReady(id, content);
         });
         job->setFuture(QtConcurrent::run(makePreview, item.value(u"data"_s).toByteArray(), page));
         return;
     }
+}
+
+bool EmailAttachments::reviewContact(const QString &id, QObject *contactBook)
+{
+    // Keep the original bytes out of the preview model and bind the action
+    // to the exact attachment that passed this generation's preview checks.
+    if (!contactBook || id.isEmpty() || id != contactId_ || generation_ != contactGeneration_ || exporting_)
+        return false;
+    for (const auto &file : files_) {
+        const auto item = file.toMap();
+        if (item.value(u"id"_s) != id)
+            continue;
+        const auto bytes = item.value(u"data"_s).toByteArray();
+        bool queued = false;
+        if (!QMetaObject::invokeMethod(contactBook, "importCard", Qt::DirectConnection,
+                Q_RETURN_ARG(bool, queued), Q_ARG(QByteArray, bytes)) || !queued)
+            return false;
+        contactId_.clear();
+        return true;
+    }
+    return false;
 }
 
 void EmailAttachments::openCalendarDay()

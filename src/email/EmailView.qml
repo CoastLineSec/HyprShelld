@@ -11,6 +11,7 @@ Item {
 
     property bool htmlAvailable: false
     required property var mail
+    property var contactBook: null
     required property var preferences
     property bool lifecycleBlocked: false
     property string selectedProfileId: ""
@@ -21,7 +22,7 @@ Item {
     readonly property bool compact: width < 900
     readonly property bool sideBySide: preferences.readingPane !== "hidden"
     readonly property bool readerModal: drafts.templatesOpen || chooseAccount.visible || mailtoDialog.visible || replyDialog.visible
-        || linkReview.visible || !!(attachments.item as EmailReceivedAttachments)?.modal
+        || linkReview.visible || contactDialog.visible || !!(attachments.item as EmailReceivedAttachments)?.modal
     readonly property bool canRespond: mail.available && !mail.busy && !lifecycleBlocked && !downloading
         && !readerModal && !drafts.editing && !drafts.pending && !previewLoader.active
         && !preferencesDialog.visible && !messagePicker.visible && !closeDialog.visible
@@ -66,6 +67,33 @@ Item {
     readonly property var folders: Array.from(mail.folders || [])
     readonly property var messages: Array.from(mail.messages || [])
     readonly property var selectedProfile: profileById(selectedProfileId)
+    // A unified mailbox has no grant. Bind only to the authorized source
+    // of the open message, the active draft, or the preferences selection.
+    readonly property var contactTarget: {
+        if (!contactBook || !mail.available || lifecycleBlocked)
+            return null;
+        const scope = preferencesDialog.visible ? preferencesDialog.contactProfile?.draftScope
+            : drafts.editing ? drafts.session?.scope : previewLoader.active ? preview?.scope
+            : selectedMessageId && selectedMessageId === mail.reading?.messageId ? mail.reading.sourceScope : "";
+        const profile = scope && profiles.find(row => !row.unified && row.syncEligible && row.draftScope === scope);
+        return profile ? {scope, label: profile.accountName || qsTr("Mail account"),
+                          suggest: drafts.editing || preferencesDialog.visible} : null;
+    }
+    readonly property string contactScope: contactTarget?.scope || ""
+    readonly property string contactBinding: JSON.stringify(contactTarget)
+    property string boundContacts: ""
+    readonly property var activeContacts: contactScope && contactBinding === boundContacts ? contactBook : null
+    onContactBindingChanged: bindContacts()
+    onContactBookChanged: bindContacts()
+
+    function bindContacts() {
+        boundContacts = "";
+        if (contactBook) {
+            contactBook.bindProfile(contactTarget?.scope || "", contactTarget?.label || "", !!contactTarget?.suggest);
+            boundContacts = contactBinding;
+        }
+    }
+
     readonly property var composeAccounts: {
         const eligible = selectedProfile.unified ? profiles.filter(row => !row.unified && row.syncEligible) : [selectedProfile];
         return eligible.filter(row => !!row.draftScope).map(row => {
@@ -389,7 +417,9 @@ Item {
     function openMailto(fields: var): bool {
         if (!canOpenMessage || messagePicker.visible || drafts.selecting || messageList.selecting || unsavedChanges) {
             if (drafts.composer && !drafts.composer.actionError)
-                drafts.composer.actionError = qsTr("Finish this draft, then open the email link again.");
+                drafts.composer.actionError = fields.contact
+                    ? qsTr("Finish this draft, then share the contact again.")
+                    : qsTr("Finish this draft, then open the email link again.");
             return false;
         }
         notification.target = null;
@@ -648,6 +678,7 @@ Item {
             }
             EmailDrafts {
                 id: drafts
+                contactBook: root.activeContacts
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 visible: root.showDrafts
@@ -775,6 +806,8 @@ Item {
                 onRespondRequested: operation => replyDialog.show(operation)
                 onCheckAttachmentsRequested: root.mail.checkAttachments()
                 onLinkReviewRequested: source => linkReview.show(source)
+                contactsAvailable: !!root.activeContacts
+                onContactsRequested: () => contactDialog.show()
                 sourceAccount: root.selectedProfile.accountName || ""
                 sourceFolder: root.selectedProfile.unified ? "" : root.selectedFolder.name || ""
                 lifecycleBlocked: root.lifecycleBlocked
@@ -910,6 +943,7 @@ Item {
         id: previewLoader
         active: false
         sourceComponent: EmailMessagePreview {
+            contactBook: root.activeContacts
             htmlAvailable: root.htmlAvailable
             mail: root.mail
             profiles: root.profiles
@@ -1007,6 +1041,16 @@ Item {
         }
     }
 
+    EmailContactDialog {
+        id: contactDialog
+        contactBook: root.activeContacts
+        messageKey: root.visible && root.contactScope === root.mail.reading?.sourceScope
+            ? linkReview.messageKey : ""
+        mailboxes: root.mail.reading?.messageId === root.selectedMessageId
+            ? Array.from(root.mail.reading?.contactMailboxes || []) : []
+        onClosed: root.restoreSeparateReader()
+    }
+
     EmailLinkReview {
         id: linkReview
         owner: root.mail
@@ -1030,6 +1074,7 @@ Item {
 
     EmailPreferences {
         id: preferencesDialog
+        contactBook: root.activeContacts
         preferredProfileId: root.selectedProfileId
         preferences: root.preferences
         mail: root.mail
@@ -1045,7 +1090,10 @@ Item {
             && !!root.selectedMessage.messageId && root.selectedMessage.metadataOnly === true
             && root.mail.reading?.messageId === root.selectedMessage.messageId
             && (!!root.mail.reading.attachments?.length || !!root.mail.reading.moreAttachments)
-        sourceComponent: EmailReceivedAttachments { mail: root.mail }
+        sourceComponent: EmailReceivedAttachments {
+            mail: root.mail
+            contactBook: root.activeContacts
+        }
     }
 
     ShellAppDialog {
@@ -1081,6 +1129,8 @@ Item {
             onRespondRequested: operation => replyDialog.show(operation)
             onCheckAttachmentsRequested: root.mail.checkAttachments()
             onLinkReviewRequested: source => linkReview.show(source)
+            contactsAvailable: !!root.activeContacts
+            onContactsRequested: () => contactDialog.show()
             sourceAccount: root.selectedProfile.accountName || ""
             sourceFolder: root.selectedProfile.unified ? "" : root.selectedFolder.name || ""
             lifecycleBlocked: root.lifecycleBlocked

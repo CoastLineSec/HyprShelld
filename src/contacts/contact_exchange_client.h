@@ -13,6 +13,8 @@ public:
     using Transport = std::function<QVariantMap(const QVariantMap &)>;
     explicit ContactExchangeClient(Transport send);
     bool busy() const { return busy_; }
+    Q_INVOKABLE void previewMail(const QByteArray &bytes);
+    Q_INVOKABLE void sendCard(const QVariantMap &card, int version);
     Q_INVOKABLE void previewImport(const QUrl &url);
     Q_INVOKABLE void previewRestore(const QUrl &url);
     Q_INVOKABLE void applyImport(bool skipDuplicates);
@@ -27,7 +29,7 @@ signals:
 
 private:
     void start(const QString &action, std::function<QVariantMap()> task);
-    void preview(const QUrl &url, bool restore);
+    void preview(const QUrl &url, bool restore, const QByteArray &attachment = {});
     void apply(bool restore, bool skip);
     Transport send_;
     QFutureWatcher<QVariantMap> watcher_;

@@ -1,6 +1,13 @@
 <node>
   <interface name="org.hyprshelld.ContactsApp1">
     <method name="Activate"/>
+    <method name="ReviewEmail">
+      <arg type="ay" name="request" direction="in"/>
+      <arg type="b" name="accepted" direction="out"/>
+    </method>
+    <signal name="EmailResult">
+      <arg type="ay" name="result"/>
+    </signal>
     <method name="PrepareDisable">
       <arg type="b" name="ready" direction="out"/>
     </method>

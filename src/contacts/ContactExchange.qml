@@ -100,7 +100,7 @@ ShellAppDialog {
         }
         if (!result.ok) {
             error = result.error || qsTr("The operation could not be completed.");
-            if (action !== "backup" && action !== "share")
+            if (action !== "email" && action !== "backup" && action !== "share")
                 page = "files";
             return;
         }
@@ -121,6 +121,8 @@ ShellAppDialog {
             refreshOnClose = true;
             done(action === "import" ? qsTr("Contacts imported on this device · %1").arg(result.imported)
                 : qsTr("Your local address book was restored."));
+        } else if (action === "email") {
+            done(qsTr("Review the attachment in Emaild. No message has been sent."));
         } else if (action === "backup" || action === "share") {
             done(action === "backup" ? qsTr("The backup was saved.") : qsTr("The vCard was saved."));
         }
@@ -451,6 +453,13 @@ ShellAppDialog {
             visible: running
             implicitHeight: 34
             implicitWidth: 34
+        }
+        ShellButton {
+            objectName: "contactEmailShare"
+            text: qsTr("Email…")
+            visible: dialog.page === "share" && !!dialog.exchange?.sendCard
+            enabled: !dialog.working && dialog.identified
+            onClicked: dialog.exchange.sendCard(dialog.filteredCard(), dialog.version)
         }
         ShellButton {
             objectName: "contactExchangeCancel"

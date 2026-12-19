@@ -9,6 +9,7 @@ Item {
     id: root
 
     required property var mail
+    property var contactBook: null
     required property var profile
     required property bool lifecycleBlocked
     property bool previewOpen: false
@@ -179,6 +180,13 @@ Item {
             return;
         if (draft.revision === "0" && mail.attachmentStore)
             mail.attachmentStore.begin(scope, draft.draftId);
+        if (draft.contact) {
+            if (!mail.attachmentStore?.attachContact(scope, draft.draftId, draft.contact)) {
+                error = qsTr("Could not attach this contact. Review it in Contacts and try again.");
+                return;
+            }
+            delete draft.contact;
+        }
         session = {scope, account: profile.accountName, draft};
         editor.active = true;
     }
@@ -672,6 +680,7 @@ Item {
         active: false
         focus: active
         sourceComponent: EmailComposer {
+            contactBook: root.contactBook
             mail: root.mail
             session: root.session
             profile: root.scope === session.scope ? root.profile : null

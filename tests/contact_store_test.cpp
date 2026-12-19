@@ -312,7 +312,8 @@ private slots:
     QCOMPARE(
         sqlite3_exec(
             db,
-            "DROP TABLE smart_lists; DROP TABLE memberships; DROP TABLE "
+            "DROP TABLE email_grants; DROP TABLE smart_lists; DROP TABLE "
+            "memberships; DROP TABLE "
             "personal; DROP TABLE links;"
             "UPDATE cards SET card=json_remove(card,'$.lists','$.details'); "
             "PRAGMA user_version=1;",
@@ -627,6 +628,74 @@ private slots:
                  .toBool());
     QCOMPARE(list(s).value("total").toInt(), 6);
   }
+  void profileBoundSuggestions() {
+    QTemporaryDir dir;
+    ContactStore s(dir.path());
+    const QString profile(64, 'a'), other(64, 'b');
+    const auto grant = QVariantMap{{"action", "shareEmail"},
+                                   {"profile", profile},
+                                   {"label", "Work"},
+                                   {"allowed", true}};
+    const auto grants = QVariantMap{{"action", "emailGrants"}};
+    auto first =
+        save(s, {{"firstName", "Avery, Jr."},
+                 {"notes", "Hidden"},
+                 {"privateNote", "Private"},
+                 {"phones", QVariantList{channel("home", "123456789")}},
+                 {"addresses", QVariantList{channel("work", "Not visible")}},
+                 {"emails",
+                  QVariantList{channel("work", "user@example.test"),
+                               channel("alias", "user+test@example.test")}}})
+            .value("card")
+            .toMap();
+    auto second =
+        save(s, {{"firstName", "Person"},
+                 {"emails", QVariantList{channel("a", "USER@example.test")}}})
+            .value("card")
+            .toMap();
+    QVERIFY(s.request({{"action", "link"},
+                       {"id", first.value("id")},
+                       {"otherId", second.value("id")}})
+                .value("ok")
+                .toBool());
+    QVERIFY(!s.emailSuggestions("unbound", false).value("ok").toBool());
+    QVERIFY(!s.emailSuggestions(profile, false).value("granted").toBool());
+    QVERIFY(s.request(grant).value("ok").toBool());
+    QCOMPARE(s.request(grants).value("grants").toList().size(), 1);
+    ContactStore reopened(dir.path());
+    const auto projection = reopened.emailSuggestions(profile, false);
+    QCOMPARE(projection.size(), 3);
+    QVERIFY(projection.value("granted").toBool());
+    QCOMPARE(projection.value("candidates").toStringList(),
+             QStringList({"\"Avery, Jr.\" <user@example.test>",
+                          "\"Avery, Jr.\" <user+test@example.test>"}));
+    QVERIFY(reopened.emailSuggestions(other, false)
+                .value("candidates")
+                .toStringList()
+                .isEmpty());
+    QVERIFY(perform(s, "trash", first).value("ok").toBool());
+    QCOMPARE(reopened.emailSuggestions(profile, false)
+                 .value("candidates")
+                 .toStringList(),
+             QStringList{"Person <USER@example.test>"});
+    QVERIFY(!s.emailSuggestions(profile, true).value("granted").toBool());
+    QVERIFY(reopened.request(grants).value("grants").toList().isEmpty());
+    QVERIFY(
+        !reopened.emailSuggestions(profile, false).value("granted").toBool());
+    QVERIFY(s.request(grant).value("ok").toBool());
+    const auto backup = s.request({{"action", "backup"}}).value("backup");
+    QVERIFY(!backup.toMap().contains("grants"));
+    const auto token =
+        s.request({{"action", "previewRestore"}, {"backup", backup}})
+            .value("token");
+    QVERIFY(s.request({{"action", "restoreBackup"},
+                       {"backup", backup},
+                       {"token", token}})
+                .value("ok")
+                .toBool());
+    QVERIFY(reopened.request(grants).value("grants").toList().isEmpty());
+  }
+
   void interruptedWriteRecovery() {
     QTemporaryDir dir;
     QVariantMap contact;

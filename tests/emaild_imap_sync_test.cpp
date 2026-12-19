@@ -906,8 +906,15 @@ private slots:
     verifySafeAudit(fixture, false);
   }
 
-  void inlineCalendarIsFetchedOnlyWhenSelected() {
-    ImapServerFixture fixture(QStringLiteral("body-calendar"));
+  void inlineAttachmentsFetchedOnlyWhenSelected_data() {
+    QTest::addColumn<bool>("contact");
+    QTest::newRow("calendar") << false;
+    QTest::newRow("contact") << true;
+  }
+
+  void inlineAttachmentsFetchedOnlyWhenSelected() {
+    QFETCH(bool, contact);
+    ImapServerFixture fixture(contact ? QStringLiteral("body-vcard") : QStringLiteral("body-calendar"));
     QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
     const auto endpoint = pinnedEndpoint(fixture);
     ImapPageRequest request;
@@ -920,8 +927,8 @@ private slots:
     QVERIFY(!listing.body.file);
     QCOMPARE(listing.body.attachments.size(), 1);
     const auto &part = listing.body.attachments.first();
-    QCOMPARE(part.name, QStringLiteral("invitation.ics"));
-    QCOMPARE(part.mimeType, QStringLiteral("text/calendar"));
+    QCOMPARE(part.name, contact ? QStringLiteral("contact.vcf") : QStringLiteral("invitation.ics"));
+    QCOMPARE(part.mimeType, contact ? QStringLiteral("text/vcard") : QStringLiteral("text/calendar"));
     QVERIFY(part.downloadable && part.encodedSize);
     QCOMPARE(auditCount(fixture.transcript(), "PEEK"), 1);
     QCOMPARE(auditCount(fixture.transcript(), "PEEK 1.1"), 1);
@@ -930,7 +937,8 @@ private slots:
     const auto result = adapter.sync(endpoint, QByteArray(password), request);
     QCOMPARE(result.status, ImapSyncStatus::Ready);
     QVERIFY(result.body.file);
-    QCOMPARE(*result.body.file, QByteArray("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"));
+    QCOMPARE(*result.body.file, contact ? QByteArray("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Alex\r\nEND:VCARD\r\n")
+                                        : QByteArray("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"));
     QCOMPARE(auditCount(fixture.transcript(), "PEEK"), 2);
     QCOMPARE(auditCount(fixture.transcript(), "PEEK 1.2"), 1);
     verifySafeAudit(fixture, false, 2);

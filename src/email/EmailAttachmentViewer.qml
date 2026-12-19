@@ -8,6 +8,9 @@ import HyprShelld.UI
 ShellAppDialog {
     id: viewer
 
+    property var contactBook: null
+    property string contactStatus: ""
+    readonly property bool contact: content.kind === "vcard"
     required property var store
     required property EmailAttachmentSave saver
     property var file: ({})
@@ -45,10 +48,12 @@ ShellAppDialog {
     height: Math.min(compact ? 448 : 640, parent ? parent.height - 32 : 640)
     modal: true
     focus: true
-    title: calendar ? qsTr("Calendar attachment") : qsTr("Attachment preview")
+    title: calendar ? qsTr("Calendar attachment")
+        : contact ? qsTr("Contact card") : qsTr("Attachment preview")
     closePolicy: saver.busy ? Popup.NoAutoClose : Popup.CloseOnEscape
     onOpened: focusSave()
     onClosed: {
+        contactStatus = "";
         file = {};
         content = {};
         loading = false;
@@ -313,6 +318,28 @@ ShellAppDialog {
             verticalAlignment: Text.AlignVCenter
             wrapMode: Text.Wrap
             color: ShellTheme.onSurfaceMuted
+        }
+        Detail {
+            objectName: "emailContactStatus"
+            visible: viewer.contact && !!viewer.contactBook
+            text: viewer.contactBook?.error || viewer.contactStatus
+                || qsTr("Contacts will show the cards and possible duplicates before you import.")
+            color: viewer.contactBook?.error ? ShellTheme.error : ShellTheme.onSurfaceMuted
+        }
+        EmailButton {
+            objectName: "emailReviewContact"
+            visible: viewer.contact && !!viewer.contactBook
+            Layout.alignment: Qt.AlignHCenter
+            enabled: visible && !viewer.saver.busy && !viewer.contactBook?.busy
+            text: qsTr("Review in Contacts…")
+            Keys.onReturnPressed: event => { if (!event.isAutoRepeat) click(); }
+            Keys.onEnterPressed: event => { if (!event.isAutoRepeat) click(); }
+            onClicked: {
+                if (viewer.store.reviewContact(viewer.file.id, viewer.contactBook))
+                    viewer.close();
+                else
+                    viewer.contactStatus = qsTr("Cannot open this card. Check Contacts or reopen the attachment.");
+            }
         }
         Detail {
             objectName: "emailInvitationError"

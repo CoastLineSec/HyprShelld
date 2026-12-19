@@ -38,6 +38,9 @@ TestCase {
             }
             QtObject {
                 id: client
+                property var decision: null
+                signal reviewEnded()
+                function finishEmail(ok, mailbox) { decision = {ok, mailbox}; reviewEnded(); }
                 property bool busy: false
                 signal finished(var reply)
                 function request(operation) {
@@ -59,6 +62,8 @@ TestCase {
                         busy = false;
                         if (operation.action === "list")
                             finished({ok: true, items, total: items.length, lists: ["Studio"], smartLists: [], myCardId: "1"});
+                        else if (operation.action === "shareEmail")
+                            finished({ok: true});
                         else if (operation.action === "get")
                             finished({ok: true, card: items[1]});
                         else
@@ -76,9 +81,42 @@ TestCase {
                     anchors.fill: parent
                     contacts: client
                     exchange: transfers
+                    mailStore: client
+                    mailReview: client
                 }
             }
         }
+    }
+
+    function test_emailReview() {
+        const window = createTemporaryObject(harness, null, {width: 440, height: 690});
+        const view = window.view;
+        tryVerify(() => view.items.length === 5);
+        const review = findChild(window, "contactMail");
+        const request = {action: "access", profile: "a".repeat(64), label: "Personal"};
+        verify(view.reviewEmail(request));
+        tryVerify(() => review.opened);
+        verify(!view.reviewEmail(request));
+        verify(!view.requestClose());
+        capture(window, "approval", true);
+        findChild(review.footer, "contactMailConfirm").click();
+        tryVerify(() => !review.visible);
+        compare(window.lastOperation.action, "shareEmail");
+        compare(window.lastOperation.profile, request.profile);
+        compare(view.mailReview.decision.ok, true);
+        verify(view.reviewEmail(Object.assign({}, request, {action: "pick"})));
+        tryVerify(() => review.rows.length === 5 && review.opened);
+        review.finish(true, "avery@example.test");
+        tryVerify(() => !review.visible);
+        compare(view.mailReview.decision.mailbox, "avery@example.test");
+        verify(view.reviewEmail(Object.assign({}, request, {action: "create", address: "new@example.test"})));
+        tryVerify(() => review.rows.length === 5 && review.opened);
+        findChild(review.footer, "contactMailConfirm").click();
+        tryVerify(() => view.editing);
+        verify(view.unsavedChanges);
+        verify(!view.reviewEmail(request));
+        view.save();
+        compare(window.lastOperation.card.emails[0].value, "new@example.test");
     }
 
     function test_linked() {

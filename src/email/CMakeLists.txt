@@ -15,12 +15,15 @@ qt_add_library(hyprshelld-email-client STATIC
     message_preview.cpp message_preview.h message_link.h
     reply_message.cpp reply_message.h
     email_attachments.cpp email_attachments.h
+    email_contacts.cpp email_contacts.h
     email_client.cpp email_client.h)
 set_target_properties(hyprshelld-email-client PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(hyprshelld-email-client PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(hyprshelld-email-client PUBLIC Qt6::Core Qt6::DBus
     PRIVATE PkgConfig::EmailIcal PkgConfig::Enchant hyprshelld-email-html hyprshelld-email-mime hyprshelld-application-gate Qt6::Concurrent Qt6::Gui Qt6::Quick PkgConfig::PopplerCpp PkgConfig::ACCOUNTS_CAMEL)
 target_compile_definitions(hyprshelld-email-client PRIVATE
+    HYPRSHELLD_CONTACTS_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-contacts"
+    HYPRSHELLD_CONTACTSD_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-contactsd"
     HYPRSHELLD_EMAILD_INSTALL_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-emaild"
     HYPRSHELLD_SETTINGS_EXECUTABLE_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-settings")
 
@@ -39,6 +42,7 @@ else()
 endif()
 
 target_compile_definitions(hyprshelld-email PRIVATE
+    HYPRSHELLD_CONTACTS_INSTALL_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-contacts"
     HYPRSHELLD_EMAIL_INSTALL_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-email")
 
 qt_add_qml_module(hyprshelld-email
@@ -79,6 +83,7 @@ qt_add_qml_module(hyprshelld-email
         EmailOrganization.qml
         EmailReader.qml
         EmailLinkReview.qml
+        EmailContactDialog.qml
         EmailReplyDialog.qml
         EmailMailtoDialog.qml
         EmailIdentityBox.qml

@@ -55,6 +55,11 @@ ShellAppDialog {
                 text: dialog.current?.displayName || ""
             }
             ShellButton {
+                visible: !!dialog.view.mailStore
+                text: qsTr("Emaild access…")
+                onClicked: { dialog.close(); dialog.view.manageEmail(); }
+            }
+            ShellButton {
                 visible: !!dialog.view.exchange && dialog.hasCard
                 text: qsTr("Share a vCard…")
                 onClicked: {

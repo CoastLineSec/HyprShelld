@@ -10,6 +10,7 @@ Item {
     id: root
 
     required property var mail
+    property var contactBook: null
     required property var session
     required property var profile
     property string identityId: ""
@@ -51,6 +52,47 @@ Item {
         const history = mail.recipientHistory;
         return available && history?.scope === session.scope && history.enabled && !history.busy && !history.error
             ? Array.from(history.recipients) : [];
+    }
+    readonly property bool contactsReady: !!contactBook && available && !!profile?.syncEligible
+        && profile.draftScope === session.scope && !lifecycleBlocked
+    readonly property var contactCandidates: contactsReady && contactBook.granted
+        ? Array.from(contactBook.candidates || []) : []
+    property var pendingPicker: null
+    onContactsReadyChanged: if (!contactsReady) pendingPicker = null
+    onContactBookChanged: pendingPicker = null
+
+    function pickFor(field) {
+        if (!contactsReady || contactBook.busy || locked)
+            return;
+        actionError = "";
+        pendingPicker = field;
+        if (!contactBook.pick()) {
+            pendingPicker = null;
+            actionError = contactBook.error || qsTr("Couldn’t open Contacts.");
+        }
+    }
+
+    readonly property bool contactsBusy: !!contactBook?.busy
+    onContactsBusyChanged: {
+        // A successful picker clears busy immediately before emitting picked.
+        const field = pendingPicker;
+        if (field && !contactsBusy) {
+            Qt.callLater(() => {
+                if (root.pendingPicker === field && !root.contactsBusy) {
+                    root.pendingPicker = null;
+                    root.actionError = root.contactBook?.error || "";
+                }
+            });
+        }
+    }
+    Connections {
+        target: root.contactBook
+        function onPicked(rawMailbox) {
+            const field = root.pendingPicker;
+            root.pendingPicker = null;
+            if (field && root.contactsReady && !root.locked && !confirm.visible && !actions.busy)
+                root.actionError = field.appendPicked(rawMailbox);
+        }
     }
     readonly property bool suggesting: fields.some(field => field.suggestionsOpen)
     readonly property var editingField: fields.find(field => field.editing) || null
@@ -455,6 +497,10 @@ Item {
     component AddressField: EmailRecipientField {
         id: field
         candidates: root.recipientCandidates
+        contactCandidates: root.contactCandidates
+        pickerAvailable: root.contactsReady
+        pickerBusy: root.contactsBusy
+        onPickRequested: root.pickFor(field)
         excludedKeys: {
             const keys = [];
             for (const other of root.fields) {

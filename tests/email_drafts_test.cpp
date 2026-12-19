@@ -50,16 +50,64 @@ QQuickItem *visualChild(QQuickItem *root, QStringView name)
 
 } // namespace
 
+class ContactReviewProbe final : public QObject {
+    Q_OBJECT
+public:
+    QByteArray received;
+    Q_INVOKABLE bool importCard(const QByteArray &data) { received = data; return true; }
+};
+
 class EmailDraftsTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void contactAttachments()
+    {
+        const auto card = QByteArray("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Sample\r\nEND:VCARD\r\n");
+        EmailAttachments files;
+        ContactReviewProbe receiver;
+        const auto scope = u"profile"_s;
+        const auto draft = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        files.begin(scope, draft);
+        QVERIFY(!files.attachContact(u"other"_s, draft, card));
+        QVERIFY(!files.attachContact(scope, u"other"_s, card));
+        QVERIFY(!files.attachContact(scope, draft, "other"));
+        QVERIFY(!files.attachContact(scope, draft, "BEGIN:VCARD\n" + QByteArray(65536,'x') + "\nEND:VCARD"));
+        QVERIFY(files.attachContact(scope, draft, card));
+        QVERIFY(!files.attachContact(scope, draft, card));
+        const auto copies = files.forSave(scope, draft);
+        QVERIFY(copies && copies->size() == 1);
+        QCOMPARE(copies->first().toMap()["data"].toByteArray(), card);
+        QCOMPARE(files.items().first().toMap()["name"].toString(), u"contact.vcf"_s);
+        const auto id = files.items().first().toMap()["id"].toString();
+        QVERIFY(!files.reviewContact(id, &receiver));
+        QSignalSpy previews(&files, &EmailAttachments::previewReady);
+        files.preview(id);
+        QTRY_COMPARE(previews.size(), 1);
+        QCOMPARE(previews.first()[1].toMap()["kind"].toString(), u"vcard"_s);
+        QVERIFY(!files.reviewContact(u"other"_s, &receiver));
+        QVERIFY(receiver.received.isEmpty());
+        QVERIFY(files.reviewContact(id, &receiver));
+        QCOMPARE(receiver.received, card);
+        QVERIFY(!files.reviewContact(id, &receiver));
+        files.preview(id);
+        QTRY_COMPARE(previews.size(), 2);
+        files.clear();
+        QVERIFY(!files.reviewContact(id, &receiver));
+    }
+
     void formatSelection();
     void previewIntake();
     void attachmentIntake();
     void attachmentSaving();
     void replyThroughReader_data();
     void replyThroughReader();
+    void mailtoThroughWindow_data()
+    {
+        QTest::addColumn<bool>("contact");
+        QTest::newRow("link") << false;
+        QTest::newRow("contact") << true;
+    }
     void mailtoThroughWindow();
     void templatesThroughWindow();
     void scheduledThroughWindow();
@@ -789,6 +837,9 @@ void EmailDraftsTest::templatesThroughWindow()
 
 void EmailDraftsTest::mailtoThroughWindow()
 {
+    QFETCH(bool, contact);
+    const QByteArray card = "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Alex\r\nEND:VCARD\r\n";
+    const QVariantMap share{{u"contact"_s, card}};
     QTemporaryDir temporary;
     EmailStorage storage(temporary.filePath(u"emaild"_s));
     QVERIFY(temporary.isValid() && storage.open().ok());
@@ -803,8 +854,8 @@ void EmailDraftsTest::mailtoThroughWindow()
     QVERIFY(primary);
     QVERIFY(storage.replaceIdentities(scope, {*primary}, true).ok());
 
-    auto backend = QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"link-engine"_s);
-    auto frontend = QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"link-window"_s);
+    auto backend = QDBusConnection::connectToBus(QDBusConnection::SessionBus, contact ? u"card-engine"_s : u"link-engine"_s);
+    auto frontend = QDBusConnection::connectToBus(QDBusConnection::SessionBus, contact ? u"card-window"_s : u"link-window"_s);
     EmailEngineService service(storage, nullptr, [&](const QString &peer) { return peer == frontend.baseService(); });
     QVERIFY(backend.registerObject(QString::fromLatin1(emailObjectPath), &service,
         QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals));
@@ -840,7 +891,8 @@ void EmailDraftsTest::mailtoThroughWindow()
             Q_RETURN_ARG(bool, accepted), Q_ARG(QVariant, payload));
         return invoked && accepted;
     };
-    QVERIFY(open(*fields));
+    QVERIFY(open(contact ? share : *fields));
+    QVERIFY(!open(share));
     QSignalSpy done(&mail, &EmailClient::draftFinished);
     mail.start();
     auto *create = view->findChild<QQuickItem *>(u"emailMailtoCreate"_s);
@@ -860,18 +912,27 @@ void EmailDraftsTest::mailtoThroughWindow()
     QVERIFY(saved.ok());
     QVERIFY(saved.draft.interrupted);
     QCOMPARE(saved.draft.revision, 1);
-    QCOMPARE(saved.draft.to, "alex+shop@example.test");
-    QCOMPARE(saved.draft.cc, "studio@example.test");
+    if (contact) {
+        QVERIFY(saved.draft.to.isEmpty() && saved.draft.cc.isEmpty() && saved.draft.subject.isEmpty());
+        QVERIFY(saved.draft.plainBody.isEmpty());
+        QVERIFY(saved.draft.attachments && saved.draft.attachments->size() == 1);
+        QCOMPARE(saved.draft.attachments->first().name, "contact.vcf");
+        QCOMPARE(saved.draft.attachments->first().data.value(), card);
+    } else {
+        QCOMPARE(saved.draft.to, "alex+shop@example.test");
+        QCOMPARE(saved.draft.cc, "studio@example.test");
+        QCOMPARE(saved.draft.subject, u"Café + tea"_s);
+        QCOMPARE(saved.draft.plainBody, u"First line\n<b>plain</b>"_s);
+    }
     QVERIFY(saved.draft.bcc.isEmpty());
-    QCOMPARE(saved.draft.subject, u"Café + tea"_s);
-    QCOMPARE(saved.draft.plainBody, u"First line\n<b>plain</b>"_s);
     QCOMPARE(saved.draft.identityId, primary->id);
     QCOMPARE(saved.draft.identityAddress, primary->address);
-    QCOMPARE(saved.draft.attachmentCount, 0);
+    QCOMPARE(saved.draft.attachmentCount, contact ? 1 : 0);
     auto *body = view->findChild<QQuickItem *>(u"emailDraftBody"_s);
     QVERIFY(body && body->setProperty("text", u"Unsaved work"_s));
     const auto next = MailtoLink::parse(u"mailto:other@example.test"_s);
     QVERIFY(next && !open(*next));
+    QVERIFY(!open(share));
     QCOMPARE(body->property("text").toString(), u"Unsaved work"_s);
     QTRY_COMPARE(storage.readDraft(scope, draftId).draft.plainBody, u"Unsaved work"_s);
     QCOMPARE(storage.listDrafts(scope, 0, 50).drafts.size(), 1);

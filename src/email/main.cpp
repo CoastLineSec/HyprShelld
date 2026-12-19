@@ -1,5 +1,6 @@
 #include "application_lifecycle.h"
 #include "email_client.h"
+#include "email_contacts.h"
 #ifdef HYPRSHELLD_MAIL_WEBENGINE
 #include "mail_profile.h"
 #endif
@@ -65,6 +66,7 @@ int main(int argc, char **argv)
         return 1;
     HyprShelld::ApplicationAvailabilityObserver availability(
         HyprShelld::FirstPartyApplication::Emaild, connection);
+    HyprShelld::EmailContacts contactBook(connection);
     HyprShelld::EmailClient email(connection, &application);
     HyprShelld::EmailApplicationLifecycle lifecycle(&availability);
     lifecycle.setBusyProbe([&email] { return email.busy(); });
@@ -95,6 +97,7 @@ int main(int argc, char **argv)
             loaded = true;
             engine.setInitialProperties({
                 {QStringLiteral("htmlAvailable"), htmlAvailable},
+                {QStringLiteral("contactBook"), QVariant::fromValue(&contactBook)},
                 {QStringLiteral("mail"), QVariant::fromValue(&email)},
                 {QStringLiteral("preferences"), QVariant::fromValue(&email)}});
             engine.loadFromModule("HyprShelld.Email", "Main");

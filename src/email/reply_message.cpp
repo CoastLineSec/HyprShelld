@@ -150,6 +150,19 @@ QString references(const QStringList &headers, const QString &parent)
 
 } // namespace
 
+QStringList contactMailboxes(const Source &source)
+{
+    QStringList result;
+    QSet<QString> seen;
+    for (const auto &mailbox : mailboxes(QStringList{source.sender} + source.to + source.cc)) {
+        if (seen.contains(mailbox.key))
+            continue;
+        seen.insert(mailbox.key);
+        result.append(mailbox.text.size() <= EmailRecipients::maximumRecipientText ? mailbox.text : mailbox.address);
+    }
+    return result;
+}
+
 QString matchingAddress(const Source &source, const QStringList &addresses)
 {
     QSet<QString> known;

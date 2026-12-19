@@ -94,3 +94,17 @@ folder. It is readable without a password. Backups are limited to 16 MiB.
 **Files → Restore** checks the backup and shows the card count before asking
 you to confirm. Restoring replaces the entire local collection and cannot be
 undone. Make a fresh backup before restoring an earlier one.
+
+## Use a card with Emaild
+
+**Write email** opens your desktop mail handler with one address. Emaild lets
+you review the sending account and draft before sending. To attach a card
+instead, use **Organize → Share a vCard**, review the fields and choose
+**Email**. Confirm the new draft in Emaild. Existing drafts stay separate.
+
+Emaild requests permission separately for each sending profile. **Allow**
+enables suggestions from up to 1,000 local mailboxes. Only names and
+addresses from the approved source are shared. A one-time selection shares
+just the chosen address. Choose **Organize → Emaild access** to review
+profiles or revoke access. Restoring a backup clears approvals. Recent
+recipients and existing drafts are managed separately in Emaild.

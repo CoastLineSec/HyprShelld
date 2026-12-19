@@ -10,6 +10,7 @@ ShellAppDialog {
     id: root
     objectName: "emailRecipientPreferences"
     required property var mail
+    property var contactBook: null
     required property bool lifecycleBlocked
     readonly property var accounts: Array.from(mail.profiles || []).filter(row =>
         row.syncEligible && row.draftScope && !row.unified)
@@ -29,7 +30,7 @@ ShellAppDialog {
 
     anchors.centerIn: parent
     width: Math.min(488, parent ? parent.width - 24 : 488)
-    height: Math.min(parent ? parent.height - 24 : 704, ready && !recipients.length ? 434 : 704)
+    height: Math.min(parent ? parent.height - 24 : 704, ready && !recipients.length ? (contactBook ? 550 : 434) : 704)
     modal: true
     focus: true
     title: qsTr("Recipient suggestions")
@@ -113,17 +114,48 @@ ShellAppDialog {
             }
         }
 
+        RowLayout {
+            visible: !!root.contactBook
+            Layout.fillWidth: true
+            Caption {
+                text: root.contactBook?.busy ? qsTr("Waiting for Contacts…")
+                    : root.contactBook?.granted ? qsTr("Contacts enabled") : qsTr("Contacts off")
+                font.weight: Font.Medium
+                elide: Text.ElideRight
+            }
+            EmailButton {
+                objectName: "emailRecipientContacts"
+                implicitHeight: 36
+                text: root.contactBook?.granted ? qsTr("Revoke access") : qsTr("Use Contacts…")
+                enabled: !!root.contactBook && !root.contactBook.busy && !root.lifecycleBlocked
+                onClicked: {
+                    if (root.contactBook.granted)
+                        root.contactBook.revoke();
+                    else
+                        root.contactBook.requestAccess();
+                }
+            }
+        }
+        Caption {
+            visible: !!root.contactBook
+            text: root.contactBook?.error || (root.contactBook?.granted
+                ? qsTr("Revoking access removes Contacts suggestions for this account. Clear recent recipients separately.")
+                : qsTr("Approve address books for this account, or use + in a draft to pick one address without granting access."))
+            color: root.contactBook?.error ? ShellTheme.error : ShellTheme.onSurfaceMuted
+            wrapMode: Text.Wrap
+            font.pixelSize: 13
+        }
         ShellSwitch {
             id: suggestions
             objectName: "emailRecipientEnabled"
             Layout.fillWidth: true
-            text: qsTr("Remember and suggest recipients")
+            text: qsTr("Remember recent recipients")
             checked: root.history?.enabled === true
             enabled: root.ready
             onClicked: root.request(checked ? "enable" : "disable")
         }
         Caption {
-            text: qsTr("Emaild remembers To and Cc addresses on this device after a message reaches Sent. Bcc addresses stay out of history. Changes apply immediately.")
+            text: qsTr("Emaild remembers To and Cc addresses on this device after sending. Bcc stays out of history.")
             color: ShellTheme.onSurfaceMuted
             wrapMode: Text.Wrap
             font.pixelSize: 13
@@ -152,7 +184,7 @@ ShellAppDialog {
                     text: !root.profile || !root.mail.available ? qsTr("Choose an available account.")
                         : root.history?.busy ? (root.saving ? qsTr("Saving changes…") : qsTr("Loading recipients…"))
                         : root.history?.error || (!root.ready ? qsTr("Recipient history is unavailable.")
-                        : !root.history.enabled ? qsTr("Suggestions are off. Saved addresses stay hidden until you turn them back on or clear the history.")
+                        : !root.history.enabled ? qsTr("Recent recipients are off. Saved addresses stay hidden until you turn them back on or clear the history.")
                         : root.recipients.length ? qsTr("No matching recipients.") : qsTr("No recent recipients."))
                     wrapMode: Text.Wrap
                     color: root.history?.error ? ShellTheme.error : ShellTheme.onSurfaceMuted
@@ -270,7 +302,7 @@ ShellAppDialog {
         onOpened: cancel.forceActiveFocus(Qt.TabFocusReason)
         closePolicy: Popup.CloseOnEscape
         contentItem: Label {
-            text: !confirm.visible ? "" : qsTr("Remove all saved suggestions for %1 on this device? Your messages will stay in place.")
+            text: !confirm.visible ? "" : qsTr("Remove recent recipients for %1 on this device? Your messages and Contacts stay in place.")
                 .arg(root.profile?.accountName || qsTr("this account"))
             color: ShellTheme.onSurface
             textFormat: Text.PlainText

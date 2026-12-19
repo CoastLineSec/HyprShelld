@@ -2395,6 +2395,153 @@ TestCase {
         verify(!spelling.inspected || !spelling.checkedBody);
     }
 
+    Component {
+        id: contactBook
+        QtObject {
+            property string scope: ""
+            property bool suggesting: false
+            property bool granted: false
+            property bool busy: false
+            property string error: ""
+            property var candidates: []
+            property var reviewed: []
+            signal picked(string rawMailbox)
+            function bindProfile(profile, label, loadSuggestions) {
+                scope = profile;
+                suggesting = loadSuggestions;
+                busy = false;
+                granted = false;
+                candidates = [];
+            }
+            function requestAccess() {
+                granted = true;
+                candidates = ["Saved Alex <alex@example.test>", "Alex <alex+work@example.test>"];
+                return true;
+            }
+            function revoke() {
+                granted = false;
+                candidates = [];
+            }
+            function pick() { busy = true; return true; }
+            function review(address, mode) { reviewed = [address, mode]; return true; }
+        }
+    }
+
+    function test_contactsPreferencesAreIndependent() {
+        const window = draftWindow({width: 480, height: 480});
+        const mail = window.mail;
+        const book = createTemporaryObject(contactBook, window);
+        window.view.contactBook = book;
+        mail.profiles = [Object.assign({}, mail.profiles[0], {syncEligible: true}),
+            {profileId: "two", accountName: "Studio", draftScope: "work", syncEligible: true}];
+        mail.recent = {local: ["Recent <recent@example.test>"]};
+        const preferences = window.view.preferencesEditor;
+        preferences.showPreferences();
+        tryCompare(preferences, "opened", true);
+        findChild(preferences.contentItem, "emailRecipientManage").click();
+        const dialog = findChild(window, "emailRecipientPreferences");
+        tryCompare(dialog, "opened", true);
+        const access = findChild(dialog, "emailRecipientContacts");
+        tryCompare(access, "visible", true);
+        compare(book.scope, "local");
+        verify(book.suggesting && !book.granted);
+        access.click();
+        verify(book.granted);
+        access.click();
+        verify(!book.granted);
+        const recents = findChild(dialog, "emailRecipientList");
+        compare(recents.count, 1);
+        tryVerify(() => recents.height >= 56, 1000, "Room for one recent recipient");
+        compare(mail.historyRequests, [{scope: "local", action: "load", address: ""}]);
+        access.click();
+        dialog.select("work");
+        compare(book.scope, "work");
+        verify(!book.granted);
+        dialog.close();
+        tryCompare(book, "scope", "");
+    }
+
+    function test_contactSuggestionsAndOneOffPicking() {
+        const window = draftWindow({width: 480, height: 540});
+        const mail = window.mail;
+        mail.profiles = [Object.assign({}, mail.profiles[0], {syncEligible: true})];
+        mail.recent = {local: ["Recent <ALEX@example.test>", "Alba <alba@example.test>"]};
+        const book = createTemporaryObject(contactBook, window);
+        window.view.contactBook = book;
+        window.view.selectLocalDrafts();
+        tryCompare(window.view, "showDrafts", true);
+        compose(window);
+        const to = draftControl(window, "To");
+        const input = draftControl(window, "ToInput");
+        tryCompare(input, "activeFocus", true);
+        compare(book.scope, "local");
+        verify(book.suggesting);
+        book.requestAccess();
+        draftControl(window, "Bcc").text = "ALBA@example.test";
+        keyClick(Qt.Key_A);
+        tryCompare(to, "suggestionsOpen", true);
+        compare(to.suggestions.map(item => item.raw), book.candidates);
+        verify(to.suggestions[0].fromContacts);
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Return);
+        compare(to.text, "Saved Alex <alex@example.test>");
+        keyClick(Qt.Key_A);
+        compare(to.suggestions.length, 1);
+        book.revoke();
+        tryCompare(to, "suggestionsOpen", false);
+        compare(input.text, "a");
+        const picker = draftControl(window, "ToPick");
+        picker.click();
+        verify(book.busy);
+        book.busy = false;
+        book.picked("alba@example.test");
+        compare(to.text, "Saved Alex <alex@example.test>, a");
+        verify(draftControl(window, "Notice").text.includes("already"));
+        picker.click();
+        book.busy = false;
+        book.picked("Chosen <picked@example.test>");
+        compare(to.text, "Saved Alex <alex@example.test>, Chosen <picked@example.test>, a");
+        compare(input.text, "a");
+        picker.click();
+        mail.profiles = [Object.assign({}, mail.profiles[0], {syncEligible: false})];
+        tryCompare(book, "scope", "");
+        book.picked("stale@example.test");
+        verify(!to.text.includes("stale"));
+        verify(!picker.visible);
+    }
+
+    function test_messageContactsUseOnlyCurrentVisibleHeaders() {
+        const window = openWindow({}, false);
+        const mail = window.mail;
+        const book = createTemporaryObject(contactBook, window);
+        window.view.contactBook = book;
+        mail.profiles = [{profileId: "one", draftScope: "local", accountName: "Personal", syncEligible: true}];
+        mail.folders = [{profileId: "one", folderId: "in", role: "inbox", name: "Inbox"}];
+        mail.messages = [{profileId: "one", folderId: "in", messageId: "one",
+            recipients: "wrong@example.test", metadataOnly: true}];
+        tryCompare(window.view, "selectedFolderId", "in");
+        window.view.selectMessage("one");
+        const button = findChild(findChild(window, "emailWideReader"), "emailReaderContacts");
+        verify(!button.visible);
+        mail.reading = {messageId: "one", state: "loaded", sourceScope: "local", replyReady: true,
+            plainText: "wrong@example.test", contactMailboxes: ["From <from@example.test>", "to@example.test"]};
+        tryCompare(button, "visible", true);
+        verify(!book.suggesting);
+        button.click();
+        const dialog = findChild(window, "emailContactDialog");
+        tryCompare(dialog, "opened", true);
+        findChild(dialog, "emailContactAction-view").click();
+        compare(book.reviewed, ["From <from@example.test>", "view"]);
+        const addresses = findChild(dialog, "emailContactAddresses");
+        addresses.forceActiveFocus();
+        keyClick(Qt.Key_Down);
+        findChild(dialog, "emailContactAction-add").click();
+        compare(book.reviewed, ["to@example.test", "add"]);
+        mail.reading = Object.assign({}, mail.reading, {messageId: "other"});
+        tryCompare(dialog, "visible", false);
+        compare(book.scope, "");
+    }
+
     function test_recentRecipientsKeyboardAndPrivacy() {
         const window = draftWindow({width: 480, height: 540});
         const mail = window.mail;

@@ -2,6 +2,7 @@
 #include "component/strict_json.h"
 #include "contactsd/protocol.h"
 #include "vcard.h"
+#include "mail_handoff.h"
 
 #include <QFileInfo>
 #include <QTemporaryFile>
@@ -102,11 +103,21 @@ void ContactExchangeClient::cancel()
     conflict_.clear();
 }
 
-void ContactExchangeClient::preview(const QUrl &url, bool restore)
+void ContactExchangeClient::sendCard(const QVariantMap &card, int version)
+{
+    start("email", [card, version] { return shareAttachment(VCard::write(card, version)); });
+}
+
+void ContactExchangeClient::previewMail(const QByteArray &bytes)
+{
+    preview({}, false, bytes);
+}
+
+void ContactExchangeClient::preview(const QUrl &url, bool restore, const QByteArray &attachment)
 {
     const QString action = restore ? "previewRestore" : "previewImport";
-    start(action, [send = send_, url, action, restore] {
-        auto bytes = readFile(url, restore ? maxBackup : maxBackup / 2);
+    start(action, [send = send_, url, action, restore, attachment] {
+        auto bytes = attachment.isEmpty() ? readFile(url, restore ? maxBackup : maxBackup / 2) : attachment;
         if (bytes.isEmpty())
             return failure(tr("Choose a nonempty local file up to 8 MiB for vCards or 16 MiB for a backup."));
         QVariantMap request{{"action", action}};

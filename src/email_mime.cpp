@@ -193,7 +193,9 @@ bool appendContent(QByteArray &message, const Content &content, const QByteArray
     }
 
     for (const auto &file : content.attachments) {
-        message += "--" + boundary + "\r\nContent-Type: application/octet-stream\r\n";
+        message += "--" + boundary + "\r\nContent-Type: ";
+        message += file.name.endsWith(u".vcf", Qt::CaseInsensitive) && EmailAttachment::contactEnvelope(file.data)
+            ? "text/vcard; charset=UTF-8\r\n" : "application/octet-stream\r\n";
         message += "Content-Disposition: attachment";
         appendFilename(message, file.name);
         appendPayload(message, file.data);

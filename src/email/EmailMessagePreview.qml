@@ -9,6 +9,7 @@ ShellAppDialog {
     id: root
 
     property bool htmlAvailable: false
+    property var contactBook: null
     required property var mail
     required property var profiles
     required property bool lifecycleBlocked
@@ -329,6 +330,7 @@ ShellAppDialog {
     }
     EmailAttachmentViewer {
         id: viewer
+        contactBook: root.contactBook
         store: root.preview.store
         saver: attachmentSaver
         onClosed: if (root.lastFile) root.lastFile.forceActiveFocus(Qt.TabFocusReason)

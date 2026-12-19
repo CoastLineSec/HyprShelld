@@ -3434,9 +3434,11 @@ void EmailClient::requestMessage(const QString &messageId, bool check)
                 return;
             }
             reading_ = readResult(watcher->reply(), source.profile, source.folder, messageId, replySource_);
+            if (replySource_ || reading_.contains(u"attachments"_s))
+                reading_.insert(u"sourceScope"_s, scope);
             if (replySource_) {
                 reading_.insert(u"replyReady"_s, true);
-                reading_.insert(u"sourceScope"_s, scope);
+                reading_.insert(u"contactMailboxes"_s, ReplyMessage::contactMailboxes(*replySource_));
             }
             if (!previous.isEmpty() && reading_.value(u"state"_s) != u"loaded"_s
                 && reading_.value(u"state"_s) != u"cached"_s && !reading_.contains(u"attachments"_s)) {

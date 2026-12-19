@@ -8,6 +8,7 @@ import HyprShelld.UI
 Item {
     id: root
 
+    property var contactBook: null
     required property var mail
     readonly property var store: mail.receivedStore
     readonly property var files: Array.from(mail.reading?.attachments || [])
@@ -39,6 +40,8 @@ Item {
         case "image/webp": return "WebP";
         case "text/plain": return qsTr("Plain text");
         case "text/calendar": return qsTr("Calendar");
+        case "text/vcard": case "text/x-vcard": case "application/vcard": case "application/x-vcard":
+            return qsTr("Contact card");
         case "application/octet-stream": return qsTr("File");
         default: return mimeType || qsTr("File");
         }
@@ -313,6 +316,7 @@ Item {
     }
     EmailAttachmentViewer {
         id: viewer
+        contactBook: root.contactBook
         store: root.store
         saver: exporter
         onClosed: root.restoreFocus()
