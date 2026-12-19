@@ -245,6 +245,19 @@ ApplicationWindow {
             property string exportStatus: ""
             signal edited()
             signal previewReady(string id, var content)
+            property bool calendarBusy: false
+            property string calendarError: ""
+            function cancelExport() {}
+            function openCalendarDay() { calendarBusy = true; }
+            function preview(id) {
+                if (id === "invitation")
+                    previewReady(id, {
+                        kind: "calendar", method: "Invitation update", title: "Saturday print workshop",
+                        date: "2027-03-13", time: "Saturday, March 13, 2027 · 10:30 AM EDT",
+                        location: "Lakeside Print Studio · Room 203", organizer: "avery@example.test",
+                        text: "Saturday print workshop · Lakeside Print Studio"
+                    });
+            }
             signal confirmExport(var names, bool canReplace)
         }
         property bool hasNewer: false

@@ -507,8 +507,8 @@ A failed check leaves the saved message available.
 
 1. Choose **Download** beside a file. **Cancel** stops an active transfer.
    **Retry** starts that file again. Files that finished earlier stay available.
-2. Choose **Preview** to inspect a supported image, a static PDF page or
-   plain text. Downloading a file never launches it. Check the sender and
+2. Choose **Preview** to inspect a supported image, a static PDF page,
+   a [calendar invitation](#review-a-calendar-invitation) or plain text. Downloading a file never launches it. Check the sender and
    filename before opening a saved file in another application.
 3. Use **Save as…** to keep a file. **Save all…** asks before downloading
    missing files one at a time, then lets you choose a local folder. If the
@@ -528,6 +528,25 @@ are excluded from the offline copy. Outlook cloud references and embedded
 Outlook items are unsupported. Fastmail files require a download method
 available on the authorized API host. If a file is unavailable or too large,
 use the provider's own mail application.
+
+### Review a calendar invitation
+
+Select **Download** and **Preview** next to an invitation. An unnamed calendar
+part can appear as **invitation.ics**. Where the provider supplies the file,
+Emaild can show a single event's start, organizer and location. Updates,
+cancellations and recurring events have labels. Treat the organizer as a
+claim in the file and check the sender before acting on it.
+
+**View day in Calendard** opens that day using the local time zone. Only
+the date goes to Calendard. The preview leaves your calendar untouched and
+sends no reply. An all-day event or a floating time keeps its original
+date. An ambiguous time or an unknown time zone disables the date button.
+
+The card supports single-event iCalendar files up to 128 KiB. Multi-event
+calendars and unsupported formats may show only text. If you use another
+calendar app or Calendard is unavailable, choose **Save as…** and review
+the saved file in your preferred app. Meeting requests that the provider
+does not expose as files may have no attachment to preview.
 
 ## Choose a From address
 
@@ -1139,6 +1158,7 @@ files that don't fit across the editor. Emaild can preview PNG, JPEG and
 WebP images when a suitable image reader is available, and up to 16 KiB of
 UTF-8 text. It displays text literally.
 
+For a single-event calendar file, see [invitation previews](#review-a-calendar-invitation).
 For PDFs, use the page arrows to view one page at a time. Previews are
 static images. Password-protected documents, PDFs over 1,000 pages and
 unusually large pages may have no preview. You can still save the whole

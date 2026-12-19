@@ -92,6 +92,7 @@ TestCase {
                 for (const state of ["snooze", "snoozed", "flags", "flag-retry", "organize", "move", "undo", "junk", "not-junk", "all-junk", "conversation", "expanded", "grouping", "search", "filters", "history", "background", "permission", "notifications", "spelling", "suggestions", "dictionary", "signatures", "signed", "autocomplete", "recipients", "mailto", "linked", "templates", "template-editor"])
                     rows.push({tag: state + "-" + style + "-" + layout, mode, state, style, layout});
                 rows.push({tag: "received-" + style + "-" + layout, mode, state: "received", style, layout});
+                rows.push({tag: "invitation-" + style + "-" + layout, mode, state: "invitation", style, layout});
                 rows.push({tag: "reply-" + style + "-" + layout, mode, state: "reply", style, layout});
                 rows.push({tag: "sender-" + style + "-" + layout, mode, state: "sender", style, layout});
                 rows.push({tag: "review-" + style + "-" + layout, mode, state: "review", style, layout});
@@ -482,7 +483,7 @@ TestCase {
         const junkReview = ["junk", "not-junk"].includes(data.state);
         const junkFolder = ["not-junk", "all-junk"].includes(data.state);
         const managing = junkReview || ["flags", "flag-retry", "organize", "move", "undo"].includes(data.state);
-        const withFiles = ["received", "reply", "sender", "review", "outbox", "confirm", "undo-send", "scheduled"].includes(data.state);
+        const withFiles = ["received", "invitation", "reply", "sender", "review", "outbox", "confirm", "undo-send", "scheduled"].includes(data.state);
         const window = createTemporaryObject(harness, testCase, {
             width: data.layout === "wide" ? 1240 : 480,
             height: data.layout === "wide" ? 820 : withFiles ? 760 : data.layout === "minimum" ? 480 : 620
@@ -726,7 +727,7 @@ TestCase {
                 tryVerify(() => findChild(window, "emailDraftBody") !== null);
                 compare(findChild(window, "emailSaveStatus").text, "Recovered");
             }
-        } else if (conversation || searching || managing || junkFolder || ["headers", "unified", "alias", "sent", "reading", "cached", "retry", "received", "reply", "sender"].includes(data.state)) {
+        } else if (conversation || searching || managing || junkFolder || ["headers", "unified", "alias", "sent", "reading", "cached", "retry", "received", "invitation", "reply", "sender"].includes(data.state)) {
             const sent = data.state === "sent";
             const alias = ["alias", "cached"].includes(data.state);
             const unified = conversation || searching || managing || junkFolder || ["unified", "reading", "retry"].includes(data.state) || withFiles || sent;
@@ -892,6 +893,30 @@ TestCase {
                 window.mail.reading = {messageId: "design", state: alias ? "cached" : "loaded",
                     sourceScope: "coastline", replyReady: true, plainText};
                 compare(findChild(window, "emailBody").text, plainText);
+            } else if (data.state === "invitation") {
+                const file = {id: "invitation", name: "Print workshop.ics", mimeType: "text/calendar",
+                    size: 1271, downloadable: true};
+                window.mail.reading = {messageId: "design", state: "loaded", sourceScope: "coastline",
+                    replyReady: true, attachments: [file], plainText: "We’ll be in Room 203 on Saturday. See you there!"};
+                window.mail.receivedStore.items = [file];
+                const panel = findChild(window, "emailReceivedAttachments");
+                tryVerify(() => !!findChild(panel, "emailReceivedPreview-0")?.enabled);
+                findChild(panel, "emailReceivedPreview-0").click();
+                const dialog = findChild(panel, "emailAttachmentDialog");
+                tryCompare(dialog, "opened", true);
+                compare(findChild(dialog, "emailInvitationTitle").text, "Saturday print workshop");
+                compare(findChild(dialog, "emailInvitationMethod").text, "Invitation update");
+                verify(!findChild(dialog, "emailAttachmentText").visible);
+                verify(waitForRendering(dialog.contentItem));
+                for (const name of ["emailInvitationTitle", "emailInvitationTime", "emailInvitationLocation",
+                                    "emailInvitationOrganizer", "emailInvitationOpenDay", "emailAttachmentSaveAs",
+                                    "emailAttachmentClose"]) {
+                    const item = findChild(dialog, name);
+                    verify(item.visible && item.enabled);
+                    const point = item.mapToItem(window.captureRoot, 0, 0);
+                    verify(point.x >= -0.5 && point.x + item.width <= window.width + 0.5);
+                    verify(point.y >= -0.5 && point.y + item.height <= window.height + 0.5);
+                }
             } else if (withFiles) {
                 const attachments = [
                     {id: "proof", name: "Print workshop.pdf", mimeType: "application/pdf", size: 98304, downloadable: true},

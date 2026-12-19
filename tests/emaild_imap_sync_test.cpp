@@ -906,6 +906,36 @@ private slots:
     verifySafeAudit(fixture, false);
   }
 
+  void inlineCalendarIsFetchedOnlyWhenSelected() {
+    ImapServerFixture fixture(QStringLiteral("body-calendar"));
+    QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
+    const auto endpoint = pinnedEndpoint(fixture);
+    ImapPageRequest request;
+    request.expectedUidValidity = 777;
+    request.body = BodyRequest{.uid = 15};
+    const CamelImapAdapter adapter;
+    const auto listing = adapter.sync(endpoint, QByteArray(password), request);
+    QCOMPARE(listing.status, ImapSyncStatus::Ready);
+    QCOMPARE(listing.body.plainText, QStringLiteral("Meeting notice"));
+    QVERIFY(!listing.body.file);
+    QCOMPARE(listing.body.attachments.size(), 1);
+    const auto &part = listing.body.attachments.first();
+    QCOMPARE(part.name, QStringLiteral("invitation.ics"));
+    QCOMPARE(part.mimeType, QStringLiteral("text/calendar"));
+    QVERIFY(part.downloadable && part.encodedSize);
+    QCOMPARE(auditCount(fixture.transcript(), "PEEK"), 1);
+    QCOMPARE(auditCount(fixture.transcript(), "PEEK 1.1"), 1);
+
+    request.body->attachmentId = part.id;
+    const auto result = adapter.sync(endpoint, QByteArray(password), request);
+    QCOMPARE(result.status, ImapSyncStatus::Ready);
+    QVERIFY(result.body.file);
+    QCOMPARE(*result.body.file, QByteArray("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"));
+    QCOMPARE(auditCount(fixture.transcript(), "PEEK"), 2);
+    QCOMPARE(auditCount(fixture.transcript(), "PEEK 1.2"), 1);
+    verifySafeAudit(fixture, false, 2);
+  }
+
   void attachmentDownloadCanBeCancelledAndRetried() {
     ImapServerFixture fixture(QStringLiteral("body-files"));
     QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));

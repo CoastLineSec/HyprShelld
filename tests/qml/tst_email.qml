@@ -339,7 +339,16 @@ TestCase {
                     function clear() { items = []; }
                     function cancelImport() { importing = false; }
                     function copyTo(draftId) {}
+                    property int dayRequests: 0
+                    property bool calendarBusy: false
+                    property string calendarError: ""
+                    function openCalendarDay() { ++dayRequests; }
                     function preview(id, page) {
+                        if (id === "calendar") {
+                            previewReady(id, {kind: "calendar", title: "<b>Workshop</b>", method: "Invitation",
+                                time: "Friday, December 18", date: "2026-12-18", organizer: "team@example.test"});
+                            return;
+                        }
                         previewReady(id, id === "pdf" ? {page: page || 0, pageCount: 3}
                             : id === "photo" ? {image: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="}
                             : {text: "<b>literal</b>"});
@@ -4725,6 +4734,40 @@ TestCase {
         tryCompare(draftControl(window, "ToInput"), "activeFocus", true);
         compare(mail.attachmentStore.items.length, 1);
         compare(mail.attachmentStore.items[0].id, "photo");
+    }
+
+    function test_receivedInvitationIsExplicit() {
+        const window = receivedWindow({width: 480, height: 480});
+        const mail = window.mail;
+        const file = {id: "calendar", mimeType: "text/calendar", name: "invite.ics", downloadable: true, size: 206};
+        mail.reading = Object.assign({}, mail.reading, {attachments: [file]});
+        const store = mail.receivedStore;
+        store.items = [file];
+        const panel = findChild(window, "emailReceivedAttachments");
+        const preview = findChild(panel, "emailReceivedPreview-0");
+        preview.click();
+        const viewer = findChild(panel, "emailAttachmentDialog");
+        tryCompare(viewer, "opened", true);
+        compare(store.dayRequests, 0);
+        const title = findChild(viewer, "emailInvitationTitle");
+        compare(title.textFormat, Text.PlainText);
+        compare(title.text, "<b>Workshop</b>");
+        const open = findChild(viewer, "emailInvitationOpenDay");
+        verify(open.visible && open.enabled);
+        open.forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Return);
+        compare(store.dayRequests, 1);
+        store.calendarBusy = true;
+        verify(!open.enabled);
+        store.calendarBusy = false;
+        store.calendarError = "Calendar unavailable";
+        tryCompare(findChild(viewer, "emailInvitationError"), "text", "Calendar unavailable");
+        verify(findChild(viewer, "emailAttachmentSaveAs").enabled);
+        store.previewReady(file.id, {kind: "calendar", date: "", time: "Unresolved local time"});
+        verify(!open.enabled);
+        keyClick(Qt.Key_Escape);
+        tryCompare(viewer, "opened", false);
+        compare(store.dayRequests, 1);
     }
 
     function test_receivedDownloadAndPreview() {

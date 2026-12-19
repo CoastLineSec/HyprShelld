@@ -3522,6 +3522,74 @@ private slots:
     QVERIFY(fixture.validRequests);
   }
 
+  void inlineCalendarIsFetchedOnlyWhenSelected_data() {
+    QTest::addColumn<QString>("provider");
+    QTest::addColumn<QString>("host");
+    QTest::newRow("gmail") << gmail << u"gmail.googleapis.com"_s;
+    QTest::newRow("graph") << graph << u"graph.microsoft.com"_s;
+    QTest::newRow("fastmail") << fastmail << u"api.fastmail.com"_s;
+  }
+
+  void inlineCalendarIsFetchedOnlyWhenSelected() {
+    QFETCH(QString, provider);
+    QFETCH(QString, host);
+    Fixture fixture;
+    const auto adapter = fixture.adapter(host);
+    const auto binding = provider == fastmail ? account : QString{};
+    ImapPageRequest headers;
+    if (provider == fastmail)
+      headers.folderServerIdentity = "alias";
+    else if (provider == graph)
+      headers.role = "inbox";
+    auto request = bodyRequest(adapter.sync(provider, token, headers, nullptr, binding));
+    QVERIFY(request.body);
+    fixture.urls.clear();
+    const auto data = "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"_ba;
+    if (provider == gmail) {
+      const QJsonArray disposition{QJsonObject{{"name", "Content-Disposition"}, {"value", "inline"}}};
+      const QJsonObject calendar{{"partId", "1"}, {"mimeType", "text/calendar"},
+          {"headers", disposition}, {"body", QJsonObject{{"size", data.size()}, {"attachmentId", "inline"}}}};
+      const QJsonObject resource{{"partId", "2"}, {"mimeType", "image/png"},
+          {"headers", disposition}, {"body", dataPart("resource")}};
+      fixture.readMessage = QJsonObject{{"id", "abc"}, {"labelIds", QJsonArray{"INBOX"}},
+          {"payload", QJsonObject{{"mimeType", "multipart/mixed"}, {"parts", QJsonArray{calendar, resource}}}}};
+      fixture.inlinePart = dataPart(data);
+    } else if (provider == graph) {
+      fixture.readMessage = QJsonObject{{"id", "one"}, {"parentFolderId", "inbox-id"}, {"hasAttachments", true}};
+      const QJsonObject file{{"@odata.type", "#microsoft.graph.fileAttachment"}, {"id", "file="},
+          {"size", data.size()}, {"isInline", true}, {"contentType", "text/calendar; method=REQUEST"}};
+      auto image = file;
+      image["contentType"] = "image/png";
+      fixture.graphFiles = {{"value", QJsonArray{image, file}}};
+      fixture.raw = {200, data};
+    } else {
+      const QJsonObject file{{"partId", "2"}, {"type", "TEXT/CALENDAR"}, {"disposition", "inline"},
+          {"size", data.size()}, {"blobId", "GTEST"}};
+      fixture.readMessage = QJsonObject{{"id", "mail1"}, {"mailboxIds", QJsonObject{{"alias", true}}},
+          {"attachments", QJsonArray{file}}, {"textBody", QJsonArray{}}, {"htmlBody", QJsonArray{}}};
+      fixture.blob = QJsonObject{{"id", "GTEST"}, {"size", data.size()},
+          {"data:asBase64", QString::fromLatin1(data.toBase64())}};
+    }
+    const auto listing = adapter.sync(provider, token, request, nullptr, binding);
+    QCOMPARE(listing.status, Status::Ready);
+    QCOMPARE(listing.body.state, BodyState::NoPlainText);
+    QVERIFY(!listing.body.file);
+    QCOMPARE(listing.body.attachments.size(), 1);
+    const auto &part = listing.body.attachments.first();
+    QCOMPARE(part.name, "invitation.ics");
+    QCOMPARE(part.mimeType, "text/calendar");
+    QVERIFY(part.downloadable);
+    const int listingRequests = provider == gmail ? 1 : 2;
+    QCOMPARE(fixture.urls.size(), listingRequests);
+    request.body->attachmentId = part.id;
+    fixture.selectingFile = true;
+    const auto download = adapter.sync(provider, token, request, nullptr, binding);
+    QCOMPARE(download.status, Status::Ready);
+    QVERIFY(download.body.file && *download.body.file == data);
+    QCOMPARE(fixture.urls.size(), 2 * listingRequests + 1);
+    QVERIFY(fixture.validRequests);
+  }
+
   void gmailListsFilesAfterBodyAndFetchesOnlyTheSelection() {
     Fixture fixture;
     const auto adapter = fixture.adapter("gmail.googleapis.com");

@@ -1,5 +1,7 @@
 #include "email_attachments.h"
 #include "attachment_pdf.h"
+#include "attachment_calendar.h"
+#include "application/first_party_application_gate.h"
 #include "draft_message.h"
 #include "local_file.h"
 #include "email_attachment.h"
@@ -112,6 +114,9 @@ QVariantMap makePreview(QByteArray data, int page)
         return {};
     }
 
+    if (const auto invitation = calendarPreview(data); !invitation.isEmpty())
+        return invitation;
+
     constexpr qsizetype maxPreview = 16 * 1024;
     const bool truncated = data.size() > maxPreview;
     if (truncated) {
@@ -207,6 +212,7 @@ bool EmailAttachments::restore(const QString &scope, const QString &draftId, con
         ids.insert(id.toString());
     }
     ++generation_;
+    calendarDate_.clear();
     importing_ = false;
     scope_ = scope;
     draftId_ = draftId;
@@ -254,6 +260,7 @@ void EmailAttachments::saved(const QString &scope, const QString &draftId, const
 void EmailAttachments::clear()
 {
     ++generation_;
+    calendarDate_.clear();
     importing_ = false;
     scope_.clear();
     draftId_.clear();
@@ -274,6 +281,7 @@ void EmailAttachments::copyTo(const QString &draftId)
 {
     resetExport();
     ++generation_;
+    calendarDate_.clear();
     importing_ = false;
     draftId_ = draftId;
     retained_.clear();
@@ -316,6 +324,7 @@ void EmailAttachments::addFiles(const QList<QUrl> &urls)
 void EmailAttachments::cancelImport()
 {
     ++generation_;
+    calendarDate_.clear();
     importing_ = false;
     emit changed();
 }
@@ -339,21 +348,57 @@ void EmailAttachments::remove(const QString &id)
 
 void EmailAttachments::preview(const QString &id, int page)
 {
+    const auto request = ++previewRequest_;
+    calendarDate_.clear();
+    calendarError_.clear();
+    emit calendarChanged();
     for (const auto &file : files_) {
         const auto item = file.toMap();
         if (item.value(u"id"_s).toString() != id)
             continue;
         auto *job = new QFutureWatcher<QVariantMap>(this);
         const auto generation = generation_;
-        const auto request = ++previewRequest_;
         connect(job, &QFutureWatcher<QVariantMap>::finished, this, [this, job, generation, request, id] {
             job->deleteLater();
-            if (generation == generation_ && request == previewRequest_)
-                emit previewReady(id, job->result());
+            if (generation != generation_ || request != previewRequest_)
+                return;
+            const auto content = job->result();
+            if (content.value(u"kind"_s) == u"calendar"_s) {
+                calendarGeneration_ = generation;
+                calendarDate_ = content.value(u"date"_s).toString();
+            }
+            emit previewReady(id, content);
         });
         job->setFuture(QtConcurrent::run(makePreview, item.value(u"data"_s).toByteArray(), page));
         return;
     }
+}
+
+void EmailAttachments::openCalendarDay()
+{
+    // Bind the handoff to the date parsed for this exact preview. The UI
+    // cannot supply an alternate destination or pass attachment contents.
+    if (calendarBusy_ || calendarGeneration_ != generation_ || !isCalendardDate(calendarDate_))
+        return;
+    calendarBusy_ = true;
+    calendarError_.clear();
+    const auto date = calendarDate_;
+    auto *job = new QFutureWatcher<QString>(this);
+    connect(job, &QFutureWatcher<QString>::finished, this,
+            [this, job, generation = generation_, request = previewRequest_] {
+        job->deleteLater();
+        calendarBusy_ = false;
+        if (generation == generation_ && request == previewRequest_)
+            calendarError_ = job->result();
+        emit calendarChanged();
+    });
+    job->setFuture(QtConcurrent::run([date] {
+        QString error;
+        if (!launchCalendardDate(QDBusConnection::sessionBus(), date, error) && error.isEmpty())
+            return tr("Could not open Calendard. You can still save the invitation.");
+        return error;
+    }));
+    emit calendarChanged();
 }
 
 QUrl EmailAttachments::suggestedFile(const QString &id) const

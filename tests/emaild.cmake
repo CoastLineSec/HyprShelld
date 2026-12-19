@@ -111,7 +111,7 @@ add_test(NAME emaild-authorization COMMAND
 set_tests_properties(emaild-authorization PROPERTIES TIMEOUT 45
     LABELS "email;dbus")
 
-foreach(kind IN ITEMS export pdf)
+foreach(kind IN ITEMS export pdf calendar)
     qt_add_executable(hyprshelld-email-attachment-${kind}-test attachment_${kind}_test.cpp)
     target_include_directories(hyprshelld-email-attachment-${kind}-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
     target_link_libraries(hyprshelld-email-attachment-${kind}-test PRIVATE

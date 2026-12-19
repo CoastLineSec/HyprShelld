@@ -1223,6 +1223,11 @@ void collectFiles(const QList<FetchField> &fields, QList<FilePart> &files,
   if (fields.size() < 7 || fields[6].kind != imapxNumber)
     return;
   const auto type = fields[0].text.toLower();
+  // An invitation can be an unnamed alternative to the message body.
+  // Give it a file entry without fetching it as display text.
+  if (!name && type == "text" && fields[1].text.toLower() == "calendar" &&
+      (kind.isEmpty() || kind == "inline" || kind == "attachment"))
+    name = QStringLiteral("invitation.ics");
   if (!name && kind != "attachment" &&
       (resource || kind == "inline" || type == "text" ||
        fields[3].text.toUpper() != "NIL"))

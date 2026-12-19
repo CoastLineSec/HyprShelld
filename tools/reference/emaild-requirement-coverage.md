@@ -383,7 +383,8 @@ mutation rejection, and exact request binding for denial replies.
 | Archive, file, trash, restore to Inbox and undo the last move, including combined selection and partial authorization. | **Implemented prototype** | [Folder picker](../../src/email/EmailOrganization.qml), [private admission and cache](../../tests/emaild_mailbox_service_test.cpp), `emaild-sync-coordinator`, `emaild-api-mail`, `emaild-imap-sync`, `email-client`, `qml-email-basic` and visual coverage. Live provider and desktop checks remain open. |
 | Report junk and restore to Inbox, including mixed selections, withdrawn previews and interrupted requests. | **Implemented prototype** | [Client](../../tests/email_client_test.cpp), [API adapters](../../tests/emaild_api_mail_test.cpp), [IMAP](../../tests/emaild_imap_sync_test.cpp), [notifications](../../tests/emaild_notifications_test.cpp) and [storage](../../tests/emaild_storage_test.cpp) use synthetic mail. Live provider behavior remains to be checked. |
 | Per-account conversation view, related Sent messages, cached previews, keyboard expansion and explicit selection. | **Implemented prototype** | [Storage](../../tests/emaild_storage_test.cpp) checks native IDs, ambiguous references, cycles, migration and limits. [Service](../../tests/emaild_mailbox_service_test.cpp) checks real folder routing and cursors. [List](../../tests/qml/tst_email.qml) covers shortcuts, selection and settings. [Performance](../../tests/emaild_search_performance_test.cpp) measures lookup across two 50,000-message accounts. |
-| Remote content, general draft synchronization, provider-side search and calendar handoff. | **Deferred** | The reader blocks remote resources and scripts. |
+| Review an iCalendar attachment and open its date in Calendard after an explicit request. | **Implemented** | [Parser and tests](../../tests/attachment_calendar_test.cpp), [attachment preview](../../src/email/EmailAttachmentViewer.qml), [Calendard activation](../../tests/calendard_activation_test.cpp). No import or RSVP. |
+| Remote content, general draft synchronization, provider-side search and invitation mutation or RSVP. | **Deferred** | The reader blocks remote resources and scripts. |
 
 ## Adapter operation matrix
 
@@ -431,7 +432,8 @@ Each file request resolves the current provider inventory again and checks
 the source before delivery. IMAP uses BODY.PEEK for one section with wire
 limits of 14 MiB for base64 and 32 MiB for quoted-printable. Gmail resolves
 the selected part's current locator or decodes its embedded value. Graph
-requests metadata and retrieves only non-inline file attachments via $value.
+requests metadata and retrieves file attachments via $value. Inline files
+are excluded except for an advertised text/calendar attachment.
 Fastmail uses Blob/get when available or an exact api.fastmail.com download
 template. A lease cannot follow a redirect or switch to a file host. The
 reader accepts ten listed files, 10 MiB decoded per file and 25 MiB of

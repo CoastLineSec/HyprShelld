@@ -358,6 +358,10 @@ private:
   int progress_ = 0;
 };
 
+bool calendarPart(const QString &type) {
+  return type.section(u';', 0, 0).trimmed().compare(u"text/calendar", Qt::CaseInsensitive) == 0;
+}
+
 // Keep provider locators only for this operation. A selection is resolved
 // against the current message and its current attachment list on every retry.
 bool Operation::recordFile(const QString &key, const QString &name,
@@ -373,8 +377,13 @@ bool Operation::recordFile(const QString &key, const QString &name,
     return false;
   }
   fileKeys_.insert(key, body.attachments.size());
-  const auto file = receivedPart(request_.body->nativeId + u'/' + key, name,
-                                 type, size, false, available);
+  auto file = receivedPart(request_.body->nativeId + u'/' + key, name,
+                           type, size, false, available);
+  if (calendarPart(type)) {
+    file.mimeType = u"text/calendar"_s;
+    if (name.isEmpty())
+      file.name = u"invitation.ics"_s;
+  }
   body.attachments.append(file);
   return selectingFile() && file.id == request_.body->attachmentId;
 }
@@ -878,7 +887,7 @@ bool Operation::gmailPart(const QJsonObject &part, const QString &messageUrl,
     }
   }
 
-  if (attached || !filename.isEmpty() ||
+  if (attached || !filename.isEmpty() || calendarPart(type) ||
       (!resource && !type.startsWith(u"text/") &&
        !type.startsWith(u"multipart/") && !type.startsWith(u"message/"))) {
     if (type.startsWith(u"multipart/"))
@@ -1019,15 +1028,15 @@ bool Operation::graphAttachments(const QString &messageUrl) {
     for (const auto &item : page[u"value"].toArray()) {
       // Reference attachments point at a cloud URL. Item attachments are
       // Outlook objects. Neither is a file that we should download.
+      const auto type = item[u"contentType"].toString();
       if (item[u"@odata.type"] != "#microsoft.graph.fileAttachment" ||
-          item[u"isInline"].toBool(true))
+          !item[u"isInline"].isBool() || (item[u"isInline"].toBool() && !calendarPart(type)))
         continue;
       const auto id = item[u"id"].toString();
       const auto size = item[u"size"].toInteger(-1);
       if (!pathId(id) || size < 0)
         continue;
-      if (recordFile(u"graph/"_s + id, item[u"name"].toString(),
-                     item[u"contentType"].toString(), size))
+      if (recordFile(u"graph/"_s + id, item[u"name"].toString(), type, size))
         selectedId_ = id;
     }
     if (result_.body.moreAttachments || page[u"@odata.nextLink"].isUndefined())

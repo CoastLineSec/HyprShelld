@@ -38,6 +38,7 @@ Item {
         case "image/jpeg": return "JPEG";
         case "image/webp": return "WebP";
         case "text/plain": return qsTr("Plain text");
+        case "text/calendar": return qsTr("Calendar");
         case "application/octet-stream": return qsTr("File");
         default: return mimeType || qsTr("File");
         }

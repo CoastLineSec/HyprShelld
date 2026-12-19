@@ -18,6 +18,8 @@ class EmailAttachments final : public QObject {
     Q_PROPERTY(QVariantList items READ items NOTIFY changed)
     Q_PROPERTY(bool importing READ importing NOTIFY changed)
     Q_PROPERTY(bool exporting READ exporting NOTIFY exportChanged)
+    Q_PROPERTY(bool calendarBusy READ calendarBusy NOTIFY calendarChanged)
+    Q_PROPERTY(QString calendarError READ calendarError NOTIFY calendarChanged)
     Q_PROPERTY(QString exportStatus READ exportStatus NOTIFY exportChanged)
     Q_PROPERTY(bool exportFailed READ exportFailed NOTIFY exportChanged)
     Q_PROPERTY(QString error READ error NOTIFY changed)
@@ -56,6 +58,9 @@ public:
     Q_INVOKABLE void remove(const QString &id);
     Q_INVOKABLE void cancelImport();
     Q_INVOKABLE void preview(const QString &id, int page = 0);
+    [[nodiscard]] bool calendarBusy() const { return calendarBusy_; }
+    [[nodiscard]] QString calendarError() const { return calendarError_; }
+    Q_INVOKABLE void openCalendarDay();
     Q_INVOKABLE QUrl suggestedFile(const QString &id) const;
     Q_INVOKABLE QUrl suggestedMessage(const QString &subject) const;
     Q_INVOKABLE void saveFile(const QString &id, const QUrl &destination);
@@ -70,6 +75,7 @@ signals:
     void edited();
     void previewReady(const QString &id, const QVariantMap &content);
     void exportChanged();
+    void calendarChanged();
     void confirmExport(const QStringList &names, bool canReplace);
 
 private:
@@ -87,6 +93,10 @@ private:
     bool importing_ = false;
     quint64 generation_ = 0;
     quint64 previewRequest_ = 0;
+    quint64 calendarGeneration_ = 0;
+    QString calendarDate_;
+    QString calendarError_;
+    bool calendarBusy_ = false;
     quint64 exportRequest_ = 0;
     std::optional<AttachmentExport> plan_;
     bool exporting_ = false;
