@@ -199,10 +199,17 @@ including remote shares, are excluded from media decoding.
 
 ## Find files and save locations
 
-Press **Ctrl+F** to search names in the current folder and its subfolders.
-This skips hidden items and symbolic links. A search stops at 500 matches
+Press **Ctrl+F** to search the current folder and its subfolders. Enter a
+name, choose **Type** or **Modified**, or combine all three. For example,
+leave the name blank and select **Images** and **Last 7 days**. Under
+**Custom dates**, enter a start date, an end date or both as YYYY-MM-DD.
+The results include both boundary dates in local time.
+
+The search skips hidden items and symbolic links. It stops at 500 matches
 or 100,000 examined entries. Choose a result to reveal it in its folder.
-**Save search** keeps the location and query so you can run it again.
+**Save search** keeps the location, name and filters. Relative dates move
+with the day you run the search. Custom dates stay fixed.
+
 **Indexed files** and **Indexed folders** use Searchd's existing index and
 access settings. A local search does not enroll a folder in the index.
 

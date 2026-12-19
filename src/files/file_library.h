@@ -21,10 +21,12 @@ public:
     bool busy() const { return bool(stop_); }
     QString message() const { return message_; }
     QVariantList results() const { return results_; }
-    Q_INVOKABLE bool save(const QString &kind, const QString &path, const QString &label = {});
+    Q_INVOKABLE bool save(const QString &kind, const QString &path, const QString &label = {},
+                          const QVariantMap &filters = {});
     Q_INVOKABLE void remove(const QVariantMap &entry);
     Q_INVOKABLE void history(bool remember, bool clear);
-    Q_INVOKABLE void find(const QString &kind, const QString &folder, const QString &text);
+    Q_INVOKABLE void find(const QString &kind, const QString &folder, const QString &text,
+                          const QVariantMap &filters = {});
     Q_INVOKABLE void cancel();
 
 signals:

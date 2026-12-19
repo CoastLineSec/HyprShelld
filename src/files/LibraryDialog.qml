@@ -12,8 +12,14 @@ ShellAppDialog {
     required property var files
     property string folder
     property string tagPath
+    property string defaultSearchType: "any"
+    property string defaultSearchDate: "any"
+    readonly property var types: ["any", "folder", "image", "video", "audio", "document", "archive"]
+    readonly property var periods: ["any", "today", "week", "month", "year", "custom"]
     readonly property bool tagging: tagPath.length > 0
     readonly property string kind: ["search", "favorite", "tag", "recent", "saved", "files", "folders"][scope.currentIndex] || "search"
+    readonly property bool recursive: !tagging && kind === "search"
+    readonly property bool filtered: fileType.currentIndex > 0 || modified.currentIndex > 0
     readonly property bool indexed: kind === "files" || kind === "folders"
     property bool session: false
     readonly property var indexedResults: kind === "files" ? SearchdController.fullFileModel : SearchdController.fullFolderModel
@@ -23,24 +29,62 @@ ShellAppDialog {
     focus: true
     anchors.centerIn: parent
     width: Math.min(720, parent.width - 24)
-    height: Math.min(tagging ? 244 : 550, parent.height - 24)
+    height: Math.min(tagging ? 244 : 600, parent.height - 24)
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
+    function filters() {
+        const result = {};
+        if (fileType.currentIndex > 0)
+            result.type = types[fileType.currentIndex];
+        if (modified.currentIndex > 0)
+            result.date = periods[modified.currentIndex];
+        if (result.date === "custom") {
+            if (fromDate.text.trim())
+                result.from = fromDate.text.trim();
+            if (throughDate.text.trim())
+                result.through = throughDate.text.trim();
+        }
+        return result;
+    }
+    function setFilters(options) {
+        fileType.currentIndex = Math.max(0, types.indexOf(options.type));
+        modified.currentIndex = Math.max(0, periods.indexOf(options.date));
+        fromDate.text = options.from || "";
+        throughDate.text = options.through || "";
+    }
+    function savedTitle(entry) {
+        const parts = [];
+        if (entry.label)
+            parts.push(entry.label);
+        const options = entry.filters || {};
+        if (types.indexOf(options.type) > 0)
+            parts.push(fileType.textAt(types.indexOf(options.type)));
+        if (options.date === "custom")
+            parts.push((options.from || "…") + " – " + (options.through || "…"));
+        else if (periods.indexOf(options.date) > 0)
+            parts.push(modified.textAt(periods.indexOf(options.date)));
+        parts.push(entry.name);
+        return parts.join("  ·  ");
+    }
     function show(page, path = "") {
         tagPath = path;
         folder = files.path;
         scope.currentIndex = page;
         query.clear();
+        setFilters({type: defaultSearchType, date: defaultSearchDate});
         open();
         search();
         query.forceActiveFocus();
     }
     function search() {
+        delay.stop();
         if (!visible || tagging)
             return;
         if (indexed) {
-            if (!session)
+            if (!session) {
+                library.cancel();
                 SearchdController.beginSession();
+            }
             session = true;
             SearchdController.selectFullSource(kind);
             SearchdController.requestFullQuery(query.text);
@@ -48,7 +92,7 @@ ShellAppDialog {
             if (session)
                 SearchdController.endSession();
             session = false;
-            library.find(kind, folder, query.text);
+            library.find(kind, folder, query.text, recursive ? filters() : {});
         }
         list.currentIndex = 0;
     }
@@ -63,8 +107,9 @@ ShellAppDialog {
         const row = library.results[index];
         if (kind === "saved") {
             folder = row.path;
-            scope.currentIndex = 0;
             query.text = row.label;
+            setFilters(row.filters || {});
+            scope.currentIndex = 0;
             search();
             return;
         }
@@ -97,6 +142,7 @@ ShellAppDialog {
             onActivated: {
                 query.clear();
                 panel.folder = panel.files.path;
+                panel.setFilters({type: panel.defaultSearchType, date: panel.defaultSearchDate});
                 panel.search();
             }
         }
@@ -113,7 +159,7 @@ ShellAppDialog {
             objectName: "libraryQuery"
             Layout.fillWidth: true
             maximumLength: 160
-            placeholderText: panel.tagging ? qsTr("Tag name") : qsTr("Search by name")
+            placeholderText: panel.tagging ? qsTr("Tag name") : panel.indexed ? qsTr("Search the index") : qsTr("Search by name")
             Accessible.name: placeholderText
             onTextEdited: if (!panel.tagging) delay.restart()
             onAccepted: {
@@ -126,6 +172,61 @@ ShellAppDialog {
                     panel.choose(list.currentIndex);
             }
             Keys.onDownPressed: { list.forceActiveFocus(); list.currentIndex = 0; }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            visible: panel.recursive
+            Label { text: qsTr("Type"); color: ShellTheme.onSurfaceMuted }
+            ShellComboBox {
+                id: fileType
+                objectName: "libraryType"
+                Accessible.name: qsTr("File type")
+                Layout.fillWidth: true
+                model: [qsTr("Any type"), qsTr("Folders"), qsTr("Images"), qsTr("Videos"),
+                        qsTr("Audio"), qsTr("Documents"), qsTr("Archives")]
+                onActivated: panel.search()
+            }
+            Label { text: qsTr("Modified"); color: ShellTheme.onSurfaceMuted }
+            ShellComboBox {
+                id: modified
+                objectName: "libraryModified"
+                Accessible.name: qsTr("Date modified")
+                Layout.fillWidth: true
+                model: [qsTr("Any time"), qsTr("Today"), qsTr("Last 7 days"), qsTr("Last 30 days"),
+                        qsTr("Last 365 days"), qsTr("Custom dates")]
+                onActivated: {
+                    if (dates.visible && !fromDate.text && !throughDate.text)
+                        fromDate.forceActiveFocus();
+                    panel.search();
+                }
+            }
+        }
+        RowLayout {
+            id: dates
+            Layout.fillWidth: true
+            visible: panel.recursive && panel.periods[modified.currentIndex] === "custom"
+            Label { text: qsTr("From"); color: ShellTheme.onSurfaceMuted }
+            ShellTextField {
+                id: fromDate
+                objectName: "libraryFrom"
+                Layout.fillWidth: true
+                Accessible.name: qsTr("Modified on or after")
+                maximumLength: 10
+                placeholderText: qsTr("YYYY-MM-DD")
+                onTextEdited: delay.restart()
+                onAccepted: panel.search()
+            }
+            Label { text: qsTr("Through"); color: ShellTheme.onSurfaceMuted }
+            ShellTextField {
+                id: throughDate
+                objectName: "libraryThrough"
+                Layout.fillWidth: true
+                Accessible.name: qsTr("Modified on or before")
+                maximumLength: 10
+                placeholderText: qsTr("YYYY-MM-DD")
+                onTextEdited: delay.restart()
+                onAccepted: panel.search()
+            }
         }
         Label {
             Layout.fillWidth: true
@@ -148,8 +249,10 @@ ShellAppDialog {
             ScrollBar.vertical: ShellScrollBar {}
             Label {
                 anchors.centerIn: parent
-                visible: list.count === 0 && !panel.library.busy
-                text: query.text ? qsTr("No matches") : panel.kind === "search" || panel.indexed ? qsTr("Enter a name to search") : qsTr("No saved items")
+                visible: list.count === 0 && !panel.library.busy && !panel.library.message
+                text: query.text || (panel.recursive && panel.filtered) ? qsTr("No matches")
+                    : panel.recursive ? qsTr("Enter a name or choose a filter")
+                    : panel.indexed ? qsTr("Enter a search term") : qsTr("No saved items")
                 color: ShellTheme.onSurfaceMuted
             }
             delegate: ShellItemDelegate {
@@ -169,7 +272,9 @@ ShellAppDialog {
                         color: ShellTheme.onSurface
                         textFormat: Text.PlainText
                         elide: Text.ElideRight
-                        text: panel.indexed ? row.entry?.title ?? "" : ((row.entry?.label || "") + (row.entry?.label ? "  ·  " : "") + (row.entry?.name || ""))
+                        text: panel.indexed ? row.entry?.title ?? ""
+                            : panel.kind === "saved" && row.entry ? panel.savedTitle(row.entry)
+                            : ((row.entry?.label || "") + (row.entry?.label ? "  ·  " : "") + (row.entry?.name || ""))
                     }
                     Label {
                         width: parent.width
@@ -185,9 +290,10 @@ ShellAppDialog {
             Layout.fillWidth: true
             spacing: 6
             ShellButton {
+                objectName: "saveSearch"
                 text: qsTr("Save search")
-                visible: !panel.tagging && panel.kind === "search" && query.text.trim().length > 0
-                onClicked: if (panel.library.save("saved", panel.folder, query.text)) panel.show(4)
+                visible: panel.recursive && (query.text.trim().length > 0 || panel.filtered)
+                onClicked: if (panel.library.save("saved", panel.folder, query.text, panel.filters())) panel.show(4)
             }
             ShellButton {
                 visible: panel.kind === "recent"
