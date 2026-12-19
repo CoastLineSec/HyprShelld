@@ -146,6 +146,7 @@ private slots:
         QTest::newRow("fastmail") << QString("https://myfiles.fastmail.com/");
         QTest::newRow("mailbox") << QString("https://dav.mailbox.org/servlet/webdav.infostore/Userstore/");
         QTest::newRow("synology") << QString("https://nas.example.test:5006/Volume%201/Office/");
+        QTest::newRow("webdav") << QString("https://example.test/collection/Team/");
     }
 
     void roundTrip()
