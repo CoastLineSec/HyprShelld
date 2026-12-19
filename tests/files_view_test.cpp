@@ -1,13 +1,20 @@
 #include "files/document_opener.h"
 #include "files/file_model.h"
+#include "files/file_actions.h"
+#include "files/transfer_queue.h"
+#include <QClipboard>
+#include <QMimeData>
 
 #include <QDBusConnectionInterface>
 #include <QDBusReply>
 #include <QDir>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QFile>
 #include <QGuiApplication>
 #include <QProcess>
 #include <QQmlApplicationEngine>
+#include <QQmlExpression>
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
@@ -40,6 +47,8 @@ bool write(const QString &path, const QByteArray &contents)
 class FilesViewTest : public QObject {
     Q_OBJECT
     FileModel files;
+    FileActions actions;
+    TransferQueue transfers;
     DocumentOpener opener;
     QQmlApplicationEngine engine;
     QQuickWindow *window = nullptr;
@@ -70,6 +79,37 @@ class FilesViewTest : public QObject {
         }
     }
 
+    void dropAt(const QPoint &pos, const QList<QUrl> &urls)
+    {
+        QMimeData mime;
+        mime.setUrls(urls);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+        QDragEnterEvent enter(QPointF(pos), Qt::CopyAction, &mime, Qt::LeftButton, {});
+#else
+        QDragEnterEvent enter(pos, Qt::CopyAction, &mime, Qt::LeftButton, {});
+#endif
+        QCoreApplication::sendEvent(window, &enter);
+        QVERIFY(enter.isAccepted());
+        QDropEvent drop(pos, Qt::CopyAction, &mime, Qt::LeftButton, {});
+        QCoreApplication::sendEvent(window, &drop);
+        QVERIFY(drop.isAccepted());
+        QCOMPARE(drop.dropAction(), Qt::CopyAction);
+    }
+
+public slots:
+    // The offscreen platform has no native drag service. Route the actual
+    // outgoing payload back to the window while the drag is in progress.
+    void relayDrag()
+    {
+        const auto payload = sender()->property("mimeData").toMap().value("text/uri-list").toList();
+        QCOMPARE(payload.size(), 1);
+        const auto url = payload.first().toUrl();
+        QCOMPARE(url.toLocalFile(), home.filePath("Desktop/Transfer/Local.txt"));
+        auto *target = item("file-0");
+        QVERIFY(target);
+        dropAt(target->mapToScene(target->boundingRect().center()).toPoint(), {url});
+    }
+
 private slots:
     void initTestCase()
     {
@@ -91,9 +131,15 @@ private slots:
         QVERIFY(write(qEnvironmentVariable("XDG_CONFIG_HOME") + "/mimeapps.list",
                       "[Default Applications]\ntext/plain=test.desktop;\n"));
         files.setEnabled(true);
+        actions.setEnabled(true);
+        transfers.setLauncher([] {
+            return QProcess::startDetached(QCoreApplication::applicationFilePath(), {"--run-worker"});
+        });
+        transfers.setEnabled(true);
         opener.setEnabled(true);
         engine.addImportPath(FILES_QML_PATH);
-        engine.setInitialProperties({{"files", QVariant::fromValue(&files)}, {"opener", QVariant::fromValue(&opener)}});
+        engine.setInitialProperties({{"files", QVariant::fromValue(&files)}, {"opener", QVariant::fromValue(&opener)},
+                                     {"actions", QVariant::fromValue(&actions)}, {"transfers", QVariant::fromValue(&transfers)}});
         engine.load(QUrl::fromLocalFile(FILES_WINDOW_FIXTURE));
         QVERIFY(!engine.rootObjects().isEmpty());
         window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -280,6 +326,131 @@ private slots:
         QVERIFY(!item("fileError"));
     }
 
+    void clipboardAndTransfers()
+    {
+        const auto path = home.filePath("Downloads");
+        QVERIFY(write(path + "/a.txt", "First"));
+        QVERIFY(write(path + "/b.txt", "Second"));
+        files.navigate(path);
+        QTRY_VERIFY(!files.busy() && files.count() == 2);
+        click("file-0");
+        QTest::keyClick(window, Qt::Key_Down, Qt::ShiftModifier);
+        QTest::keyClick(window, Qt::Key_C, Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(QGuiApplication::clipboard()->text(), path + "/a.txt\n" + path + "/b.txt");
+        QTest::keyClick(window, Qt::Key_C, Qt::ControlModifier);
+        QCOMPARE(QGuiApplication::clipboard()->mimeData()->urls().size(), 2);
+        click("place-pictures");
+        QTRY_COMPARE(files.path(), home.filePath("Pictures"));
+        QTest::keyClick(window, Qt::Key_V, Qt::ControlModifier);
+        QTRY_VERIFY(!transfers.jobs().isEmpty());
+        QTRY_VERIFY(!transfers.busy() && files.count() == 2 && !files.busy());
+        QVERIFY(home.exists("Pictures/a.txt") && home.exists("Pictures/b.txt"));
+        QTest::keyClick(window, Qt::Key_V, Qt::ControlModifier);
+        QTRY_VERIFY(transfers.jobs().size() == 2);
+        QTRY_COMPARE(transfers.jobs().first().toMap().value("status").toString(), "conflict");
+        if (!item("closeTransfers"))
+            QTest::keyClick(window, Qt::Key_J, Qt::ControlModifier);
+        QTRY_VERIFY(item("closeTransfers"));
+        capture("transfer-conflict");
+        click("jobKeep-0");
+        QTRY_COMPARE(transfers.jobs().first().toMap().value("source").toString(), path + "/b.txt");
+        QTRY_COMPARE(transfers.jobs().first().toMap().value("status").toString(), "conflict");
+        click("jobSkip-0");
+        QTRY_VERIFY(!transfers.busy() && files.count() == 3 && !files.busy());
+        click("closeTransfers");
+        click("place-downloads");
+        QTRY_COMPARE(files.path(), path);
+        QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_F2);
+        QTRY_VERIFY(item("batchPrefix"));
+        item("batchPrefix")->setProperty("text", "Notes");
+        QTRY_VERIFY(item("renamed-1"));
+        QTRY_COMPARE(item("renamed-1")->property("text").toString(), "Notes 02.txt");
+        capture("batch-rename");
+        click("confirmBatch");
+        QTRY_VERIFY(!transfers.busy() && !files.busy() && home.exists("Downloads/Notes 02.txt"));
+        QVERIFY(home.exists("Downloads/Notes 01.txt"));
+        QVERIFY(!home.exists("Downloads/a.txt"));
+        click("file-0");
+        QTest::keyClick(window, Qt::Key_X, Qt::ControlModifier);
+        QVERIFY(actions.cut());
+        click("place-music");
+        QTRY_COMPARE(files.path(), home.filePath("Music"));
+        QTest::keyClick(window, Qt::Key_V, Qt::ControlModifier);
+        QTRY_VERIFY(!transfers.busy() && files.count() == 1 && !files.busy());
+        QVERIFY(home.exists("Music/Notes 01.txt"));
+        QVERIFY(!home.exists("Downloads/Notes 01.txt"));
+        QVERIFY(!actions.cut());
+        click("file-0", Qt::RightButton);
+        QTRY_VERIFY(item("menuPath"));
+        capture("actions");
+        click("menuPath");
+        QCOMPARE(QGuiApplication::clipboard()->text(), home.filePath("Music/Notes 01.txt"));
+    }
+
+    void dragAndDrop()
+    {
+        const auto from = home.filePath("Desktop/Pier.txt");
+        QVERIFY(write(from, "Pier"));
+        const auto to = home.filePath("Videos");
+        QVERIFY(home.mkpath("Videos/Project"));
+        files.navigate(to);
+        QTRY_VERIFY(!files.busy() && files.path() == to);
+        QTRY_VERIFY(item("file-0"));
+        QTest::qWait(40);
+        auto *target = item("file-0");
+        QVERIFY(target);
+        const auto pos = target->mapToScene(target->boundingRect().center()).toPoint();
+        dropAt(pos, {QUrl::fromLocalFile(from)});
+        QTRY_VERIFY(item("dropCopy"));
+        QVERIFY(!item("dropMove"));
+        QVERIFY(!home.exists("Videos/Project/Pier.txt"));
+        capture("drop");
+        click("dropCopy");
+        QTRY_VERIFY(!transfers.busy() && home.exists("Videos/Project/Pier.txt"));
+        QVERIFY(QFile::exists(from));
+        files.navigate(to + "/Project");
+        QTRY_VERIFY(!files.busy() && files.count() == 1);
+        click("file-0");
+        QTest::keyClick(window, Qt::Key_D, Qt::ControlModifier);
+        QTRY_VERIFY(!transfers.busy() && !files.busy() && files.count() == 2);
+        click("file-0", Qt::RightButton);
+        click("menuLink");
+        QTRY_VERIFY(!transfers.busy() && !files.busy() && files.count() == 3);
+        QVERIFY(files.entry(0)["isLink"].toBool() || files.entry(1)["isLink"].toBool()
+                || files.entry(2)["isLink"].toBool());
+    }
+
+    void localDrag()
+    {
+        const auto folder = home.filePath("Desktop/Transfer");
+        QVERIFY(QDir().mkpath(folder + "/Archive"));
+        QVERIFY(write(folder + "/Local.txt", "Local"));
+        files.navigate(folder);
+        QTRY_VERIFY(!files.busy() && files.path() == folder && files.count() == 2);
+        QTRY_VERIFY(item("file-0") && item("file-1"));
+        QTest::qWait(60);
+        auto *source = item("file-1");
+        auto *origin = item("dragSource");
+        QVERIFY(source && origin);
+        QQmlExpression attachment(qmlContext(origin), origin, "Drag");
+        auto *drag = attachment.evaluate().value<QObject *>();
+        QVERIFY(drag);
+        const auto connection = connect(drag, SIGNAL(dragStarted()), this, SLOT(relayDrag()));
+        QVERIFY(connection);
+        const auto start = source->mapToScene(source->boundingRect().center()).toPoint();
+        QTest::mousePress(window, Qt::LeftButton, {}, start);
+        QTest::mouseMove(window, start + QPoint(24, 0));
+        QTest::mouseRelease(window, Qt::LeftButton, {}, start + QPoint(24, 0));
+        disconnect(connection);
+        QTRY_VERIFY_WITH_TIMEOUT(!drag->property("active").toBool(), 1500);
+        QTRY_VERIFY_WITH_TIMEOUT(item("dropMove"), 1500);
+        capture("local-drop");
+        click("dropMove");
+        QTRY_VERIFY(!transfers.busy() && home.exists("Desktop/Transfer/Archive/Local.txt"));
+        QVERIFY(!QFile::exists(folder + "/Local.txt"));
+    }
+
     void serviceInterface()
     {
         const auto binary = qEnvironmentVariable("FILES_TEST_SERVICE");
@@ -317,6 +488,10 @@ private slots:
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && QByteArrayView(argv[1]) == "--run-worker") {
+        QCoreApplication worker(argc, argv);
+        return runTransferWorker();
+    }
     QTemporaryDir temp;
     if (!temp.isValid() || !QDir(temp.path()).mkdir("home"))
         return 1;
@@ -327,6 +502,7 @@ int main(int argc, char **argv)
     qputenv("XDG_CONFIG_HOME", path + "/config");
     qputenv("XDG_CONFIG_DIRS", path + "/config");
     qputenv("XDG_CACHE_HOME", path + "/cache");
+    qputenv("XDG_STATE_HOME", path + "/state");
     QGuiApplication app(argc, argv);
     QQuickStyle::setStyle("Basic");
     FilesViewTest test;

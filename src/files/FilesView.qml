@@ -9,7 +9,9 @@ Item {
     id: root
     required property var files
     required property var opener
-    readonly property bool editing: dialogs.editing
+    required property var actions
+    required property var transfers
+    readonly property bool editing: dialogs.editing || operations.editing
     readonly property bool compact: width < 760
     readonly property bool narrow: width < 560
     readonly property int rail: ControlMetrics.precise ? 182 : 198
@@ -17,14 +19,14 @@ Item {
     property bool enteringPath: false
     readonly property bool ready: enabled && !files.mutating && !opener.busy
     readonly property bool canEdit: ready && files.valid && !files.busy
-    readonly property bool shortcuts: ready && !dialogs.active && !enteringPath && !drawer.visible && !menu.visible
-    readonly property string issue: opener.error || files.error
+    readonly property bool shortcuts: ready && !operations.active && !dialogs.active && !enteringPath && !drawer.visible && !menu.visible
+    readonly property string issue: operations.error || opener.error || files.error
     readonly property var selection: browser.selected
     readonly property color chrome: ShellTheme.overlay(ShellTheme.primary, ShellTheme.isLight ? 0.05 : 0.025,
         ShellTheme.isLight ? ShellTheme.floating : ShellTheme.canvas)
     readonly property color divider: ControlMetrics.highContrast ? ShellTheme.outlineStrong : Qt.alpha(ShellTheme.outline, 0.45)
 
-    function cancelEdit() { dialogs.cancelEdit(); }
+    function cancelEdit() { if (operations.editing) operations.cancelEdit(); else dialogs.cancelEdit(); }
     function enterPath() {
         enteringPath = true;
         location.text = files.path;
@@ -54,9 +56,22 @@ Item {
         onFinished: browser.focusView()
     }
 
+    FileOperations {
+        id: operations
+        objectName: "fileOperations"
+        anchors.fill: parent
+        files: root.files
+        listing: browser
+        entryDialogs: dialogs
+        actions: root.actions
+        transfers: root.transfers
+        shortcuts: root.shortcuts
+        canEdit: root.canEdit
+    }
+
     Shortcut { sequence: "Ctrl+L"; enabled: root.shortcuts; onActivated: root.enterPath() }
     Shortcut { sequence: "Ctrl+Shift+N"; enabled: root.shortcuts && root.canEdit; onActivated: dialogs.edit(-1) }
-    Shortcut { sequence: "F2"; enabled: root.shortcuts && root.canEdit && !!root.selection?.canRename; onActivated: dialogs.edit(browser.row) }
+    Shortcut { sequence: "F2"; enabled: root.shortcuts && root.canEdit && (browser.multiple || !!root.selection?.canRename); onActivated: operations.rename() }
     Shortcut { sequence: "Ctrl+1"; enabled: root.shortcuts; onActivated: root.switchView(false) }
     Shortcut { sequence: "Ctrl+2"; enabled: root.shortcuts; onActivated: root.switchView(true) }
     Shortcut { sequence: "Ctrl+H"; enabled: root.shortcuts && root.canEdit; onActivated: root.files.showHidden = !root.files.showHidden }
@@ -180,53 +195,135 @@ Item {
 
     component MenuAction: ShellItemDelegate {
         width: parent.width
-        height: 38
+        height: ControlMetrics.precise ? 33 : 37
         onClicked: menu.close()
+    }
+
+    component MenuDivider: Item {
+        width: parent.width
+        height: 7
+        Rectangle {
+            anchors.centerIn: parent
+            width: parent.width - 16
+            height: 1
+            color: root.divider
+        }
     }
 
     Popup {
         id: menu
+        property bool contextual: false
         objectName: "actionsMenu"
-        width: 222
+        width: 245
+        height: Math.min(root.height - 16, menuItems.implicitHeight + 12)
         padding: 6
         margins: 8
         focus: true
         modal: true
         background: ShellSectionBackground { radius: ControlMetrics.menuRadius; border.width: 1 }
-        contentItem: Column {
-            MenuAction {
-                visible: !!root.selection
-                enabled: root.canEdit
-                text: qsTr("Open")
-                onClicked: browser.openSelection()
-            }
-            MenuAction {
-                visible: !!root.selection?.canOpenWith
-                enabled: root.canEdit
-                text: qsTr("Open with…")
-                onClicked: root.files.openWith(browser.row)
-            }
-            MenuAction {
-                objectName: "menuRename"
-                visible: !!root.selection?.canRename
-                enabled: root.canEdit
-                text: qsTr("Rename…")
-                onClicked: dialogs.edit(browser.row)
-            }
-            MenuAction { text: qsTr("New folder…"); enabled: root.canEdit; onClicked: dialogs.edit(-1) }
-            MenuAction { text: qsTr("Go to folder…"); onClicked: root.enterPath() }
-            MenuAction { text: qsTr("Refresh"); onClicked: root.files.refresh() }
-            MenuAction {
-                enabled: root.canEdit
-                selectedOption: root.files.showHidden
-                text: root.files.showHidden ? qsTr("Hide hidden files") : qsTr("Show hidden files")
-                onClicked: root.files.showHidden = !root.files.showHidden
+        contentItem: ShellScrollView {
+            id: menuScroll
+            clip: true
+            contentWidth: availableWidth
+            stableGutter: true
+            revealFocus: true
+            onVisibleChanged: if (visible && contentItem instanceof Flickable) (contentItem as Flickable).contentY = 0
+            Column {
+                id: menuItems
+                width: menuScroll.availableWidth
+                MenuAction {
+                    visible: !!root.selection
+                    enabled: root.canEdit
+                    text: qsTr("Open")
+                    onClicked: browser.openSelection()
+                }
+                MenuAction {
+                    visible: !!root.selection?.canOpenWith
+                    enabled: root.canEdit
+                    text: qsTr("Open with…")
+                    onClicked: root.files.openWith(browser.row)
+                }
+                MenuAction {
+                    objectName: "menuRename"
+                    visible: browser.multiple || !!root.selection?.canRename
+                    enabled: root.canEdit
+                    text: browser.multiple ? qsTr("Rename %1 items…").arg(browser.rows.length) : qsTr("Rename…")
+                    onClicked: operations.rename()
+                }
+                MenuDivider { visible: operations.selected }
+                MenuAction {
+                    objectName: "menuCopy"
+                    visible: operations.selected
+                    enabled: root.canEdit
+                    text: qsTr("Copy")
+                    onClicked: operations.copy(false)
+                }
+                MenuAction {
+                    objectName: "menuCut"
+                    visible: operations.selected
+                    enabled: root.canEdit
+                    text: qsTr("Cut")
+                    onClicked: operations.copy(true)
+                }
+                MenuAction {
+                    objectName: "menuPaste"
+                    enabled: root.canEdit && root.actions.canPaste
+                    text: root.selection?.isFolder ? qsTr("Paste into folder") : qsTr("Paste")
+                    onClicked: operations.paste(root.selection?.isFolder ? browser.row : -1)
+                }
+                MenuAction {
+                    objectName: "menuDuplicate"
+                    visible: operations.selected
+                    enabled: root.canEdit
+                    text: qsTr("Duplicate")
+                    onClicked: operations.inPlace("duplicate")
+                }
+                MenuAction {
+                    objectName: "menuLink"
+                    visible: operations.selected
+                    enabled: root.canEdit
+                    text: qsTr("Make symbolic link")
+                    onClicked: operations.inPlace("link")
+                }
+                MenuAction {
+                    visible: root.actions.canPaste
+                    enabled: root.canEdit
+                    text: qsTr("Paste as link")
+                    onClicked: operations.paste(root.selection?.isFolder ? browser.row : -1, true)
+                }
+                MenuDivider { visible: operations.selected }
+                MenuAction {
+                    objectName: "menuPath"
+                    enabled: root.canEdit
+                    text: browser.multiple ? qsTr("Copy Paths") : qsTr("Copy Path")
+                    onClicked: operations.copyPath()
+                }
+                MenuAction {
+                    objectName: "menuTerminal"
+                    enabled: root.canEdit
+                    visible: !browser.multiple
+                    text: qsTr("Open in Terminal")
+                    onClicked: operations.terminal()
+                }
+                MenuAction { visible: !menu.contextual; text: qsTr("New folder…"); enabled: root.canEdit; onClicked: dialogs.edit(-1) }
+                MenuAction { visible: !menu.contextual; text: qsTr("Go to folder…"); onClicked: root.enterPath() }
+                MenuAction { visible: !menu.contextual; text: qsTr("Refresh"); onClicked: root.files.refresh() }
+                MenuAction {
+                    enabled: root.canEdit
+                    visible: !menu.contextual
+                    selectedOption: root.files.showHidden
+                    text: root.files.showHidden ? qsTr("Hide hidden files") : qsTr("Show hidden files")
+                    onClicked: root.files.showHidden = !root.files.showHidden
+                }
+                MenuAction { visible: !menu.contextual; text: qsTr("Transfers"); onClicked: operations.showTransfers() }
             }
         }
         function present(item, localX, localY) {
+            contextual = item === browser && operations.selected;
+            menuItems.forceLayout();
             const point = item.mapToItem(root, localX, localY);
             x = Math.max(8, Math.min(root.width - width - 8, point.x));
-            y = Math.max(8, Math.min(root.height - implicitHeight - 8, point.y));
+            y = Math.max(8, Math.min(root.height - height - 8, point.y));
             open();
         }
     }
@@ -234,7 +331,7 @@ Item {
     Connections {
         target: root.files
         function onModelAboutToBeReset() { menu.close(); }
-        function onPathChanged() { root.opener.clearError(); }
+        function onPathChanged() { root.opener.clearError(); root.actions.clearError(); }
     }
 
     Rectangle { anchors.fill: parent; color: root.chrome }
@@ -423,6 +520,7 @@ Item {
                             onClicked: {
                                 root.files.clearError();
                                 root.opener.clearError();
+                                operations.clearError();
                             }
                         }
                     }
@@ -433,6 +531,8 @@ Item {
                         Layout.fillHeight: true
                         files: root.files
                         grid: root.grid
+                        actions: root.actions
+                        onDropRequested: (items, folder, internal) => operations.drop(items, folder, internal)
                         enabled: !root.files.busy
                         onContextRequested: (x, y) => menu.present(browser, x, y)
                     }
@@ -453,6 +553,10 @@ Item {
                 font.pixelSize: 12
                 elide: Text.ElideMiddle
                 text: {
+                    if (operations.feedback)
+                        return operations.feedback;
+                    if (browser.multiple)
+                        return qsTr("%1 selected").arg(browser.rows.length);
                     if (root.opener.busy)
                         return qsTr("Opening…");
                     if (root.files.busy)
@@ -461,13 +565,30 @@ Item {
                     return root.selection ? count + "  ·  " + root.selection.fileName : count;
                 }
             }
+            ActionButton {
+                id: transferButton
+                glyph: "transfers"
+                visible: root.transfers.jobs.length > 0
+                label: operations.attention ? qsTr("Review transfers") : qsTr("Transfers")
+                caption: root.width >= 710
+                checked: root.transfers.busy || operations.attention
+                onClicked: operations.showTransfers()
+                Rectangle {
+                    visible: operations.attention
+                    width: 9
+                    height: 9
+                    radius: 5
+                    anchors.right: parent.right
+                    color: ShellTheme.warning
+                }
+            }
             ShellButton {
                 objectName: "rename"
-                visible: !!root.selection?.canRename
+                visible: browser.multiple || !!root.selection?.canRename
                 enabled: root.canEdit
                 text: qsTr("Rename…")
                 flat: true
-                onClicked: dialogs.edit(browser.row)
+                onClicked: operations.rename()
             }
             ShellButton {
                 objectName: "openWith"

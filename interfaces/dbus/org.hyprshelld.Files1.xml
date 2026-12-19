@@ -1,0 +1,8 @@
+<node>
+  <interface name="org.hyprshelld.Files1">
+    <method name="PrepareDisable">
+      <arg type="b" name="ready" direction="out"/>
+    </method>
+    <method name="CancelDisable"/>
+  </interface>
+</node>

@@ -122,6 +122,13 @@ constexpr std::array filesDisableEndpoints{
         "Files",
         FirstPartyDisableProtocol::ApplicationBooleanV1,
     },
+    FirstPartyApplicationEndpoint{
+        filesEngineBus,
+        filesEnginePath,
+        filesEngineBus,
+        "Files transfers",
+        FirstPartyDisableProtocol::ApplicationBooleanV1,
+    },
 };
 QDBusMessage propertiesCall(const QString &owner = QString::fromLatin1(configBus))
 {

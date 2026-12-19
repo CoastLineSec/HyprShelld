@@ -9,7 +9,14 @@ ColumnLayout {
     id: browser
     required property var files
     required property bool grid
-    readonly property int row: view.currentIndex
+    required property var actions
+    property var rows: []
+    property int anchor: -1
+    readonly property int row: rows.length === 1 ? rows[0] : -1
+    readonly property bool multiple: rows.length > 1
+    signal dropRequested(var sources, int folder, bool internal)
+    property int hoveredFolder: -2
+    property var dragItems: []
     readonly property var selected: row < 0 ? null : files.entry(row)
     readonly property bool showDate: width >= 520
     readonly property int dateWidth: width >= 680 ? 210 : 164
@@ -20,10 +27,39 @@ ColumnLayout {
 
     function focusView() { view.forceActiveFocus(); }
 
-    function select(index) {
+    function select(index, modifiers = 0) {
+        if (index < 0) {
+            rows = [];
+            anchor = -1;
+        } else if ((modifiers & Qt.ShiftModifier) && anchor >= 0) {
+            const range = [];
+            for (let i = Math.min(anchor, index); i <= Math.max(anchor, index); ++i)
+                range.push(i);
+            rows = range;
+        } else if (modifiers & Qt.ControlModifier) {
+            rows = rows.includes(index) ? rows.filter(i => i !== index)
+                                        : rows.concat([index]).sort((a, b) => a - b);
+            anchor = index;
+        } else {
+            rows = [index];
+            anchor = index;
+        }
         view.currentIndex = index;
         if (index >= 0)
             view.positionViewAtIndex(index, GridView.Contain);
+    }
+
+    function selectAll() {
+        if (!files.count)
+            return;
+        const all = [];
+        for (let i = 0; i < files.count; ++i)
+            all.push(i);
+        rows = all;
+        anchor = 0;
+        if (view.currentIndex < 0)
+            view.currentIndex = 0;
+        focusView();
     }
 
     function openSelection() {
@@ -31,12 +67,55 @@ ColumnLayout {
             files.activate(row);
     }
 
-    onGridChanged: Qt.callLater(() => select(row))
+    function folderAt(x, y) {
+        const index = view.indexAt(x + view.contentX, y + view.contentY);
+        return index >= 0 && files.entry(index).isFolder ? index : -1;
+    }
+
+    function startDrag(index) {
+        if (!rows.includes(index))
+            select(index);
+        dragItems = files.sources(rows);
+        if (!dragItems.length)
+            return;
+        const data = actions.dragData(dragItems);
+        if (data["text/uri-list"]) {
+            dragSource.Drag.mimeData = data;
+            dragSource.Drag.active = true;
+        }
+    }
+
+    Item {
+        id: dragSource
+        objectName: "dragSource"
+        Drag.dragType: Drag.Automatic
+        Drag.source: dragSource
+        Drag.supportedActions: Qt.CopyAction
+        Drag.proposedAction: Qt.CopyAction
+        Drag.onDragFinished: browser.dragItems = []
+    }
+
+    onGridChanged: Qt.callLater(() => {
+        if (view.currentIndex >= 0)
+            view.positionViewAtIndex(view.currentIndex, GridView.Contain);
+    })
 
     Connections {
         target: browser.files
-        function onModelAboutToBeReset() { view.currentIndex = -1; }
+        property var previous: []
+        function onModelAboutToBeReset() {
+            previous = browser.multiple ? browser.files.snapshot(browser.rows) : [];
+            view.currentIndex = -1;
+            browser.rows = [];
+        }
         function onSelectRow(row) {
+            const matched = previous.length ? browser.files.reselect(previous) : [];
+            previous = [];
+            if (matched.length && (row < 0 || matched.includes(row))) {
+                browser.select(row >= 0 ? row : matched[0]);
+                browser.rows = matched;
+                return;
+            }
             browser.select(row);
             if (row < 0)
                 view.positionViewAtBeginning();
@@ -110,8 +189,7 @@ ColumnLayout {
         cellWidth: browser.grid ? Math.floor(width / Math.max(1, Math.floor(width / 128))) : Math.max(1, width)
         cellHeight: browser.grid ? browser.rowHeight + 86 : browser.rowHeight
         boundsBehavior: Flickable.StopAtBounds
-        keyNavigationEnabled: true
-        keyNavigationWraps: false
+        keyNavigationEnabled: false
         Accessible.name: qsTr("Folder contents")
         ScrollBar.vertical: ShellScrollBar {}
         onCurrentIndexChanged: browser.files.rememberSelection(currentIndex)
@@ -121,14 +199,46 @@ ColumnLayout {
         Keys.onMenuPressed: {
             if (currentItem)
                 browser.contextRequested(currentItem.x + 10, currentItem.y - contentY + y + 10);
+            else
+                browser.contextRequested(10, y + 10);
         }
         Keys.onPressed: event => {
-            if (event.key === Qt.Key_Home || event.key === Qt.Key_End) {
-                browser.select(event.key === Qt.Key_Home && count > 0 ? 0 : count - 1);
+            if (!count || (event.modifiers & Qt.AltModifier))
+                return;
+            const columns = Math.max(1, Math.floor(width / cellWidth));
+            let next = currentIndex;
+            switch (event.key) {
+            case Qt.Key_Home: next = 0; break;
+            case Qt.Key_End: next = count - 1; break;
+            case Qt.Key_Down: next += columns; break;
+            case Qt.Key_Up: next -= columns; break;
+            case Qt.Key_Right: next += effectiveLayoutDirection === Qt.RightToLeft ? -1 : 1; break;
+            case Qt.Key_Left: next += effectiveLayoutDirection === Qt.RightToLeft ? 1 : -1; break;
+            case Qt.Key_Space:
+                browser.select(Math.max(0, currentIndex), Qt.ControlModifier);
                 event.accepted = true;
-            } else if (currentIndex < 0 && count && (event.key === Qt.Key_Down || event.key === Qt.Key_Right)) {
-                browser.select(0);
-                event.accepted = true;
+                return;
+            default: return;
+            }
+            if (currentIndex < 0 && event.key !== Qt.Key_End)
+                next = 0;
+            next = Math.max(0, Math.min(count - 1, next));
+            if (event.modifiers & Qt.ControlModifier)
+                currentIndex = next;
+            else
+                browser.select(next, event.modifiers);
+            event.accepted = true;
+        }
+
+        TapHandler {
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            onTapped: (point, button) => {
+                if (view.indexAt(point.position.x + view.contentX, point.position.y + view.contentY) !== -1)
+                    return;
+                browser.focusView();
+                browser.select(-1);
+                if (button === Qt.RightButton)
+                    browser.contextRequested(point.position.x, point.position.y + view.y);
             }
         }
 
@@ -145,25 +255,35 @@ ColumnLayout {
             objectName: "file-" + index
             width: view.cellWidth
             height: view.cellHeight
-            selectedOption: view.currentIndex === index
+            selectedOption: browser.rows.includes(index) || browser.hoveredFolder === index
             padding: browser.grid ? 6 : 12
             focusPolicy: Qt.NoFocus
             Accessible.name: fileName
             Accessible.description: isLink ? qsTr("Symbolic link") : isFolder ? qsTr("Folder") : sizeText
             Accessible.onPressAction: browser.files.activate(index)
-            onClicked: {
-                browser.focusView();
-                browser.select(index);
-            }
-            onDoubleClicked: browser.files.activate(index)
-            TapHandler {
-                acceptedButtons: Qt.RightButton
-                onTapped: point => {
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                onClicked: mouse => {
                     browser.focusView();
-                    browser.select(tile.index);
-                    const pos = tile.mapToItem(browser, point.position);
-                    browser.contextRequested(pos.x, pos.y);
+                    if (mouse.button === Qt.RightButton) {
+                        if (!browser.rows.includes(tile.index))
+                            browser.select(tile.index);
+                        const pos = tile.mapToItem(browser, mouse.x, mouse.y);
+                        browser.contextRequested(pos.x, pos.y);
+                    } else {
+                        browser.select(tile.index, mouse.modifiers);
+                    }
                 }
+                onDoubleClicked: mouse => {
+                    if (mouse.button === Qt.LeftButton && !mouse.modifiers)
+                        browser.files.activate(tile.index);
+                }
+            }
+            DragHandler {
+                target: null
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+                onActiveChanged: if (active) browser.startDrag(tile.index)
             }
             ToolTip.visible: hovered && caption.truncated
             ToolTip.delay: 650
@@ -218,12 +338,57 @@ ColumnLayout {
                 }
             }
             Rectangle {
-                visible: tile.selectedOption && view.activeFocus && ControlMetrics.highContrast
+                visible: view.currentIndex === tile.index && view.activeFocus && (ControlMetrics.highContrast || browser.multiple || !tile.selectedOption)
                 anchors.fill: parent
                 color: "transparent"
                 border.color: ControlMetrics.focusColor
                 border.width: ControlMetrics.focusWidth
                 radius: ControlMetrics.fieldRadius
+            }
+        }
+
+        DropArea {
+            id: target
+            objectName: "fileDrop"
+            parent: view
+            anchors.fill: parent
+            z: 5
+            onEntered: drag => {
+                if (!drag.hasUrls || !browser.files.valid || !(drag.supportedActions & Qt.CopyAction)) {
+                    drag.accepted = false;
+                    return;
+                }
+                browser.hoveredFolder = browser.folderAt(drag.x, drag.y);
+                drag.accept(Qt.CopyAction);
+            }
+            onPositionChanged: drag => browser.hoveredFolder = browser.folderAt(drag.x, drag.y)
+            onExited: browser.hoveredFolder = -2
+            onDropped: drop => {
+                const folder = browser.folderAt(drop.x, drop.y);
+                browser.hoveredFolder = -2;
+                // Native drops can lose their source object. Only the active
+                // selection can be moved, and the incoming paths must match.
+                const outgoing = dragSource.Drag.mimeData["text/uri-list"];
+                const urls = drop.urls;
+                const internal = dragSource.Drag.active && browser.dragItems.length > 0
+                    && (!drop.source || drop.source === dragSource)
+                    && outgoing?.length === urls.length
+                    && outgoing.every((url, i) => String(url) === String(urls[i]));
+                const sources = internal ? browser.dragItems : browser.actions.dropSources(urls);
+                if (sources.length) {
+                    drop.accept(Qt.CopyAction);
+                    browser.dropRequested(sources, folder, internal);
+                } else {
+                    drop.accepted = false;
+                }
+            }
+            Rectangle {
+                anchors.fill: parent
+                visible: browser.hoveredFolder === -1
+                color: "transparent"
+                radius: ControlMetrics.fieldRadius
+                border.color: ControlMetrics.focusColor
+                border.width: ControlMetrics.focusWidth
             }
         }
 

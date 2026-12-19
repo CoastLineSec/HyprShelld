@@ -3413,6 +3413,7 @@ add_test(
         "-DEMAILD_EXECUTABLE=$<TARGET_FILE:hyprshelld-emaild>"
         "-DCONTACTS_EXECUTABLE=$<TARGET_FILE:hyprshelld-contacts>"
         "-DFILES_EXECUTABLE=$<TARGET_FILE:hyprshelld-files>"
+        "-DFILESD_EXECUTABLE=$<TARGET_FILE:hyprshelld-filesd>"
         "-DCONTACTSD_EXECUTABLE=$<TARGET_FILE:hyprshelld-contactsd>"
         "-DWALLPAPER_IMAGE_EXECUTABLE=$<TARGET_FILE:hyprshelld-wallpaper-image>"
         "-DLOCK_EXECUTABLE=$<TARGET_FILE:hyprshelld-lock>"
@@ -4527,3 +4528,15 @@ add_test(NAME files-view COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     "$<TARGET_FILE:hyprshelld-files-view-test>")
 set_tests_properties(files-view PROPERTIES TIMEOUT 60 ENVIRONMENT
     "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=generic;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=Basic;QT_FATAL_WARNINGS=1;QTEST_DISABLE_STACK_DUMP=1")
+
+qt_add_executable(hyprshelld-files-actions-test file_actions_test.cpp)
+target_link_libraries(hyprshelld-files-actions-test PRIVATE hyprshelld-files-core Qt6::Gui Qt6::Test)
+add_test(NAME files-actions COMMAND hyprshelld-files-actions-test)
+set_tests_properties(files-actions PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+foreach(part IN ITEMS engine queue)
+    qt_add_executable(hyprshelld-transfer-${part}-test transfer_${part}_test.cpp)
+    target_link_libraries(hyprshelld-transfer-${part}-test PRIVATE hyprshelld-transfers Qt6::Test)
+    add_test(NAME transfer-${part} COMMAND hyprshelld-transfer-${part}-test)
+    set_tests_properties(transfer-${part} PROPERTIES TIMEOUT 75)
+endforeach()

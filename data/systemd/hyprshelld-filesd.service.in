@@ -1,0 +1,18 @@
+[Unit]
+Description=HyprShelld local file transfers
+PartOf=graphical-session.target
+After=graphical-session.target
+StartLimitIntervalSec=10s
+StartLimitBurst=40
+
+[Service]
+Type=dbus
+BusName=org.hyprshelld.Files1
+ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/hyprshelld-filesd
+Slice=app.slice
+Restart=on-failure
+RestartSec=2s
+RestartPreventExitStatus=1
+TimeoutStopSec=15s
+UMask=0077
+NoNewPrivileges=yes

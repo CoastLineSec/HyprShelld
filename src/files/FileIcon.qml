@@ -48,6 +48,7 @@ Item {
                     case "sidebar": return "M2 4H22V20H2Z M9 4V20";
                     case "grid": return "M3 3H10V10H3Z M14 3H21V10H14Z M3 14H10V21H3Z M14 14H21V21H14Z";
                     case "list": return "M3 5H5 M3 12H5 M3 19H5 M9 5H21 M9 12H21 M9 19H21";
+                    case "transfers": return "M7 3V20 M2 15L7 20L12 15 M17 21V4 M12 9L17 4L22 9";
                     case "new": return "M2 18V6Q2 4 4 4H9L12 7H20Q22 7 22 9V18Q22 20 20 20H4Q2 20 2 18Z M12 10V17 M8.5 13.5H15.5";
                     case "more": return "M4 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0 M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0 M18 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0";
                     case "close": return "M6 6L18 18 M6 18L18 6";

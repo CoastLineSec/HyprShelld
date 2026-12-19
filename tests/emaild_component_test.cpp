@@ -217,7 +217,7 @@ private slots:
         QVERIFY(!Components::validateCurrentHostSupport(nearby).isEmpty());
     }
 
-    void filesHasOnlyOneProtectedWindow()
+    void filesHasAProtectedWindowAndTransferWorker()
     {
         constexpr auto app = FirstPartyApplication::Files;
         const auto &descriptor = firstPartyApplicationDescriptor(app);
@@ -226,7 +226,10 @@ private slots:
         QCOMPARE(descriptor.systemdUnit, "hyprshelld-files.service");
         QCOMPARE(descriptor.desktopId, Searchd::filesDesktopId);
         const auto endpoints = firstPartyApplicationDisableEndpoints(app);
-        QCOMPARE(endpoints.size(), std::size_t{1});
+        QCOMPARE(endpoints.size(), std::size_t{2});
+        QCOMPARE(endpoints[1].bus, "org.hyprshelld.Files1");
+        QCOMPARE(endpoints[1].path, "/org/hyprshelld/Files1");
+        QCOMPARE(endpoints[1].disableProtocol, FirstPartyDisableProtocol::ApplicationBooleanV1);
         QCOMPARE(endpoints[0].bus, "org.hyprshelld.FilesApp1");
         QCOMPARE(endpoints[0].path, "/org/hyprshelld/FilesApp1");
         QCOMPARE(endpoints[0].disableProtocol, FirstPartyDisableProtocol::ApplicationBooleanV1);

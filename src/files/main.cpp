@@ -1,6 +1,9 @@
 #include "application/first_party_application_lifecycle.h"
 #include "document_opener.h"
 #include "file_model.h"
+#include "file_actions.h"
+#include "transfer_queue.h"
+#include <QDBusReply>
 
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
@@ -49,8 +52,18 @@ int main(int argc, char **argv)
     ApplicationAvailabilityObserver authority(app, bus);
     FileModel files;
     DocumentOpener opener;
+    FileActions actions;
+    TransferQueue transfers;
+    transfers.setLauncher([bus] {
+        auto start = QDBusMessage::createMethodCall("org.freedesktop.systemd1",
+            "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "StartUnit");
+        start << QStringLiteral("hyprshelld-filesd.service") << QStringLiteral("fail");
+        return QDBusReply<QDBusObjectPath>(bus.call(start, QDBus::Block, 1000)).isValid();
+    });
     FilesLifecycle lifecycle(&authority);
-    lifecycle.setBusyProbe([&] { return files.mutating() || opener.busy(); });
+    lifecycle.setBusyProbe([&] { return files.mutating() || opener.busy() || transfers.busy(); });
+    QObject::connect(&transfers, &TransferQueue::busyChanged, &lifecycle,
+                     &FilesLifecycle::reconcileWindow, Qt::QueuedConnection);
     QObject::connect(&files, &FileModel::stateChanged, &lifecycle,
                      &FilesLifecycle::reconcileWindow, Qt::QueuedConnection);
     QObject::connect(&opener, &DocumentOpener::busyChanged, &lifecycle,
@@ -68,6 +81,8 @@ int main(int argc, char **argv)
             return;
         files.setEnabled(state.enabled);
         opener.setEnabled(state.enabled);
+        actions.setEnabled(state.enabled);
+        transfers.setEnabled(state.enabled);
         if (!engine.rootObjects().isEmpty())
             return;
         if (!state.enabled) {
@@ -75,7 +90,9 @@ int main(int argc, char **argv)
             return;
         }
         engine.setInitialProperties({{"files", QVariant::fromValue(&files)},
-                                     {"opener", QVariant::fromValue(&opener)}});
+                                     {"opener", QVariant::fromValue(&opener)},
+                                     {"actions", QVariant::fromValue(&actions)},
+                                     {"transfers", QVariant::fromValue(&transfers)}});
         engine.loadFromModule("HyprShelld.Files", "Main");
         if (engine.rootObjects().isEmpty())
             application.exit(1);

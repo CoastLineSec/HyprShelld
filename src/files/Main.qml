@@ -9,6 +9,8 @@ ApplicationWindow {
     id: window
     required property var files
     required property var opener
+    required property var actions
+    required property var transfers
     property bool lifecycleBlocked: false
     property bool confirmedClose: false
     readonly property bool unsavedChanges: view.editing
@@ -40,10 +42,36 @@ ApplicationWindow {
         anchors.fill: parent
         files: window.files
         opener: window.opener
+        actions: window.actions
+        transfers: window.transfers
         enabled: !window.lifecycleBlocked
     }
 
+    // Keep the launcher alive only until the independent worker claims the job.
+    property bool waitingForWorker: false
+    onVisibleChanged: if (visible) waitingForWorker = false
+    Connections {
+        target: window.transfers
+        function onLaunchPendingChanged() {
+            if (!window.transfers.launchPending && window.waitingForWorker)
+                Qt.callLater(() => {
+                    if (!window.waitingForWorker || window.transfers.launchPending)
+                        return;
+                    if (window.transfers.error)
+                        window.show();
+                    else
+                        window.close();
+                });
+        }
+    }
+
     onClosing: close => {
+        if (!confirmedClose && transfers.launchPending && !view.editing && !files.mutating && !opener.busy) {
+            close.accepted = false;
+            waitingForWorker = true;
+            hide();
+            return;
+        }
         close.accepted = confirmedClose || (!files.mutating && !opener.busy && !view.editing);
         if (view.editing && !files.mutating)
             view.cancelEdit();

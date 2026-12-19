@@ -5,8 +5,8 @@
 Open **Files** from the launcher or run `hyprshelld-files` in your HyprShelld
 session. It starts in **Home**. Launching it again brings the same window
 forward. If the app is unavailable, check **Settings → Components → Shell
-Applications → Files**. Finish or cancel any rename or folder creation before
-turning it off.
+Applications → Files**. Finish or cancel any open edits and active transfers
+before turning it off.
 
 ## Find a folder
 
@@ -47,6 +47,68 @@ The view, sort order and hidden file choice last until you close Files.
 If the folder or selected item changed while the dialog was open, cancel,
 refresh and check the selection. If you lose access to a folder, choose
 another location in Places. Refresh to retry after access returns.
+
+## Select and organize items
+
+Hold **Ctrl** while clicking to add or remove individual items. Use **Shift**
+to select a range or **Ctrl+A** to select everything in the view.
+
+| Action | Shortcut |
+| --- | --- |
+| Copy or cut selected items | **Ctrl+C** or **Ctrl+X** |
+| Paste into the current folder | **Ctrl+V** |
+| Duplicate in place | **Ctrl+D** |
+| Copy absolute paths as text | **Ctrl+Shift+C** |
+| Review transfers | **Ctrl+J** |
+
+To move items, cut them in Files, open the destination and paste. You can
+also right-click a folder and choose **Paste into folder**. A cut from
+another application is treated as a copy.
+
+Drag items onto a folder or into empty space. Check the destination before
+choosing **Copy**, **Move** or **Link**. Drops from other apps offer only
+**Copy** and **Link**. A symbolic link points to the original path. Moving
+the original can break the link. Use **Make symbolic link** beside the
+original, or copy items and use **Paste as link** at the destination.
+
+To rename a group, select the items and press **F2**. Enter a name and
+starting number. Review the preview before choosing **Rename**. For example,
+two text files become `Notes 01.txt` and `Notes 02.txt`. Files keeps the last
+extension of each filename.
+
+## Copy a path or open a terminal
+
+Right-click an item and choose **Copy Path**. For several items, **Copy
+Paths** puts one absolute path per line on the clipboard. With nothing
+selected, **Ctrl+Shift+C** copies the current folder's path.
+
+Choose **Open in Terminal** on a folder to start there. On a file or empty
+space it opens the containing folder. Files uses the desktop terminal
+selected through `xdg-terminal-exec` when installed. Otherwise it uses
+`TERMINAL` as an executable name or absolute path without arguments. If
+that variable is empty, Files looks for Ghostty, then Kitty.
+
+## Review transfers and resolve conflicts
+
+Press **Ctrl+J** to check progress. An accepted transfer can continue after
+you close Files. Reopen Files to answer a question or check the result.
+**Cancel** stops remaining work. Items already transferred stay in place.
+
+When a name is taken, compare the incoming and existing items. Choose
+**Keep both** for a distinct name or **Skip** to leave the existing item
+alone. For eligible regular files, **Replace…** asks for confirmation.
+Replacement cannot be undone. **Apply to remaining conflicts** applies
+only to this transfer. Files never merges conflicting folders.
+
+If a transfer was interrupted, check the original and destination before
+choosing **Retry**. Use **Ctrl+H** to check any hidden
+`.hyprshelld-transfer-…` folder mentioned in the message for recovery data.
+Files may leave the original in place if it cannot verify a move.
+
+Files keeps transfer records, including paths, in your private state
+directory, normally `~/.local/state/hyprshelld/files/transfers`. It retains
+up to 12 recent completed or cancelled records. Choose **Dismiss** to remove
+a finished record without affecting your files.
 
 ## Open a document
 

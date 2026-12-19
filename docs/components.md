@@ -49,7 +49,8 @@ notification provider. See the [bar guide](bar.md#read-active-notifications).
 
 [Files](files.md) opens on demand from the launcher. Under **Shell
 Applications**, turn **Files** on or off without changing the default file
-manager or your documents.
+manager or your documents. Finish or cancel active transfers before disabling
+Files. Closing the window lets accepted transfers continue in the background.
 
 **Calendard** appears under **Shell Applications**. Enabled means available to
 launch, not started automatically. Its preferences live inside the

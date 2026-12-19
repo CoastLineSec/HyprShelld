@@ -1,0 +1,627 @@
+#include "transfer_engine.h"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QScopeGuard>
+#include <QUuid>
+
+#include <algorithm>
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+#include <dirent.h>
+#include <fcntl.h>
+#include <limits>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <vector>
+
+namespace HyprShelld::Transfers {
+namespace {
+
+using Stat = struct stat;
+
+struct Descriptor {
+    explicit Descriptor(int fd) : fd(fd) {}
+    ~Descriptor() { if (fd >= 0) ::close(fd); }
+    Q_DISABLE_COPY(Descriptor)
+    int fd;
+};
+
+QString tr(const char *message)
+{
+    return QCoreApplication::translate("FileTransfer", message);
+}
+
+QVariantMap failure(int reason)
+{
+    QString message;
+    switch (reason) {
+    case 0:
+        return {{"status", "cancelled"}, {"message", tr("Transfer cancelled.")}};
+    case EACCES:
+    case EPERM:
+    case EROFS:
+        message = tr("Check permissions to read the source and write to the destination.");
+        break;
+    case EDQUOT:
+    case EFBIG:
+    case ENOSPC:
+        message = tr("There’s not enough space, or this file exceeds a storage limit.");
+        break;
+    case ENAMETOOLONG:
+        message = tr("Choose a shorter name or path.");
+        break;
+    case EINVAL:
+        message = tr("Choose a local item and a valid destination.");
+        break;
+    case ELOOP:
+        message = tr("This folder is too deep or contains its destination.");
+        break;
+    case EEXIST:
+    case ENOENT:
+    case ESTALE:
+    case ENOTDIR:
+        message = tr("The item or destination changed. Review both locations before retrying.");
+        break;
+    case EXDEV:
+    case EOPNOTSUPP:
+        message = tr("This item or file system does not support the requested operation.");
+        break;
+    default:
+        message = tr("The transfer failed. Check the storage device and try again.");
+    }
+    return {{"status", "error"}, {"message", message}};
+}
+
+bool validPath(const QString &path)
+{
+    return path.startsWith('/') && !path.contains(QChar::Null) && path.isValidUtf16()
+        && path == QDir::cleanPath(path) && QFile::decodeName(QFile::encodeName(path)) == path;
+}
+
+bool same(const Stat &a, const Stat &b)
+{
+    return a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+}
+
+bool equalTime(const timespec &a, const timespec &b)
+{
+    return a.tv_sec == b.tv_sec && a.tv_nsec == b.tv_nsec;
+}
+
+bool unchanged(const Stat &a, const Stat &b, bool renamed = false)
+{
+    return same(a, b) && a.st_size == b.st_size && a.st_mode == b.st_mode
+        && equalTime(a.st_mtim, b.st_mtim) && (renamed || equalTime(a.st_ctim, b.st_ctim));
+}
+
+bool matches(int parent, const QByteArray &name, const Stat &expected, bool renamed = false)
+{
+    Stat info{};
+    return ::fstatat(parent, name.constData(), &info, AT_SYMLINK_NOFOLLOW) == 0
+        && unchanged(expected, info, renamed);
+}
+
+bool supported(const Stat &info)
+{
+    return S_ISREG(info.st_mode) || S_ISDIR(info.st_mode) || S_ISLNK(info.st_mode);
+}
+
+QVariantMap description(const QString &path, const Stat &info)
+{
+    return {{"path", path}, {"identity", identity(info)},
+            {"folder", bool(S_ISDIR(info.st_mode))}, {"link", bool(S_ISLNK(info.st_mode))},
+            {"size", qint64(info.st_size)},
+            {"modified", qint64(info.st_mtim.tv_sec) * 1000 + info.st_mtim.tv_nsec / 1000000}};
+}
+
+int openFolder(int parent, const QByteArray &name)
+{
+    return ::openat(parent, name.constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+}
+
+bool currentFolder(const QString &path, const Stat &expected)
+{
+    Stat now{};
+    return ::stat(QFile::encodeName(path).constData(), &now) == 0 && same(now, expected);
+}
+
+bool inside(int destination, const Stat &source)
+{
+    Descriptor dir(::dup(destination));
+    while (dir.fd >= 0) {
+        Stat here{}, up{};
+        if (::fstat(dir.fd, &here) != 0 || same(here, source))
+            break;
+        const int parent = ::openat(dir.fd, "..", O_PATH | O_DIRECTORY | O_CLOEXEC);
+        ::close(dir.fd);
+        dir.fd = parent;
+        if (parent < 0 || ::fstat(parent, &up) != 0)
+            break;
+        if (same(here, up))
+            return false;
+    }
+    return true;
+}
+
+QString numberedName(int dir, const QString &name, bool folder)
+{
+    const auto dot = folder ? -1 : name.lastIndexOf('.');
+    auto suffix = dot > 0 ? name.mid(dot) : QString();
+    if (suffix.toUtf8().size() > 240)
+        suffix.clear();
+    auto stem = name.left(name.size() - suffix.size());
+    for (int i = 2; i <= 10000; ++i) {
+        const auto ending = QStringLiteral(" (%1)").arg(i) + suffix;
+        while (stem.toUtf8().size() + ending.toUtf8().size() > 255)
+            stem.chop(stem.back().isLowSurrogate() ? 2 : 1);
+        const auto candidate = stem + ending;
+        Stat found{};
+        if (::fstatat(dir, QFile::encodeName(candidate).constData(), &found, AT_SYMLINK_NOFOLLOW) != 0)
+            return errno == ENOENT ? candidate : QString();
+    }
+    return {};
+}
+
+struct Item {
+    QByteArray name;
+    Stat original{};
+    Stat staged{};
+    std::vector<Item> children;
+};
+
+bool sameTree(int dir, const QByteArray &name, const Item &item, bool copy, bool renamed = false)
+{
+    const auto &expected = copy ? item.staged : item.original;
+    if (!matches(dir, name, expected, renamed))
+        return false;
+    if (!S_ISDIR(expected.st_mode))
+        return true;
+    const Descriptor child(openFolder(dir, name));
+    if (child.fd < 0)
+        return false;
+    for (const auto &entry : item.children)
+        if (!sameTree(child.fd, entry.name, entry, copy))
+            return false;
+    return matches(dir, name, expected, renamed);
+}
+
+// A directory may gain new entries after it was scanned. Remove only
+// explicitly recorded children and let rmdir refuse a nonempty folder.
+bool removeTree(int dir, const QByteArray &name, const Item &item, bool staging)
+{
+    const auto &expected = staging ? item.staged : item.original;
+    if (!expected.st_mode)
+        return true;
+    Stat info{};
+    if (::fstatat(dir, name.constData(), &info, AT_SYMLINK_NOFOLLOW) != 0 || !same(expected, info)
+        || (!staging && !unchanged(expected, info)))
+        return false;
+    if (!S_ISDIR(info.st_mode))
+        return ::unlinkat(dir, name.constData(), 0) == 0;
+    const Descriptor child(openFolder(dir, name));
+    if (child.fd < 0 || ::fstat(child.fd, &info) != 0 || !same(expected, info))
+        return false;
+    if (staging && ::fchmod(child.fd, 0700) != 0)
+        return false;
+    for (const auto &entry : item.children)
+        if (!removeTree(child.fd, entry.name, entry, staging))
+            return false;
+    return ::fstatat(dir, name.constData(), &info, AT_SYMLINK_NOFOLLOW) == 0
+        && same(expected, info) && ::unlinkat(dir, name.constData(), AT_REMOVEDIR) == 0;
+}
+
+// Each top-level copy is published as one object. Scan first so progress
+// covers whole folders and a failed copy never turns into a partial move.
+struct Copy {
+    const Progress &progress;
+    const Stat &destination;
+    dev_t sourceDevice;
+    bool verify;
+    qint64 total = 0;
+    qint64 done = 0;
+    QByteArray buffer = QByteArray(256 * 1024, Qt::Uninitialized);
+    QByteArray readback = QByteArray(verify ? buffer.size() : 0, Qt::Uninitialized);
+
+    bool proceed() const { return !progress || progress(done, total); }
+
+    // Return a positive errno on failure, -1 for cancellation, or zero.
+    int scan(int parent, Item &item, int depth = 0)
+    {
+        if (progress && !progress(0, 0))
+            return -1;
+        if (depth > 120 || same(item.original, destination))
+            return ELOOP;
+        if (item.original.st_dev != sourceDevice || !supported(item.original))
+            return EOPNOTSUPP;
+        if (S_ISREG(item.original.st_mode)) {
+            if (item.original.st_size < 0 || item.original.st_size > std::numeric_limits<qint64>::max() - total)
+                return EFBIG;
+            total += item.original.st_size;
+        }
+        if (!S_ISDIR(item.original.st_mode))
+            return 0;
+
+        const int fd = openFolder(parent, item.name);
+        if (fd < 0)
+            return errno;
+        auto *dir = ::fdopendir(fd);
+        if (!dir) {
+            const int error = errno;
+            ::close(fd);
+            return error;
+        }
+        auto close = qScopeGuard([dir] { ::closedir(dir); });
+        Stat info{};
+        if (::fstat(fd, &info) != 0 || !unchanged(info, item.original))
+            return ESTALE;
+        while (true) {
+            errno = 0;
+            const auto *entry = ::readdir(dir);
+            if (!entry)
+                return errno;
+            const QByteArray name(entry->d_name);
+            if (name == "." || name == "..")
+                continue;
+            auto &child = item.children.emplace_back();
+            child.name = name;
+            if (::fstatat(fd, entry->d_name, &child.original, AT_SYMLINK_NOFOLLOW) != 0)
+                return errno;
+            if (const int error = scan(fd, child, depth + 1))
+                return error;
+        }
+    }
+
+    int file(int parent, int target, const QByteArray &name, Item &item)
+    {
+        const Descriptor input(::openat(parent, item.name.constData(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
+        if (input.fd < 0)
+            return errno;
+        Stat check{};
+        if (::fstat(input.fd, &check) != 0 || !unchanged(item.original, check))
+            return ESTALE;
+        const Descriptor output(::openat(target, name.constData(), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600));
+        if (output.fd < 0 || ::fstat(output.fd, &item.staged) != 0)
+            return errno;
+
+        qint64 offset = 0;
+        while (true) {
+            if (!proceed())
+                return -1;
+            const auto n = ::read(input.fd, buffer.data(), buffer.size());
+            if (n < 0) {
+                if (errno == EINTR)
+                    continue;
+                return errno;
+            }
+            if (n == 0)
+                break;
+            if (n > item.original.st_size - offset)
+                return ESTALE;
+            for (ssize_t sent = 0; sent < n;) {
+                const auto written = ::write(output.fd, buffer.constData() + sent, n - sent);
+                if (written < 0 && errno == EINTR)
+                    continue;
+                if (written <= 0)
+                    return written < 0 ? errno : EIO;
+                sent += written;
+            }
+            offset += n;
+            done += n;
+        }
+        if (offset != item.original.st_size || ::fstat(input.fd, &check) != 0 || !unchanged(item.original, check))
+            return ESTALE;
+        if (::fsync(output.fd) != 0)
+            return errno;
+        if (verify) {
+            for (offset = 0; offset < item.original.st_size;) {
+                if (!proceed())
+                    return -1;
+                const auto n = std::min<qint64>(buffer.size(), item.original.st_size - offset);
+                if (::pread(input.fd, buffer.data(), n, offset) != n
+                    || ::pread(output.fd, readback.data(), n, offset) != n
+                    || std::memcmp(buffer.constData(), readback.constData(), n) != 0)
+                    return EIO;
+                offset += n;
+            }
+        }
+        return finish(output.fd, item);
+    }
+
+    int finish(int fd, Item &item)
+    {
+        const timespec times[]{item.original.st_atim, item.original.st_mtim};
+        if (::fchmod(fd, item.original.st_mode & 0777) != 0 || ::futimens(fd, times) != 0
+            || ::fsync(fd) != 0 || ::fstat(fd, &item.staged) != 0)
+            return errno;
+        return 0;
+    }
+
+    int copy(int parent, int target, const QByteArray &name, Item &item)
+    {
+        if (!proceed())
+            return -1;
+        if (!matches(parent, item.name, item.original))
+            return ESTALE;
+        if (S_ISREG(item.original.st_mode))
+            return file(parent, target, name, item);
+        if (S_ISLNK(item.original.st_mode)) {
+            QByteArray text(4096, Qt::Uninitialized);
+            const auto n = ::readlinkat(parent, item.name.constData(), text.data(), text.size());
+            if (n <= 0 || n == text.size())
+                return n < 0 ? errno : ENAMETOOLONG;
+            text.resize(n);
+            if (::symlinkat(text.constData(), target, name.constData()) != 0
+                || ::fstatat(target, name.constData(), &item.staged, AT_SYMLINK_NOFOLLOW) != 0)
+                return errno;
+            QByteArray check(4096, Qt::Uninitialized);
+            if (::readlinkat(target, name.constData(), check.data(), check.size()) != n
+                || std::memcmp(text.constData(), check.constData(), n) != 0)
+                return EIO;
+            return 0;
+        }
+
+        if (::mkdirat(target, name.constData(), 0700) != 0
+            || ::fstatat(target, name.constData(), &item.staged, AT_SYMLINK_NOFOLLOW) != 0)
+            return errno;
+        const Descriptor from(openFolder(parent, item.name));
+        if (from.fd < 0)
+            return errno;
+        const Descriptor to(openFolder(target, name));
+        if (to.fd < 0)
+            return errno;
+        Stat check{};
+        if (::fstat(from.fd, &check) != 0 || !unchanged(item.original, check)
+            || ::fstat(to.fd, &check) != 0 || !same(item.staged, check))
+            return ESTALE;
+        for (auto &child : item.children)
+            if (const int error = copy(from.fd, to.fd, child.name, child))
+                return error;
+        return finish(to.fd, item);
+    }
+};
+
+QVariantMap done(const QString &path, const QString &warning = {})
+{
+    return {{"status", warning.isEmpty() ? "done" : "retained"},
+            {"output", path}, {"message", warning}};
+}
+
+QVariantMap conflict(const QString &path, const Stat &existing, bool replace)
+{
+    return {{"status", "conflict"}, {"output", path}, {"canReplace", replace},
+            {"message", tr("An item with this name already exists.")},
+            {"conflictIdentity", identity(existing)}, {"existing", description(path, existing)}};
+}
+
+// Preserve the displaced object until we know it is the exact file approved
+// for replacement. renameat2 changes ctime even when the data is unchanged.
+int publish(int from, const QByteArray &name, const Stat &incoming, int to,
+            const QByteArray &target, const Stat &existing, bool replace)
+{
+    if (!matches(from, name, incoming))
+        return ESTALE;
+    if (replace && !matches(to, target, existing))
+        return ESTALE;
+    const auto exchange = [&] {
+        return ::renameat2(from, name.constData(), to, target.constData(), RENAME_EXCHANGE);
+    };
+    const int rc = replace ? exchange()
+        : ::renameat2(from, name.constData(), to, target.constData(), RENAME_NOREPLACE);
+    if (rc != 0)
+        return errno;
+    if (replace && !matches(from, name, existing, true)) {
+        if (matches(to, target, incoming, true) && exchange() == 0)
+            return ESTALE;
+        return -1;
+    }
+    if (!matches(to, target, incoming, true) || ::fsync(to) != 0)
+        return -1;
+    if (replace && (!matches(from, name, existing, true)
+                    || ::unlinkat(from, name.constData(), 0) != 0))
+        return -1;
+    return 0;
+}
+
+QString stageName(const QString &token)
+{
+    return QStringLiteral(".hyprshelld-transfer-") + token;
+}
+
+} // namespace
+
+// Creating a sibling changes directory timestamps. Keep folder identifiers
+// stable across those writes, but bind files to the revision the user saw.
+QString identity(const Stat &s)
+{
+    QString key = QStringLiteral("%1:%2:%3").arg(s.st_dev).arg(s.st_ino).arg(s.st_mode & S_IFMT);
+    if (!S_ISDIR(s.st_mode))
+        key += QStringLiteral(":%1:%2:%3").arg(s.st_ctim.tv_sec).arg(s.st_ctim.tv_nsec).arg(s.st_size);
+    return key;
+}
+
+QVariantMap describe(const QString &path)
+{
+    Stat info{};
+    if (!validPath(path) || ::lstat(QFile::encodeName(path).constData(), &info) != 0 || !supported(info))
+        return {};
+    return description(path, info);
+}
+
+QVariantMap perform(const QVariantMap &task, const Progress &progress, const Checkpoint &checkpoint)
+{
+    const auto operation = task.value("operation").toString();
+    const auto decision = task.value("decision", "ask").toString();
+    const auto source = task.value("source").toMap();
+    const auto directory = task.value("destination").toMap();
+    const auto path = source.value("path").toString();
+    const auto destination = directory.value("path").toString();
+    const bool moving = operation == "move" || operation == "rename";
+    const bool link = operation == "link";
+    const bool duplicate = operation == "duplicate";
+    if ((!moving && !link && !duplicate && operation != "copy")
+        || (decision != "ask" && decision != "replace" && decision != "keep" && decision != "skip")
+        || !validPath(path) || path == "/" || !validPath(destination))
+        return failure(EINVAL);
+    if (decision == "skip")
+        return {{"status", "skipped"}, {"message", tr("Skipped.")}};
+
+    const auto slash = path.lastIndexOf('/');
+    const auto parent = slash == 0 ? QStringLiteral("/") : path.left(slash);
+    const auto sourceName = path.mid(slash + 1);
+    QString name = task.value("name").toString();
+    if (name.isEmpty() && operation != "rename")
+        name = sourceName;
+    if (name.trimmed().isEmpty() || name == "." || name == ".." || name.contains('/')
+        || name.contains(QChar::Null) || !name.isValidUtf16() || name.toUtf8().size() > 255)
+        return failure(EINVAL);
+
+    const Descriptor from(::open(QFile::encodeName(parent).constData(), O_DIRECTORY | O_RDONLY | O_CLOEXEC));
+    if (from.fd < 0)
+        return failure(errno);
+    const Descriptor to(openFolder(AT_FDCWD, QFile::encodeName(destination)));
+    if (to.fd < 0)
+        return failure(errno);
+
+    Item item;
+    item.name = QFile::encodeName(sourceName);
+    Stat start{}, end{};
+    if (::fstat(from.fd, &start) != 0 || ::fstat(to.fd, &end) != 0
+        || ::fstatat(from.fd, item.name.constData(), &item.original, AT_SYMLINK_NOFOLLOW) != 0)
+        return failure(errno);
+    if (!supported(item.original) || identity(item.original) != source.value("identity").toString()
+        || identity(end) != directory.value("identity").toString())
+        return failure(ESTALE);
+    if (operation == "rename" && !same(start, end))
+        return failure(EINVAL);
+    const bool self = same(start, end) && name == sourceName;
+    if (self && moving)
+        return done(path);
+    if (!link && S_ISDIR(item.original.st_mode) && inside(to.fd, item.original))
+        return failure(ELOOP);
+
+    Stat existing{};
+    const bool exists = ::fstatat(to.fd, QFile::encodeName(name).constData(), &existing, AT_SYMLINK_NOFOLLOW) == 0;
+    if (!exists && errno != ENOENT)
+        return failure(errno);
+    const bool replace = decision == "replace";
+    const bool canReplace = !link && !duplicate && S_ISREG(item.original.st_mode)
+        && S_ISREG(existing.st_mode) && !same(item.original, existing);
+    if (replace) {
+        if (!canReplace || task.value("conflictIdentity").toString() != identity(existing))
+            return failure(ESTALE);
+    } else if (exists) {
+        if (decision != "keep" && !duplicate && !(link && self))
+            return conflict(QDir(destination).filePath(name), existing, canReplace);
+        name = numberedName(to.fd, name, S_ISDIR(item.original.st_mode));
+        if (name.isEmpty())
+            return failure(EEXIST);
+    }
+
+    const auto target = QFile::encodeName(name);
+    const auto output = QDir(destination).filePath(name);
+    const auto uuid = QUuid::fromString(task.value("token").toString());
+    const auto stage = stageName((uuid.isNull() ? QUuid::createUuid() : uuid).toString(QUuid::WithoutBraces));
+    const auto stagePath = QDir(destination).filePath(stage);
+    if (checkpoint && !checkpoint({{"output", output}, {"stage", stagePath}}))
+        return failure(EIO);
+    if (progress && !progress(0, 0))
+        return failure(0);
+
+    auto stillHere = [&] {
+        return currentFolder(parent, start) && currentFolder(destination, end)
+            && matches(from.fd, item.name, item.original);
+    };
+    if (!stillHere())
+        return failure(ESTALE);
+    if (moving) {
+        const int error = publish(from.fd, item.name, item.original, to.fd, target, existing, replace);
+        if (error == 0) {
+            if (::fsync(from.fd) != 0)
+                return done(output, tr("Moved. The source folder could not be synchronized."));
+            return done(output);
+        }
+        if (error == -1)
+            return done(output, tr("Check both locations. The move could not be confirmed."));
+        if (error != EXDEV || operation == "rename")
+            return failure(error);
+    }
+
+    Copy copy{progress, end, item.original.st_dev, moving};
+    if (!link) {
+        if (const int error = copy.scan(from.fd, item))
+            return failure(std::max(error, 0));
+    }
+    if (!stillHere())
+        return failure(ESTALE);
+
+    const auto hidden = stage.toLatin1();
+    if (::mkdirat(to.fd, hidden.constData(), 0700) != 0)
+        return failure(errno);
+    const Descriptor staging(openFolder(to.fd, hidden));
+    Stat created{};
+    if (staging.fd < 0 || ::fstat(staging.fd, &created) != 0)
+        return failure(errno);
+    const QByteArray payload("item");
+    bool published = false;
+    auto cleanup = qScopeGuard([&] {
+        if (!published)
+            removeTree(staging.fd, payload, item, true);
+        Stat check{};
+        if (::fstatat(to.fd, hidden.constData(), &check, AT_SYMLINK_NOFOLLOW) == 0 && same(created, check))
+            ::unlinkat(to.fd, hidden.constData(), AT_REMOVEDIR);
+    });
+
+    if (link) {
+        if (::symlinkat(QFile::encodeName(path).constData(), staging.fd, payload.constData()) != 0
+            || ::fstatat(staging.fd, payload.constData(), &item.staged, AT_SYMLINK_NOFOLLOW) != 0)
+            return failure(errno);
+    } else {
+        if (const int error = copy.copy(from.fd, staging.fd, payload, item))
+            return failure(std::max(0, error));
+    }
+    if (!copy.proceed())
+        return failure(0);
+    if (!stillHere() || !sameTree(from.fd, item.name, item, false)
+        || !sameTree(staging.fd, payload, item, true))
+        return failure(ESTALE);
+    if (::fsync(staging.fd) != 0)
+        return failure(errno);
+    // Verifying a large tree can outlast a cancellation request.
+    if (!copy.proceed())
+        return failure(0);
+    if (!stillHere())
+        return failure(ESTALE);
+    const int error = publish(staging.fd, payload, item.staged, to.fd, target, existing, replace);
+    if (error > 0)
+        return failure(error);
+    published = true;
+    if (error < 0)
+        return done(output, tr("Check the destination and any recovery data in %1. Original retained.").arg(stagePath));
+    if (moving) {
+        if (!stillHere() || !sameTree(to.fd, target, item, true, true)
+            || !sameTree(from.fd, item.name, item, false)
+            || !removeTree(from.fd, item.name, item, false))
+            return done(output, tr("Copied. Some or all of the original remains in the source folder."));
+        if (::fsync(from.fd) != 0)
+            return done(output, tr("Copied. The source folder could not be synchronized."));
+    }
+    return done(output);
+}
+
+QString recover(const QVariantMap &task, const QVariantMap &checkpoint)
+{
+    const auto stage = checkpoint.value("stage").toString();
+    const auto folder = task.value("destination").toMap().value("path").toString();
+    const auto token = QUuid::fromString(task.value("token").toString());
+    if (validPath(folder) && !token.isNull()
+        && stage == QDir(folder).filePath(stageName(token.toString(QUuid::WithoutBraces)))
+        && QFileInfo::exists(stage))
+        return tr("Interrupted. Review the original, destination and recovery folder %1 before retrying.").arg(stage);
+    return tr("Interrupted. Check the original and destination before retrying.");
+}
+
+} // namespace HyprShelld::Transfers

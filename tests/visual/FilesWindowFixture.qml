@@ -9,6 +9,8 @@ ApplicationWindow {
     id: window
     required property var files
     required property var opener
+    required property var actions
+    required property var transfers
     property string style: "fluid"
     property string mode: "light"
 
@@ -35,5 +37,7 @@ ApplicationWindow {
         anchors.fill: parent
         files: window.files
         opener: window.opener
+        actions: window.actions
+        transfers: window.transfers
     }
 }

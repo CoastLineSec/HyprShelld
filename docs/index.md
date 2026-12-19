@@ -73,7 +73,7 @@ packages, add a compatible widget to the bar, and update or remove it.
 
 ### Applications
 
-- [Files](files.md) — browse local folders, switch views, rename items and choose an application to open a document.
+- [Files](files.md) — browse folders, copy paths, rename groups of files, move items and resolve transfer conflicts.
 - [Calendard](calendard.md) — local and connected calendars, event editing and
   preferences, with optional enablement and shared desktop appearance.
 - [Contactsd](contactsd.md) — organize local and online address books, share

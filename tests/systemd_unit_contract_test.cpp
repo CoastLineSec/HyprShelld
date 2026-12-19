@@ -200,7 +200,7 @@ private slots:
         QCOMPARE(activation.words("D-BUS Service", "Exec"), QStringList{QStringLiteral(HYPRSHELLD_INSTALL_ACCOUNTSD)});
     }
 
-    void filesRunsOnlyAsAnOnDemandWindow()
+    void filesAndItsWorkerStartOnDemand()
     {
         const auto unitRoot = QStringLiteral(HYPRSHELLD_SYSTEMD_UNIT_DIR) + QLatin1Char('/');
         const IniFile unit(unitRoot + QStringLiteral("hyprshelld-files.service"));
@@ -219,7 +219,14 @@ private slots:
             + QStringLiteral("/hyprshelld-files");
         QCOMPARE(unit.words("Service", "ExecStart"),
                  (QStringList{executable, QStringLiteral("--run-service")}));
-        QVERIFY(!QFileInfo::exists(unitRoot + QStringLiteral("hyprshelld-filesd.service")));
+        const IniFile worker(unitRoot + QStringLiteral("hyprshelld-filesd.service"));
+        QVERIFY2(worker.error().isEmpty(), qPrintable(worker.error()));
+        QVERIFY(!worker.hasSection("Install"));
+        QCOMPARE(worker.words("Unit", "PartOf"), QStringList{"graphical-session.target"});
+        QCOMPARE(worker.words("Service", "BusName"), QStringList{"org.hyprshelld.Files1"});
+        QCOMPARE(worker.words("Service", "ExecStart"), QStringList{executable + "d"});
+        QCOMPARE(worker.words("Service", "UMask"), QStringList{"0077"});
+        QCOMPARE(worker.words("Service", "Restart"), QStringList{"on-failure"});
     }
 
     void onDemandApplicationsHaveSeparateWindowAndEngineLifetimes_data()

@@ -19,6 +19,8 @@ inline constexpr auto contactsdId = "io.github.coastlinesec.hyprshelld.contactsd
 inline constexpr auto contactsdBus = "org.hyprshelld.ContactsApp1";
 inline constexpr auto contactsdPath = "/org/hyprshelld/ContactsApp1";
 inline constexpr auto filesId = "io.github.coastlinesec.hyprshelld.files";
+inline constexpr auto filesEngineBus = "org.hyprshelld.Files1";
+inline constexpr auto filesEnginePath = "/org/hyprshelld/Files1";
 inline constexpr auto filesBus = "org.hyprshelld.FilesApp1";
 inline constexpr auto filesPath = "/org/hyprshelld/FilesApp1";
 

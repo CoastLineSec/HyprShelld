@@ -155,6 +155,7 @@ set(required_files
     "${bin_root}/hyprshelld-email"
     "${bin_root}/hyprshelld-contacts"
     "${bin_root}/hyprshelld-files"
+    "${bin_root}/hyprshelld-filesd"
     "${bin_root}/hyprshelld-emaild"
     "${bin_root}/hyprshelld-contactsd"
     "${bin_root}/hyprshelld-colors"
@@ -267,6 +268,7 @@ set(required_files
     "${systemd_root}/hyprshelld-email.service"
     "${systemd_root}/hyprshelld-contacts.service"
     "${systemd_root}/hyprshelld-files.service"
+    "${systemd_root}/hyprshelld-filesd.service"
     "${systemd_root}/hyprshelld-emaild.service"
     "${systemd_root}/hyprshelld-contactsd.service"
     "${systemd_root}/hyprshelld-notificationd.service"
@@ -342,6 +344,7 @@ set(required_files
     "${data_root}/hyprshelld/dbus/org.hyprshelld.Contacts1.xml"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.ContactsApp1.xml"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.FilesApp1.xml"
+    "${data_root}/hyprshelld/dbus/org.hyprshelld.Files1.xml"
     "${data_root}/hyprshelld/hyprland/action-catalog-v1.json"
     "${data_root}/hyprshelld/hyprland/action-catalog-v2.json"
     "${data_root}/hyprshelld/hyprland/config-catalog-v1.json"
@@ -736,7 +739,7 @@ if(NOT files_desktop_contents MATCHES "/hyprshelld-files\n"
     message(FATAL_ERROR "The Files entry must launch without claiming a default handler")
 endif()
 file(GET_RUNTIME_DEPENDENCIES
-    EXECUTABLES "${bin_root}/hyprshelld-files"
+    EXECUTABLES "${bin_root}/hyprshelld-files" "${bin_root}/hyprshelld-filesd"
     RESOLVED_DEPENDENCIES_VAR files_resolved_dependencies
     UNRESOLVED_DEPENDENCIES_VAR files_unresolved_dependencies)
 if(files_unresolved_dependencies)

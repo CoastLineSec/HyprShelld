@@ -1,11 +1,14 @@
 #include "file_model.h"
+#include "transfer_engine.h"
 
 #include <QCollator>
 #include <QDateTime>
 #include <QDir>
+#include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <QFutureWatcher>
 #include <QMimeDatabase>
+#include <QSet>
 #include <QScopeGuard>
 #include <QStandardPaths>
 #include <QTimer>
@@ -32,6 +35,19 @@ struct Identity {
     dev_t device;
     ino_t inode;
     timespec changed;
+    mode_t mode;
+    off_t size;
+
+    QString key() const
+    {
+        struct stat info{};
+        info.st_dev = device;
+        info.st_ino = inode;
+        info.st_ctim = changed;
+        info.st_mode = mode;
+        info.st_size = size;
+        return Transfers::identity(info);
+    }
 };
 
 struct Item {
@@ -117,7 +133,7 @@ bool sameItem(int fd, const Item &item, bool requireUnchanged)
         || current.st_dev != item.id.device || current.st_ino != item.id.inode)
         return false;
     // A download into a subfolder changes its ctime without notifying the parent.
-    // Only a rename needs the exact revision the user reviewed.
+    // Destructive edits also check the revision the user reviewed.
     return !requireUnchanged || (current.st_ctim.tv_sec == item.id.changed.tv_sec
                                  && current.st_ctim.tv_nsec == item.id.changed.tv_nsec);
 }
@@ -159,7 +175,7 @@ void scan(QPromise<Folder> &promise, const QString &path, bool hidden, const QSt
                 folder.items.append(item);
             continue;
         }
-        item.id = {info.st_dev, info.st_ino, info.st_ctim};
+        item.id = {info.st_dev, info.st_ino, info.st_ctim, info.st_mode, info.st_size};
         item.modified = info.st_mtim.tv_sec * 1000 + info.st_mtim.tv_nsec / 1000000;
         item.link = S_ISLNK(info.st_mode);
         // Unrepresentable names must never address a different entry after UTF-8 conversion.
@@ -308,6 +324,110 @@ QVariantMap FileModel::entry(int row) const
             result.insert(QString::fromLatin1(it.value()), data(index(row), it.key()));
     }
     return result;
+}
+
+QVariantList FileModel::snapshot(const QVariantList &rows) const
+{
+    QVariantList saved;
+    if (!d->enabled || !valid())
+        return saved;
+    const QDir current(path());
+    for (const auto &value : rows) {
+        bool ok = false;
+        const int row = value.toInt(&ok);
+        if (ok && row >= 0 && row < count()) {
+            const auto &item = d->folder.items.at(row);
+            if (item.usable)
+                saved.append(QVariantMap{{"path", current.filePath(item.name)}, {"identity", item.id.key()}});
+        }
+    }
+    return saved;
+}
+
+QVariantList FileModel::reselect(const QVariantList &saved) const
+{
+    if (!d->enabled || !valid() || saved.isEmpty())
+        return {};
+    QHash<QString, QString> byName;
+    const QString prefix = path() == "/" ? path() : path() + '/';
+    for (const auto &value : saved) {
+        const auto source = value.toMap();
+        const auto from = source.value("path").toString();
+        if (from.startsWith(prefix))
+            byName.insert(from.mid(prefix.size()), source.value("identity").toString());
+    }
+    QVariantList rows;
+    for (int i = 0; !byName.isEmpty() && i < count(); ++i) {
+        const auto &item = d->folder.items.at(i);
+        if (!item.usable)
+            continue;
+        const auto key = byName.take(item.name);
+        if (!key.isEmpty() && item.id.key() == key)
+            rows.append(i);
+    }
+    return rows;
+}
+
+QVariantList FileModel::sources(const QVariantList &rows)
+{
+    if (!d->enabled || !valid() || busy() || d->edit || rows.isEmpty())
+        return {};
+    if (rows.size() > Transfers::MaxItems) {
+        setError(tr("Select at most %1 items at a time.").arg(Transfers::MaxItems));
+        return {};
+    }
+    const auto stream = d->folder.reopen(path());
+    QVariantList result;
+    QSet<int> seen;
+    for (const auto &value : rows) {
+        bool ok = false;
+        const int row = value.toInt(&ok);
+        if (!stream || !ok || row != value.toDouble() || row < 0 || row >= count() || seen.contains(row)) {
+            setError(changed());
+            return {};
+        }
+        seen.insert(row);
+        const auto &item = d->folder.items.at(row);
+        const auto source = Transfers::describe(QDir(path()).filePath(item.name));
+        if (!item.usable || source.value("identity").toString() != item.id.key()) {
+            setError(tr("A selected item changed or cannot be transferred. Refresh and try again."));
+            return {};
+        }
+        result.append(source);
+    }
+    if (!sameFolder(path(), ::dirfd(stream.get()))) {
+        setError(changed());
+        return {};
+    }
+    clearError();
+    return result;
+}
+
+QVariantMap FileModel::destination(int row)
+{
+    if (!d->enabled || !valid() || busy() || d->edit)
+        return {};
+    const auto stream = d->folder.reopen(path());
+    if (!stream || row < -1 || row >= count()) {
+        setError(changed());
+        return {};
+    }
+    const auto *item = row < 0 ? nullptr : &d->folder.items.at(row);
+    if (item && (!item->usable || !item->directory)) {
+        setError(tr("Choose a folder for this operation."));
+        return {};
+    }
+    // Preserve links as sources, but bind work on a linked folder to its target.
+    const auto target = item ? QDir(path()).filePath(item->name) : path();
+    const auto folder = Transfers::describe(QFileInfo(target).canonicalFilePath());
+    const int fd = ::dirfd(stream.get());
+    if (!folder.value("folder").toBool() || !sameFolder(path(), fd)
+        || (item && !sameItem(fd, *item, item->link))) {
+        setError(changed());
+        return {};
+    }
+    clearError();
+    return folder;
 }
 
 int FileModel::count() const { return d->folder.items.size(); }

@@ -1,12 +1,23 @@
+qt_add_library(hyprshelld-transfers STATIC
+    transfer_engine.cpp transfer_engine.h transfer_queue.cpp transfer_queue.h)
+target_include_directories(hyprshelld-transfers PUBLIC "${PROJECT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(hyprshelld-transfers PUBLIC Qt6::Core)
+qt_add_executable(hyprshelld-filesd worker_main.cpp)
+target_link_libraries(hyprshelld-filesd PRIVATE Qt6::Concurrent hyprshelld-transfers hyprshelld-application-gate)
+install(TARGETS hyprshelld-filesd RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+
 qt_add_library(hyprshelld-files-core STATIC
+    file_actions.cpp file_actions.h
     file_model.cpp file_model.h document_opener.cpp document_opener.h)
 target_include_directories(hyprshelld-files-core PUBLIC "${PROJECT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(hyprshelld-files-core PUBLIC Qt6::Core PRIVATE Qt6::Concurrent PkgConfig::CalendarAppGio)
+target_link_libraries(hyprshelld-files-core PUBLIC Qt6::Core hyprshelld-transfers PRIVATE Qt6::Gui Qt6::Concurrent PkgConfig::CalendarAppGio PkgConfig::Systemd)
 
 qt_add_executable(hyprshelld-files main.cpp)
+add_dependencies(hyprshelld-files hyprshelld-filesd)
 qt_add_qml_module(hyprshelld-files
     URI HyprShelld.Files
-    QML_FILES Main.qml FilesView.qml FileBrowser.qml FileIcon.qml FileDialogs.qml)
+    QML_FILES Main.qml FilesView.qml FileBrowser.qml FileIcon.qml FileDialogs.qml
+        FileOperations.qml TransfersDialog.qml)
 target_link_libraries(hyprshelld-files PRIVATE
     Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 hyprshelld-files-core
     hyprshelld-application-lifecycle hyprshelld-client hyprshelld-ui)

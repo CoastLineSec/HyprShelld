@@ -41,6 +41,7 @@ set(
     hyprshelld-contacts.service.in
     hyprshelld-contactsd.service.in
     hyprshelld-files.service.in
+    hyprshelld-filesd.service.in
     hyprshelld-notificationd.service.in
     hyprshelld-bard.service.in
     hyprshelld-launcherd.service.in
@@ -226,6 +227,7 @@ install(
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Contacts1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.ContactsApp1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.FilesApp1.xml"
+        "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Files1.xml"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/dbus"
 )
 
