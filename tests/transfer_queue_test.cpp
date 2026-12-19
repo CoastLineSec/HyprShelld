@@ -3,6 +3,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QLockFile>
 #include <QFile>
 #include <QJsonDocument>
 #include <QProcess>
@@ -74,6 +75,29 @@ private slots:
         destination = Transfers::describe(dest);
     }
 
+    void idleAndDuplicateWorkers()
+    {
+        // Drive-only activations can run before a first local transfer.
+        QCOMPARE(runTransferWorker(), 0);
+        QVERIFY(!QFileInfo::exists(folder));
+
+        TransferQueue queue;
+        queue.setLauncher([] { return true; });
+        queue.setEnabled(true);
+        QVERIFY(queue.enqueue("move", sources, destination));
+        queue.setEnabled(false);
+        {
+            QLockFile active(folder + "/worker.lock");
+            QLockFile writing(folder + "/queue.lock");
+            QVERIFY(active.tryLock() && writing.tryLock());
+            QCOMPARE(runTransferWorker(), 0);
+            QCOMPARE(get(a), "first");
+        }
+        QCOMPARE(runTransferWorker(), 0);
+        QCOMPARE(get(dest + "/a.txt"), "first");
+        QCOMPARE(get(dest + "/b.txt"), "second");
+    }
+
     void workerSurvivesWindowClose()
     {
         QProcess worker;
@@ -143,6 +167,45 @@ private slots:
         QCOMPARE(get(dest + "/a.txt"), "old a");
         QVERIFY(!QFileInfo::exists(b));
         QCOMPARE(get(dest + "/b.txt"), "second");
+    }
+
+    void keepBothReservesLaterTargets()
+    {
+        const auto later = QFileInfo(a).dir().filePath("a (2).txt");
+        QVERIFY(put(later, "third"));
+        QVERIFY(put(dest + "/a.txt", "old first"));
+        QVERIFY(put(dest + "/b.txt", "old second"));
+        sources.append(Transfers::describe(later));
+        TransferQueue queue;
+        queue.setLauncher(launch);
+        queue.setEnabled(true);
+        QVERIFY(queue.enqueue("move", sources, destination));
+        QTRY_COMPARE(status(queue), "conflict");
+        queue.resolve(jobId(queue), "keep", false);
+        QTRY_COMPARE(status(queue), "conflict");
+        QCOMPARE(first(queue).value("source"), b);
+        queue.resolve(jobId(queue), "replace", true);
+        QTRY_COMPARE(status(queue), "done");
+        QCOMPARE(get(dest + "/a.txt"), "old first");
+        QCOMPARE(get(dest + "/b.txt"), "second");
+        QCOMPARE(get(dest + "/a (2).txt"), "third");
+        QCOMPARE(get(dest + "/a (3).txt"), "first");
+    }
+
+    void busyJournalIsPolledAgain()
+    {
+        TransferQueue queue;
+        queue.setLauncher([] { return true; });
+        queue.setEnabled(true);
+        QVERIFY(queue.enqueue("copy", sources, destination));
+        QLockFile held(folder + "/queue.lock");
+        QVERIFY(held.tryLock());
+        QTest::qWait(350);
+        held.unlock();
+        QCOMPARE(runTransferWorker(), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(status(queue), "done", 1600);
+        QVERIFY(queue.error().isEmpty());
+        QCOMPARE(get(dest + "/a.txt"), "first");
     }
 
     void changedConflictCannotBeOverwritten()

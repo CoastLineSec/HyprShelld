@@ -331,6 +331,27 @@ private slots:
         QCOMPARE(contents(small.path()), QStringList{"target"});
     }
 
+    void crossFilesystemHardlinks()
+    {
+        QTemporaryDir source, other(QDir::current().filePath("files-links-XXXXXX"));
+        QVERIFY(source.isValid() && other.isValid());
+        struct stat first{}, second{};
+        QVERIFY(!::stat(QFile::encodeName(source.path()).constData(), &first));
+        QVERIFY(!::stat(QFile::encodeName(other.path()).constData(), &second));
+        if (first.st_dev == second.st_dev)
+            QSKIP("A second writable file system is required.");
+        const auto tree = source.filePath("tree");
+        QVERIFY(QDir().mkpath(tree + "/sub"));
+        QVERIFY(writeFile(tree + "/one", "contents"));
+        QVERIFY(!::link(QFile::encodeName(tree + "/one").constData(),
+                        QFile::encodeName(tree + "/sub/two").constData()));
+        const auto moved = perform(request("move", tree, other.path()));
+        QCOMPARE(readFile(other.filePath("tree/one")), "contents");
+        QCOMPARE(readFile(other.filePath("tree/sub/two")), "contents");
+        QCOMPARE(moved.value("status"), "done");
+        QVERIFY(!QDir(tree).exists());
+    }
+
     void crossFilesystem()
     {
         QTemporaryDir source;

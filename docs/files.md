@@ -137,12 +137,15 @@ When a name is taken, compare the incoming and existing items. Choose
 **Keep both** for a distinct name or **Skip** to leave the existing item
 alone. For eligible regular files, **Replace…** asks for confirmation.
 Replacement cannot be undone. **Apply to remaining conflicts** applies
-only to this transfer. Files never merges conflicting folders.
+only to this transfer. **Keep both** skips names reserved for other items
+in the same batch. Files never merges conflicting folders.
 
 If a transfer was interrupted, check the original and destination before
 choosing **Retry**. Use **Ctrl+H** to check any hidden
 `.hyprshelld-transfer-…` folder mentioned in the message for recovery data.
 Files may leave the original in place if it cannot verify a move.
+Copying a folder or moving it across filesystems creates independent copies
+of hard-linked files. Editing one copy will no longer change the others.
 
 Files keeps transfer records, including paths, in your private state
 directory, normally `~/.local/state/hyprshelld/files/transfers`. It retains

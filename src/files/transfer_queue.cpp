@@ -90,18 +90,29 @@ public:
     QLockFile lock{dir + "/queue.lock"};
     QVariantList rows;
 
-    bool open(bool create = false)
+    enum class Directory { Ready, Missing, Error };
+
+    Directory openDirectory(bool create = false)
     {
         if (dir.isEmpty())
-            return false;
+            return Directory::Error;
         if (create && !QDir().mkpath(dir, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner))
-            return false;
+            return Directory::Error;
         fd = ::open(QFile::encodeName(dir).constData(), O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW);
+        if (fd < 0)
+            return errno == ENOENT ? Directory::Missing : Directory::Error;
         struct stat info{};
-        if (fd < 0 || ::fstat(fd, &info) != 0 || info.st_uid != ::geteuid() || (info.st_mode & 0077))
+        if (::fstat(fd, &info) != 0 || info.st_uid != ::geteuid() || (info.st_mode & 0077))
+            return Directory::Error;
+        return Directory::Ready;
+    }
+
+    bool open(bool create = false, int waitMs = 500)
+    {
+        if (fd < 0 && openDirectory(create) != Directory::Ready)
             return false;
         lock.setStaleLockTime(0);
-        if (!lock.tryLock(500))
+        if (!lock.tryLock(waitMs))
             return false;
         bool absent = false;
         const auto data = read("queue.json", maxJournal, &absent);
@@ -307,6 +318,7 @@ struct Plan {
     QString id;
     QVariantList items;
     QVariantMap destination;
+    QSet<QString> reservedNames;
     bool load(const Journal &journal, const Job &job)
     {
         const auto requested = job.value("id").toString();
@@ -322,6 +334,11 @@ struct Plan {
         if (items.size() != job.value("total").toInt() || !validDescription(destination)
             || plan.value("operation") != job.value("operation") || plan.value("id") != requested)
             return false;
+        // A Keep both suffix must never claim a later item's planned name.
+        // Otherwise Replace remaining could erase a result of this very move.
+        reservedNames.clear();
+        for (const auto &item : std::as_const(items))
+            reservedNames.insert(item.toMap().value("name").toString().toCaseFolded());
         id = requested;
         return true;
     }
@@ -338,10 +355,17 @@ int runTransferWorker()
         QVariantMap task;
         {
             Journal journal;
+            if (!worker.isLocked()) {
+                // A drive-only activation may have no local queue yet. A
+                // duplicate wake must not contend with the active writer.
+                const auto dir = journal.openDirectory();
+                if (dir != Journal::Directory::Ready)
+                    return dir == Journal::Directory::Missing ? 0 : 1;
+                if (!worker.tryLock())
+                    return worker.error() == QLockFile::LockFailedError ? 0 : 1;
+            }
             if (!journal.open())
                 return 1;
-            if (!worker.isLocked() && !worker.tryLock())
-                return worker.error() == QLockFile::LockFailedError ? 0 : 1;
 
             const auto next = std::find_if(journal.rows.cbegin(), journal.rows.cend(), [](const auto &row) {
                 return runnable(row.toMap().value("status").toString());
@@ -374,6 +398,7 @@ int runTransferWorker()
                 current["output"] = QString();
             }
             task = makeTask(current, item, plan.destination);
+            task["reservedNames"] = QVariant::fromValue(plan.reservedNames);
             if (interrupted) {
                 current["status"] = "interrupted";
                 current["message"] = Transfers::recover(task, current.value("checkpoint").toMap());
@@ -529,6 +554,7 @@ bool TransferQueue::enqueue(const QString &operation, const QVariantList &source
             return false;
         }
     }
+    setPending(true);
     refresh();
     return true;
 }
@@ -538,6 +564,7 @@ void TransferQueue::modify(const QString &id, const std::function<bool(Job &)> &
     if (!enabled_)
         return;
     clearError();
+    bool queued = false;
     {
         Journal journal;
         if (!journal.open()) {
@@ -548,6 +575,7 @@ void TransferQueue::modify(const QString &id, const std::function<bool(Job &)> &
         if (index >= 0) {
             auto job = journal.rows[index].toMap();
             if (change(job)) {
+                queued = job.value("status") == "queued";
                 if (job.isEmpty())
                     journal.rows.removeAt(index);
                 else
@@ -559,6 +587,8 @@ void TransferQueue::modify(const QString &id, const std::function<bool(Job &)> &
             }
         }
     }
+    if (queued)
+        setPending(true);
     refresh();
 }
 
@@ -710,7 +740,14 @@ void TransferQueue::refresh()
     bool running = false;
     {
         Journal journal;
-        if (!journal.open()) {
+        if (!journal.open(false, 0)) {
+            // A worker may be committing a receipt. Keep the last snapshot
+            // and retry on the next tick without stalling the window.
+            if (journal.lock.error() == QLockFile::LockFailedError) {
+                if (!poll_.isActive())
+                    poll_.start();
+                return;
+            }
             poll_.stop();
             publish({});
             setError(storageError());

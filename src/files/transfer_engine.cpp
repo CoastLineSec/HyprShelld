@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QScopeGuard>
+#include <QSet>
 #include <QUuid>
 
 #include <algorithm>
@@ -147,7 +148,7 @@ bool inside(int destination, const Stat &source)
     return true;
 }
 
-QString numberedName(int dir, const QString &name, bool folder)
+QString numberedName(int dir, const QString &name, bool folder, const QSet<QString> &reserved)
 {
     const auto dot = folder ? -1 : name.lastIndexOf('.');
     auto suffix = dot > 0 ? name.mid(dot) : QString();
@@ -159,6 +160,8 @@ QString numberedName(int dir, const QString &name, bool folder)
         while (stem.toUtf8().size() + ending.toUtf8().size() > 255)
             stem.chop(stem.back().isLowSurrogate() ? 2 : 1);
         const auto candidate = stem + ending;
+        if (reserved.contains(candidate.toCaseFolded()))
+            continue;
         Stat found{};
         if (::fstatat(dir, QFile::encodeName(candidate).constData(), &found, AT_SYMLINK_NOFOLLOW) != 0)
             return errno == ENOENT ? candidate : QString();
@@ -191,24 +194,39 @@ bool sameTree(int dir, const QByteArray &name, const Item &item, bool copy, bool
 
 // A directory may gain new entries after it was scanned. Remove only
 // explicitly recorded children and let rmdir refuse a nonempty folder.
-bool removeTree(int dir, const QByteArray &name, const Item &item, bool staging)
+bool removeTree(int dir, const QByteArray &name, const Item &item, bool staging,
+                QHash<ino_t, Stat> &links)
 {
-    const auto &expected = staging ? item.staged : item.original;
+    const auto expected = staging ? item.staged : links.value(item.original.st_ino, item.original);
     if (!expected.st_mode)
         return true;
     Stat info{};
     if (::fstatat(dir, name.constData(), &info, AT_SYMLINK_NOFOLLOW) != 0 || !same(expected, info)
         || (!staging && !unchanged(expected, info)))
         return false;
-    if (!S_ISDIR(info.st_mode))
-        return ::unlinkat(dir, name.constData(), 0) == 0;
+    if (!S_ISDIR(info.st_mode)) {
+        if (staging || info.st_nlink == 1)
+            return ::unlinkat(dir, name.constData(), 0) == 0;
+
+        // Unlinking one name changes ctime on every remaining hard link.
+        // Track our own revision through the open inode, keeping the usual
+        // stale-file checks for subsequent entries on this source device.
+        const Descriptor file(::openat(dir, name.constData(), O_PATH | O_NOFOLLOW | O_CLOEXEC));
+        Stat after{};
+        if (file.fd < 0 || ::fstat(file.fd, &after) || !unchanged(info, after)
+            || ::unlinkat(dir, name.constData(), 0) || ::fstat(file.fd, &after)
+            || after.st_nlink + 1 != info.st_nlink || !unchanged(info, after, true))
+            return false;
+        links.insert(info.st_ino, after);
+        return true;
+    }
     const Descriptor child(openFolder(dir, name));
     if (child.fd < 0 || ::fstat(child.fd, &info) != 0 || !same(expected, info))
         return false;
     if (staging && ::fchmod(child.fd, 0700) != 0)
         return false;
     for (const auto &entry : item.children)
-        if (!removeTree(child.fd, entry.name, entry, staging))
+        if (!removeTree(child.fd, entry.name, entry, staging, links))
             return false;
     return ::fstatat(dir, name.constData(), &info, AT_SYMLINK_NOFOLLOW) == 0
         && same(expected, info) && ::unlinkat(dir, name.constData(), AT_REMOVEDIR) == 0;
@@ -516,7 +534,8 @@ QVariantMap perform(const QVariantMap &task, const Progress &progress, const Che
     } else if (exists) {
         if (decision != "keep" && !duplicate && !(link && self))
             return conflict(QDir(destination).filePath(name), existing, canReplace);
-        name = numberedName(to.fd, name, S_ISDIR(item.original.st_mode));
+        name = numberedName(to.fd, name, S_ISDIR(item.original.st_mode),
+                            task.value("reservedNames").value<QSet<QString>>());
         if (name.isEmpty())
             return failure(EEXIST);
     }
@@ -567,9 +586,10 @@ QVariantMap perform(const QVariantMap &task, const Progress &progress, const Che
         return failure(errno);
     const QByteArray payload("item");
     bool published = false;
+    QHash<ino_t, Stat> links;
     auto cleanup = qScopeGuard([&] {
         if (!published)
-            removeTree(staging.fd, payload, item, true);
+            removeTree(staging.fd, payload, item, true, links);
         Stat check{};
         if (::fstatat(to.fd, hidden.constData(), &check, AT_SYMLINK_NOFOLLOW) == 0 && same(created, check))
             ::unlinkat(to.fd, hidden.constData(), AT_REMOVEDIR);
@@ -604,7 +624,7 @@ QVariantMap perform(const QVariantMap &task, const Progress &progress, const Che
     if (moving) {
         if (!stillHere() || !sameTree(to.fd, target, item, true, true)
             || !sameTree(from.fd, item.name, item, false)
-            || !removeTree(from.fd, item.name, item, false))
+            || !removeTree(from.fd, item.name, item, false, links))
             return done(output, tr("Copied. Some or all of the original remains in the source folder."));
         if (::fsync(from.fd) != 0)
             return done(output, tr("Copied. The source folder could not be synchronized."));
