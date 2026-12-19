@@ -17,7 +17,7 @@
 
 namespace HyprShelld::Accounts {
 namespace {
-const QStringList supportedProviders{"nextcloud"};
+const QStringList supportedProviders{"nextcloud", "fastmail"};
 
 QString receipt(const QJsonArray &values)
 {
