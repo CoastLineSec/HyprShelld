@@ -232,6 +232,27 @@ void advance(Job &job, const QVariantMap &result)
     job["message"] = result.value("message").toString();
     job["output"] = result.value("output").toString();
     const auto decision = job.value("decision").toString();
+    // A short receipt allows a reversible group to be undone in the current session.
+    // Never offer undo for replacement, partial success or a stale input.
+    if (status == "done" && decision != "replace" && !job.value("irreversible").toBool()) {
+        auto outputs = job.value("outputs").toList();
+        const auto path = job.value("output").toString();
+        const auto source = job.value("source").toString();
+        const auto output = Transfers::describe(path);
+        auto names = job.value("originalNames").toStringList();
+        if (job.contains("originalFolder"))
+            names.append(QFileInfo(source).fileName());
+        outputs.append(output);
+        if (output.isEmpty() || path == source || encoded(outputs).size() > 16384
+            || encoded(names).size() > 4096) {
+            job["irreversible"] = true;
+            job.remove("outputs");
+            job.remove("originalNames");
+        } else {
+            job["outputs"] = outputs;
+            job["originalNames"] = names;
+        }
+    }
     clearDecision(job);
     if (status == "conflict") {
         job["existing"] = result.value("existing").toMap();
@@ -481,11 +502,17 @@ bool TransferQueue::enqueue(const QString &operation, const QVariantList &source
     }
     const auto id = newId();
     const auto data = encoded(Job{{"id", id}, {"operation", operation}, {"destination", destination}, {"items", items}});
-    const Job job{{"id", id}, {"operation", operation}, {"status", "queued"},
+    Job job{{"id", id}, {"operation", operation}, {"status", "queued"},
                   {"total", items.size()}, {"completed", 0}, {"skipped", 0}, {"progress", 0.},
                   {"incoming", sources.first()}, {"source", sources.first().toMap().value("path")},
                   {"destination", destination.value("path")}, {"name", items.first().toMap().value("name")},
                   {"digest", digest(data)}};
+    if (operation == "move" || operation == "rename") {
+        if (parents.size() == 1)
+            job["originalFolder"] = Transfers::describe(parents.constBegin().value());
+        else
+            job["irreversible"] = true;
+    }
     {
         Journal journal;
         if (!journal.open(true)) {
@@ -647,6 +674,12 @@ void TransferQueue::publish(const QVariantList &rows)
         if (previous.value("status") != status || previous.value("completed") != job.value("completed")) {
             attention |= actionRequired(status);
             finished |= complete(status);
+            if (complete(status) && !previous.isEmpty()) {
+                const auto outputs = job.value("outputs").toList();
+                const bool reversible = status == "done" && outputs.size() == job.value("total").toInt();
+                emit finishedOperation(reversible ? outputs : QVariantList{},
+                                       job.value("originalNames").toStringList(), job.value("originalFolder").toMap());
+            }
         }
     }
     if (busy_ != active) {

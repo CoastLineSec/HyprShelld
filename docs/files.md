@@ -122,3 +122,32 @@ Files follows **Simple**, **Fluid**, **Structured** and **Precise** in
 **Settings → Appearance → Control style**. It uses local folders and the
 paths already available on your system. Connecting a drive in
 [Online Accounts](online-accounts.md) does not add a location or start a sync.
+
+## Recover files or remove them permanently
+
+Select items and press **Delete** to put them in **Trash**. Choose **Trash**
+in the sidebar, select the original path and click **Restore**. If another
+item has taken that name, move it aside before restoring. If Trash is
+unavailable on a volume, Files leaves the original in place.
+
+**Ctrl+Z** undoes the last eligible operation in this session. It can restore
+trashed items, move a renamed or moved item back, or send newly created
+folders, copies and links to Trash. Undo checks the result before changing
+it. Replacement, partial transfers, large batches and moves from several
+original folders may have no undo record.
+
+**Shift+Delete** asks before permanently deleting a selection. Inside Trash,
+**Delete…** permanently removes the selected entry. **Empty Trash…** removes
+the entries shown when you confirmed. Permanent deletion cannot be undone.
+
+## Check ownership and permissions
+
+Press **Alt+Enter** on an item, or with nothing selected for the current
+folder. **Properties** shows the location, type, modification date, owner,
+group and permissions. On items you own, choose an available group or
+change read, write and execute access, then choose **Apply**. Execute access
+on a folder lets people enter it. Changes apply to that item alone.
+
+The desktop session's existing privileges determine which changes are
+available. Owner changes require administrative privileges. Files does not
+elevate privileges or edit permissions through symbolic links.

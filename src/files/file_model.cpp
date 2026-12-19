@@ -764,7 +764,10 @@ void FileModel::submit(const QString &oldName, const QString &newName)
         d->write = nullptr;
         const auto message = job->result();
         if (message.isEmpty()) {
+            const auto old = d->edit->source.name;
             d->edit.reset();
+            if (old != newName)
+                emit itemChanged(Transfers::describe(QDir(path()).filePath(newName)), old);
             d->history[d->current].selected = newName;
             if (newName.startsWith('.') && !d->hidden) {
                 d->hidden = true;

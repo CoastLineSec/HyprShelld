@@ -1,5 +1,7 @@
 #include "files/document_opener.h"
 #include "files/file_model.h"
+#include "files/file_details.h"
+#include "files/file_recovery.h"
 #include "files/file_actions.h"
 #include "files/transfer_queue.h"
 #include <QClipboard>
@@ -49,6 +51,8 @@ class FilesViewTest : public QObject {
     FileModel files;
     FileActions actions;
     TransferQueue transfers;
+    FileDetails details;
+    FileRecovery recovery;
     DocumentOpener opener;
     QQmlApplicationEngine engine;
     QQuickWindow *window = nullptr;
@@ -132,6 +136,9 @@ private slots:
                       "[Default Applications]\ntext/plain=test.desktop;\n"));
         files.setEnabled(true);
         actions.setEnabled(true);
+        details.observe(&files, &recovery, &transfers);
+        details.setEnabled(true);
+        recovery.setEnabled(true);
         transfers.setLauncher([] {
             return QProcess::startDetached(QCoreApplication::applicationFilePath(), {"--run-worker"});
         });
@@ -139,7 +146,9 @@ private slots:
         opener.setEnabled(true);
         engine.addImportPath(FILES_QML_PATH);
         engine.setInitialProperties({{"files", QVariant::fromValue(&files)}, {"opener", QVariant::fromValue(&opener)},
-                                     {"actions", QVariant::fromValue(&actions)}, {"transfers", QVariant::fromValue(&transfers)}});
+                                     {"actions", QVariant::fromValue(&actions)},
+                                     {"details", QVariant::fromValue(&details)},
+                                     {"recovery", QVariant::fromValue(&recovery)}, {"transfers", QVariant::fromValue(&transfers)}});
         engine.load(QUrl::fromLocalFile(FILES_WINDOW_FIXTURE));
         QVERIFY(!engine.rootObjects().isEmpty());
         window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -449,6 +458,66 @@ private slots:
         click("dropMove");
         QTRY_VERIFY(!transfers.busy() && home.exists("Desktop/Transfer/Archive/Local.txt"));
         QVERIFY(!QFile::exists(folder + "/Local.txt"));
+    }
+
+    void recoveryAndProperties()
+    {
+        const auto folder = home.filePath("Desktop/Recovery");
+        QVERIFY(home.mkpath(folder));
+        const auto path = folder + "/Proposal.txt";
+        QVERIFY(write(path, "Retain this document"));
+        files.navigate(folder);
+        QTRY_VERIFY(files.valid() && !files.busy() && files.path() == folder && files.count() == 1);
+        click("file-0");
+        QTest::keyClick(window, Qt::Key_Return, Qt::AltModifier);
+        QTRY_VERIFY(item("closeProperties"));
+        capture("properties");
+        click("mode-8");
+        click("saveProperties");
+        QTRY_VERIFY(!item("saveProperties") && !files.busy());
+        QTRY_VERIFY(QFileInfo(path).permission(QFileDevice::ExeOther));
+        click("file-0");
+        QTest::keyClick(window, Qt::Key_Delete);
+        QTRY_VERIFY(!recovery.busy() && !files.busy() && !home.exists(path) && recovery.canUndo());
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+        QTRY_VERIFY(!recovery.busy() && !files.busy() && home.exists(path) && files.count() == 1);
+        click("file-0");
+        QTest::keyClick(window, Qt::Key_Delete);
+        QTRY_VERIFY(!recovery.busy() && !home.exists(path));
+        click("place-trash");
+        QTRY_VERIFY(!recovery.busy() && item("trashItem-0"));
+        click("trashItem-0");
+        capture("trash");
+        click("restoreTrash");
+        QTRY_VERIFY(!recovery.busy() && home.exists(path));
+        click("closeTrash");
+        QTRY_VERIFY(!files.busy() && files.count() == 1);
+        click("file-0");
+        QTest::keyClick(window, Qt::Key_Delete, Qt::ShiftModifier);
+        QTRY_VERIFY(item("cancelErase"));
+        capture("delete");
+        click("cancelErase");
+        QVERIFY(home.exists(path));
+        click("file-0");
+        QTest::keyClick(window, Qt::Key_Delete, Qt::ShiftModifier);
+        click("confirmErase");
+        QTRY_VERIFY(!recovery.busy() && !home.exists(path));
+    }
+
+    void undoDuplicate()
+    {
+        const auto folder = home.filePath("Desktop/Undo");
+        QVERIFY(home.mkpath(folder));
+        const auto path = folder + "/Report.txt";
+        QVERIFY(write(path, "Test"));
+        files.navigate(folder);
+        QTRY_VERIFY(files.valid() && !files.busy() && files.path() == folder && files.count() == 1);
+        click("file-0");
+        QTest::keyClick(window, Qt::Key_D, Qt::ControlModifier);
+        QTRY_VERIFY(!transfers.busy() && !files.busy() && files.count() == 2 && details.canUndo());
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+        QTRY_VERIFY(!recovery.busy() && !files.busy() && files.count() == 1);
+        QVERIFY(home.exists(path));
     }
 
     void serviceInterface()

@@ -42,6 +42,7 @@ signals:
     void launchPendingChanged();
     void errorChanged();
     void jobFinished();
+    void finishedOperation(const QVariantList &outputs, const QStringList &names, const QVariantMap &destination);
     void attentionRequired();
 
 private:

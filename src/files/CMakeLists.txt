@@ -7,6 +7,7 @@ target_link_libraries(hyprshelld-filesd PRIVATE Qt6::Concurrent hyprshelld-trans
 install(TARGETS hyprshelld-filesd RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 
 qt_add_library(hyprshelld-files-core STATIC
+    file_details.cpp file_details.h file_recovery.cpp file_recovery.h
     file_actions.cpp file_actions.h
     file_model.cpp file_model.h document_opener.cpp document_opener.h)
 target_include_directories(hyprshelld-files-core PUBLIC "${PROJECT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -17,7 +18,7 @@ add_dependencies(hyprshelld-files hyprshelld-filesd)
 qt_add_qml_module(hyprshelld-files
     URI HyprShelld.Files
     QML_FILES Main.qml FilesView.qml FileBrowser.qml FileIcon.qml FileDialogs.qml
-        FileOperations.qml TransfersDialog.qml)
+        FileOperations.qml TransfersDialog.qml RecoveryDialogs.qml)
 target_link_libraries(hyprshelld-files PRIVATE
     Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 hyprshelld-files-core
     hyprshelld-application-lifecycle hyprshelld-client hyprshelld-ui)

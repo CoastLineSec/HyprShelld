@@ -9,6 +9,8 @@ ApplicationWindow {
     id: window
     required property var files
     required property var opener
+    required property var recovery
+    required property var details
     required property var actions
     required property var transfers
     property bool lifecycleBlocked: false
@@ -42,6 +44,8 @@ ApplicationWindow {
         anchors.fill: parent
         files: window.files
         opener: window.opener
+        recovery: window.recovery
+        details: window.details
         actions: window.actions
         transfers: window.transfers
         enabled: !window.lifecycleBlocked
@@ -66,13 +70,13 @@ ApplicationWindow {
     }
 
     onClosing: close => {
-        if (!confirmedClose && transfers.launchPending && !view.editing && !files.mutating && !opener.busy) {
+        if (!confirmedClose && transfers.launchPending && !view.editing && !files.mutating && !recovery.busy && !opener.busy) {
             close.accepted = false;
             waitingForWorker = true;
             hide();
             return;
         }
-        close.accepted = confirmedClose || (!files.mutating && !opener.busy && !view.editing);
+        close.accepted = confirmedClose || (!files.mutating && !recovery.busy && !opener.busy && !view.editing);
         if (view.editing && !files.mutating)
             view.cancelEdit();
     }

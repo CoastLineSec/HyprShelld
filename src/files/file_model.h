@@ -81,6 +81,7 @@ signals:
     void selectRow(int row);
     void documentRequested(const QString &path);
     void chooseApplication(const QString &path);
+    void itemChanged(const QVariantMap &output, const QString &oldName);
     void mutationFinished(const QString &error);
 
 private:

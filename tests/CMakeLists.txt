@@ -4514,6 +4514,12 @@ qt_add_executable(hyprshelld-files-model-test file_model_test.cpp)
 target_link_libraries(hyprshelld-files-model-test PRIVATE hyprshelld-files-core Qt6::Test)
 add_test(NAME files-model COMMAND hyprshelld-files-model-test)
 
+foreach(part IN ITEMS details recovery)
+    qt_add_executable(hyprshelld-files-${part}-test file_${part}_test.cpp)
+    target_link_libraries(hyprshelld-files-${part}-test PRIVATE hyprshelld-files-core Qt6::Test)
+    add_test(NAME files-${part} COMMAND hyprshelld-files-${part}-test)
+endforeach()
+
 qt_add_executable(hyprshelld-files-view-test files_view_test.cpp)
 target_link_libraries(hyprshelld-files-view-test PRIVATE
     hyprshelld-files-core Qt6::DBus Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Test)

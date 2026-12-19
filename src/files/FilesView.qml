@@ -11,22 +11,32 @@ Item {
     required property var opener
     required property var actions
     required property var transfers
-    readonly property bool editing: dialogs.editing || operations.editing
+    required property var recovery
+    required property var details
+    readonly property bool editing: dialogs.editing || operations.editing || recoveryDialogs.editing
     readonly property bool compact: width < 760
     readonly property bool narrow: width < 560
     readonly property int rail: ControlMetrics.precise ? 182 : 198
     property bool grid: false
     property bool enteringPath: false
-    readonly property bool ready: enabled && !files.mutating && !opener.busy
+    readonly property bool ready: enabled && !files.mutating && !opener.busy && !recovery.busy
     readonly property bool canEdit: ready && files.valid && !files.busy
-    readonly property bool shortcuts: ready && !operations.active && !dialogs.active && !enteringPath && !drawer.visible && !menu.visible
-    readonly property string issue: operations.error || opener.error || files.error
+    readonly property bool shortcuts: ready && !operations.active && !dialogs.active && !recoveryDialogs.active
+        && !enteringPath && !drawer.visible && !menu.visible
+    readonly property string issue: details.error || recovery.error || operations.error || opener.error || files.error
     readonly property var selection: browser.selected
     readonly property color chrome: ShellTheme.overlay(ShellTheme.primary, ShellTheme.isLight ? 0.05 : 0.025,
         ShellTheme.isLight ? ShellTheme.floating : ShellTheme.canvas)
     readonly property color divider: ControlMetrics.highContrast ? ShellTheme.outlineStrong : Qt.alpha(ShellTheme.outline, 0.45)
 
-    function cancelEdit() { if (operations.editing) operations.cancelEdit(); else dialogs.cancelEdit(); }
+    function cancelEdit() {
+        if (recoveryDialogs.editing)
+            recoveryDialogs.cancelEdit();
+        else if (operations.editing)
+            operations.cancelEdit();
+        else
+            dialogs.cancelEdit();
+    }
     function enterPath() {
         enteringPath = true;
         location.text = files.path;
@@ -69,6 +79,21 @@ Item {
         canEdit: root.canEdit
     }
 
+    RecoveryDialogs {
+        id: recoveryDialogs
+        anchors.fill: parent
+        files: root.files
+        listing: browser
+        recovery: root.recovery
+        details: root.details
+        transfers: root.transfers
+        onFeedback: text => operations.report(text)
+    }
+
+    Shortcut { sequence: "Delete"; autoRepeat: false; enabled: root.shortcuts && root.canEdit && operations.selected; onActivated: recoveryDialogs.trash() }
+    Shortcut { sequence: "Shift+Delete"; autoRepeat: false; enabled: root.shortcuts && root.canEdit && operations.selected; onActivated: recoveryDialogs.erase() }
+    Shortcut { sequence: "Ctrl+Z"; autoRepeat: false; enabled: root.shortcuts && recoveryDialogs.canUndo; onActivated: recoveryDialogs.undo() }
+    Shortcut { sequences: ["Alt+Return", "Alt+Enter"]; enabled: root.shortcuts && root.canEdit && !browser.multiple; onActivated: recoveryDialogs.properties() }
     Shortcut { sequence: "Ctrl+L"; enabled: root.shortcuts; onActivated: root.enterPath() }
     Shortcut { sequence: "Ctrl+Shift+N"; enabled: root.shortcuts && root.canEdit; onActivated: dialogs.edit(-1) }
     Shortcut { sequence: "F2"; enabled: root.shortcuts && root.canEdit && (browser.multiple || !!root.selection?.canRename); onActivated: operations.rename() }
@@ -178,6 +203,28 @@ Item {
                     }
                 }
             }
+            ShellItemDelegate {
+                objectName: "place-trash"
+                width: parent.width
+                height: ControlMetrics.precise ? 34 : 40
+                horizontalPadding: 12
+                Accessible.name: qsTr("Trash")
+                onClicked: {
+                    drawer.close();
+                    root.leavePath();
+                    recoveryDialogs.showTrash();
+                }
+                contentItem: RowLayout {
+                    spacing: 11
+                    FileIcon { name: "trash"; Layout.preferredWidth: 18; Layout.preferredHeight: 18 }
+                    Label {
+                        Layout.fillWidth: true
+                        text: qsTr("Trash")
+                        color: ShellTheme.onSurface
+                        font.pixelSize: 14
+                    }
+                }
+            }
         }
     }
 
@@ -267,6 +314,7 @@ Item {
                 }
                 MenuAction {
                     objectName: "menuPaste"
+                    visible: !menu.contextual || root.actions.canPaste
                     enabled: root.canEdit && root.actions.canPaste
                     text: root.selection?.isFolder ? qsTr("Paste into folder") : qsTr("Paste")
                     onClicked: operations.paste(root.selection?.isFolder ? browser.row : -1)
@@ -305,6 +353,29 @@ Item {
                     text: qsTr("Open in Terminal")
                     onClicked: operations.terminal()
                 }
+                MenuAction {
+                    objectName: "menuProperties"
+                    visible: !browser.multiple
+                    enabled: root.canEdit
+                    text: qsTr("Properties…")
+                    onClicked: recoveryDialogs.properties()
+                }
+                MenuDivider { visible: operations.selected }
+                MenuAction {
+                    objectName: "menuTrash"
+                    visible: operations.selected
+                    enabled: root.canEdit
+                    text: qsTr("Move to Trash")
+                    onClicked: recoveryDialogs.trash()
+                }
+                MenuAction {
+                    objectName: "menuErase"
+                    visible: operations.selected
+                    enabled: root.canEdit
+                    text: qsTr("Delete permanently…")
+                    onClicked: recoveryDialogs.erase()
+                }
+                MenuDivider { visible: operations.selected && !menu.contextual }
                 MenuAction { visible: !menu.contextual; text: qsTr("New folder…"); enabled: root.canEdit; onClicked: dialogs.edit(-1) }
                 MenuAction { visible: !menu.contextual; text: qsTr("Go to folder…"); onClicked: root.enterPath() }
                 MenuAction { visible: !menu.contextual; text: qsTr("Refresh"); onClicked: root.files.refresh() }
@@ -331,7 +402,7 @@ Item {
     Connections {
         target: root.files
         function onModelAboutToBeReset() { menu.close(); }
-        function onPathChanged() { root.opener.clearError(); root.actions.clearError(); }
+        function onPathChanged() { root.opener.clearError(); root.actions.clearError(); root.recovery.clearError(); root.details.clearError(); }
     }
 
     Rectangle { anchors.fill: parent; color: root.chrome }
@@ -521,6 +592,8 @@ Item {
                                 root.files.clearError();
                                 root.opener.clearError();
                                 operations.clearError();
+                                root.recovery.clearError();
+                                root.details.clearError();
                             }
                         }
                     }
@@ -553,6 +626,8 @@ Item {
                 font.pixelSize: 12
                 elide: Text.ElideMiddle
                 text: {
+                    if (root.recovery.busy)
+                        return qsTr("Working…");
                     if (operations.feedback)
                         return operations.feedback;
                     if (browser.multiple)
@@ -564,6 +639,14 @@ Item {
                     const count = root.files.count === 1 ? qsTr("1 item") : qsTr("%1 items").arg(root.files.count);
                     return root.selection ? count + "  ·  " + root.selection.fileName : count;
                 }
+            }
+            ShellButton {
+                objectName: "undoTrash"
+                visible: recoveryDialogs.canUndo && (!root.narrow || !operations.selected)
+                text: qsTr("Undo")
+                Accessible.name: qsTr("Undo last action")
+                flat: true
+                onClicked: recoveryDialogs.undo()
             }
             ActionButton {
                 id: transferButton

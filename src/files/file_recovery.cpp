@@ -1,0 +1,530 @@
+#include "file_recovery.h"
+#include "transfer_engine.h"
+
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QFutureWatcher>
+#include <QScopeGuard>
+#include <QSet>
+#include <QStandardPaths>
+#include <QStorageInfo>
+#include <QUrl>
+#include <QUuid>
+#include <QtConcurrentRun>
+
+#include <algorithm>
+#include <cerrno>
+#include <cstdio>
+#include <dirent.h>
+#include <fcntl.h>
+#include <linux/openat2.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+namespace HyprShelld {
+namespace {
+
+using Stat = struct stat;
+
+struct Handle {
+    explicit Handle(int fd = -1) : fd(fd) {}
+    ~Handle() { if (fd >= 0) ::close(fd); }
+    Q_DISABLE_COPY(Handle)
+    int fd;
+};
+
+int directory(int parent, const QByteArray &name, bool sameMount = false)
+{
+    open_how how{};
+    how.flags = O_RDONLY | O_CLOEXEC | O_DIRECTORY;
+    how.resolve = RESOLVE_NO_SYMLINKS | (sameMount ? RESOLVE_NO_XDEV : 0);
+    return int(::syscall(SYS_openat2, parent, name.constData(), &how, sizeof(how)));
+}
+
+bool inspect(int parent, const QByteArray &name, Stat &stat)
+{
+    return ::fstatat(parent, name.constData(), &stat, AT_SYMLINK_NOFOLLOW) == 0;
+}
+
+bool sameObject(const Stat &a, const Stat &b)
+{
+    return a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+}
+
+QString revision(const Stat &s)
+{
+    return Transfers::identity(s) + QStringLiteral(":%1:%2").arg(s.st_ctim.tv_sec).arg(s.st_ctim.tv_nsec);
+}
+
+bool validPath(const QString &path)
+{
+    return path.size() > 1 && path.startsWith('/') && path == QDir::cleanPath(path)
+        && !path.contains(QChar::Null) && QFile::decodeName(QFile::encodeName(path)) == path;
+}
+
+bool contains(const QString &dir, const QString &path)
+{
+    return !dir.isEmpty() && (path == dir || path.startsWith(dir + '/'));
+}
+
+QString homeTrash()
+{
+    const auto data = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+    return validPath(data) ? data + "/Trash" : QString();
+}
+
+QString issue()
+{
+    return FileRecovery::tr("The item or its location changed. Refresh and review the selection.");
+}
+
+QString unavailable()
+{
+    return FileRecovery::tr("Trash is unavailable on this volume. Check its permissions and free space.");
+}
+
+QString eraseFailure()
+{
+    return FileRecovery::tr("Could not finish deleting. Check the remaining items, permissions and mounted folders.");
+}
+
+QString localTrash(const QString &volume)
+{
+    return QDir(volume).filePath(".Trash-" + QString::number(::geteuid()));
+}
+
+QString sharedTrash(const QString &volume)
+{
+    const auto base = QDir(volume).filePath(".Trash");
+    Stat s{};
+    if (::lstat(QFile::encodeName(base).constData(), &s) == 0
+        && S_ISDIR(s.st_mode) && (s.st_mode & S_ISVTX))
+        return base + '/' + QString::number(::geteuid());
+    return {};
+}
+
+// Pin all three directories. A link in the Trash hierarchy must never
+// redirect an operation into another location.
+struct Bin {
+    Handle root;
+    Handle info;
+    Handle files;
+
+    bool open(const QString &path, bool create)
+    {
+        if (!validPath(path))
+            return false;
+        const QFileInfo file(path);
+        const auto parent = file.absolutePath();
+        if (create && path == homeTrash() && !QDir().mkpath(parent))
+            return false;
+        const Handle container(directory(AT_FDCWD, QFile::encodeName(parent)));
+        auto openPrivate = [create](int parentFd, const QByteArray &name, Handle &child) {
+            if (create && ::mkdirat(parentFd, name.constData(), 0700) != 0 && errno != EEXIST)
+                return false;
+            child.fd = directory(parentFd, name, true);
+            Stat s{};
+            return child.fd >= 0 && ::fstat(child.fd, &s) == 0 && s.st_uid == ::geteuid()
+                && !(s.st_mode & (S_IWGRP | S_IWOTH));
+        };
+        return container.fd >= 0 && openPrivate(container.fd, file.fileName().toUtf8(), root)
+            && openPrivate(root.fd, "files", files) && openPrivate(root.fd, "info", info);
+    }
+};
+
+QString binFor(const QString &parent, const Stat &source, QString &volume)
+{
+    const auto home = homeTrash();
+    Stat data{};
+    if (!home.isEmpty() && QDir().mkpath(QFileInfo(home).path())
+        && ::stat(QFile::encodeName(QFileInfo(home).path()).constData(), &data) == 0
+        && source.st_dev == data.st_dev)
+        return home;
+
+    volume = QStorageInfo(parent).rootPath();
+    Stat top{};
+    if (!QDir::isAbsolutePath(volume)
+        || ::stat(QFile::encodeName(volume).constData(), &top) != 0 || top.st_dev != source.st_dev)
+        return {};
+    const auto shared = sharedTrash(volume);
+    Bin bin;
+    if (!shared.isEmpty() && bin.open(shared, true))
+        return shared;
+    return localTrash(volume);
+}
+
+// Match both the data and its trashinfo file. A new object using an old
+// name never inherits a pending restore or permanent deletion.
+QVariantMap readRecord(const Bin &bin, const QString &root, const QString &volume, const QByteArray &key)
+{
+    const auto name = QFile::decodeName(key);
+    const auto metadata = key + ".trashinfo";
+    if (key.isEmpty() || key == "." || key == ".." || key.contains('/') || QFile::encodeName(name) != key)
+        return {};
+    Stat data{}, info{};
+    if (!inspect(bin.files.fd, key, data) || !inspect(bin.info.fd, metadata, info)
+        || !S_ISREG(info.st_mode) || info.st_uid != ::geteuid() || info.st_size > 16384)
+        return {};
+    const Handle fd(::openat(bin.info.fd, metadata.constData(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK));
+    Stat opened{};
+    QFile file;
+    if (fd.fd < 0 || ::fstat(fd.fd, &opened) != 0 || !sameObject(info, opened)
+        || !file.open(fd.fd, QIODevice::ReadOnly) || file.readLine(128).trimmed() != "[Trash Info]")
+        return {};
+    QString relative, parent, deleted;
+    const auto contents = file.read(16385);
+    if (contents.size() > 16384)
+        return {};
+    for (const auto &line : contents.split('\n')) {
+        if (line.startsWith("Path=")) {
+            const auto raw = QByteArray::fromPercentEncoding(line.mid(5));
+            relative = QFile::decodeName(raw);
+            if (QFile::encodeName(relative) != raw)
+                return {};
+        } else if (line.startsWith("DeletionDate=")) {
+            deleted = QString::fromLatin1(line.mid(13)).trimmed();
+        } else if (line.startsWith("X-HyprShelld-Parent=")) {
+            parent = QString::fromLatin1(line.mid(20)).trimmed();
+        }
+    }
+    if (relative.isEmpty() || (volume.isEmpty() && !relative.startsWith('/')))
+        return {};
+    const auto path = volume.isEmpty() ? relative : QDir(volume).filePath(relative);
+    if (!validPath(path) || contains(root, path) || contains(path, root)
+        || (!volume.isEmpty() && QDir(volume).relativeFilePath(path).startsWith("../"))
+        || !QDateTime::fromString(deleted, Qt::ISODate).isValid())
+        return {};
+    return {{"id", root + '/' + name + '/' + revision(info) + '/' + revision(data)},
+            {"path", path}, {"name", QFileInfo(path).fileName()}, {"folder", bool(S_ISDIR(data.st_mode))},
+            {"deleted", deleted}, {"root", root}, {"volume", volume}, {"key", name},
+            {"parent", parent}, {"metadata", revision(info)}, {"payload", revision(data)}};
+}
+
+struct Result {
+    QStringList volumes;
+    QVariantList items;
+    QVariantList undo;
+    QString error;
+
+    void list(const QString &root, const QString &volume)
+    {
+        Bin bin;
+        if (root.isEmpty() || !QFileInfo::exists(root))
+            return;
+        if (!bin.open(root, false)) {
+            if (error.isEmpty())
+                error = unavailable();
+            return;
+        }
+        const int fd = ::dup(bin.info.fd);
+        DIR *stream = ::fdopendir(fd);
+        if (!stream) {
+            if (fd >= 0)
+                ::close(fd);
+            if (error.isEmpty())
+                error = unavailable();
+            return;
+        }
+        auto close = qScopeGuard([&] { ::closedir(stream); });
+        while (const auto *entry = ::readdir(stream)) {
+            const QByteArray name(entry->d_name);
+            if (!name.endsWith(".trashinfo"))
+                continue;
+            const auto record = readRecord(bin, root, volume, name.chopped(10));
+            if (!record.isEmpty())
+                items.append(record);
+        }
+    }
+
+    void scan()
+    {
+        list(homeTrash(), {});
+        for (const auto &volume : std::as_const(volumes)) {
+            list(sharedTrash(volume), volume);
+            list(localTrash(volume), volume);
+        }
+        std::sort(items.begin(), items.end(), [](const QVariant &a, const QVariant &b) {
+            return a.toMap().value("deleted").toString() > b.toMap().value("deleted").toString();
+        });
+    }
+};
+
+// Open each child relative to the verified parent, refuse mount crossings
+// and remove links themselves. Never descend through a symbolic link.
+bool removeItem(int parent, const QByteArray &name, const Stat &expected, int depth = 0)
+{
+    Stat current{};
+    if (depth > 256 || !inspect(parent, name, current) || revision(current) != revision(expected))
+        return false;
+    if (!S_ISDIR(current.st_mode))
+        return ::unlinkat(parent, name.constData(), 0) == 0;
+    const Handle child(directory(parent, name, true));
+    if (child.fd < 0 || ::fstat(child.fd, &current) != 0 || !sameObject(current, expected))
+        return false;
+    const int fd = ::dup(child.fd);
+    DIR *stream = ::fdopendir(fd);
+    if (!stream) {
+        if (fd >= 0)
+            ::close(fd);
+        return false;
+    }
+    auto close = qScopeGuard([&] { ::closedir(stream); });
+    while (const auto *entry = ::readdir(stream)) {
+        const QByteArray nested(entry->d_name);
+        if (nested == "." || nested == "..")
+            continue;
+        Stat inside{};
+        if (!inspect(child.fd, nested, inside) || !removeItem(child.fd, nested, inside, depth + 1))
+            return false;
+    }
+    return inspect(parent, name, current) && sameObject(current, expected)
+        && ::unlinkat(parent, name.constData(), AT_REMOVEDIR) == 0;
+}
+
+bool removeMetadata(int dir, const QByteArray &key, const QString &expected)
+{
+    const auto name = key + ".trashinfo";
+    Stat current{};
+    return inspect(dir, name, current) && revision(current) == expected
+        && ::unlinkat(dir, name.constData(), 0) == 0;
+}
+
+QString handleRecord(const QVariantMap &record, bool purge)
+{
+    const auto root = record.value("root").toString();
+    const auto volume = record.value("volume").toString();
+    const auto key = QFile::encodeName(record.value("key").toString());
+    Bin bin;
+    if (!bin.open(root, false) || readRecord(bin, root, volume, key) != record)
+        return issue();
+    Stat s{};
+    if (!inspect(bin.files.fd, key, s) || revision(s) != record.value("payload").toString())
+        return issue();
+    if (purge) {
+        if (!removeItem(bin.files.fd, key, s))
+            return eraseFailure();
+    } else {
+        const QFileInfo target(record.value("path").toString());
+        const Handle to(directory(AT_FDCWD, QFile::encodeName(target.path())));
+        const auto parent = record.value("parent").toString();
+        Stat folder{};
+        if (to.fd < 0 || ::fstat(to.fd, &folder) != 0
+            || (!parent.isEmpty() && Transfers::identity(folder) != parent))
+            return FileRecovery::tr("The original folder is missing or changed. The item is still in Trash.");
+        const auto name = QFile::encodeName(target.fileName());
+        if (::renameat2(bin.files.fd, key.constData(), to.fd, name.constData(), RENAME_NOREPLACE) != 0) {
+            if (errno == EEXIST)
+                return FileRecovery::tr("The original name is in use. Move or rename that item, then try restoring again.");
+            return FileRecovery::tr("Could not restore the item. Check the original folder and its permissions.");
+        }
+        Stat restored{};
+        if (!inspect(to.fd, name, restored) || !sameObject(restored, s) || ::fsync(to.fd) != 0)
+            return FileRecovery::tr("Check the original folder. The restore could not be verified.");
+    }
+    if (!removeMetadata(bin.info.fd, key, record.value("metadata").toString()))
+        return FileRecovery::tr("The item was processed but its Trash record could not be removed.");
+    return {};
+}
+
+QString handleSource(const QVariantMap &source, bool erase, Result &result)
+{
+    const auto path = source.value("path").toString();
+    if (!validPath(path))
+        return issue();
+    const QFileInfo file(path);
+    const auto parent = file.dir().canonicalPath();
+    const auto name = QFile::encodeName(file.fileName());
+    const auto original = QDir(parent).filePath(file.fileName());
+    if (parent.isEmpty() || contains(original, QDir::homePath()) || contains(original, homeTrash())
+        || contains(homeTrash(), original))
+        return issue();
+    const Handle from(directory(AT_FDCWD, QFile::encodeName(parent)));
+    Stat s{}, folder{};
+    if (from.fd < 0 || ::fstat(from.fd, &folder) != 0 || !inspect(from.fd, name, s)
+        || (!S_ISREG(s.st_mode) && !S_ISDIR(s.st_mode) && !S_ISLNK(s.st_mode))
+        || Transfers::identity(s) != source.value("identity").toString()
+        || (S_ISDIR(s.st_mode) && source.contains("modified")
+            && qint64(s.st_mtim.tv_sec) * 1000 + s.st_mtim.tv_nsec / 1000000 != source.value("modified").toLongLong()))
+        return issue();
+    if (erase)
+        return removeItem(from.fd, name, s) ? QString{} : eraseFailure();
+
+    QString volume;
+    const auto root = binFor(parent, folder, volume);
+    Bin bin;
+    if (root.isEmpty() || contains(root, original) || contains(original, root)
+        || !bin.open(root, true))
+        return unavailable();
+    if (!volume.isEmpty() && !result.volumes.contains(volume))
+        result.volumes.append(volume);
+
+    // Reserve the metadata first. Publish the item with a no-replace
+    // rename only after its recovery information has reached storage.
+    auto key = name;
+    Stat existing{};
+    if (key.size() > 245 || inspect(bin.files.fd, key, existing)
+        || inspect(bin.info.fd, key + ".trashinfo", existing))
+        key = QUuid::createUuid().toByteArray(QUuid::WithoutBraces);
+    const auto meta = key + ".trashinfo";
+    const Handle fd(::openat(bin.info.fd, meta.constData(),
+                             O_WRONLY | O_CREAT | O_CLOEXEC | O_EXCL | O_NOFOLLOW, 0600));
+    if (fd.fd < 0)
+        return unavailable();
+    auto rollback = qScopeGuard([&] {
+        Stat created{};
+        if (::fstat(fd.fd, &created) == 0)
+            removeMetadata(bin.info.fd, key, revision(created));
+    });
+    const auto relative = volume.isEmpty() ? original : QDir(volume).relativeFilePath(original);
+    const auto payload = "[Trash Info]\nPath=" + QUrl::toPercentEncoding(relative, "/")
+        + "\nDeletionDate=" + QDateTime::currentDateTime().toString(Qt::ISODate).toLatin1()
+        + "\nX-HyprShelld-Parent=" + Transfers::identity(folder).toLatin1() + '\n';
+    if (::write(fd.fd, payload.constData(), payload.size()) != payload.size()
+        || ::fsync(fd.fd) != 0 || ::fsync(bin.info.fd) != 0)
+        return unavailable();
+    Stat current{};
+    if (!inspect(from.fd, name, current) || revision(current) != revision(s))
+        return issue();
+    if (::renameat2(from.fd, name.constData(), bin.files.fd, key.constData(), RENAME_NOREPLACE) != 0)
+        return unavailable();
+    rollback.dismiss();
+    const auto record = readRecord(bin, root, volume, key);
+    if (record.isEmpty() || !inspect(bin.files.fd, key, current) || !sameObject(s, current)
+        || ::fsync(bin.files.fd) != 0 || ::fsync(from.fd) != 0)
+        return FileRecovery::tr("Check the source and Trash. The move could not be verified.");
+    result.undo.append(record);
+    return {};
+}
+
+} // namespace
+
+FileRecovery::FileRecovery(QObject *parent) : QObject(parent) {}
+
+void FileRecovery::setEnabled(bool enabled)
+{
+    if (enabled == enabled_)
+        return;
+    enabled_ = enabled;
+    if (!enabled_) {
+        undo_.clear();
+        items_.clear();
+        volumes_.clear();
+        error_.clear();
+    }
+    emit changed();
+}
+
+void FileRecovery::clearUndo()
+{
+    if (!undo_.isEmpty()) {
+        undo_.clear();
+        emit changed();
+    }
+}
+
+void FileRecovery::clearError()
+{
+    if (!error_.isEmpty()) {
+        error_.clear();
+        emit changed();
+    }
+}
+
+QVariantList FileRecovery::selection(const QString &id) const
+{
+    for (const auto &row : items_) {
+        if (row.toMap().value("id").toString() == id)
+            return {row};
+    }
+    return {};
+}
+
+void FileRecovery::refresh() { submit(Action::Refresh, {}); }
+void FileRecovery::trash(const QVariantList &sources) { submit(Action::Trash, sources); }
+void FileRecovery::restore(const QString &id) { submit(Action::Restore, selection(id)); }
+void FileRecovery::undo() { submit(Action::Restore, undo_); }
+void FileRecovery::erase(const QVariantList &sources, bool confirmed)
+{
+    if (confirmed)
+        submit(Action::Erase, sources);
+}
+
+void FileRecovery::purge(const QString &id, bool confirmed)
+{
+    if (confirmed)
+        submit(Action::Purge, selection(id));
+}
+
+void FileRecovery::empty(bool confirmed)
+{
+    if (confirmed)
+        submit(Action::Purge, items_);
+}
+
+void FileRecovery::submit(Action action, const QVariantList &selected)
+{
+    if (!enabled_ || busy_)
+        return;
+    const bool refresh = action == Action::Refresh;
+    if (!refresh && (selected.isEmpty() || ((action == Action::Trash || action == Action::Erase)
+            && selected.size() > Transfers::MaxItems))) {
+        error_ = issue();
+        emit changed();
+        return;
+    }
+    auto *job = new QFutureWatcher<Result>(this);
+    busy_ = true;
+    error_.clear();
+    emit changed();
+    connect(job, &QFutureWatcher<Result>::finished, this, [this, job, action, refresh] {
+        const auto result = job->result();
+        job->deleteLater();
+        busy_ = false;
+        if (enabled_) {
+            error_ = result.error;
+            volumes_ = result.volumes;
+            items_ = result.items;
+            if (action == Action::Trash && !result.undo.isEmpty())
+                undo_ = result.undo;
+            if (!undo_.isEmpty()) {
+                QSet<QString> pending;
+                for (const auto &row : std::as_const(items_))
+                    pending.insert(row.toMap().value("id").toString());
+                undo_.removeIf([&](const auto &record) {
+                    return !pending.contains(record.toMap().value("id").toString());
+                });
+            }
+        }
+        emit changed();
+        if (!refresh)
+            emit mutationFinished();
+    });
+    job->setFuture(QtConcurrent::run([action, selected, volumes = volumes_] {
+        Result result;
+        result.volumes = volumes;
+        if (action == Action::Refresh) {
+            // Restrict automatic discovery to normal desktop mount points.
+            for (const auto &storage : QStorageInfo::mountedVolumes()) {
+                const auto path = storage.rootPath();
+                if ((path.startsWith("/run/media/") || path.startsWith("/media/") || path.startsWith("/mnt/"))
+                    && !result.volumes.contains(path))
+                    result.volumes.append(path);
+            }
+        }
+        for (const auto &item : selected) {
+            if (action == Action::Trash || action == Action::Erase)
+                result.error = handleSource(item.toMap(), action == Action::Erase, result);
+            else
+                result.error = handleRecord(item.toMap(), action == Action::Purge);
+            if (!result.error.isEmpty())
+                break;
+        }
+        result.scan();
+        return result;
+    }));
+}
+
+} // namespace HyprShelld

@@ -31,6 +31,7 @@ Item {
                 path: {
                     switch (icon.name) {
                     case "folder": return "M2 18V6Q2 4 4 4H9L12 7H20Q22 7 22 9V18Q22 20 20 20H4Q2 20 2 18Z";
+                    case "trash": return "M3 6H21 M9 6V3H15V6 M5 6L6 21H18L19 6 M10 10V17 M14 10V17";
                     case "home": return "M3 11L12 3L21 11V21H3Z M9 21V13H15V21";
                     case "desktop": return "M2 4H22V17H2Z M8 21H16 M12 21V17";
                     case "downloads": return "M3 15V20H21V15 M12 3V15 M7 10L12 15L17 10";
