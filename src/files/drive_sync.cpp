@@ -119,6 +119,39 @@ bool validPin(const Map &pin, const QString &root)
         && pin.value("files").toMap().size() <= maxEntries;
 }
 
+// A damaged baseline must not turn a deletion into a new upload. Check
+// persisted snapshots before listing the provider or rewriting the journal.
+bool validBaseline(const Map &pin)
+{
+    const auto root = pin.value("path").toString();
+    const auto entries = pin.value("files").toMap();
+    if (pin.value("files").typeId() != QMetaType::QVariantMap
+        || pin.value("count", -1).toInt() != entries.size()
+        || ((!entries.isEmpty() || pin.value("initialized").toBool()) && !entries.contains(root)))
+        return false;
+
+    qint64 bytes = 0;
+    static const QRegularExpression hash("^[a-f0-9]{64}$");
+    for (auto it = entries.cbegin(); it != entries.cend(); ++it) {
+        const auto entry = it.value().toMap();
+        const auto size = entry.value("size", -1).toLongLong();
+        const auto folder = entry.value("folder");
+        if (!validRoot(it.key()) || (it.key() != root && !it.key().startsWith(root + '/'))
+            || folder.typeId() != QMetaType::Bool || size < 0 || size > fileLimit
+            || (it.key() == root && folder != pin.value("folder")))
+            return false;
+        if (folder.toBool()) {
+            if (size != 0 || !entry.value("hash").toString().isEmpty())
+                return false;
+        } else if (!hash.match(entry.value("hash").toString()).hasMatch()
+                   || !strongRevision(entry.value("revision").toString())) {
+            return false;
+        }
+        bytes += size;
+    }
+    return bytes == pin.value("bytes", -1).toLongLong();
+}
+
 struct Records {
     QString root;
     Map pins;
@@ -136,7 +169,8 @@ struct Records {
             return false;
         const auto data = QJsonDocument::fromJson(input.read(maxJournal + 1)).toVariant().toMap();
         if (data.value("version").toInt() != 1 || data.value("binding") != nameOf(root)
-            || data.value("pins").typeId() != QMetaType::QVariantMap)
+            || data.value("pins").typeId() != QMetaType::QVariantMap
+            || (data.contains("retained") && data.value("retained").typeId() != QMetaType::QVariantMap))
             return false;
         pins = data.value("pins").toMap();
         retained = data.value("retained").toMap();
@@ -145,7 +179,7 @@ struct Records {
                 return false;
         for (auto it = pins.cbegin(); it != pins.cend(); ++it) {
             const auto pin = it.value().toMap();
-            if (!validPin(pin, root) || pin.value("path").toString() != it.key())
+            if (!validPin(pin, root) || !validBaseline(pin) || pin.value("path").toString() != it.key())
                 return false;
         }
         return pins.size() <= maxPins;
@@ -415,8 +449,9 @@ struct Sync {
         LocalTransfer localFile;
         QTemporaryFile copy(records.root + "/upload-XXXXXX");
         Item check;
-        if (!item.folder && (!localFile.open(localPath(key), false) || !snapshot(localFile.file, copy)
-            || !fingerprint(copy.fileName(), check) || check.hash != item.hash))
+        struct stat before{};
+        if (!item.folder && (!localFile.open(localPath(key), false) || ::fstat(localFile.file.handle(), &before)
+            || !snapshot(localFile.file, copy) || !fingerprint(copy.fileName(), check) || check.hash != item.hash))
             return changed();
         pin["intent"] = Map{{"path", key}, {"hash", item.hash}, {"revision", revision}, {"folder", item.folder}};
         if (!save("attention", uncertain()))
@@ -434,8 +469,15 @@ struct Sync {
             return uncertain();
         auto published = item;
         published.revision = tag;
+        // Record the confirmed server revision even when an editor saved
+        // again during the request. The next sync can send that newer edit.
         base[key] = baseline(published);
         pin.remove("intent");
+        const Descriptor source(openLocal(localPath(key), item.folder));
+        struct stat after{};
+        if (::fstat(source.fd, &after) || (item.folder ? inode(after) != item.id
+            : Transfers::identity(after) != Transfers::identity(before)))
+            return tr("The local item changed during upload. Sync again to check for newer edits.");
         return {};
     }
 
@@ -572,6 +614,7 @@ struct Sync {
         auto keys = all.values();
         std::sort(keys.begin(), keys.end());
         qint64 budget = 0;
+        int folders = 0;
         QSet<QString> folded;
         for (const auto &key : std::as_const(keys)) {
             const auto normalized = key.normalized(QString::NormalizationForm_C).toCaseFolded();
@@ -580,7 +623,7 @@ struct Sync {
             folded.insert(normalized);
             const auto a = remote.tree.value(key), b = disk.tree.value(key);
             budget += qMax(a.size, b.size);
-            if (budget > limit)
+            if (budget > limit || ((a.folder || b.folder) && ++folders > maxFolders))
                 return limits();
             if ((remote.tree.contains(key) && disk.tree.contains(key) && a.folder != b.folder)
                 || (base.contains(key) && a.folder != base.value(key).toMap().value("folder").toBool()))

@@ -400,6 +400,9 @@ the server supplies reliable revisions. Deletions are never propagated
 automatically. Changed versions on both sides, missing files, weak revisions
 or an uncertain upload require review. Check both copies before retrying.
 When available, **Keep both** saves the prior local version separately.
+If you edited a file during an upload, choose **Sync now** again to check
+for newer edits. Files checks the last confirmed server revision before
+uploading the next change.
 
 **Pause** suspends updates. **Stop syncing** leaves the local and remote
 copies in place. Choose **Forget selection** on a stopped item to remove

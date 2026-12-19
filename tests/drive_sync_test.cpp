@@ -3,6 +3,8 @@
 
 #include <QDir>
 #include <QFile>
+#include <QJsonDocument>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QUuid>
@@ -91,6 +93,8 @@ struct Drive {
             if (failWrite || !QFile::exists(local))
                 return failure;
             set(path, read(local));
+            if (!race.isEmpty())
+                write(race, "concurrent edit");
             if (loseReply)
                 return failure;
             return {{"ok", true}, {"revision", tags.value(path)}};
@@ -158,6 +162,38 @@ private slots:
         QVERIFY(drive.pin().isEmpty());
     }
 
+    void damagedBaseline()
+    {
+        Drive drive;
+        drive.set("/Docs/old", "saved");
+        QVERIFY(drive.call("pin", "/Docs", {{"folder", true}})["ok"].toBool());
+        const auto local = drive.pin()["local"].toString();
+        const auto journal = QFileInfo(local).dir().absoluteFilePath("../../pins.json");
+        const auto original = read(journal);
+        QVERIFY(!original.isEmpty());
+        const auto restore = qScopeGuard([&] { write(journal, original); });
+        auto record = QJsonDocument::fromJson(original).toVariant().toMap();
+        auto pins = record["pins"].toMap();
+        auto pin = pins["/Docs"].toMap();
+        auto files = pin["files"].toMap();
+        QVERIFY(files.remove("/Docs/old"));
+        drive.files.clear();
+        drive.tags.clear();
+        const int requests = drive.requests;
+        for (const QVariant &damaged : QVariantList{QVariantList{}, files}) {
+            pin["files"] = damaged;
+            pins["/Docs"] = pin;
+            record["pins"] = pins;
+            const auto bytes = QJsonDocument::fromVariant(record).toJson(QJsonDocument::Compact);
+            QVERIFY(write(journal, bytes));
+            QVERIFY(!drive.call("sync", "/Docs", {{"automatic", true}})["ok"].toBool());
+            QCOMPARE(drive.requests, requests);
+            QCOMPARE(drive.uploads, 0);
+            QCOMPARE(read(journal), bytes);
+            QCOMPARE(read(local + "/old"), "saved");
+        }
+    }
+
     void folderSync()
     {
         Drive drive;
@@ -183,6 +219,45 @@ private slots:
         QVERIFY(drive.call("stop", "/Docs")["ok"].toBool());
         QVERIFY(!drive.call("sync", "/Docs")["ok"].toBool());
         QCOMPARE(read(home.filePath("Docs/alpha")), "first");
+    }
+
+    void combinedFolderLimit()
+    {
+        Drive drive;
+        QVERIFY(drive.call("pin", "/Docs", {{"folder", true}})["ok"].toBool());
+        const QDir local(drive.pin()["local"].toString());
+        // Both sides fit separately. The merged tree has one root and 128 children.
+        for (int i = 0; i < 64; ++i) {
+            QVERIFY(local.mkdir(QString("local%1").arg(i)));
+            drive.folders.insert(QString("/Docs/remote%1").arg(i));
+        }
+        QVERIFY(!drive.call("sync", "/Docs")["ok"].toBool());
+        QCOMPARE(drive.folders.size(), 64);
+        QCOMPARE(local.entryList(QDir::Dirs | QDir::NoDotAndDotDot).size(), 64);
+        QVERIFY(local.rmdir("local0"));
+        QVERIFY(drive.call("sync", "/Docs")["ok"].toBool());
+        QCOMPARE(drive.folders.size(), 127);
+        QCOMPARE(local.entryList(QDir::Dirs | QDir::NoDotAndDotDot).size(), 127);
+        QVERIFY(drive.call("sync", "/Docs")["ok"].toBool());
+    }
+
+    void editedDuringUpload()
+    {
+        Drive drive;
+        drive.set("/Notes", "original");
+        QVERIFY(drive.call("pin")["ok"].toBool());
+        const auto local = drive.pin()["local"].toString();
+        QVERIFY(write(local, "submitted"));
+        drive.race = local;
+        QVERIFY(!drive.call("sync")["ok"].toBool());
+        QCOMPARE(drive.pin()["status"], "attention");
+        QCOMPARE(drive.files.value("/Notes"), "submitted");
+        QCOMPARE(read(local), "concurrent edit");
+        QVERIFY(!drive.call("free")["ok"].toBool());
+        drive.race.clear();
+        QVERIFY(drive.call("sync")["ok"].toBool());
+        QCOMPARE(drive.files.value("/Notes"), "concurrent edit");
+        QCOMPARE(drive.uploads, 2);
     }
 
     void noCrossAccountNesting()

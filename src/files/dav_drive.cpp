@@ -355,6 +355,12 @@ QVariantMap dav(QNetworkAccessManager &network, const Access &access, const QVar
     if (reply->error() != QNetworkReply::NoError || !current())
         return fail(mutation ? QObject::tr("The change could not be confirmed. Check the drive before retrying.")
                              : QObject::tr("The transfer stopped. Check drive access and connectivity."));
+    if (list || download) {
+        const auto encoding = reply->rawHeader("Content-Encoding").toLower();
+        const auto length = reply->header(QNetworkRequest::ContentLengthHeader);
+        if ((length.isValid() && length.toLongLong() != received) || (!encoding.isEmpty() && encoding != "identity"))
+            return fail(QObject::tr("The server response is incomplete or has an unsupported encoding."));
+    }
     if (list) {
         const auto items = status == 207 ? children(url, path, body) : std::nullopt;
         if (!items)
@@ -363,10 +369,7 @@ QVariantMap dav(QNetworkAccessManager &network, const Access &access, const QVar
     }
     auto tag = QString::fromLatin1(reply->rawHeader("ETag"));
     if (download) {
-        const auto encoding = reply->rawHeader("Content-Encoding").toLower();
-        const auto length = reply->header(QNetworkRequest::ContentLengthHeader);
-        if (status != 200 || (length.isValid() && length.toLongLong() != received)
-            || (!encoding.isEmpty() && encoding != "identity") || (matching && !tag.isEmpty() && revision != tag))
+        if (status != 200 || (matching && !tag.isEmpty() && revision != tag))
             return fail(QObject::tr("The downloaded file is incomplete or changed."));
         if (!local.publish())
             return fail(QObject::tr("Cannot save the download. Check the destination and choose an unused name."));

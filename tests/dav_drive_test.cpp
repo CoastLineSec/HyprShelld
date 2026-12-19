@@ -17,12 +17,12 @@ const QByteArray version("\"v1\"");
 class Response final : public QNetworkReply {
 public:
     Response(const QNetworkRequest &request, int status, QByteArray data, const QByteArray &etag,
-             QObject *parent) : QNetworkReply(parent), bytes(std::move(data))
+             qint64 declaredSize, QObject *parent) : QNetworkReply(parent), bytes(std::move(data))
     {
         setRequest(request);
         setUrl(request.url());
         setAttribute(QNetworkRequest::HttpStatusCodeAttribute, status);
-        setHeader(QNetworkRequest::ContentLengthHeader, bytes.size());
+        setHeader(QNetworkRequest::ContentLengthHeader, declaredSize >= 0 ? declaredSize : bytes.size());
         if (!etag.isEmpty())
             setRawHeader("ETag", etag);
         open(QIODevice::ReadOnly | QIODevice::Unbuffered);
@@ -64,6 +64,7 @@ private:
 class Network final : public QNetworkAccessManager {
 public:
     int status = 207;
+    qint64 declaredSize = -1;
     int calls = 0;
     QByteArray body, etag;
     QNetworkRequest headers;
@@ -79,7 +80,7 @@ protected:
             : request.attribute(QNetworkRequest::CustomVerbAttribute).toByteArray();
         sent = outgoing ? outgoing->readAll() : QByteArray{};
         if (during) during();
-        return new Response(request, status, body, etag, this);
+        return new Response(request, status, body, etag, declaredSize, this);
     }
 };
 
@@ -234,6 +235,24 @@ private slots:
             QVERIFY(!result.value("ok").toBool());
             QVERIFY(!result.contains("items"));
         }
+    }
+
+    void incompleteResponse()
+    {
+        Network n;
+        n.body = xml(entry("/root/", true) + entry("/root/one"));
+        n.declaredSize = n.body.size() + 1;
+        const auto listing = dav(n, sample(), {{"operation", "list"}, {"path", "/"}}, granted);
+        QVERIFY(!listing.value("ok").toBool());
+        QVERIFY(!listing.contains("items"));
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        n.status = 200;
+        n.body = "partial";
+        const auto file = temp.filePath("target");
+        QVERIFY(!dav(n, sample(), {{"operation", "download"}, {"path", "/one"}, {"local", file}}, granted)
+            .value("ok").toBool());
+        QVERIFY(!QFile::exists(file));
     }
 
     void onlyAuthorizedRequests()
