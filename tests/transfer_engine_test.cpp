@@ -282,6 +282,28 @@ private slots:
         QVERIFY(!QFile::exists(dir.filePath("target")));
     }
 
+    void changedStagedSize()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto source = dir.filePath("source");
+        QVERIFY(writeFile(source, "small"));
+        QString stage;
+        bool changed = false;
+        const auto result = perform(request("copy", source, dir.path(), "target"), [&](qint64 done, qint64 total) {
+            if (!changed && total && done == total)
+                changed = writeFile(stage + "/item", "larger");
+            return true;
+        }, [&](const QVariantMap &checkpoint) {
+            stage = checkpoint["stage"].toString();
+            return true;
+        });
+        QVERIFY(changed);
+        QCOMPARE(result.value("status"), "error");
+        QCOMPARE(contents(dir.path()), QStringList{"source"});
+        QCOMPARE(readFile(source), "small");
+    }
+
     void fileSizeLimit()
     {
         QTemporaryDir dir;
@@ -331,6 +353,86 @@ private slots:
         QCOMPARE(contents(small.path()), QStringList{"target"});
     }
 
+    void folderHardlinks()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto tree = dir.filePath("tree");
+        const auto target = dir.filePath("out");
+        const auto first = tree + "/left/note";
+        const auto outside = dir.filePath("outside");
+        QVERIFY(QDir().mkpath(tree + "/left"));
+        QVERIFY(QDir().mkpath(tree + "/right/deeper"));
+        QVERIFY(QDir().mkpath(target));
+        QVERIFY(writeFile(first, "contents"));
+        QVERIFY(writeFile(tree + "/unrelated", "contents"));
+        QVERIFY(!::link(QFile::encodeName(first).constData(), QFile::encodeName(outside).constData()));
+        for (int i = 0; i < 32; ++i) {
+            const auto alias = tree + "/right/deeper/alias-" + QString::number(i);
+            QVERIFY(!::link(QFile::encodeName(first).constData(), QFile::encodeName(alias).constData()));
+        }
+
+        qint64 bytes = 0;
+        const auto result = perform(request("copy", tree, target), [&](qint64 done, qint64 total) {
+            if (done < bytes || total < done)
+                return false;
+            bytes = done;
+            return true;
+        });
+        QCOMPARE(result.value("status"), "done");
+        QCOMPARE(bytes, 34 * 8);
+        const auto output = target + "/tree/left/note";
+        struct stat copied{};
+        QVERIFY(!::stat(QFile::encodeName(output).constData(), &copied));
+        QCOMPARE(copied.st_nlink, 33u);
+        QVERIFY(writeFile(output, "edited"));
+        for (int i = 0; i < 32; ++i)
+            QCOMPARE(readFile(target + "/tree/right/deeper/alias-" + QString::number(i)), "edited");
+        QCOMPARE(readFile(target + "/tree/unrelated"), "contents");
+        QCOMPARE(readFile(first), "contents");
+        QCOMPARE(readFile(outside), "contents");
+
+        const auto duplicate = perform(request("duplicate", tree, dir.path()));
+        QCOMPARE(duplicate.value("status"), "done");
+        const auto second = duplicate.value("output").toString();
+        QVERIFY(writeFile(second + "/right/deeper/alias-0", "duplicate"));
+        QCOMPARE(readFile(second + "/left/note"), "duplicate");
+        QCOMPARE(readFile(first), "contents");
+        QCOMPARE(readFile(output), "edited");
+    }
+
+    void cancelAndRecheckHardlinks()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto tree = dir.filePath("tree");
+        const auto target = dir.filePath("out");
+        QVERIFY(QDir().mkpath(tree));
+        QVERIFY(QDir().mkpath(target));
+        QVERIFY(writeFile(tree + "/first", "untouched"));
+        QVERIFY(!::link(QFile::encodeName(tree + "/first").constData(), QFile::encodeName(tree + "/second").constData()));
+        const auto plan = request("copy", tree, target);
+        const auto cancelled = perform(plan, [](qint64 done, qint64 total) { return !total || done < total; });
+        QCOMPARE(cancelled.value("status"), "cancelled");
+        QVERIFY(contents(target).isEmpty());
+
+        QString stage;
+        bool changed = false;
+        const auto result = perform(plan, [&](qint64 done, qint64 total) {
+            if (!changed && total && done == total)
+                changed = writeFile(stage + "/item/first", "different contents");
+            return true;
+        }, [&](const QVariantMap &checkpoint) {
+            stage = checkpoint["stage"].toString();
+            return true;
+        });
+        QVERIFY(changed);
+        QCOMPARE(result.value("status"), "error");
+        QVERIFY(contents(target).isEmpty());
+        QCOMPARE(readFile(tree + "/first"), "untouched");
+        QCOMPARE(readFile(tree + "/second"), "untouched");
+    }
+
     void crossFilesystemHardlinks()
     {
         QTemporaryDir source, other(QDir::current().filePath("files-links-XXXXXX"));
@@ -350,6 +452,8 @@ private slots:
         QCOMPARE(readFile(other.filePath("tree/sub/two")), "contents");
         QCOMPARE(moved.value("status"), "done");
         QVERIFY(!QDir(tree).exists());
+        QVERIFY(writeFile(other.filePath("tree/one"), "edited after move"));
+        QCOMPARE(readFile(other.filePath("tree/sub/two")), "edited after move");
     }
 
     void crossFilesystem()

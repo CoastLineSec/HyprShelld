@@ -174,11 +174,16 @@ struct Item {
     Stat original{};
     Stat staged{};
     std::vector<Item> children;
+    // Set during copying, after the scan has stopped growing the child vectors.
+    const Item *parent = nullptr;
+    const Item *linked = nullptr;
+
+    const Stat &stagedRevision() const { return linked ? linked->staged : staged; }
 };
 
 bool sameTree(int dir, const QByteArray &name, const Item &item, bool copy, bool renamed = false)
 {
-    const auto &expected = copy ? item.staged : item.original;
+    const auto &expected = copy ? item.stagedRevision() : item.original;
     if (!matches(dir, name, expected, renamed))
         return false;
     if (!S_ISDIR(expected.st_mode))
@@ -243,6 +248,9 @@ struct Copy {
     qint64 done = 0;
     QByteArray buffer = QByteArray(256 * 1024, Qt::Uninitialized);
     QByteArray readback = QByteArray(verify ? buffer.size() : 0, Qt::Uninitialized);
+    int stagedRoot = -1;
+    QHash<ino_t, Item *> firstByInode{};
+    bool splitLinks = false;
 
     bool proceed() const { return !progress || progress(done, total); }
 
@@ -346,7 +354,51 @@ struct Copy {
                 offset += n;
             }
         }
-        return finish(output.fd, item);
+        if (const int error = finish(output.fd, item))
+            return error;
+        return item.staged.st_size == item.original.st_size ? 0 : ESTALE;
+    }
+
+    // Reopen the staged parent one component at a time. This avoids keeping
+    // a descriptor per inode or following symlinks through an earlier branch.
+    int reopen(const Item &folder) const
+    {
+        if (!folder.parent)
+            return ::fcntl(stagedRoot, F_DUPFD_CLOEXEC, 0);
+        const Descriptor parent(reopen(*folder.parent));
+        if (parent.fd < 0)
+            return -1;
+        return openFolder(parent.fd, folder.name);
+    }
+
+    int linkedFile(int parent, int target, const QByteArray &name, Item &item)
+    {
+        // The scan already confines the entire tree to one source device.
+        auto &first = firstByInode[item.original.st_ino];
+        if (!first) {
+            first = &item;
+            return file(parent, target, name, item);
+        }
+        const Descriptor from(reopen(*first->parent));
+        if (from.fd < 0 || !matches(from.fd, first->name, first->staged))
+            return ESTALE;
+        if (::linkat(from.fd, first->name.constData(), target, name.constData(), 0) != 0) {
+            const int error = errno;
+            if (error != EOPNOTSUPP && error != ENOSYS && error != EPERM && error != EMLINK)
+                return error;
+            splitLinks = true;
+            return file(parent, target, name, item);
+        }
+        if (::fstatat(target, name.constData(), &item.staged, AT_SYMLINK_NOFOLLOW) != 0)
+            return errno;
+        // linkat changes ctime on every name. Keep one verified revision for
+        // the whole group so later edits still invalidate publication.
+        if (item.staged.st_nlink != first->staged.st_nlink + 1 || !unchanged(first->staged, item.staged, true))
+            return ESTALE;
+        first->staged = item.staged;
+        item.linked = first;
+        done += item.original.st_size;
+        return 0;
     }
 
     int finish(int fd, Item &item)
@@ -365,7 +417,8 @@ struct Copy {
         if (!matches(parent, item.name, item.original))
             return ESTALE;
         if (S_ISREG(item.original.st_mode))
-            return file(parent, target, name, item);
+            return item.parent && item.original.st_nlink > 1 ? linkedFile(parent, target, name, item)
+                                                           : file(parent, target, name, item);
         if (S_ISLNK(item.original.st_mode)) {
             QByteArray text(4096, Qt::Uninitialized);
             const auto n = ::readlinkat(parent, item.name.constData(), text.data(), text.size());
@@ -395,9 +448,13 @@ struct Copy {
         if (::fstat(from.fd, &check) != 0 || !unchanged(item.original, check)
             || ::fstat(to.fd, &check) != 0 || !same(item.staged, check))
             return ESTALE;
-        for (auto &child : item.children)
+        if (!item.parent)
+            stagedRoot = to.fd;
+        for (auto &child : item.children) {
+            child.parent = &item;
             if (const int error = copy(from.fd, to.fd, child.name, child))
                 return error;
+        }
         return finish(to.fd, item);
     }
 };
@@ -621,6 +678,10 @@ QVariantMap perform(const QVariantMap &task, const Progress &progress, const Che
     published = true;
     if (error < 0)
         return done(output, tr("Check the destination and any recovery data in %1. Original retained.").arg(stagePath));
+    if (copy.splitLinks)
+        return done(output, moving
+            ? tr("Some hard links became independent copies. The original folder was kept.")
+            : tr("Some hard links became independent copies at the destination."));
     if (moving) {
         if (!stillHere() || !sameTree(to.fd, target, item, true, true)
             || !sameTree(from.fd, item.name, item, false)

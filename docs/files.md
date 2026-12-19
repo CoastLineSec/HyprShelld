@@ -144,8 +144,16 @@ If a transfer was interrupted, check the original and destination before
 choosing **Retry**. Use **Ctrl+H** to check any hidden
 `.hyprshelld-transfer-…` folder mentioned in the message for recovery data.
 Files may leave the original in place if it cannot verify a move.
-Copying a folder or moving it across filesystems creates independent copies
-of hard-linked files. Editing one copy will no longer change the others.
+
+When you copy, duplicate or move a folder across filesystems, Files
+preserves hard links between regular files inside that folder, including
+its subfolders. Editing one linked name changes the others in the new copy.
+The copy is independent of the source. Names in separately selected items
+are handled independently.
+
+If the destination cannot create the links, Files warns you in **Transfers**
+and saves independent copies. For a cross-filesystem move it also keeps the
+original folder. Review the copies before removing anything.
 
 Files keeps transfer records, including paths, in your private state
 directory, normally `~/.local/state/hyprshelld/files/transfers`. It retains
