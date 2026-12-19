@@ -261,6 +261,7 @@ ShellAppDialog {
         const stamp = entry.lastSync ? new Date(entry.lastSync) : null;
         return [entry.removed ? qsTr("Disconnected") : entry.reconnectRequired ? qsTr("Reconnect required") : entry.paused ? qsTr("Paused")
                 : entry.writable ? qsTr("Can edit") : qsTr("Read only"),
+            entry.shared ? qsTr("Shared") : "",
             entry.pending ? qsTr("%1 pending").arg(entry.pending) : "",
             entry.conflicts === 1 ? qsTr("1 conflict") : entry.conflicts ? qsTr("%1 conflicts").arg(entry.conflicts) : "",
             stamp && !isNaN(stamp) ? qsTr("Last sync %1").arg(ShellTime.formatDateTime(stamp, false))
@@ -622,6 +623,7 @@ ShellAppDialog {
         const multiple = jmap && card.books?.length > 1;
         confirm.show(multiple ? qsTr("Remove from this book?") : qsTr("Delete contact?"),
             multiple ? qsTr("The next sync will remove this contact from the current address book only. It stays in the other books.")
+                : jmap ? qsTr("The next sync removes this contact from this book. If this is its only book, Fastmail deletes the contact.")
                 : qsTr("Remove this card and any pending edits. If it already exists on the server, the next sync will delete it there too."),
             editRequest("deleteOnline"));
     }
@@ -739,7 +741,7 @@ ShellAppDialog {
                     required property int index
                     objectName: "onlineMember" + index
                     width: entries.width - 10
-                    enabled: modelData.writable && (membership.chooseBooks || membership.selected.length < 256 || checked)
+                    enabled: modelData.writable && (checked || membership.selected.length < (membership.chooseBooks ? 64 : 256))
                     checked: membership.selected.includes(modelData.id)
                     text: modelData.writable ? modelData.label : qsTr("%1 · Read only").arg(modelData.label)
                     contentItem: Line {

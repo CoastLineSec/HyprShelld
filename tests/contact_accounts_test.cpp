@@ -156,6 +156,31 @@ struct BrowserFixture {
     }
 };
 
+AccountSnapshot legacyAccount(const QString &provider, const QString &server)
+{
+    AccountSnapshot result;
+    const auto id = uuid(), grant = uuid();
+    const auto checked = QDateTime::currentDateTimeUtc();
+    const auto principal = server + "/principals/person/";
+    const bool nextcloud = provider == "nextcloud";
+    result.accounts.append({id, provider, server, nextcloud ? QStringLiteral("person") : principal,
+                            "Legacy", grant, checked, false, false});
+    result.grants.append({grant, id, nextcloud ? "nextcloud-login" : "caldav-password",
+                          {id, uuid()}, {}, {}, false});
+    if (!nextcloud) {
+        ServiceConnection calendar;
+        calendar.id = uuid();
+        calendar.accountId = id;
+        calendar.grantIds = {grant};
+        calendar.lastCheckedUtc = checked;
+        calendar.calendar = CalendarServiceDetails{server, principal, server + "/calendars/person/",
+            {{server + "/calendars/person/home/", "Personal"}}};
+        result.serviceConnections.append(calendar);
+        result.consumerBindings.append({uuid(), id, calendar.id, "eds-calendar", false, {}});
+    }
+    return result;
+}
+
 AccountSnapshot fullRegistry()
 {
     AccountSnapshot result;
@@ -172,7 +197,122 @@ AccountSnapshot fullRegistry()
 
 class ContactAccountsTest final : public QObject {
     Q_OBJECT
+
+    void verifyPreset(const QString &provider, const QString &legacyId, const QString &base,
+                      const QString &server, const QString &target, const QString &denied)
+    {
+        for (const bool linked : {false, true}) {
+            Fixture f;
+            AccountStore store(f.path);
+            const auto legacy = legacyAccount(legacyId, base);
+            QCOMPARE(store.save(legacy), StoreStatus::Ready);
+            f.discover["provider"] = provider;
+            if (linked)
+                f.discover["accountId"] = legacy.accounts.first().id;
+            if (provider == "nextcloud" || provider == "synology")
+                f.discover["url"] = server;
+            f.books = {Map{{"id", target}, {"label", "Work"}, {"writable", true}, {"shared", true}}};
+            const auto found = f.manage(f.discover);
+            QVERIFY2(found.value("ok").toBool(), qPrintable(found.value("error").toString()));
+            QCOMPARE(f.latest.value("url"), server);
+            QCOMPARE(f.latest.value("provider"), provider);
+            QVERIFY(f.vault->data.isEmpty());
+            QVERIFY(!f.latest.contains("password"));
+            QVERIFY(f.manage({{"action", "connect"}, {"token", found.value("token")},
+                              {"selected", List{target}}}).value("ok").toBool());
+            const auto row = f.account();
+            QCOMPARE(row.value("provider"), provider);
+            QCOMPARE(row.value("id") == legacy.accounts.first().id, linked);
+            if (linked && provider == "nextcloud")
+                QCOMPARE(row.value("server"), base);
+            QVERIFY(row.value("books").toList().first().toMap().value("shared").toBool());
+            QCOMPARE(f.vault->data.size(), 1);
+            QCOMPARE(f.vault->data.first().providerId, "carddav-password");
+            QCOMPARE(f.vault->data.first().issuer, server);
+            QVERIFY(!f.vault->data.contains(legacy.grants.first().credential.generation));
+            ContactAccounts restarted(f.path, f.vault, f.provider);
+            auto pull = f.operation("pull");
+            pull["book"] = denied;
+            QVERIFY(!restarted.request(":1.8", false, pull, f.cancel).value("ok").toBool());
+            pull["book"] = target;
+            pull["url"] = "https://wrong.test/";
+            QVERIFY(restarted.request(":1.8", false, pull, f.cancel).value("ok").toBool());
+            QCOMPARE(f.latest.value("url"), server);
+            QCOMPARE(f.latest.value("book"), target);
+            QVERIFY(f.manage(f.operation("remove")).value("ok").toBool());
+            QVERIFY(f.vault->data.isEmpty());
+            QCOMPARE(store.load().snapshot, legacy);
+            f.books = {Map{{"id", denied}, {"label", "Other"}, {"writable", true}}};
+            QVERIFY(!f.manage(f.discover).value("ok").toBool());
+            QVERIFY(f.vault->data.isEmpty());
+        }
+    }
+
 private slots:
+    void nextcloudPreset() {
+        const QString base = "https://cloud.example.test:8443/office";
+        const auto server = base + "/remote.php/dav/";
+        verifyPreset("nextcloud", "nextcloud", base, server,
+                     server + "addressbooks/users/person/contacts/", server + "addressbooks/system/directory/");
+        Fixture f;
+        const auto legacy = legacyAccount("nextcloud", base);
+        QCOMPARE(AccountStore(f.path).save(legacy), StoreStatus::Ready);
+        f.discover["provider"] = "nextcloud";
+        f.discover["accountId"] = legacy.accounts.first().id;
+        f.discover["url"] = "https://wrong.test/remote.php/dav/";
+        QVERIFY(!f.manage(f.discover).value("ok").toBool());
+        f.discover["url"] = base + "/other/remote.php/dav/";
+        QVERIFY(!f.manage(f.discover).value("ok").toBool());
+        QCOMPARE(f.calls, 0);
+    }
+
+    void icloudPreset() {
+        verifyPreset("icloud", "icloud", "https://caldav.icloud.com", "https://contacts.icloud.com/",
+                     "https://p23-contacts.icloud.com/42/carddavhome/card/",
+                     "https://p23-contacts.icloud.com.example.test/42/carddavhome/card/");
+        Fixture f;
+        f.discover["provider"] = "icloud";
+        f.discover["url"] = "https://p23-contacts.icloud.com/";
+        QVERIFY(!f.manage(f.discover).value("ok").toBool());
+        QCOMPARE(f.calls, 0);
+    }
+
+    void mailboxPreset() {
+        verifyPreset("mailbox-org", "mailbox", "https://dav.mailbox.org/caldav",
+                     "https://dav.mailbox.org/carddav/", "https://dav.mailbox.org/carddav/contacts/",
+                     "https://dav.mailbox.org.example.test/carddav/contacts/");
+        Fixture f;
+        f.discover["provider"] = "mailbox-org";
+        f.discover["url"] = "https://dav.mailbox.org/caldav/";
+        QVERIFY(!f.manage(f.discover).value("ok").toBool());
+        QCOMPARE(f.calls, 0);
+    }
+
+    void synologyPreset() {
+        const QString server = "https://nas.example.test:5001/carddav/person/contacts/";
+        verifyPreset("synology", "synology", "https://nas.example.test:5001/caldav",
+                     server, server, "https://nas.example.test:5001/carddav/person/other/");
+        Fixture f;
+        f.discover["provider"] = "synology";
+        f.discover["url"] = "http://nas.example.test:5000/carddav/person/contacts/";
+        QVERIFY(!f.manage(f.discover).value("ok").toBool());
+        QCOMPARE(f.calls, 0);
+    }
+
+    void missingOrMismatchedPreset() {
+        Fixture f;
+        const auto legacy = legacyAccount("icloud", "https://caldav.icloud.com");
+        QCOMPARE(AccountStore(f.path).save(legacy), StoreStatus::Ready);
+        f.discover["provider"] = "mailbox-org";
+        f.discover["accountId"] = legacy.accounts.first().id;
+        QVERIFY(!f.manage(f.discover).value("ok").toBool());
+        f.discover.remove("accountId");
+        f.discover["provider"] = "yahoo";
+        f.discover["url"] = "https://contacts.example.test/";
+        QVERIFY(!f.manage(f.discover).value("ok").toBool());
+        QCOMPARE(f.calls, 0);
+    }
+
     void consentAndPrivateVault() {
         Fixture f;
         QVERIFY(!f.transfer(f.discover).value("ok").toBool());

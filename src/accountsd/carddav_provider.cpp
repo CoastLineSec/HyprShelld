@@ -27,7 +27,8 @@ const QByteArray properties =
     "<d:propfind" + namespaces +
     "><d:prop>"
     "<d:resourcetype/><d:displayname/><d:current-user-privilege-set/>"
-    "<d:current-user-principal/><c:addressbook-home-set/"
+    "<d:owner/><d:current-user-principal/><c:max-resource-size/"
+    "><c:addressbook-home-set/"
     "><c:supported-address-data/>"
     "</d:prop></d:propfind>";
 const QByteArray inventory =
@@ -45,6 +46,8 @@ QVariantMap failure(const QString &code = "incomplete") {
                               "for changes before trying again."
       : code == "offline"   ? "Cannot reach this CardDAV server. Check your "
                               "connection and try again."
+      : code == "too-large" ? "This contact exceeds the address book’s size "
+                              "limit. Try a smaller photo or fewer fields."
       : code == "invalid"
           ? "Choose a valid HTTPS CardDAV server, sign-in and address book."
           : "The server did not return a complete, supported address book. "
@@ -53,6 +56,8 @@ QVariantMap failure(const QString &code = "incomplete") {
 }
 
 QVariantMap statusError(int status, bool write = false) {
+  if (status == 413)
+    return failure("too-large");
   if (status == 401)
     return failure("unauthorized");
   if (status == 403 || status == 405)
@@ -105,8 +110,23 @@ QUrl resolve(const QUrl &base, const QString &href) {
 
 QUrl directory(QUrl url) {
   if (!url.isEmpty() && !url.path().endsWith('/'))
-    url.setPath(url.path() + '/');
+    url.setPath(url.path(QUrl::FullyEncoded) + '/', QUrl::StrictMode);
   return url;
+}
+
+bool appleCluster(const QUrl &url) {
+  static const QRegularExpression host(
+      R"(\Ap[0-9]{2}-contacts\.icloud\.com\z)");
+  return url.scheme() == "https" && url.port(443) == 443 &&
+         host.match(url.host()).hasMatch();
+}
+
+bool systemDirectory(const QUrl &url) {
+  const auto path = url.path(QUrl::FullyDecoded).toLower();
+  const auto name = url.adjusted(QUrl::StripTrailingSlash).fileName().toLower();
+  return path.contains("/addressbooks/system/") || name == "system" ||
+         name == "systemaddressbook" || name == "system-address-book" ||
+         name == "z-server-generated--system";
 }
 
 QString child(const QUrl &book, const QUrl &target) {
@@ -288,12 +308,30 @@ public:
     return exchange(input);
   }
 
-  QVariantMap discover(QUrl start) {
+  QVariantMap discover(QUrl start, const QString &provider) {
     const auto base = start;
     bool fallback = start.path() == "/";
     if (fallback)
       start.setPath("/.well-known/carddav");
+    // iCloud may assign a numbered host in a redirect or principal/home href.
+    // Once selected, all subsequent discovery stays on that host.
+    const auto destination = [&](const QString &href) {
+      auto target = resolve(start, href);
+      if (target.isEmpty() && provider == "icloud" &&
+          start.host() == base.host()) {
+        const auto cluster = resolve({}, href);
+        if (appleCluster(cluster))
+          target = cluster;
+      }
+      if (provider == "synology" && directory(target) != base)
+        return QUrl{};
+      if (provider == "nextcloud" &&
+          (!target.path().startsWith(base.path()) || systemDirectory(target)))
+        return QUrl{};
+      return target;
+    };
     QSet<QUrl> seen;
+    QUrl currentUser;
     bool listing = false;
     while (!start.isEmpty() && seen.size() < 9 && !seen.contains(start)) {
       seen.insert(start);
@@ -301,7 +339,8 @@ public:
           send({"PROPFIND", start, listing ? 1 : 0, properties, {}});
       if (response.status == 301 || response.status == 302 ||
           response.status == 307 || response.status == 308) {
-        start = resolve(start, response.location);
+        fallback = false;
+        start = destination(response.location);
         continue;
       }
       if (fallback && (response.status == 404 || response.status == 405)) {
@@ -320,6 +359,8 @@ public:
         const bool self = directory(entry.url) == directory(start);
         if (!listing && (!self || entries.size() != 1))
           return failure();
+        if (provider == "nextcloud" && systemDirectory(entry.url))
+          continue;
         if (listing && !self &&
             child(directory(start),
                   entry.url.adjusted(QUrl::StripTrailingSlash))
@@ -327,20 +368,38 @@ public:
           return failure();
         if (listing && !entry.props.has(u"d:resourcetype"))
           return failure();
+        const auto *principal = entry.props.one(u"d:current-user-principal");
+        const auto user =
+            principal ? directory(resolve(start, principal->value(u"d:href")))
+                      : QUrl{};
+        if (self && !user.isEmpty())
+          currentUser = user;
         if (entry.book()) {
           const auto url = directory(entry.url);
+          const auto id = url.toString(QUrl::FullyEncoded);
+          if (!allowedBook(provider, base.toString(QUrl::FullyEncoded), id))
+            return failure("invalid");
           if (!entry.version() || canonical.contains(url) || books.size() >= 64)
             return failure();
           canonical.insert(url);
-          books.append(QVariantMap{{"id", url.toString(QUrl::FullyEncoded)},
-                                   {"label", entry.label()},
-                                   {"writable", entry.writable()}});
+          QVariantMap book{{"id", id},
+                           {"label", entry.label()},
+                           {"writable", entry.writable()}};
+          if (const auto *owner = entry.props.one(u"d:owner")) {
+            const auto reference = user.isEmpty() ? currentUser : user;
+            const auto who = directory(resolve(start, owner->value(u"d:href")));
+            if (!reference.isEmpty() && !who.isEmpty() &&
+                reference.authority() == who.authority() &&
+                reference.path(QUrl::FullyDecoded) !=
+                    who.path(QUrl::FullyDecoded))
+              book["shared"] = true;
+          }
+          books.append(book);
         } else if (!listing) {
           const auto *home = entry.props.one(u"c:addressbook-home-set");
-          const auto *principal = entry.props.one(u"d:current-user-principal");
           if (!home && !principal)
             return failure();
-          next = resolve(start, (home ? home : principal)->value(u"d:href"));
+          next = destination((home ? home : principal)->value(u"d:href"));
           if (home) {
             listing = true;
             next = directory(next);
@@ -456,12 +515,16 @@ public:
                    id.toString(QUuid::WithoutBraces) + ".vcf" != remote))
       return failure("invalid");
     QByteArray payload;
+    const auto encoded = request.value("raw").toByteArray();
+    if (encoded.size() > 90000 || (create && !encoded.isEmpty()))
+      return failure("invalid");
+    const auto original = QByteArray::fromBase64(
+        encoded, QByteArray::AbortOnBase64DecodingErrors);
+    if (remove && Contacts::VCard::providerIdentity(original)
+                      .value("group", true)
+                      .toBool())
+      return failure("invalid");
     if (!remove) {
-      const auto encoded = request.value("raw").toByteArray();
-      if (encoded.size() > 90000 || (create && !encoded.isEmpty()))
-        return failure("invalid");
-      const auto original = QByteArray::fromBase64(
-          encoded, QByteArray::AbortOnBase64DecodingErrors);
       if (!create && original.isEmpty())
         return failure("invalid");
       payload = Contacts::VCard::writeProvider(
@@ -469,6 +532,15 @@ public:
           "urn:uuid:" + id.toString(QUuid::WithoutBraces));
       if (payload.isEmpty())
         return failure("invalid");
+      if (entry.props.has(u"c:max-resource-size")) {
+        bool ok = false;
+        const auto maximum =
+            entry.props.value(u"c:max-resource-size").toLongLong(&ok);
+        if (!ok || maximum < 0)
+          return failure();
+        if (payload.size() > maximum)
+          return failure("too-large");
+      }
     }
     const auto result = send({remove ? "DELETE" : "PUT", target, 0, payload,
                               create ? "*" : tag.toLatin1()});
@@ -487,22 +559,58 @@ public:
 };
 } // namespace
 
+bool validProvider(const QString &provider, const QString &server) {
+  const auto root = resolve({}, server);
+  if (root.isEmpty() || root.toString(QUrl::FullyEncoded) != server ||
+      !root.path().endsWith('/'))
+    return false;
+  if (provider == "custom")
+    return true;
+  if (provider == "fastmail")
+    return server == "https://carddav.fastmail.com/";
+  if (provider == "icloud")
+    return server == "https://contacts.icloud.com/";
+  if (provider == "mailbox-org")
+    return server == "https://dav.mailbox.org/carddav/";
+  if (provider == "nextcloud")
+    return root.path().endsWith("/remote.php/dav/");
+  return provider == "synology" && root.path() != "/";
+}
+
+bool allowedBook(const QString &provider, const QString &server,
+                 const QString &book) {
+  const auto url = resolve({}, book);
+  if (!validProvider(provider, server) || url.isEmpty() ||
+      url.toString(QUrl::FullyEncoded) != book || !url.path().endsWith('/'))
+    return false;
+  if (provider == "icloud" && appleCluster(url))
+    return true;
+  if (resolve(QUrl(server), book) != url)
+    return false;
+  if (provider == "synology")
+    return book == server;
+  if (provider == "nextcloud")
+    return book.startsWith(server + "addressbooks/users/") &&
+           !systemDirectory(url);
+  if (provider == "mailbox-org")
+    return book.startsWith(server);
+  return true;
+}
+
 QVariantMap transfer(const QVariantMap &request,
                      const std::atomic_bool &cancelled,
                      const Exchange &exchange) {
   const auto action = request.value("action").toString();
   const auto provider = request.value("provider").toString();
-  const auto base = resolve({}, request.value("url").toString());
-  if (!exchange || base.isEmpty() ||
-      (provider != "custom" && provider != "fastmail") ||
-      (provider == "fastmail" && base != QUrl("https://carddav.fastmail.com/")))
+  const auto server = request.value("url").toString();
+  if (!exchange || !validProvider(provider, server))
     return failure("invalid");
   Session session{cancelled, exchange};
   if (action == "discover")
-    return session.discover(base);
+    return session.discover(QUrl(server), provider);
   const auto id = request.value("book").toString();
-  const auto book = directory(resolve(base, id));
-  if (book.isEmpty() || book.toString(QUrl::FullyEncoded) != id ||
+  const QUrl book(id);
+  if (!allowedBook(provider, server, id) ||
       (action != "pull" && action != "put" && action != "delete"))
     return failure("invalid");
   // Rights may have changed since the user first selected the book.

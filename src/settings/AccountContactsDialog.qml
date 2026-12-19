@@ -25,9 +25,28 @@ SettingsDialog {
     readonly property bool ready: controlsEnabled && available && loaded && !busy
     property bool fastmailRegistered: false
     property bool cancelling: false
-    readonly property bool fastmail: provider.currentIndex === 0
+    readonly property var providers: [
+        {key: "fastmail", label: qsTr("Fastmail"), url: "https://carddav.fastmail.com/",
+            user: qsTr("Fastmail username"),
+            help: qsTr("Use a Fastmail app password with Contacts access. Email and Calendar keep their existing permissions.")},
+        {key: "nextcloud", label: qsTr("Nextcloud"), prompt: qsTr("HTTPS server URL, including any installation path"),
+            help: qsTr("Use your Nextcloud login and a separate app password. Choose personal or shared books. The system directory is excluded.")},
+        {key: "icloud", label: qsTr("iCloud"), url: "https://contacts.icloud.com/",
+            user: qsTr("Apple Account email"),
+            help: qsTr("Generate an app-specific password for Contacts in your Apple Account. Keep your main Apple password private.")},
+        {key: "mailbox-org", label: qsTr("mailbox.org"), url: "https://dav.mailbox.org/carddav/",
+            user: qsTr("Primary email address"),
+            help: qsTr("Use your mailbox.org application password for CardDAV.")},
+        {key: "synology", label: qsTr("Synology NAS"), prompt: qsTr("Full HTTPS CardDAV URL from Synology Contacts"),
+            help: qsTr("Copy the address book URL from Synology Contacts, including the HTTPS port and book path. Check the host before entering credentials.")},
+        {key: "custom", label: qsTr("Custom CardDAV server"), prompt: qsTr("HTTPS CardDAV server or address book URL"),
+            help: qsTr("Verify the HTTPS address before entering a password. Use an app password with Contacts access where available.")}
+    ]
+    readonly property var preset: providers[provider.currentIndex] || providers[0]
+    readonly property bool fastmail: preset.key === "fastmail"
     readonly property bool browser: fastmail && method.currentIndex === 1
-    readonly property string route: browser ? "fastmail-jmap" : fastmail ? "fastmail" : "custom"
+    readonly property string route: browser ? "fastmail-jmap" : preset.key
+    readonly property string server: preset.url || serverAddress(endpoint.text.trim())
     readonly property bool switching: !!target?.generation && target.provider !== route
     readonly property bool parallel: fastmail && accounts.some(row => row.id !== target?.id
         && row.provider === (browser ? "fastmail" : "fastmail-jmap"))
@@ -42,7 +61,34 @@ SettingsDialog {
         && (browser ? supportsBrowser : validPassword)
     readonly property bool validPassword: !!login.text.trim()
         && !/[:\x00-\x1f\x7f]/.test(login.text) && !!password.text && !/[\x00-\x1f\x7f]/.test(password.text)
-        && (fastmail || /^https:\/\/[^\s/@?#]+(?:\/[^\s#]*)?$/i.test(endpoint.text.trim()))
+        && !!server && provider.currentIndex >= 0
+
+    function serverAddress(value) {
+        if (!/^https:\/\/[^\s/@?#\\]+(?:\/[^\s?#\\]*)?$/i.test(value))
+            return "";
+        if (route === "synology" && !/^https:\/\/[^/]+\/[^/]/i.test(value))
+            return "";
+        if (route !== "nextcloud")
+            return value;
+        const base = value.replace(/\/$/, "");
+        if (base.includes("/remote.php/") && !base.endsWith("/remote.php/dav"))
+            return "";
+        return base.endsWith("/remote.php/dav") ? base + "/" : base + "/remote.php/dav/";
+    }
+
+    function providerIndex(key) {
+        const kind = ["caldav", "webdav"].includes(key) ? "custom"
+            : key === "mailbox" ? "mailbox-org" : key === "fastmail-jmap" ? "fastmail" : key;
+        return providers.findIndex(row => row.key === kind);
+    }
+
+    function connectionLabel(key) {
+        if (key === "fastmail-jmap")
+            return qsTr("Fastmail · Browser");
+        if (key === "fastmail")
+            return qsTr("Fastmail · App password");
+        return providers[providerIndex(key)]?.label || qsTr("Unknown provider");
+    }
 
     parent: Overlay.overlay
     anchors.centerIn: parent
@@ -107,14 +153,13 @@ SettingsDialog {
 
     function discover(account) {
         target = account;
-        provider.currentIndex = !account || ["fastmail", "fastmail-jmap"].includes(account.provider) ? 0 : 1;
+        provider.currentIndex = account ? providerIndex(account.provider) : 0;
         method.currentIndex = target?.provider === "fastmail-jmap"
             || (supportsBrowser && !target?.generation) ? 1 : 0;
         clearConsent();
         accountLabel.text = account?.label || account?.displayName || "";
         login.text = account?.identity?.includes("@") ? account.identity : "";
-        password.clear();
-        endpoint.clear();
+        endpoint.text = route === "nextcloud" ? account?.server || "" : "";
         page = "discover";
     }
 
@@ -153,7 +198,7 @@ SettingsDialog {
         if (configuring && canDiscover) {
             const request = {action: "discover", label: accountLabel.text.trim(), provider: route};
             if (!browser) {
-                request.url = fastmail ? "https://carddav.fastmail.com/" : endpoint.text.trim();
+                request.url = server;
                 request.login = login.text.trim();
                 request.password = password.text;
             }
@@ -253,7 +298,7 @@ SettingsDialog {
                     Layout.fillWidth: true
                     spacing: 10
                     Line {
-                        text: qsTr("Connect just Contacts with Fastmail or another CardDAV server. Sync and review offline changes in the Contacts app.")
+                        text: qsTr("Choose providers and address books here. Sync and review offline changes in Contacts.")
                         color: ShellTheme.onSurfaceMuted
                     }
                     Action {
@@ -281,8 +326,7 @@ SettingsDialog {
                                 spacing: 8
                                 Line { text: account.modelData.label; font.weight: Font.DemiBold }
                                 Line {
-                                    text: [account.modelData.provider === "fastmail-jmap" ? qsTr("Fastmail · Browser")
-                                        : account.modelData.provider === "fastmail" ? qsTr("Fastmail · App password") : qsTr("CardDAV"),
+                                    text: [root.connectionLabel(account.modelData.provider),
                                         account.modelData.reconnectRequired ? qsTr("Reconnect required") : account.modelData.paused ? qsTr("Paused") : account.count === 1
                                             ? qsTr("1 book selected") : qsTr("%1 books selected").arg(account.count)].join(" · ")
                                     color: ShellTheme.onSurfaceMuted
@@ -320,15 +364,24 @@ SettingsDialog {
                     Layout.fillWidth: true
                     enabled: root.ready
                     spacing: 10
-                    ShellChoice {
+                    ShellComboBox {
                         id: provider
                         objectName: "contactsAccountProvider"
                         Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        implicitHeight: 40
                         enabled: !root.target
-                        model: [qsTr("Fastmail"), qsTr("Custom CardDAV server")]
+                        model: root.providers
+                        textRole: "label"
+                        valueRole: "key"
                         Accessible.name: qsTr("Contacts provider")
                         currentIndex: 0
-                        onActivated: index => { currentIndex = index; password.clear(); }
+                        onActivated: {
+                            login.clear();
+                            password.clear();
+                            endpoint.clear();
+                            root.error = "";
+                        }
                     }
                     ShellChoice {
                         id: method
@@ -356,9 +409,10 @@ SettingsDialog {
                     Field {
                         id: endpoint
                         objectName: "contactsAccountEndpoint"
-                        visible: !root.fastmail
+                        visible: !!root.preset.prompt
+                        readOnly: root.route === "nextcloud" && !!root.target?.server
                         maximumLength: 4096
-                        placeholderText: qsTr("HTTPS CardDAV server or address book URL")
+                        placeholderText: root.preset.prompt || ""
                         inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoPredictiveText
                         onTextEdited: password.clear()
                     }
@@ -367,7 +421,7 @@ SettingsDialog {
                         objectName: "contactsAccountLogin"
                         visible: !root.browser
                         maximumLength: 320
-                        placeholderText: root.fastmail ? qsTr("Fastmail username") : qsTr("Username")
+                        placeholderText: root.preset.user || qsTr("Username")
                         inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
                     }
                     Field {
@@ -383,8 +437,7 @@ SettingsDialog {
                     Line {
                         text: root.browser
                             ? qsTr("Sign in to Fastmail and authorize Contacts. HyprShelld requests the account identity and Contacts access. Email permissions stay separate.")
-                            : root.fastmail ? qsTr("Use a Fastmail app password with Contacts access. Email and Calendar keep their existing permissions.")
-                            : qsTr("Verify the HTTPS address before entering a password. Use an app password with Contacts access where available.")
+                            : root.preset.help
                         color: ShellTheme.onSurfaceMuted
                     }
                     Line {
@@ -417,7 +470,7 @@ SettingsDialog {
                     Layout.fillWidth: true
                     enabled: root.ready
                     Line {
-                        text: qsTr("Selected books can download contacts. Edits in writable books can upload to the server. Email suggestions need separate approval.")
+                        text: qsTr("Choose which books to download. Changes to writable shared books can reach other people. Email suggestions need separate approval.")
                     }
                     Line {
                         visible: root.page === "select"
@@ -434,7 +487,8 @@ SettingsDialog {
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
                             checked: root.selected.includes(modelData.id)
-                            text: modelData.label + " · " + (modelData.writable ? qsTr("Can edit") : qsTr("Read only"))
+                            text: [modelData.label, modelData.shared ? qsTr("Shared") : "",
+                                modelData.writable ? qsTr("Can edit") : qsTr("Read only")].filter(Boolean).join(" · ")
                             contentItem: Line {
                                 leftPadding: choice.indicator.width + choice.spacing
                                 text: choice.text

@@ -53,7 +53,7 @@ TestCase {
                     if (["saveOnline", "createGroup"].includes(operation.action))
                         lastChange = last;
                     const rows = [{id: "one", label: "Studio <b>group</b>", selected: true, writable: true},
-                                  {id: "two", label: "Clients", selected: false, writable: false}];
+                                  {id: "two", label: "Clients", selected: false, writable: false, shared: true}];
                     const account = {id: "a", generation: "stamp", label: "Studio", provider: "fastmail",
                         books: rows, paused: false, jmapAllowed: true};
                     const contact = {id: "first", revision: 8, displayName: "Taylor", firstName: "Taylor",
@@ -75,7 +75,7 @@ TestCase {
                                 siblings: [{id: "two", label: "Shared", writable: true}],
                                 groups: [{id: "staff", label: "Studio", writable: true},
                                          {id: "readonly", label: "Clients", writable: false}],
-                                paused, removed, writable, pending: 1, conflicts: conflict ? 1 : 0}]});
+                                paused, removed, writable, shared: true, pending: 1, conflicts: conflict ? 1 : 0}]});
                         else if (operation.action === "listOnline")
                             finished({ok: true, items: [contact], total: 1});
                         else
@@ -116,7 +116,7 @@ TestCase {
         findChild(window, "onlineAccountsContactsManage").click();
         tryCompare(dialog, "ready", true);
         control("Add").click();
-        control("Provider").select(1);
+        control("Provider").currentIndex = control("Provider").indexOfValue("custom");
         control("Label").text = "Contacts";
         control("Login").text = "fixture";
         control("Endpoint").text = "http://example.test/";
@@ -151,6 +151,89 @@ TestCase {
         control("Submit").click();
         compare(fake.last, {action: "remove", id: "a", generation: "stamp"});
         tryCompare(dialog, "ready", true);
+    }
+
+    function test_cardDavPreset_data() {
+        return [
+            {tag: "Nextcloud subdirectory", provider: "nextcloud", input: "https://cloud.example.test/users/team/",
+                url: "https://cloud.example.test/users/team/remote.php/dav/"},
+            {tag: "Nextcloud DAV path", provider: "nextcloud", input: "https://cloud.example.test/remote.php/dav",
+                url: "https://cloud.example.test/remote.php/dav/"},
+            {tag: "iCloud", provider: "icloud", url: "https://contacts.icloud.com/"},
+            {tag: "mailbox.org", provider: "mailbox-org", url: "https://dav.mailbox.org/carddav/"},
+            {tag: "Synology port", provider: "synology", input: "https://nas.example.test:5001/dav/addressbook/home/",
+                url: "https://nas.example.test:5001/dav/addressbook/home/"}
+        ];
+    }
+
+    function test_cardDavPreset(data) {
+        const window = setup();
+        const fake = window.client;
+        const dialog = findChild(window, "accountContactsDialog");
+        const control = suffix => findChild(dialog.contentItem, "contactsAccount" + suffix) || findChild(dialog, "contactsAccount" + suffix);
+        findChild(window, "onlineAccountsContactsManage").click();
+        tryCompare(dialog, "ready", true);
+        control("Add").click();
+        control("Password").text = "fixture-only";
+        control("Provider").currentIndex = control("Provider").indexOfValue(data.provider);
+        compare(control("Password").text, "");
+        compare(control("Endpoint").visible, !!data.input);
+        control("Label").text = "Example";
+        control("Login").text = "reader@example.test";
+        control("Password").text = "fixture-only";
+        if (data.input) {
+            for (const invalid of ["http://example.test/", "https://user@example.test/book",
+                    "https://example.test/book?item=1", "https://example.test/book#item"]) {
+                control("Endpoint").text = invalid;
+                verify(!control("Submit").enabled);
+            }
+            if (data.provider === "synology") {
+                control("Endpoint").text = "https://nas.example.test:5001/";
+                verify(!control("Submit").enabled);
+            }
+            control("Endpoint").text = data.input;
+        }
+        verify(control("Submit").enabled);
+        control("Submit").click();
+        compare(fake.last.url, data.url);
+        compare(fake.last.provider, data.provider);
+        compare(control("Password").text, "");
+        tryCompare(dialog, "page", "connect");
+        verify(!control("Submit").enabled);
+        verify(!control("Book0").checked);
+        verify(!control("Book1").checked);
+        compare(control("Book1").text, "Clients · Shared · Read only");
+        control("Book1").click();
+        control("Submit").click();
+        compare(fake.last, {action: "connect", token: "preview", selected: ["two"]});
+        tryCompare(dialog, "ready", true);
+    }
+
+    function test_linkedCardDavPresets() {
+        const window = setup();
+        const fake = window.client;
+        const dialog = findChild(window, "accountContactsDialog");
+        const control = suffix => findChild(dialog.contentItem, "contactsAccount" + suffix) || findChild(dialog, "contactsAccount" + suffix);
+        fake.connected = false;
+        fake.refreshNeeded();
+        tryCompare(dialog, "ready", true);
+        window.page.selectedAccountId = "a";
+        for (const kind of ["mailbox", "icloud", "synology", "nextcloud", "yahoo"]) {
+            window.page.accounts = [{id: "a", displayName: "Saved", provider: kind, status: "connected",
+                server: "https://cloud.example.test/tenant"}];
+            compare(window.page.canLinkContacts, kind !== "yahoo");
+            if (kind === "yahoo") break;
+            findChild(window, "onlineAccountsContactsConnect").click();
+            tryCompare(dialog, "opened", true);
+            compare(dialog.route, kind === "mailbox" ? "mailbox-org" : kind);
+            verify(!control("Provider").enabled);
+            if (kind === "nextcloud") {
+                verify(control("Endpoint").readOnly);
+                compare(dialog.server, "https://cloud.example.test/tenant/remote.php/dav/");
+            }
+            dialog.close();
+            tryCompare(dialog, "visible", false);
+        }
     }
 
     function test_fastmailBrowserConsentAndCancellation() {
@@ -316,6 +399,7 @@ TestCase {
         fake.removed = true;
         fake.writable = false;
         const books = showBook(window);
+        verify(books.status(books.book).includes("Shared"));
         verify(!findChild(books, "onlineEdit").visible);
         verify(!findChild(books, "onlineDelete").visible);
         findChild(books, "onlineRecover").click();

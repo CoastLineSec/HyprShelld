@@ -128,6 +128,40 @@ private slots:
       QVERIFY(result.value("cards").toList().isEmpty());
     }
   }
+  void providerExtensions() {
+    QImage image(40, 36, QImage::Format_RGB32);
+    image.fill(Qt::cyan);
+    QBuffer buffer;
+    QVERIFY(buffer.open(QIODevice::WriteOnly));
+    QVERIFY(image.save(&buffer, "PNG"));
+    const QByteArray extensions =
+        "item9.EMAIL;TYPE=INTERNET;X-PRIVATE=1:test@example.test\r\n"
+        "item9.X-ABLabel:_$!<Studio>!$_\r\n"
+        "X-APPLE-EXTRA;INDEX=1:opaque\\,value\r\n"
+        "PHOTO;ENCODING=b;TYPE=PNG:" +
+        buffer.data().toBase64();
+    const auto raw = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:person\r\nFN:Alex\r\n" +
+                     extensions + "\r\nEND:VCARD\r\n";
+    auto contact = first(VCard::parse(raw));
+    QVERIFY(contact.contains("photo"));
+    QCOMPARE(contact.value("emails").toList().value(0).toMap(),
+             row("test@example.test", "Studio"));
+    contact["notes"] = "Edited";
+    contact["privateNote"] = "private";
+    auto updated = VCard::writeProvider(contact, 4, raw, {});
+    QVERIFY(updated.replace("\r\n ", "").contains(extensions));
+    QVERIFY(updated.contains("NOTE:Edited"));
+    QVERIFY(!updated.contains("private"));
+    for (const QByteArray kind :
+         {"KIND:Group ", "X-ADDRESSBOOKSERVER-KIND:group",
+          "MEMBER:urn:uuid:test", "X-ADDRESSBOOKSERVER-MEMBER:person"}) {
+      auto group = raw;
+      group.replace("END:VCARD", kind + "\r\nEND:VCARD");
+      QVERIFY(VCard::providerIdentity(group).value("group").toBool());
+      QVERIFY(VCard::writeProvider(contact, 3, group, {}).isEmpty());
+    }
+  }
+
   void photos() {
     for (int width : {100, 2049}) {
       QImage image(width, 80, QImage::Format_RGB32);

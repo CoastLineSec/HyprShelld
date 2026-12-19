@@ -162,3 +162,22 @@ Finish syncing any pending edits before switching between browser and
 app-password access. After an interrupted browser authorization, reconnect
 in Online Accounts if asked. Recheck the selected books and Emaild
 permissions after replacing a connection.
+
+### CardDAV books
+
+For Nextcloud, iCloud, mailbox.org, Synology, Fastmail with an app
+password or a custom server, choose each book in Online Accounts.
+Changes to a shared book can reach other people. Check the access label
+before editing. A Nextcloud system directory is excluded. For Synology,
+connect each exact book URL separately.
+
+Each refresh checks the full list of resources and their versions against
+the downloaded cards. A book can have up to 5,000 resources. Each XML
+response is limited to 12 MiB and the complete processed result to
+15 MiB. If verification fails, the previous local copy stays available.
+A server may also set a smaller limit on individual cards. Reduce the
+photo or fields and sync again if it rejects a large card.
+
+CardDAV group records stay on the server. They do not appear as people
+or editable groups here. Existing provider extensions stay with their
+source when you edit a supported card.

@@ -12,6 +12,10 @@ QVariantMap cardDav(const QVariantMap &request, const QString &login,
                     const std::atomic_bool &cancelled);
 
 namespace CardDav {
+bool validProvider(const QString &provider, const QString &server);
+bool allowedBook(const QString &provider, const QString &server,
+                 const QString &book);
+
 struct Request {
   QByteArray method;
   QUrl url;

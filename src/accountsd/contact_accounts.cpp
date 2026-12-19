@@ -1,5 +1,6 @@
 #include "contact_accounts.h"
 
+#include "carddav_provider.h"
 #include "component/strict_json.h"
 #include "webdav_types.h"
 #include "oauth_provider_utils.h"
@@ -41,16 +42,18 @@ bool text(const QVariant &value, qsizetype limit)
 
 bool boolean(const QVariant &value) { return value.typeId() == QMetaType::Bool; }
 
-bool sameOrigin(const QString &url, const QString &book)
+QString cardDavServer(const QString &provider, QString server, const QString &login)
 {
-    // A discovered collection can be outside the discovery URL's path.
-    // Preserve the server's encoding (including %40 in principal names).
-    QUrl server(url, QUrl::StrictMode);
-    server.setPath("/");
-    const QUrl path(book, QUrl::StrictMode);
-    return book.endsWith('/') && path.toString(QUrl::FullyEncoded) == book
-        && !path.authority().contains('@')
-        && webDavEndpointAllowed("webdav", server.toString(QUrl::FullyEncoded), path);
+    if (server.isEmpty()) {
+        if (provider == "fastmail")
+            server = "https://carddav.fastmail.com/";
+        else if (provider == "icloud")
+            server = "https://contacts.icloud.com/";
+        else if (provider == "mailbox-org")
+            server = "https://dav.mailbox.org/carddav/";
+    }
+    server = canonicalWebDavRoot("webdav", server, login);
+    return CardDav::validProvider(provider, server) ? server : QString{};
 }
 
 constexpr auto jmap = "fastmail-jmap";
@@ -107,6 +110,11 @@ bool allowed(const Map &entry, const AccountSnapshot &legacy)
     if (!account || account->removalPending)
         return false;
     const auto provider = entry.value("provider").toString();
+    if (provider == "nextcloud")
+        return account->providerId == "nextcloud"
+            && entry.value("url") == account->server + "/remote.php/dav/";
+    if (provider == "mailbox-org")
+        return account->providerId == "mailbox";
     if (provider == jmap)
         return browserIdentity(legacy, account) && account->identity == entry.value("identity");
     return provider == account->providerId || (provider == "custom"
@@ -121,8 +129,7 @@ bool validAccount(const Map &entry)
     if (browser && (url != fastmailOrigin || !validFastmailIdentity(entry.value("identity").toString())
         || !boolean(entry.value("renewalPending"))))
         return false;
-    if (!browser && (!validWebDavRoot("webdav", url)
-        || !(provider == "custom" || (provider == "fastmail" && url == "https://carddav.fastmail.com/"))))
+    if (!browser && (!validWebDavRoot("webdav", url) || !CardDav::validProvider(provider, url)))
         return false;
     if (entry.size() != (browser ? 11 : 9) || !validAccountId(entry.value("id").toString())
         || !validAccountId(entry.value("generation").toString())
@@ -137,8 +144,10 @@ bool validAccount(const Map &entry)
     for (const auto &value : books) {
         const auto book = value.toMap();
         const auto id = book.value("id").toString();
-        if (book.size() != 4 || ids.contains(id) || book.value("id").typeId() != QMetaType::QString
-            || !(browser ? validFastmailIdentity(id) : sameOrigin(url, id))
+        if (book.size() != (book.contains("shared") ? 5 : 4)
+            || (book.contains("shared") && !boolean(book.value("shared")))
+            || ids.contains(id) || book.value("id").typeId() != QMetaType::QString
+            || !(browser ? validFastmailIdentity(id) : CardDav::allowedBook(provider, url, id))
             || !text(book.value("label"), 256) || !boolean(book.value("selected"))
             || !boolean(book.value("writable")))
             return false;
@@ -329,6 +338,8 @@ Map providerError(const Map &result, bool browser, bool writing = false)
 {
     const auto code = result.value("code").toString();
     if (code == "uncertain") return fail("Check the server for changes before trying again.", code);
+    if (code == "too-large") return fail("This contact exceeds the book’s size limit. "
+        "Try a smaller photo or fewer fields.", code);
     if (code == "unsupported") return fail("Fastmail cannot save one of these fields. Remove the "
         "unsupported field or keep the card on this device.", code);
     if (code == "invalid") return fail("Check the address book, sign-in and server address.", code);
@@ -376,6 +387,8 @@ QVariantMap ContactAccounts::status() const
         }
         if (!allowed(entry, legacy.snapshot))
             current["paused"] = true;
+        else if (entry.value("provider") == "nextcloud" && entry.value("linked").toBool())
+            current["server"] = findAccount(legacy.snapshot, entry.value("id").toString())->server;
         accounts.append(current);
     }
     return {{"ok", true}, {"accounts", accounts}, {"fastmailRegistered", fastmail_.configured()}};
@@ -454,12 +467,10 @@ QVariantMap ContactAccounts::request(const QString &owner, bool settings, const 
             if (!text(input.value("login"), 320) || !text(input.value("password"), 4096))
                 return malformed();
             const auto login = input.value("login").toString().trimmed();
-            auto server = input.value("url").toString().trimmed();
-            if (provider == "fastmail" && server.isEmpty())
-                server = "https://carddav.fastmail.com/";
-            server = canonicalWebDavRoot("webdav", server, login);
-            if (server.isEmpty() || !(provider == "custom"
-                || (provider == "fastmail" && server == "https://carddav.fastmail.com/")))
+            if (input.contains("url") && input.value("url").typeId() != QMetaType::QString)
+                return malformed();
+            const auto server = cardDavServer(provider, input.value("url").toString().trimmed(), login);
+            if (server.isEmpty())
                 return fail("Choose a valid HTTPS address book server.");
             credential.providerId = "carddav-password";
             credential.issuer = server;
@@ -483,6 +494,8 @@ QVariantMap ContactAccounts::request(const QString &owner, bool settings, const 
             const auto book = value.toMap();
             Map item{{"id", book.value("id")}, {"label", book.value("label")},
                      {"writable", book.value("writable")}};
+            if (boolean(book.value("shared")))
+                item["shared"] = book.value("shared");
             discovered.append(item);
             item["selected"] = false;
             books.append(item);
@@ -679,6 +692,8 @@ QVariantMap ContactAccounts::request(const QString &owner, bool settings, const 
             return fail("The server did not return a complete address book.", "incomplete");
         auto book = it->toMap();
         book["writable"] = result.value("writable");
+        if (boolean(result.value("shared")))
+            book["shared"] = result.value("shared");
         if (text(result.value("label"), 256))
             book["label"] = result.value("label");
         if (*it != book) {

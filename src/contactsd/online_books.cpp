@@ -80,6 +80,7 @@ Map updateBooks(sqlite3 *db, const Map &status) {
                       {"id", account.value("id")},
                       {"book", book.value("id")},
                       {"label", book.value("label")},
+                      {"shared", has(book, "shared")},
                       {"provider", account.value("provider")},
                       {"accountLabel", account.value("label")},
                       {"generation", account.value("generation")},
@@ -664,7 +665,8 @@ Map synchronize(sqlite3 *db, Map book, const ContactStore::Transfer &transfer) {
     if (!has(result, "ok")) {
       const auto code = str(result, "code");
       if (code == "offline" || code == "forbidden" || code == "invalid" ||
-          code == "unsupported" || code == "unauthorized" || code == "auth") {
+          code == "unsupported" || code == "too-large" ||
+          code == "unauthorized" || code == "auth") {
         row.remove("attempted");
         if (!saveRow(db, key, row))
           return storageError();

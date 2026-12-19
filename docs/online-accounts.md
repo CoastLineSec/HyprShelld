@@ -11,7 +11,7 @@ including accounts on different Nextcloud servers.
 Choose a provider card, then choose the service you want and review its access
 before connecting. Account identity, Calendar, Email, Files and Contacts have
 independent permissions. For [Contacts](#connect-an-address-book), use the
-separate CardDAV setup below.
+separate address book setup below.
 
 | Provider | Account / Calendar | Email | Files |
 | --- | --- | --- | --- |
@@ -28,7 +28,8 @@ separate CardDAV setup below.
 | Proton | Proton Calendar is not connected. | Link a separately signed-in, official Proton Mail Bridge installation. | Link an existing session in the official Proton Drive CLI. |
 
 Each saved account has separate **Calendar**, **Email** and **Files** service
-cards. These cards distinguish what the provider offers from what this build
+cards. Compatible accounts also have a **Contacts** card.
+These cards distinguish what the provider offers from what this build
 implements, what you authorized, whether the connection was checked, and
 whether an application is using it. A successful account sign-in is therefore
 not shown as blanket access to every provider service.
@@ -73,7 +74,7 @@ HyprShelld cloud account.
 
 | Connection | Available to applications now | What remains separate |
 | --- | --- | --- |
-| Contacts | [Contactsd](contactsd.md) syncs selected Fastmail and custom CardDAV books. Writable books accept offline edits. | Approve suggestions separately for each Emaild sending profile and address book. |
+| Contacts | [Contactsd](contactsd.md) syncs selected Fastmail, Nextcloud, iCloud, mailbox.org, Synology and custom CardDAV books. Writable books accept offline edits. | Approve suggestions separately for each Emaild sending profile and address book. |
 | Shared CalDAV calendars | Calendard and compatible Evolution Data Server clients can use the exact managed calendar sources after you enable sharing. | Google and Microsoft provider-API calendars are connected but are not yet published to an event-sync consumer. |
 | Email | Enable Emaild separately. Manual refreshes and optional [scheduled inbox checks](emaild.md#schedule-inbox-checks) support IMAP, Proton Mail Bridge, Gmail API, Graph Mail and Fastmail JMAP. [All Inboxes, All Sent and All Trash](emaild.md#check-your-inbox) combine mail across accounts. [Search synced mail](emaild.md#search-synced-mail) checks saved headers and cached text locally. You can [mark messages as read or unread and manage stars](emaild.md#mark-messages-and-manage-stars) individually or in batches. You can also [archive, move and restore messages](emaild.md#organize-messages). | Emaild loads formatted mail on demand with a plain-text fallback and keeps a bounded [offline copy](emaild.md#read-a-message). Remote content stays blocked. You can [download and save received attachments](emaild.md#download-received-attachments) on demand. [Replies and forwards](emaild.md#reply-or-forward-a-message) stay in the selected account’s local drafts. [Default From addresses](emaild.md#choose-a-from-address) are available for Gmail and Fastmail JMAP. Browser-connected Gmail, Microsoft and Fastmail JMAP accounts can [send a confirmed message](emaild.md#send-a-message) and sync its Sent copy. [Send with SMTP](emaild.md#send-with-smtp) using a verified outgoing email address on IMAP/SMTP or Proton Mail Bridge accounts. |
 | Files | No file consumer, mount or offline copy is enabled. The connection check validates only the bounded provider resource or WebDAV root described on its service card. | Listing, opening, transfers, sharing, mounts, conflict handling and offline synchronization belong to the future Files application and its adapters. |
@@ -89,9 +90,9 @@ index cloud account metadata or content merely because a connection is saved.
 
 1. In **Settings → Online Accounts**, choose **Add Contacts account**. If
    you have already connected address books, choose **Contacts accounts**,
-   then **Add Contacts account**. To link Contacts to an existing Fastmail or
-   compatible custom account, select that account and choose **Connect Contacts**
-   on its Contacts card.
+   then **Add Contacts account**. To link Contacts to a compatible saved
+   account, select it and choose **Connect Contacts** on its Contacts card.
+   Existing Calendar, Files and Email credentials stay separate.
 2. Name the connection and choose how to sign in.
    - For **Fastmail** with **Browser sign-in**, choose **Sign in** and
      approve Contacts in your browser. This method supports Fastmail groups
@@ -100,12 +101,12 @@ index cloud account metadata or content merely because a connection is saved.
    - For **Fastmail** with **App password**, enter your full username and
      an app password with Contacts access. Choose **Find address books**.
      This uses CardDAV and works without a Fastmail browser registration.
-   - For **Custom CardDAV server**, check the HTTPS server or address book
-     URL before entering your username and password. Use a dedicated app
-     password when available, then choose **Find address books**.
-3. Review the book names and edit permissions. Select only the books you want
-   and choose **Connect**. Online Accounts stores the credential in the system
-   keyring.
+   - For other providers, use the [CardDAV settings](#carddav-settings) below,
+     then choose **Find address books**.
+3. Review the book names and edit permissions. Every book starts unchecked on
+   discovery. Changes you sync to a writable shared book can affect other
+   people. Select only the books you want and choose **Connect**. Online
+   Accounts stores the credential in the system keyring.
 4. In [Contacts](contactsd.md), open **Organize → Online address books**.
    Choose a book and **Sync now**. Sync can upload changes from writable
    books. Sharing suggestions with Emaild requires a separate approval.
@@ -132,6 +133,23 @@ copies when Contacts refreshes its book list. Recover pending edits with
 **Save a local copy**. Remote contacts stay on the server. For provider-side
 revocation, remove the app password or withdraw the browser grant in the
 provider's account settings.
+
+### CardDAV settings
+
+| Choose | What to enter |
+| --- | --- |
+| **Nextcloud** | Your HTTPS server address including any installation path, your Nextcloud username and a [dedicated app password](https://docs.nextcloud.com/server/stable/user_manual/en/session_management.html). A linked account uses its saved server. Settings adds `/remote.php/dav/` once, so `https://cloud.example.org/team/` works for an installation under `/team/`. |
+| **iCloud** | Your Apple Account email and a new [Apple app-specific password](https://support.apple.com/en-us/102654). Settings uses the fixed iCloud Contacts endpoint. Apple requires two-factor authentication to generate this password. |
+| **mailbox.org** | Your primary email address and an [application password for CardDAV](https://kb.mailbox.org/en/private/addressbook-articles/caldav-cardav-review-article/). Settings uses `https://dav.mailbox.org/carddav/`. |
+| **Synology NAS** | The [CardDAV URL from Synology Contacts](https://kb.synology.com/en-in/DSM/tutorial/How_to_use_CardDAV_to_sync_Synology_Contacts) and your credentials for that service. Copy the complete HTTPS address book URL, including the book path and any port such as `:5001`. |
+| **Custom CardDAV server** | The HTTPS server or address book URL, your username and a dedicated app password when available. |
+
+Check the host before entering credentials. Keep usernames and passwords out
+of URLs. The **Nextcloud** preset excludes the
+[system address book](https://docs.nextcloud.com/server/stable/admin_manual/groupware/contacts.html#system-address-book).
+A **Shared** label appears when the server identifies another owner. Some
+servers omit ownership information. Check the book name and **Can edit** or
+**Read only** label even if there is no **Shared** label.
 
 ## Before connecting
 

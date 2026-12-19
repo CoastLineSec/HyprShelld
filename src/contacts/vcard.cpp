@@ -671,8 +671,15 @@ QVariantMap providerIdentity(const QByteArray &original) {
       uid = field.raw.trimmed();
       if (uid.isEmpty() || uid.size() > 1024 || uid.contains('\n'))
         return {};
-    } else if (row.name == "KIND" || row.name == "X-ADDRESSBOOKSERVER-KIND")
-      group |= row.line.toLower().endsWith(":group");
+    } else if (row.name == "KIND" || row.name == "X-ADDRESSBOOKSERVER-KIND") {
+      Field field;
+      if (!readField(row.line, field))
+        return {};
+      group |= field.raw.trimmed().compare("group", Qt::CaseInsensitive) == 0;
+    } else if (row.name == "MEMBER" ||
+               row.name == "X-ADDRESSBOOKSERVER-MEMBER") {
+      group = true;
+    }
   }
   if (!version || uid.isEmpty())
     return {};

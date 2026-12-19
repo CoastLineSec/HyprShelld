@@ -13,7 +13,7 @@ Page {
     property var contactAccounts: null
     readonly property var contactAccount: contactsDialog.accounts.find(row => row.id === selectedAccountId)
     readonly property bool canLinkContacts: !!contactAccounts && !!selectedAccount
-        && ["fastmail", "custom", "caldav", "webdav"].includes(selectedAccount.provider)
+        && contactsDialog.providerIndex(selectedAccount.provider) >= 0
 
     AccountContactsDialog {
         id: contactsDialog
@@ -1374,7 +1374,8 @@ Page {
                                 : !root.contactAccount ? qsTr("Not connected")
                                 : root.contactAccount.reconnectRequired ? qsTr("Reconnect required")
                                 : root.contactAccount.paused ? qsTr("Paused") : qsTr("Connected")
-                            statusTone: root.contactAccount && !root.contactAccount.paused ? "positive" : "neutral"
+                            statusTone: root.contactAccount?.reconnectRequired ? "warning"
+                                : root.contactAccount && !root.contactAccount.paused ? "positive" : "neutral"
                             summaryText: root.contactAccount
                                 ? qsTr("Sync selected address books in Contacts. Disconnect Contacts before removing this account.")
                                 : qsTr("Authorize Contacts separately and choose address books to sync.")

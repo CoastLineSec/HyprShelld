@@ -111,6 +111,145 @@ private slots:
              "https://carddav.fastmail.com/books/user/main/");
   }
 
+  void providers_data() {
+    QTest::addColumn<QString>("provider");
+    QTest::addColumn<QString>("server");
+    QTest::addColumn<QString>("target");
+    const QString cloud = "https://cloud.example.test:8443/sub/remote.php/dav/";
+    const QString nas = "https://nas.example.test:5001/carddav/user/home/";
+    QTest::newRow("nextcloud")
+        << QString("nextcloud") << cloud
+        << cloud + "addressbooks/users/user%40example.test/personal/";
+    QTest::newRow("icloud")
+        << QString("icloud") << QString("https://contacts.icloud.com/")
+        << QString("https://p23-contacts.icloud.com/42/carddavhome/card/");
+    QTest::newRow("mailbox")
+        << QString("mailbox-org") << QString("https://dav.mailbox.org/carddav/")
+        << QString("https://dav.mailbox.org/carddav/32/");
+    QTest::newRow("synology") << QString("synology") << nas << nas;
+  }
+
+  void providers() {
+    QFETCH(QString, provider);
+    QFETCH(QString, server);
+    QFETCH(QString, target);
+    Mock transport;
+    Map args{{"action", "discover"}, {"provider", provider}, {"url", server}};
+    const auto href = target.toUtf8();
+    const auto principal =
+        QByteArray("<d:current-user-principal><d:href>/users/me/</d:href></"
+                   "d:current-user-principal>");
+    const auto owner =
+        QByteArray("<d:owner><d:href>/users/team/</d:href></d:owner>");
+    const auto direct = item(href, discoverBook + principal + owner);
+    if (provider == "synology")
+      transport.replies = {response(direct)};
+    else {
+      const auto home = href.left(href.lastIndexOf('/', -2) + 1);
+      auto initial = server.toUtf8();
+      if (provider == "icloud")
+        initial += ".well-known/carddav";
+      const auto redirect =
+          item(initial, "<c:addressbook-home-set><d:href>" + home +
+                            "</d:href></c:addressbook-home-set>");
+      auto listing = direct;
+      if (provider == "nextcloud") {
+        listing += item(home + "z-server-generated--system/", discoverBook);
+        listing +=
+            item(initial + "addressbooks/system/directory/", discoverBook);
+        QVERIFY(!allowedBook(
+            provider, server,
+            QString::fromUtf8(home + "z-server-generated--system/")));
+      }
+      transport.replies = {response(redirect), response(listing)};
+    }
+    const auto books = transport.run(args).value("books").toList();
+    QCOMPARE(books.size(), 1);
+    const auto entry = books.first().toMap();
+    QCOMPARE(entry.value("id"), target);
+    QVERIFY(entry.value("shared").toBool());
+    QCOMPARE(entry.value("label").toString(), "Personal");
+    QVERIFY(entry.value("writable").toBool());
+    const auto resource = href + "client.vcf";
+    args.insert("book", target);
+    args["action"] = "pull";
+    transport.replies = {
+        response(direct), response(item(href, types) + item(resource, tag)),
+        response(item(resource, tag + "<c:address-data>" + original +
+                                    "</c:address-data>"))};
+    const auto records = transport.run(args).value("records").toList();
+    QCOMPARE(records.size(), 1);
+    args.insert(records.first().toMap());
+    auto card = args.value("card").toMap();
+    QCOMPARE(card.value("emails")
+                 .toList()
+                 .value(0)
+                 .toMap()
+                 .value("label")
+                 .toString(),
+             "Desk");
+    card["notes"] = "Updated";
+    args["card"] = card;
+    args["action"] = "put";
+    transport.replies = {response(item(href, types))};
+    QCOMPARE(transport.run(args).value("code").toString(), "forbidden");
+    QCOMPARE(transport.calls.last().method, "PROPFIND");
+    transport.replies = {response(item(
+        href, discoverBook + "<c:max-resource-size>80</c:max-resource-size>"))};
+    QCOMPARE(transport.run(args).value("code").toString(), "too-large");
+    QCOMPARE(transport.calls.last().method, "PROPFIND");
+    transport.replies = {response(direct), {204, {}, {}, {}}};
+    QVERIFY(transport.run(args).value("ok").toBool());
+    const auto write = transport.calls.last();
+    QCOMPARE(write.url, QUrl(QString::fromUtf8(resource)));
+    QCOMPARE(write.condition, "\"first\"");
+    QVERIFY(write.body.contains("item1.X-ABLabel:Desk"));
+    QVERIFY(write.body.contains("NOTE:Updated"));
+    QVERIFY(write.body.contains("X-SERVER:some\\,opaquedata"));
+    args["action"] = "delete";
+    transport.replies = {response(direct), {204, {}, {}, {}}};
+    QVERIFY(transport.run(args).value("ok").toBool());
+    QCOMPARE(transport.calls.last().method, "DELETE");
+    auto group = original;
+    group.replace("END:VCARD", "X-ADDRESSBOOKSERVER-KIND:group\r\nEND:VCARD");
+    args["raw"] = group.toBase64();
+    transport.replies = {response(direct)};
+    QCOMPARE(transport.run(args).value("code").toString(), "invalid");
+    QCOMPARE(transport.calls.last().method, "PROPFIND");
+  }
+
+  void appleRedirects() {
+    const QString root = "https://contacts.icloud.com/";
+    const Map args{
+        {"action", "discover"}, {"provider", "icloud"}, {"url", root}};
+    const QString target =
+        "https://p23-contacts.icloud.com/42/carddavhome/card/";
+    Mock server;
+    server.replies = {{307, {}, {}, target},
+                      response(item(target.toUtf8(), discoverBook))};
+    QVERIFY(server.run(args).value("ok").toBool());
+    QCOMPARE(server.calls.last().url, QUrl(target));
+    for (const auto &bad :
+         {"http://p23-contacts.icloud.com/", "https://p2-contacts.icloud.com/",
+          "https://p23-contacts.icloud.com:8443/",
+          "https://p23-contacts.icloud.com.example.test/",
+          "https://p23-contacts.icloud.com@evil.test/",
+          "https://p23-contacts.icloud.com/?foo=1",
+          "https://p23-contacts.icloud.com/../",
+          "https://p23-contacts.icloud.com/%2Fbook/"}) {
+      server.calls.clear();
+      server.replies = {{301, {}, {}, bad}};
+      QVERIFY(!server.run(args).value("ok").toBool());
+      QCOMPARE(server.calls.size(), 1);
+      QVERIFY(!allowedBook("icloud", root, bad));
+    }
+    server.calls.clear();
+    server.replies = {{301, {}, {}, target},
+                      {307, {}, {}, "https://p21-contacts.icloud.com/other/"}};
+    QVERIFY(!server.run(args).value("ok").toBool());
+    QCOMPARE(server.calls.size(), 2);
+  }
+
   void scopeAndCancellation() {
     for (const auto &path :
          {"https://other.invalid/test", "http://dav.example.test/book/",
@@ -233,6 +372,7 @@ private slots:
     server.replies = {describe(), {}};
     QCOMPARE(server.run(args).value("code").toString(), "uncertain");
     args["action"] = "delete";
+    args["raw"] = original.toBase64();
     for (const auto &etag : {"", "*", "W/\"abc\"", "\"abc\"\r\nInjected: 1"}) {
       args["etag"] = etag;
       server.replies = {describe()};
