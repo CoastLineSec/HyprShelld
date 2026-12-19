@@ -17,6 +17,7 @@ EmailButton {
     required property string to
     required property string cc
     required property string plainBody
+    property string formatting: ""
     required property bool compact
     readonly property bool busy: actions.visible || review.visible || picker.visible
     readonly property var inputMethod: Qt.inputMethod
@@ -47,6 +48,8 @@ EmailButton {
         // Parse the complete text, including the entry currently being edited.
         // Bcc is deliberately absent from this component and the file writer.
         const fields = {subject, plainBody, to: "", cc: ""};
+        if (formatting)
+            fields.formatting = formatting;
         for (const key of ["to", "cc"]) {
             const tokens = Recipients.split(key === "to" ? to : cc);
             const invalid = tokens.findIndex(token => !Recipients.parse(token).valid);

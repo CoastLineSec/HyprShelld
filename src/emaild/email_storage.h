@@ -18,7 +18,7 @@
 
 namespace HyprShelld::Emaild {
 
-inline constexpr quint32 emailStorageSchemaVersion = 26;
+inline constexpr quint32 emailStorageSchemaVersion = 27;
 inline constexpr qsizetype maximumEmailProfiles = 64;
 inline constexpr qsizetype maximumMailTemplates = 64;
 inline constexpr qsizetype maximumTemplateName = 80;
@@ -228,6 +228,8 @@ struct LocalDraft final {
   bool identitySpecified = false;
   // Offsets into the saved plain text. Only the editor interprets them.
   QVariantMap signatureRange;
+  // Formatting belongs to this exact body revision. Empty means plain text.
+  QString formatting;
 };
 
 struct DraftListResult final : StorageResult {

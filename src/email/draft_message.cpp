@@ -14,9 +14,12 @@ std::optional<QByteArray> encode(const QVariantMap &fields, const QVariantList &
     const auto cc = fields.value(u"cc"_s);
     const auto subject = fields.value(u"subject"_s);
     const auto body = fields.value(u"plainBody"_s);
+    const auto formatting = fields.value(u"formatting"_s, QString{});
+    const auto fieldCount = fields.size() - fields.contains(u"formatting"_s);
     const QVariantMap thread{{u"inReplyTo"_s, fields.value(u"inReplyTo"_s)},
                              {u"references"_s, fields.value(u"references"_s)}};
-    if ((fields.size() != 4 && (fields.size() != 6 || !EmailThread::validFields(thread)))
+    if ((fieldCount != 4 && (fieldCount != 6 || !EmailThread::validFields(thread)))
+        || formatting.typeId() != QMetaType::QString
         || to.typeId() != QMetaType::QString || cc.typeId() != QMetaType::QString
         || subject.typeId() != QMetaType::QString || body.typeId() != QMetaType::QString
         || files.size() > EmailAttachment::maxFiles)
@@ -24,7 +27,8 @@ std::optional<QByteArray> encode(const QVariantMap &fields, const QVariantList &
 
     EmailMime::Content content{.to = to.toString(), .cc = cc.toString(),
         .subject = subject.toString(), .plainBody = body.toString(),
-        .inReplyTo = thread.value(u"inReplyTo"_s).toString(), .references = thread.value(u"references"_s).toString()};
+        .inReplyTo = thread.value(u"inReplyTo"_s).toString(), .references = thread.value(u"references"_s).toString(),
+        .formatting = formatting.toString()};
     for (const auto &file : files) {
         const auto item = file.toMap();
         const auto name = item.value(u"name"_s);

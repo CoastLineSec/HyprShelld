@@ -243,8 +243,9 @@ ShellAppDialog {
                 Detail {
                     objectName: "emailReviewBody"
                     visible: !root.finalSend
-                    text: !root.body.trim() ? qsTr("No message text")
-                        : root.body.length > 2048 ? root.body.slice(0, 2048) + "…" : root.body
+                    textFormat: root.draft.styledPreview ? Text.StyledText : Text.PlainText
+                    text: root.draft.styledPreview || (!root.body.trim() ? qsTr("No message text")
+                        : root.body.length > 2048 ? root.body.slice(0, 2048) + "…" : root.body)
                     color: root.body.trim() ? ShellTheme.onSurface : ShellTheme.error
                 }
                 Detail {

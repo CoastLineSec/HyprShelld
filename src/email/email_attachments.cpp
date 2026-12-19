@@ -524,7 +524,8 @@ void EmailAttachments::saveMessage(const QString &scope, const QString &draftId,
         return;
     }
     auto message = fields;
-    if (message.size() != 4 || message.contains(u"inReplyTo"_s) || message.contains(u"references"_s))
+    if (message.size() != 4 + int(message.contains(u"formatting"_s))
+        || message.contains(u"inReplyTo"_s) || message.contains(u"references"_s))
         return;
     message.insert(thread_);
     startExport(files_, destination, false, message);

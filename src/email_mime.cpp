@@ -1,5 +1,6 @@
 #include "email_mime.h"
 #include "email_attachment.h"
+#include "email_formatting.h"
 #include "email_recipients.h"
 #include "email_thread.h"
 
@@ -146,6 +147,9 @@ bool appendContent(QByteArray &message, const Content &content, const QByteArray
         || !EmailThread::valid(content.inReplyTo, content.references)
         || content.attachments.size() > EmailAttachment::maxFiles)
         return false;
+    const auto html = EmailFormatting::render(content.plainBody, content.formatting);
+    if (!content.formatting.isEmpty() && html.isEmpty())
+        return false;
     int remaining = EmailAttachment::maxTotalBytes;
     for (const auto &file : content.attachments) {
         if (!EmailAttachment::validName(file.name) || file.data.size() > EmailAttachment::maxFileBytes
@@ -172,10 +176,21 @@ bool appendContent(QByteArray &message, const Content &content, const QByteArray
         message += "Content-Type: multipart/mixed;\r\n boundary=\"" + boundary + "\"\r\n\r\n";
         message += "--" + boundary + "\r\n";
     }
+    QByteArray alternative;
+    if (!html.isEmpty()) {
+        alternative = "alt_" + boundary;
+        message += "Content-Type: multipart/alternative;\r\n boundary=\"" + alternative + "\"\r\n\r\n";
+        message += "--" + alternative + "\r\n";
+    }
     message += "Content-Type: text/plain; charset=UTF-8\r\n";
     auto text = content.plainBody;
     text.replace(u"\r\n"_s, u"\n"_s).replace(u'\r', u'\n').replace(u"\n"_s, u"\r\n"_s);
     appendPayload(message, text.toUtf8());
+    if (!html.isEmpty()) {
+        message += "--" + alternative + "\r\nContent-Type: text/html; charset=UTF-8\r\n";
+        appendPayload(message, html.toUtf8());
+        message += "--" + alternative + "--\r\n";
+    }
 
     for (const auto &file : content.attachments) {
         message += "--" + boundary + "\r\nContent-Type: application/octet-stream\r\n";

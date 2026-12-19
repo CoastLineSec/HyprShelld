@@ -50,6 +50,21 @@ def verify(scenario, wire):
         assert not msg.is_multipart()
         return
 
+    if scenario in ("styled", "detached"):
+        assert plain.get_content() == "First line\r\nSecond line"
+        html = msg.get_body(("html",))
+        assert html.get_content_charset() == "utf-8"
+        assert html.get_content() == "<b>First</b> line<br><i><u>Second</u></i> line"
+        body = msg
+        if scenario == "styled":
+            assert msg.get_content_type() == "multipart/mixed"
+            body, file = list(msg.iter_parts())
+            assert file.get_filename() == "sample.bin"
+            assert file.get_payload(decode=True) == b"x" * (3 * 1024 * 1024)
+        assert body.get_content_type() == "multipart/alternative"
+        assert list(body.iter_parts()) == [plain, html]
+        return
+
     assert scenario == "reply"
     assert msg.get_content_type() == "multipart/mixed"
     assert [a.addr_spec for a in msg["To"].addresses] == ["Theo@example.test", "sam@example.test"]

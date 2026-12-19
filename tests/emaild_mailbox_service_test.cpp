@@ -1433,14 +1433,22 @@ void EmaildMailboxServiceTest::sendingIdentitiesStayPrivateAndAccountBound() {
   fields["signatureRange"] = QVariantMap{{"start", 0}, {"length", 7}, {"quote", -1}};
   QVERIFY(call("SaveDraft", draft + QVariantList{0ULL, fields}).contains("error"));
   fields.remove("signatureRange");
+  fields["to"] = QStringLiteral("recipient@example.test");
+  for (const auto &bad : QVariantList{true, QString{}, QStringLiteral("[[0,100,1]]")}) {
+    fields["formatting"] = bad;
+    QVERIFY(call("SaveDraft", draft + QVariantList{0ULL, fields}).contains("error"));
+  }
+  fields["formatting"] = QStringLiteral("[[0,8,1]]");
   QCOMPARE(call("SaveDraft", draft + QVariantList{0ULL, fields}).value("revision").toULongLong(), 1ULL);
+  QCOMPARE(call("GetDraft", draft).value("formatting"), fields.value("formatting"));
+  QCOMPARE(call("ReviewDraft", draft + QVariantList{1ULL}).value("formatting"), fields.value("formatting"));
   const auto snapshot = QJsonDocument::fromVariant(service.GetSnapshot()).toJson();
   const auto summaries = qdbus_cast<QVariantList>(
       call("ListDrafts", args + QVariantList{0u}).value("items"));
   QCOMPARE(summaries.size(), 1);
   const auto summary = qdbus_cast<QVariantMap>(summaries.first());
   for (const auto &token : {sender->address, sender->name, sender->id, QStringLiteral("Private sign-off"),
-                            QStringLiteral("signatureRange")}) {
+                            QStringLiteral("signatureRange"), QStringLiteral("formatting")}) {
     QVERIFY(!snapshot.contains(token.toUtf8()));
     QVERIFY(!QJsonDocument::fromVariant(summary).toJson().contains(token.toUtf8()));
   }
@@ -1452,8 +1460,10 @@ void EmaildMailboxServiceTest::sendingIdentitiesStayPrivateAndAccountBound() {
   QVERIFY(storage.replaceIdentities(scope, {}, true).ok());
   QVERIFY(call("GetIdentities", args).value("defaultId").toString().isEmpty());
   fields["plainBody"] = QStringLiteral("After withdrawal");
+  fields.remove("formatting");
   QCOMPARE(call("SaveDraft", draft + QVariantList{1ULL, fields}).value("revision").toULongLong(), 2ULL);
   const auto reopened = call("GetDraft", draft);
+  QVERIFY(!reopened.contains("formatting"));
   QCOMPARE(reopened.value("identityAddress").toString(), sender->address);
   QCOMPARE(reopened.value("identityId").toString(), sender->id);
   QCOMPARE(reopened.value("plainBody"), fields.value("plainBody"));

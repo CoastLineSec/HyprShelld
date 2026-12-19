@@ -1,4 +1,7 @@
 #include "email/email_client.h"
+#include "email/email_format_editor.h"
+#include <QTextCursor>
+#include <QTextDocument>
 #include "email/draft_message.h"
 #include "email/mailto_link.h"
 #include "emaild/email_engine_service.h"
@@ -51,6 +54,7 @@ class EmailDraftsTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void formatSelection();
     void previewIntake();
     void attachmentIntake();
     void attachmentSaving();
@@ -62,6 +66,51 @@ private slots:
     void outboxAcrossWindows();
     void recoverAcrossWindows();
 };
+
+void EmailDraftsTest::formatSelection()
+{
+    QTextDocument document;
+    document.setPlainText(u"Test 🌿 ok"_s);
+    document.documentLayout();
+    EmailFormatEditor format(&document, {}, this);
+    QVERIFY(!format.toggle(-1, 2, 1));
+    QVERIFY(!format.toggle(0, 6, 1)); // Surrogate pair.
+    QVERIFY(format.toggle(0, 4, 1));
+    QVERIFY(format.toggle(2, 7, 2));
+    QCOMPARE(format.formatting(), u"[[0,2,1],[2,2,3],[4,3,2]]"_s);
+    QCOMPARE(format.styles(0, 4), 1);
+    QCOMPARE(format.styles(2, 3), 3);
+    QVERIFY(format.toggle(2, 7, 2));
+    QCOMPARE(format.formatting(), u"[[0,4,1]]"_s);
+    QTextCursor cursor(&document);
+    cursor.insertText(u"Hi "_s);
+    QCOMPARE(format.formatting(), u"[[3,4,1]]"_s);
+    cursor.setPosition(4);
+    cursor.insertText(u"XX"_s);
+    QCOMPARE(format.formatting(), u"[[3,6,1]]"_s);
+    document.undo();
+    QCOMPARE(format.formatting(), u"[[3,4,1]]"_s);
+    cursor.setPosition(3);
+    cursor.setPosition(7, QTextCursor::KeepAnchor);
+    cursor.insertText(u"Check"_s);
+    QCOMPARE(format.formatting(), u"[[3,5,1]]"_s);
+    cursor.setPosition(3);
+    cursor.setPosition(8, QTextCursor::KeepAnchor);
+    cursor.removeSelectedText();
+    QVERIFY(format.formatting().isEmpty());
+    document.undo();
+    QCOMPARE(format.formatting(), u"[[3,5,1]]"_s);
+    document.redo();
+    QVERIFY(format.formatting().isEmpty());
+    document.undo();
+    document.undo();
+    QCOMPARE(format.formatting(), u"[[3,4,1]]"_s);
+    QVERIFY(format.toggle(4, 5, 0));
+    QCOMPARE(format.formatting(), u"[[3,1,1],[5,2,1]]"_s);
+    format.clear();
+    QVERIFY(format.formatting().isEmpty());
+    QCOMPARE(document.toPlainText(), u"Hi Test 🌿 ok"_s);
+}
 
 void EmailDraftsTest::previewIntake()
 {
@@ -698,6 +747,34 @@ void EmailDraftsTest::templatesThroughWindow()
     QCOMPARE(saved.draft.identityId, primary->id);
     QVERIFY(saved.draft.to.isEmpty() && saved.draft.cc.isEmpty() && saved.draft.bcc.isEmpty());
     QCOMPARE(saved.draft.attachmentCount, 0);
+    auto *body = control(u"emailDraftBody");
+    QVERIFY(active(u"emailDraftFormat"));
+    body->forceActiveFocus();
+    QVERIFY(QMetaObject::invokeMethod(body, "select", Q_ARG(int, 0), Q_ARG(int, 5)));
+    QTest::keyClick(&window, Qt::Key_B, Qt::ControlModifier);
+    QTRY_COMPARE(storage.readDraft(scope, draftId).draft.formatting, u"[[0,5,1]]"_s);
+    QCOMPARE(storage.readDraft(scope, draftId).draft.plainBody, saved.draft.plainBody);
+    QVERIFY(click(u"emailDraftDone"));
+    QTRY_VERIFY(active(u"emailDraftTemplates"));
+    QCOMPARE(storage.readDraft(scope, draftId).draft.formatting, u"[[0,5,1]]"_s);
+    auto *drafts = control(u"emailDraftList");
+    QTRY_COMPARE(drafts->property("count").toInt(), 1);
+    drafts->setProperty("currentIndex", 0);
+    drafts->forceActiveFocus();
+    QTest::keyClick(&window, Qt::Key_Return);
+    QTRY_VERIFY(active(u"emailDraftFormat"));
+    QVERIFY(control(u"emailDraftFormat")->property("highlighted").toBool());
+    body = control(u"emailDraftBody");
+    body->forceActiveFocus();
+    QVERIFY(QMetaObject::invokeMethod(body, "select", Q_ARG(int, 0), Q_ARG(int, 5)));
+    QVERIFY(click(u"emailDraftFormat"));
+    QTRY_VERIFY(active(u"emailStyleBold"));
+    QTest::keyClick(&window, Qt::Key_Escape);
+    QTRY_VERIFY(!active(u"emailStyleBold"));
+    QVERIFY(active(u"emailDraftFormat"));
+    body->forceActiveFocus();
+    QTest::keyClick(&window, Qt::Key_U, Qt::ControlModifier);
+    QTRY_COMPARE(storage.readDraft(scope, draftId).draft.formatting, u"[[0,5,5]]"_s);
     QVERIFY(click(u"emailDraftDone"));
     QTRY_VERIFY(active(u"emailDraftTemplates"));
     QVERIFY(click(u"emailDraftTemplates"));
@@ -1065,6 +1142,10 @@ void EmailDraftsTest::recoverAcrossWindows()
     // connections, the real client and service, and a private on-disk profile.
     auto backend = QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"draft-engine"_s);
     auto frontend = QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"draft-window"_s);
+    const auto cleanup = qScopeGuard([&] {
+        frontend.unregisterService(u"org.hyprshelld.EmailApp1"_s);
+        backend.unregisterService(QString::fromLatin1(emailBusName));
+    });
     EmailEngineService service(storage, nullptr, [&](const QString &peer) {
         return peer == frontend.baseService();
     });

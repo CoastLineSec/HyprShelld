@@ -72,7 +72,8 @@ std::optional<OutboundMessage> prepareMessage(const LocalDraft &draft,
                              .subject = draft.subject,
                              .plainBody = draft.plainBody,
                              .inReplyTo = draft.inReplyTo,
-                             .references = draft.references};
+                             .references = draft.references,
+                             .formatting = draft.formatting};
   if (draft.attachments) {
     for (const auto &file : *draft.attachments) {
       if (!file.data)

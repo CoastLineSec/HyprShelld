@@ -3,6 +3,7 @@ pkg_check_modules(EmailIcal REQUIRED IMPORTED_TARGET libical>=4.0)
 
 qt_add_library(hyprshelld-email-client STATIC
     email_spelling.cpp email_spelling.h
+    email_format_editor.cpp email_format_editor.h
     spelling_dictionary.cpp spelling_dictionary.h
     attachment_export.cpp attachment_export.h
     attachment_pdf.cpp attachment_pdf.h
@@ -18,7 +19,7 @@ qt_add_library(hyprshelld-email-client STATIC
 set_target_properties(hyprshelld-email-client PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(hyprshelld-email-client PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(hyprshelld-email-client PUBLIC Qt6::Core Qt6::DBus
-    PRIVATE PkgConfig::EmailIcal PkgConfig::Enchant hyprshelld-email-html hyprshelld-email-mime hyprshelld-application-gate Qt6::Concurrent Qt6::Gui PkgConfig::PopplerCpp PkgConfig::ACCOUNTS_CAMEL)
+    PRIVATE PkgConfig::EmailIcal PkgConfig::Enchant hyprshelld-email-html hyprshelld-email-mime hyprshelld-application-gate Qt6::Concurrent Qt6::Gui Qt6::Quick PkgConfig::PopplerCpp PkgConfig::ACCOUNTS_CAMEL)
 target_compile_definitions(hyprshelld-email-client PRIVATE
     HYPRSHELLD_EMAILD_INSTALL_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-emaild"
     HYPRSHELLD_SETTINGS_EXECUTABLE_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-settings")
@@ -49,6 +50,7 @@ qt_add_qml_module(hyprshelld-email
         EmailDrafts.qml
         EmailTemplates.qml
         EmailComposer.qml
+        EmailFormattingButton.qml
         EmailSignatures.js
         EmailDraftSignature.qml
         EmailSignaturePreferences.qml

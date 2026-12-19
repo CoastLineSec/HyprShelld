@@ -96,6 +96,7 @@ TestCase {
                 rows.push({tag: "invitation-" + style + "-" + layout, mode, state: "invitation", style, layout});
                 rows.push({tag: "links-" + style + "-" + layout, mode, state: "links", style, layout});
                 rows.push({tag: "reply-" + style + "-" + layout, mode, state: "reply", style, layout});
+                rows.push({tag: "formatting-" + style + "-" + layout, mode, state: "formatting", style, layout});
                 rows.push({tag: "sender-" + style + "-" + layout, mode, state: "sender", style, layout});
                 rows.push({tag: "review-" + style + "-" + layout, mode, state: "review", style, layout});
                 for (const state of ["undo-send", "send-later", "scheduled"])
@@ -719,6 +720,24 @@ TestCase {
                 verify(point.x >= 0 && point.x + control.width <= window.width, suffix);
                 verify(point.y >= 0 && point.y + control.height <= window.height, suffix);
             }
+        } else if (data.state === "formatting") {
+            window.mail.profiles = [{profileId: "local", draftScope: "personal", accountName: "Personal"}];
+            const list = findChild(window, "emailDraftList");
+            tryCompare(list, "count", 1);
+            list.currentIndex = 0;
+            list.forceActiveFocus();
+            keyClick(Qt.Key_Return);
+            const body = findChild(window, "emailDraftBody");
+            tryVerify(() => !!body?.visible);
+            const start = body.text.indexOf("Saturday");
+            verify(start >= 0);
+            body.select(start, start + 8);
+            const control = findChild(window, "emailDraftFormat");
+            verify(control.enabled && control.visible);
+            control.click();
+            const menu = findChild(window, "emailFormattingMenu");
+            tryCompare(menu, "opened", true);
+            verify(waitForRendering(menu.contentItem));
         } else if (data.state === "drafts" || data.state === "composer") {
             window.mail.profiles = [{profileId: "local", draftScope: "personal", accountName: "Personal"}];
             const list = findChild(window, "emailDraftList");

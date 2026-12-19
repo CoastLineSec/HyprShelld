@@ -320,6 +320,15 @@ ID and resolves the address locally. Incoming recipients and folder aliases
 never register new sending identities. Reply metadata excludes
 Bcc and is available only through a private message read.
 
+SaveDraft, GetDraft and ReviewDraft allow an optional formatting string
+in the private draft fields. It encodes a compact JSON array of up to 256
+ordered, non-overlapping [start, length, style] triples. Offsets count UTF-16
+units in the exact plainBody. The style mask uses 1 for bold, 2 for italic
+and 4 for underline. Adjacent equal styles combine. An absent field on a full
+save clears styles. The body and formatting share a single draft revision.
+No raw HTML enters a draft. The MIME encoder escapes text and emits only
+supported emphasis tags and line breaks alongside the plain version.
+
 SetSignature accepts a verified sender ID and a plain-text signature of up
 to 4,096 UTF-16 units, separate new-message and reply/forward flags and a
 placement relative to the quote. Empty text clears it. Only the private

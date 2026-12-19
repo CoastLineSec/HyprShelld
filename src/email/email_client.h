@@ -138,6 +138,7 @@ public:
     void start();
 
     Q_INVOKABLE void refresh();
+    Q_INVOKABLE QObject *attachFormatting(QObject *editorDocument, const QString &formatting);
     Q_INVOKABLE QString newDraftId() const;
     Q_INVOKABLE void requestDraft(const QString &operation, const QString &scope,
                                   const QVariantMap &values);

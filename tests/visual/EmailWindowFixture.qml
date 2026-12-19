@@ -74,6 +74,9 @@ ApplicationWindow {
             sendCountdown = 0;
             return waiting;
         }
+        function attachFormatting(document, formatting) {
+            return {formatting, styles: () => 0};
+        }
         function newDraftId() { return "local-new"; }
         function requestDraft(operation, scope, values) {
             const draft = {draftId: "local-one", revision: "1", interrupted: true,

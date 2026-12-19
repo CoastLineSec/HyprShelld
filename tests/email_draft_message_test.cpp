@@ -48,6 +48,7 @@ class EmailDraftMessageTest final : public QObject {
 
 private slots:
     void roundTrip();
+    void formattedReply();
     void rejectsPrivateAndInvalidInput();
     void replyThread();
     void maximumSize();
@@ -70,6 +71,25 @@ void EmailDraftMessageTest::roundTrip()
     fields[u"subject"_s] = QString(998, u'A');
     fields[u"plainBody"_s] = QString{};
     reopen(u"long"_s, fields, {file(u"empty"_s, {})});
+}
+
+void EmailDraftMessageTest::formattedReply()
+{
+    auto fields = draft();
+    fields[u"inReplyTo"_s] = u"<parent@example.test>"_s;
+    fields[u"references"_s] = u"<parent@example.test>"_s;
+    fields[u"formatting"_s] = u"[[0,5,5]]"_s;
+    const auto encoded = DraftMessage::encode(fields, {});
+    QVERIFY(encoded);
+    QVERIFY(encoded->contains("In-Reply-To: <parent@example.test>\r\n"));
+    QVERIFY(encoded->contains("Content-Type: multipart/alternative;"));
+    fields[u"bcc"_s] = u"private@example.test"_s;
+    QVERIFY(!DraftMessage::encode(fields, {}));
+    fields.remove(u"bcc"_s);
+    fields[u"formatting"_s] = u"<script>"_s;
+    QVERIFY(!DraftMessage::encode(fields, {}));
+    fields[u"formatting"_s] = 0;
+    QVERIFY(!DraftMessage::encode(fields, {}));
 }
 
 void EmailDraftMessageTest::rejectsPrivateAndInvalidInput()

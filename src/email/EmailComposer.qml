@@ -39,7 +39,7 @@ Item {
     property bool uncertainCreation: false
     property string error: ""
     readonly property bool dirty: edits !== savedEdits
-    readonly property bool unsavedChanges: dirty || !!pending || finishing || copying || reviewing || confirm.visible || attachments.busy || actions.busy || spelling.busy
+    readonly property bool unsavedChanges: dirty || !!pending || finishing || copying || reviewing || confirm.visible || attachments.busy || actions.busy || spelling.busy || formatButton.busy
         || toField.inputMethodComposing || ccField.inputMethodComposing || bccField.inputMethodComposing
         || subjectField.inputMethodComposing || message.inputMethodComposing
     readonly property bool locked: lifecycleBlocked || preparingTemplate || templateOpen || queueUnconfirmed || finishing || copying || reviewing || pending === "discard" || !available
@@ -60,6 +60,8 @@ Item {
         && !subjectField.length && (!message.length || signature.onlySignature) && !attachments.count
     readonly property bool leaveOnly: conflict || queueUnconfirmed || !available
     readonly property var inputMethod: Qt.inputMethod
+    property var formatter: null
+    readonly property string formatting: formatter ? formatter.formatting : session.draft.formatting || ""
     signal finished(bool closeWindow)
     signal outboxRequested()
     signal templateRequested(string subject, string plainBody)
@@ -114,6 +116,8 @@ Item {
         // A later refresh must not silently reassign a recovered message.
         identityId = session.draft.identityId || (revision === "0" ? profile?.suggestedIdentityId || "" : "");
         identityAddress = session.draft.identityAddress || sender.selected?.address || "";
+        if (mail.attachFormatting)
+            formatter = mail.attachFormatting(message.textDocument, session.draft.formatting || "");
         signature.initialize(session.draft);
         initialized = true;
         if (available)
@@ -161,6 +165,8 @@ Item {
             subject: subjectField.text, plainBody: message.text, interrupted, includeAttachments: true};
         if (identityId)
             values.identityId = identityId;
+        if (formatting)
+            values.formatting = formatting;
         if (identityId && signature.range)
             values.signatureRange = signature.range;
         return values;
@@ -231,6 +237,15 @@ Item {
         if (pending || !available || conflict || confirm.visible)
             return;
         autosave.stop();
+        if (formatter?.overLimit || (!formatter && formatting)) {
+            finishing = false;
+            copying = false;
+            reviewing = false;
+            preparingTemplate = false;
+            error = formatter ? qsTr("Shorten the message or clear formatting to save it.")
+                : qsTr("Formatting could not be restored. Reopen this draft before editing.");
+            return;
+        }
         if (revision === "0" && empty && !uncertainCreation) {
             copying = false;
             preparingTemplate = false;
@@ -264,7 +279,7 @@ Item {
     }
 
     function finish(quit) {
-        if (lifecycleBlocked || preparingTemplate || templateOpen || confirm.visible || finishing || copying || reviewing || pending === "discard" || attachments.busy || actions.busy || spelling.busy)
+        if (lifecycleBlocked || preparingTemplate || templateOpen || confirm.visible || finishing || copying || reviewing || pending === "discard" || attachments.busy || actions.busy || spelling.busy || formatButton.busy)
             return;
         inputMethod.commit();
         if (leaveOnly) {
@@ -424,7 +439,7 @@ Item {
     }
     Shortcut {
         sequences: [StandardKey.Save]
-        enabled: !spelling.busy && !root.locked && !root.conflict && !confirm.visible && !attachments.busy && !actions.busy
+        enabled: !spelling.busy && !root.locked && !root.conflict && !confirm.visible && !attachments.busy && !actions.busy && !formatButton.busy
         onActivated: {
             root.inputMethod.commit();
             root.save();
@@ -433,7 +448,7 @@ Item {
     Shortcut {
         sequence: "Escape"
         enabled: !root.suggesting && !spelling.busy && !root.locked && (!root.conflict || !!root.editingField) && !confirm.visible && !sender.popup.visible
-            && !attachments.busy && !actions.busy && !toField.inputMethodComposing && !ccField.inputMethodComposing && !bccField.inputMethodComposing
+            && !attachments.busy && !actions.busy && !formatButton.busy && !toField.inputMethodComposing && !ccField.inputMethodComposing && !bccField.inputMethodComposing
         onActivated: root.editingField ? root.editingField.revert() : root.finish(false)
     }
 
@@ -533,7 +548,7 @@ Item {
                 EmailDraftActions {
                     id: actions
                     compact: root.small
-                    enabled: !!store && !spelling.busy && !root.locked && !root.conflict && !root.empty
+                    enabled: !!store && !formatButton.busy && !spelling.busy && !root.locked && !root.conflict && !root.empty
                         && !attachments.busy && !confirm.visible
                     store: attachments.store
                     scope: root.session.scope
@@ -542,6 +557,7 @@ Item {
                     cc: ccField.text
                     subject: subjectField.text
                     plainBody: message.text
+                    formatting: root.formatting
                     onDuplicate: root.duplicate()
                     onSaveTemplate: root.prepareTemplate()
                     onReviewing: root.actionError = ""
@@ -689,12 +705,22 @@ Item {
                     font.weight: Font.DemiBold
                     Accessible.name: qsTr("Subject")
                 }
+                EmailFormattingButton {
+                    id: formatButton
+                    editor: message
+                    formatter: root.formatter
+                    implicitHeight: subjectField.implicitHeight
+                    enabled: !root.locked && !spelling.busy && !actions.busy && !attachments.busy
+                        && !confirm.visible && !sender.popup.visible
+                    onChanged: root.edited()
+                    onProblem: error => root.actionError = error
+                }
                 EmailSpelling {
                     id: spelling
                     engine: root.mail.spelling ?? null
                     subject: subjectField
                     body: message
-                    locked: root.locked || confirm.visible || actions.busy || attachments.busy || sender.popup.visible
+                    locked: root.locked || confirm.visible || actions.busy || formatButton.busy || attachments.busy || sender.popup.visible
                     implicitHeight: subjectField.implicitHeight
                 }
             }
@@ -712,6 +738,7 @@ Item {
                     text: root.session.draft.plainBody || ""
                     placeholderText: qsTr("Write your message…")
                     textFormat: TextEdit.PlainText
+                    persistentSelection: true
                     wrapMode: TextEdit.Wrap
                     padding: 14
                     font.pixelSize: 16
@@ -727,7 +754,7 @@ Item {
                 Layout.fillWidth: true
                 visible: !!store
                 store: root.mail.attachmentStore ?? null
-                locked: root.locked || confirm.visible || actions.busy || spelling.busy
+                locked: root.locked || confirm.visible || actions.busy || formatButton.busy || spelling.busy
                 compact: root.small
                 onEdited: root.edited()
             }
@@ -755,7 +782,7 @@ Item {
                 EmailButton {
                     objectName: "emailDraftDiscard"
                     text: root.leaveOnly || root.uncertainCreation ? qsTr("Leave editor") : qsTr("Discard")
-                    enabled: !root.lifecycleBlocked && !root.pending && !root.finishing && !root.copying && !root.reviewing && !attachments.busy && !actions.busy
+                    enabled: !root.lifecycleBlocked && !root.pending && !root.finishing && !root.copying && !root.reviewing && !attachments.busy && !actions.busy && !formatButton.busy
                     onClicked: {
                         autosave.stop();
                         if (root.queueUnconfirmed) {
@@ -782,7 +809,7 @@ Item {
                     visible: !root.queueUnconfirmed
                     highlighted: root.conflict
                     text: root.conflict ? qsTr("Save a copy") : qsTr("Save and close")
-                    enabled: !root.locked && !attachments.busy && !actions.busy
+                    enabled: !root.locked && !attachments.busy && !actions.busy && !formatButton.busy
                     onClicked: root.conflict ? root.saveCopy() : root.finish(false)
                 }
                 EmailButton {
@@ -801,7 +828,7 @@ Item {
                     Accessible.name: qsTr("Review message for the local Outbox")
                     Accessible.description: qsTr("Ctrl+Enter")
                     enabled: !spelling.busy && !root.locked && !root.empty && !root.conflict && !attachments.busy
-                        && !actions.busy && !confirm.visible && !sender.popup.visible
+                        && !actions.busy && !formatButton.busy && !confirm.visible && !sender.popup.visible
                     onClicked: root.reviewSend()
                 }
             }

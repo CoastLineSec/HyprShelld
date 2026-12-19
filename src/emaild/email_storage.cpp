@@ -1,6 +1,7 @@
 #include "email_storage.h"
 #include "camel_imap_adapter.h"
 #include "email_attachment.h"
+#include "email_formatting.h"
 #include "email_html.h"
 #include "email_mailbox_options.h"
 #include "email_organization.h"
@@ -1379,7 +1380,15 @@ PRAGMA user_version=25;
                      execute(database, "ALTER TABLE message_text ADD COLUMN links_json "
                                        "TEXT NOT NULL DEFAULT '' "
                                        "CHECK(length(CAST(links_json AS BLOB))<=65536)")) &&
-                    execute(database, "PRAGMA user_version=26") &&
+                    (hasColumns(database, u"drafts", {QStringLiteral("formatting")}) ||
+                     execute(database, "ALTER TABLE drafts ADD COLUMN formatting "
+                                       "TEXT NOT NULL DEFAULT '' "
+                                       "CHECK(length(CAST(formatting AS BLOB))<=8192)")) &&
+                    (hasColumns(database, u"draft_revisions", {QStringLiteral("formatting")}) ||
+                     execute(database, "ALTER TABLE draft_revisions ADD COLUMN formatting "
+                                       "TEXT NOT NULL DEFAULT '' "
+                                       "CHECK(length(CAST(formatting AS BLOB))<=8192)")) &&
+                    execute(database, "PRAGMA user_version=27") &&
                     execute(database, conversationIndexes) && commit(database);
   if (!okay)
     rollback(database);
@@ -1424,6 +1433,7 @@ readOptionalUnsignedColumn(sqlite3_stmt *statement, const int column) {
          validSingleLine(draft.cc, 4096) && validSingleLine(draft.bcc, 4096) &&
          validSingleLine(draft.subject, 998) &&
          validBoundedText(draft.plainBody, maximumStoredText, true) &&
+         EmailFormatting::valid(draft.plainBody, draft.formatting) &&
          (draft.signatureRange.isEmpty() ||
           (draft.identitySpecified && !draft.identityId.isEmpty() &&
            EmailSignature::validRange(draft.signatureRange, draft.plainBody))) &&
@@ -1463,6 +1473,7 @@ void draftContains(sqlite3_context *context, int, sqlite3_value **values) {
     draft.plainBody = readTextColumn(row, 9);
     draft.inReplyTo = readTextColumn(row, 10);
     draft.references = readTextColumn(row, 11);
+    draft.formatting = readTextColumn(row, 14);
     if (sqlite3_column_type(row, 12) != SQLITE_NULL) {
       draft.identityId = readTextColumn(row, 12);
       draft.identityAddress = readTextColumn(row, 13);
@@ -1627,7 +1638,8 @@ UPDATE outbox SET state=CASE WHEN ? THEN 'user-action' ELSE 'retryable' END,
   if (!row.prepare(database,
                    "SELECT draft_id,revision,updated_utc_ms,interrupted,"
                    "recipients_to,subject,created_utc_ms,recipients_cc,recipients_bcc,plain_body,"
-                   "in_reply_to,thread_refs,identity_id,address,block_start,block_length,quote_start FROM drafts "
+                   "in_reply_to,thread_refs,identity_id,address,formatting,"
+                   "block_start,block_length,quote_start FROM drafts "
                    "LEFT JOIN draft_threads USING(draft_id) "
                    "LEFT JOIN draft_senders USING(draft_id) "
                    "LEFT JOIN draft_signature_ranges USING(draft_id) "
@@ -1647,11 +1659,11 @@ UPDATE outbox SET state=CASE WHEN ? THEN 'user-action' ELSE 'retryable' END,
   // The body is authoritative. A stale editor marker must not make a
   // recoverable message unreadable or change any of its text.
   if (withSignatureRange && !draft.identityId.isEmpty() &&
-      sqlite3_column_type(row.get(), 14) != SQLITE_NULL) {
+      sqlite3_column_type(row.get(), 15) != SQLITE_NULL) {
     const QVariantMap range{
-        {QStringLiteral("start"), sqlite3_column_int(row.get(), 14)},
-        {QStringLiteral("length"), sqlite3_column_int(row.get(), 15)},
-        {QStringLiteral("quote"), sqlite3_column_int(row.get(), 16)}};
+        {QStringLiteral("start"), sqlite3_column_int(row.get(), 15)},
+        {QStringLiteral("length"), sqlite3_column_int(row.get(), 16)},
+        {QStringLiteral("quote"), sqlite3_column_int(row.get(), 17)}};
     if (EmailSignature::validRange(range, draft.plainBody))
       draft.signatureRange = range;
   }
@@ -1669,9 +1681,9 @@ UPDATE outbox SET state=CASE WHEN ? THEN 'user-action' ELSE 'retryable' END,
   Statement trim;
   return history.prepare(database, R"SQL(
 INSERT INTO draft_revisions(draft_id,revision,subject,plain_body,updated_utc_ms,
-                            recipients_to,recipients_cc,recipients_bcc)
+                            recipients_to,recipients_cc,recipients_bcc,formatting)
 SELECT draft_id,revision,subject,plain_body,updated_utc_ms,recipients_to,
-       recipients_cc,recipients_bcc FROM drafts WHERE draft_id=?
+       recipients_cc,recipients_bcc,formatting FROM drafts WHERE draft_id=?
 )SQL") &&
          bindText(history.get(), 1, draftId) &&
          sqlite3_step(history.get()) == SQLITE_DONE && sqlite3_changes(database) == 1 &&
@@ -2058,12 +2070,13 @@ SELECT draft_id,revision,subject,plain_body,updated_utc_ms,recipients_to,
                      QStringLiteral("dirty"), QStringLiteral("updated_utc_ms"),
                      QStringLiteral("recipients_to"), QStringLiteral("recipients_cc"),
                      QStringLiteral("recipients_bcc"), QStringLiteral("interrupted"),
-                     QStringLiteral("created_utc_ms")}) &&
+                     QStringLiteral("created_utc_ms"), QStringLiteral("formatting")}) &&
          hasColumns(database, u"draft_revisions",
                     {QStringLiteral("draft_id"), QStringLiteral("revision"),
                      QStringLiteral("subject"), QStringLiteral("plain_body"),
                      QStringLiteral("updated_utc_ms"), QStringLiteral("recipients_to"),
-                     QStringLiteral("recipients_cc"), QStringLiteral("recipients_bcc")}) &&
+                     QStringLiteral("recipients_cc"), QStringLiteral("recipients_bcc"),
+                     QStringLiteral("formatting")}) &&
          hasColumns(database, u"draft_attachments",
                     {QStringLiteral("draft_id"), QStringLiteral("attachment_id"),
                      QStringLiteral("position"), QStringLiteral("name"),
@@ -3636,8 +3649,10 @@ DraftResult EmailStorage::saveDraft(QStringView profileId, QStringView draftId,
       return {{current.error, current.detail}};
     draft = std::move(current.draft);
     draft.attachments.reset();
-    if (draft.plainBody != plainBody)
+    if (draft.plainBody != plainBody) {
       draft.signatureRange.clear();
+      draft.formatting.clear();
+    }
   }
   draft.draftId = draftId.toString();
   draft.subject = subject.toString();
@@ -3698,12 +3713,12 @@ DraftResult EmailStorage::saveDraft(const DraftScope &scope,
       update.prepare(
           database.get(),
           "INSERT INTO drafts(draft_id,revision,subject,plain_body,dirty,updated_utc_ms,"
-          "recipients_to,recipients_cc,recipients_bcc,interrupted,created_utc_ms) "
-          "VALUES(?,?,?,?,1,?,?,?,?,?,?5) ON CONFLICT(draft_id) DO UPDATE SET "
+          "recipients_to,recipients_cc,recipients_bcc,interrupted,created_utc_ms,formatting) "
+          "VALUES(?,?,?,?,1,?,?,?,?,?,?5,?10) ON CONFLICT(draft_id) DO UPDATE SET "
           "revision=excluded.revision,subject=excluded.subject,plain_body=excluded.plain_body,"
           "dirty=1,updated_utc_ms=excluded.updated_utc_ms,recipients_to=excluded.recipients_to,"
           "recipients_cc=excluded.recipients_cc,recipients_bcc=excluded.recipients_bcc,"
-          "interrupted=excluded.interrupted") &&
+          "interrupted=excluded.interrupted,formatting=excluded.formatting") &&
       bindText(update.get(), 1, draft.draftId) &&
       bindUnsigned(update.get(), 2, next) &&
       bindText(update.get(), 3, draft.subject) &&
@@ -3713,6 +3728,7 @@ DraftResult EmailStorage::saveDraft(const DraftScope &scope,
       bindText(update.get(), 7, draft.cc) &&
       bindText(update.get(), 8, draft.bcc) &&
       sqlite3_bind_int(update.get(), 9, draft.interrupted) == SQLITE_OK &&
+      bindText(update.get(), 10, draft.formatting) &&
       sqlite3_step(update.get()) == SQLITE_DONE &&
       sqlite3_changes(database.get()) == 1 &&
       recordRevision(database.get(), draft.draftId, next);

@@ -23,6 +23,7 @@ struct Content {
     QString inReplyTo;
     QString references;
     QList<Attachment> attachments;
+    QString formatting;
 };
 
 [[nodiscard]] bool appendContent(QByteArray &message, const Content &content, const QByteArray &boundary);

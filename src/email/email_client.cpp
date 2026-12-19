@@ -1,5 +1,7 @@
 #include "email_client.h"
 #include "email_html.h"
+#include "email_format_editor.h"
+#include "email_formatting.h"
 #include "email_spelling.h"
 #include "message_link.h"
 
@@ -22,6 +24,8 @@
 #include <QDBusServiceWatcher>
 #include <QDBusVariant>
 #include <QProcess>
+#include <QQuickTextDocument>
+#include <QTextDocument>
 #include <QSet>
 #include <QTimer>
 #include <QTimeZone>
@@ -807,12 +811,20 @@ QVariantMap projectMessage(QVariantMap message, const QString &profileId)
     return message;
 }
 
+bool validFormatting(const QVariantMap &values)
+{
+    const auto formatting = values.value(u"formatting"_s);
+    return !formatting.isValid() || (formatting.typeId() == QMetaType::QString
+        && !formatting.toString().isEmpty()
+        && EmailFormatting::valid(values.value(u"plainBody"_s).toString(), formatting.toString()));
+}
+
 bool draftFields(const QVariantMap &values, bool full)
 {
     return draftText(values.value(u"to"_s), 4096)
         && draftText(values.value(u"subject"_s), 998)
         && values.value(u"interrupted"_s).metaType().id() == QMetaType::Bool
-        && (!full || (draftText(values.value(u"cc"_s), 4096)
+        && (!full || (validFormatting(values) && draftText(values.value(u"cc"_s), 4096)
                       && draftText(values.value(u"bcc"_s), 4096)
                       && draftText(values.value(u"plainBody"_s), 1024 * 1024, true)));
 }
@@ -828,7 +840,7 @@ bool validDraft(const QVariantMap &values, bool full)
     const auto revision = values.value(u"revision"_s);
     const auto timestamp = values.value(u"updatedUtcMs"_s);
     const auto count = values.constFind(u"attachmentCount"_s);
-    int fields = full ? 9 : 6;
+    int fields = full ? 9 + int(values.contains(u"formatting"_s)) : 6;
     if (count != values.cend()) {
         if (count->metaType().id() != QMetaType::UInt || count->toUInt() > EmailAttachment::maxFiles)
             return false;
@@ -935,7 +947,8 @@ std::optional<QVariantMap> reviewedDraft(QVariantMap review, const QVariant &id,
     const auto revision = review.value(u"revision"_s);
     const auto address = review.value(u"identityAddress"_s);
     const auto files = variantList(review.value(u"attachments"_s));
-    if (review.size() != 9 || !validUuid(review.value(u"draftId"_s)) || review.value(u"draftId"_s) != id
+    if (review.size() != 9 + int(review.contains(u"formatting"_s)) || !validFormatting(review)
+        || !validUuid(review.value(u"draftId"_s)) || review.value(u"draftId"_s) != id
         || !unsignedInteger(revision) || revision.toULongLong() != expected
         || !boundedText(address, 254) || (!address.toString().isEmpty() && !EmailIdentity::validAddress(address.toString()))
         || !draftText(review.value(u"subject"_s), 998) || !draftText(review.value(u"plainBody"_s), 1024 * 1024, true)
@@ -958,6 +971,9 @@ std::optional<QVariantMap> reviewedDraft(QVariantMap review, const QVariant &id,
             return std::nullopt;
         attachments.append(file);
     }
+    const auto body = review.value(u"plainBody"_s).toString();
+    if (review.contains(u"formatting"_s) && body.size() <= 2048)
+        review[u"styledPreview"_s] = EmailFormatting::render(body, review.value(u"formatting"_s).toString());
     review[u"attachments"_s] = attachments;
     review[u"revision"_s] = QString::number(expected);
     return review;
@@ -1858,6 +1874,15 @@ QVariantMap EmailClient::scheduleTime(const QString &date, const QString &time, 
     return {{u"scheduledUtcMs"_s, utcMs}, {u"label"_s, scheduleLabel(when, timeZone)}};
 }
 
+QObject *EmailClient::attachFormatting(QObject *editorDocument, const QString &formatting)
+{
+    auto *editor = qobject_cast<QQuickTextDocument *>(editorDocument);
+    auto *doc = editor ? editor->textDocument() : nullptr;
+    if (!doc || !EmailFormatting::valid(doc->toPlainText(), formatting))
+        return nullptr;
+    return new EmailFormatEditor(doc, formatting, editor);
+}
+
 QString EmailClient::newDraftId() const
 {
     return QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -2198,7 +2223,8 @@ void EmailClient::processDraft(const QString &operation, const QString &scope,
             } else if (operation == u"discard" && values.size() == 2 && expected > 0) {
                 method = u"DiscardDraft"_s;
             } else if (values.size() == (withFiles ? 9 : 8) + (explicitSender ? 1 : 0)
-                                          + int(values.contains(u"signatureRange"_s)) && draftFields(values, true)
+                                          + int(values.contains(u"signatureRange"_s))
+                                          + int(values.contains(u"formatting"_s)) && draftFields(values, true)
                        && ((operation == u"save" && expected < std::numeric_limits<qint64>::max())
                            || (duplicating && expected && withFiles && !values.value(u"interrupted"_s).toBool()))) {
                 method = u"SaveDraft"_s;

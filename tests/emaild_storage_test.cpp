@@ -303,6 +303,7 @@ private slots:
   void recipientHistoryFollowsConfirmedMail();
   void signaturesFollowVerifiedIdentities();
   void signatureRangesFollowDraftRevisions();
+  void formattingFollowsDraftRevisions();
   void migratesDraftsWithoutGuessingSenders();
   void interruptedDraftRecovery();
   void draftOutboxQuiescenceRetention();
@@ -2229,6 +2230,8 @@ void EmaildStorageTest::smtpSubmissionRecovery() {
                    .bcc = QStringLiteral("blind@example.test"), .plainBody = QStringLiteral("Body"),
                    .identityId = sender.id, .identitySpecified = true};
   draft.attachments = QVector<DraftAttachment>{{id(), QStringLiteral("notes.txt"), QByteArray("Notes")}};
+  if (lostReply)
+    draft.formatting = QStringLiteral("[[0,4,3]]");
   QVERIFY(storage.open().ok());
   QVERIFY(storage.reconcileProfile(profile).ok());
   QVERIFY(!storage.saveDraft(scope, draft).ok());
@@ -2256,6 +2259,7 @@ void EmaildStorageTest::smtpSubmissionRecovery() {
   QVERIFY(!storage.checkpointSubmission(scope, key, local.attemptId, messageId).ok());
   QVERIFY(storage.checkpointSubmission(scope, key, attempt, messageId).ok());
   if (lostReply) {
+    QVERIFY(send.message.mime.contains("multipart/alternative"));
     storage.close();
     QVERIFY(storage.open().ok());
     const auto unknown = storage.recoverSubmission(scope, key);
@@ -3429,6 +3433,55 @@ BEGIN SELECT RAISE(ABORT,'fixture'); END;
   const auto retired = storage.retireProfile(second.profileId, second.bindingReceipt, 2, u"remove-empty");
   QVERIFY(retired.ok() && !retired.removed);
   QCOMPARE(retired.storedItems, 1ULL);
+}
+
+void EmaildStorageTest::formattingFollowsDraftRevisions() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  const auto profile = binding();
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+  const auto db = storage.rootPath() + "/profiles/" + scope.profileId + "/mail.sqlite";
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  LocalDraft draft{.draftId = id(), .plainBody = QStringLiteral("🌻 Hello"), .interrupted = true};
+  QCOMPARE(storage.saveDraft(scope, draft).revision, 1ULL);
+  storage.close();
+  QVERIFY(createLegacyDatabase(db, R"SQL(
+ALTER TABLE drafts DROP COLUMN formatting;
+ALTER TABLE draft_revisions DROP COLUMN formatting;
+PRAGMA user_version=26;
+)SQL"));
+  QVERIFY(storage.open().ok());
+  const auto initial = storage.readDraft(scope, draft.draftId);
+  QVERIFY(initial.ok() && initial.draft.formatting.isEmpty());
+  QCOMPARE(initial.draft.plainBody, draft.plainBody);
+  QCOMPARE(initial.draft.revision, 1ULL);
+  QCOMPARE(userVersion(db), int(emailStorageSchemaVersion));
+
+  draft.revision = 1;
+  draft.formatting = QStringLiteral("[[3,6,1]]");
+  QCOMPARE(storage.saveDraft(scope, draft).error, StorageError::InvalidValue);
+  draft.formatting = QStringLiteral("[[3,5,7]]");
+  QCOMPARE(storage.saveDraft(scope, draft).revision, 2ULL);
+  const auto stale = draft;
+  storage.close();
+  QVERIFY(storage.open().ok());
+  const auto saved = storage.readDraft(scope, draft.draftId);
+  QVERIFY(saved.ok() && saved.draft.interrupted);
+  QCOMPARE(saved.draft.formatting, draft.formatting);
+  QCOMPARE(saved.draft.plainBody, draft.plainBody);
+  const auto list = storage.listDrafts(scope, 0, 50);
+  QCOMPARE(list.drafts.size(), 1);
+  QVERIFY(list.drafts.first().formatting.isEmpty());
+  draft.revision = 2;
+  draft.formatting.clear();
+  QCOMPARE(storage.saveDraft(scope, draft).revision, 3ULL);
+  QCOMPARE(storage.saveDraft(scope, stale).error, StorageError::Conflict);
+  const auto plain = storage.readDraft(scope, draft.draftId);
+  QVERIFY(plain.ok() && plain.draft.formatting.isEmpty());
+  QCOMPARE(scalar(db, "SELECT count(*) FROM draft_revisions WHERE formatting=''"), 2);
+  QCOMPARE(scalar(db, "SELECT count(*) FROM draft_revisions WHERE revision=2 "
+                      "AND formatting='[[3,5,7]]'"), 1);
 }
 
 void EmaildStorageTest::signatureRangesFollowDraftRevisions() {

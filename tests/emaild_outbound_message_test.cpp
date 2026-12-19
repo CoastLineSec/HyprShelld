@@ -1,4 +1,5 @@
 #include "email_attachment.h"
+#include "email_formatting.h"
 #include "email_storage.h"
 #include "email_thread.h"
 #include "outbound_message.h"
@@ -55,6 +56,67 @@ class EmaildOutboundMessageTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void formattingRanges()
+    {
+        using namespace EmailFormatting;
+        const auto body = u"Hi🌻<img>\r\n&"_s;
+        QVERIFY(valid(body, {}));
+        QVERIFY(render(body, {}).isEmpty());
+        QCOMPARE(render(body, u"[[0,2,1],[2,2,7],[11,1,4]]"),
+                 u"<b>Hi</b><b><i><u>🌻</u></i></b>&lt;img&gt;<br><u>&amp;</u>"_s);
+        for (const auto &invalid : {u"[]"_s, u"[[0, 1,1]]"_s, u"[[0,1,1.0]]"_s, u"[[0,1,true]]"_s,
+                                    u"[[0,1,0]]"_s, u"[[0,1,8]]"_s, u"[[0,1,1,2]]"_s, u"[[0,0,2]]"_s,
+                                    u"[[-1,1,2]]"_s, u"[[0,2147483647,2]]"_s, u"[[11,2,1]]"_s,
+                                    u"[[0,3,1]]"_s, u"[[3,1,1]]"_s, u"[[9,1,1]]"_s,
+                                    u"[[0,2,1],[1,1,2]]"_s, u"[[0,1,1],[1,1,1]]"_s,
+                                    u"[[4,2,2],[0,2,4]]"_s, u"<b>hi</b>"_s, QString(8193, u'[')})
+            QVERIFY2(!valid(body, invalid), qPrintable(invalid));
+
+        QStringList spans;
+        for (int i = 0; i < 256; ++i)
+            spans << u"[%1,1,1]"_s.arg(i * 2);
+        const auto text = QString(513, u'a');
+        QVERIFY(valid(text, u"["_s + spans.join(u',') + u']'));
+        spans << u"[512,1,1]"_s;
+        QVERIFY(!valid(text, u"["_s + spans.join(u',') + u']'));
+
+        const auto limit = QString(512 * 1024 - 7, u'x');
+        QVERIFY(valid(limit, u"[[0,1,1]]"));
+        QVERIFY(!valid(limit + u'x', u"[[0,1,1]]"));
+        QVERIFY(!valid(QString(180000, u'旅'), u"[[0,1,1]]"));
+        QVERIFY(!valid(QString(110000, u'&'), u"[[0,1,1]]"));
+        QVERIFY(valid(QString(1024 * 1024, u'x'), {}));
+    }
+
+    void formattedAlternatives()
+    {
+        auto draft = savedDraft();
+        const auto id = uuid();
+        const auto plain = prepareMessage(draft, id, queuedAt);
+        QVERIFY(plain);
+        QVERIFY(plain->mime.endsWith("MIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n"
+                                     "Content-Transfer-Encoding: base64\r\n\r\n"_ba
+                                     + "First line\r\nSecond line"_ba.toBase64() + "\r\n"));
+        draft.formatting = u"[[0,99,3]]"_s;
+        QVERIFY(!prepareMessage(draft, id, queuedAt));
+
+        draft.formatting = u"[[0,5,1],[11,6,6]]"_s;
+        draft.attachments->append({uuid(), u"sample.bin"_s, QByteArray(3 * 1024 * 1024, 'x')});
+        draft.attachmentCount = 1;
+        const auto sent = prepareMessage(draft, id, queuedAt);
+        QVERIFY(sent);
+        QCOMPARE(sent->files.size(), 1);
+        reopen(u"styled"_s, sent->mime);
+        reopen(u"detached"_s, sent->detachedMime);
+        const auto upload = privateSubmissionMime(*sent, true);
+        QVERIFY(upload);
+        reopen(u"gmail-detached"_s, *upload);
+        const auto retry = prepareMessage(draft, id, queuedAt);
+        QVERIFY(retry);
+        QVERIFY(retry->mime == sent->mime);
+        QCOMPARE(retry->detachedMime, sent->detachedMime);
+    }
+
     void replyWithAttachments()
     {
         auto draft = savedDraft();

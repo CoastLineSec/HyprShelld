@@ -176,9 +176,10 @@ void addSchedule(QVariantMap &row, const OutboxEntry &entry) {
   const auto files = fields.constFind(QStringLiteral("attachments"));
   const auto range = fields.constFind(QStringLiteral("signatureRange"));
   const bool threaded = fields.contains(QStringLiteral("inReplyTo"));
+  const bool formatted = fields.contains(QStringLiteral("formatting"));
   draft.identitySpecified = fields.contains(QStringLiteral("identityId"));
   if (fields.size() != (files == fields.cend() ? 6 : 7) + (threaded ? 2 : 0) +
-                           (range == fields.cend() ? 0 : 1) +
+                           (range == fields.cend() ? 0 : 1) + (formatted ? 1 : 0) +
                            (draft.identitySpecified ? 1 : 0) ||
       (draft.identitySpecified && (!text(QStringLiteral("identityId"), draft.identityId) ||
           (!draft.identityId.isEmpty() && !EmailStorage::validOpaqueId(draft.identityId)))) ||
@@ -189,7 +190,9 @@ void addSchedule(QVariantMap &row, const OutboxEntry &entry) {
       !text(QStringLiteral("cc"), draft.cc) ||
       !text(QStringLiteral("bcc"), draft.bcc) ||
       !text(QStringLiteral("subject"), draft.subject) ||
-      !text(QStringLiteral("plainBody"), draft.plainBody))
+      !text(QStringLiteral("plainBody"), draft.plainBody) ||
+      (formatted && (!text(QStringLiteral("formatting"), draft.formatting) ||
+                     draft.formatting.isEmpty())))
     return false;
   draft.interrupted = interrupted.toBool();
   if (range != fields.cend()) {
@@ -2384,6 +2387,8 @@ QVariantMap EmailEngineService::GetDraft(const QString &profileId,
   fields.insert(QStringLiteral("cc"), result.draft.cc);
   fields.insert(QStringLiteral("bcc"), result.draft.bcc);
   fields.insert(QStringLiteral("plainBody"), result.draft.plainBody);
+  if (!result.draft.formatting.isEmpty())
+    fields.insert(QStringLiteral("formatting"), result.draft.formatting);
   if (!result.draft.identityId.isEmpty()) {
     fields.insert(QStringLiteral("identityId"), result.draft.identityId);
     fields.insert(QStringLiteral("identityAddress"), result.draft.identityAddress);
@@ -2459,15 +2464,18 @@ QVariantMap EmailEngineService::ReviewDraft(
          QStringLiteral("Cannot verify draft attachments."));
     return {};
   }
-  return {{QStringLiteral("draftId"), draft.draftId},
-          {QStringLiteral("revision"), draft.revision},
-          {QStringLiteral("identityAddress"), draft.identityAddress},
-          {QStringLiteral("to"), draft.to},
-          {QStringLiteral("cc"), draft.cc},
-          {QStringLiteral("bcc"), draft.bcc},
-          {QStringLiteral("subject"), draft.subject},
-          {QStringLiteral("plainBody"), draft.plainBody},
-          {QStringLiteral("attachments"), files}};
+  QVariantMap fields{{QStringLiteral("draftId"), draft.draftId},
+                     {QStringLiteral("revision"), draft.revision},
+                     {QStringLiteral("identityAddress"), draft.identityAddress},
+                     {QStringLiteral("to"), draft.to},
+                     {QStringLiteral("cc"), draft.cc},
+                     {QStringLiteral("bcc"), draft.bcc},
+                     {QStringLiteral("subject"), draft.subject},
+                     {QStringLiteral("plainBody"), draft.plainBody},
+                     {QStringLiteral("attachments"), files}};
+  if (!draft.formatting.isEmpty())
+    fields.insert(QStringLiteral("formatting"), draft.formatting);
+  return fields;
 }
 
 QVariantMap EmailEngineService::QueueDraft(

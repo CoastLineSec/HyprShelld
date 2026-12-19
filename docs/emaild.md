@@ -706,9 +706,24 @@ retain the link.
 Choose a draft to reopen it. **Discard** asks for confirmation and removes
 the draft and its local revision history. Choose **Cancel** to continue editing.
 
-Drafts are plain text, stored only on this device under the selected account.
-Recipient fields can contain unfinished addresses. Saving a draft never
-contacts recipients or uploads the message to your account.
+Drafts stay on this device under the selected account. Recipient fields can
+contain unfinished addresses. Saving a draft never contacts recipients or
+uploads the message to your account.
+
+### Format message text
+
+Select text in the message, then choose **Aa** beside the subject. Use
+**Bold** (**Ctrl+B**), **Italic** (**Ctrl+I**) or **Underline** (**Ctrl+U**).
+Choose a style again to remove it. **Clear formatting** resets the selection.
+With no text selected, **Clear all formatting** resets the whole message.
+
+The editor accepts plain text when you paste. Emaild saves the styles you
+apply with the draft and keeps them when you duplicate it. A formatted message
+includes both a plain-text version and a formatted version. Templates and
+editable copies of imported messages use plain text.
+
+A draft can hold up to 256 styled ranges. If the formatted version exceeds
+512 KiB, shorten the message or clear formatting to keep writing in plain text.
 
 ### Reuse a message with templates
 
@@ -837,7 +852,8 @@ choose **Save**.
 
 For a verified sender, **Move to Outbox** builds a
 standard MIME message locally. Emaild includes the From address, visible
-recipients, subject, plain text and attached copies. A reply keeps the
+recipients, subject, plain text, any formatting you applied and attached
+copies. A reply keeps the
 original conversation identifiers when available. Forwarding starts a new
 conversation.
 
@@ -1083,8 +1099,8 @@ drafts** before trying again in case the copy was saved.
    remove any unfinished **To** or **Cc** addresses first. You can leave
    both fields empty.
 2. Review the subject, visible recipients and attachment count. **Bcc stays
-   private** in the local draft. The file includes the plain-text message
-   and all attached copies. Replies can also include conversation IDs.
+   private** in the local draft. The file includes the plain-text message,
+   any formatted version and all attached copies. Replies can also include conversation IDs.
    Check these details before sharing the file.
 3. Select **Choose location…** and pick a local folder and filename. Emaild
    suggests a name based on the subject and adds `.eml` if needed.

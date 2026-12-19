@@ -42,6 +42,25 @@ class EmailMessageImportTest final : public QObject {
 private slots:
     void exportAndReopen();
     void multipart();
+    void exportedFormatting()
+    {
+        const QVariantMap fields{{u"to"_s, QString{}}, {u"cc"_s, QString{}},
+                                 {u"subject"_s, u"Styled"_s}, {u"plainBody"_s, u"Hello\n<img> & 🌻"_s},
+                                 {u"formatting"_s, u"[[0,5,1]]"_s}};
+        for (const auto &files : {QVariantList{}, QVariantList{file(u"notes.txt"_s, "Hello")}}) {
+            const auto encoded = DraftMessage::encode(fields, files);
+            QVERIFY(encoded);
+            const auto result = MessageImport::decode(*encoded);
+            QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+            const auto html = result.fields.value(u"htmlText"_s).toString();
+            QVERIFY(html.contains(u"<b>Hello</b>"_s));
+            QVERIFY(!html.contains(u"<img>"_s));
+            QCOMPARE(result.fields.value(u"plainBody"_s), fields.value(u"plainBody"_s));
+            QVERIFY(!result.fields.contains(u"formatting"_s));
+            QVERIFY(!result.warning.isEmpty());
+            QCOMPARE(result.files, files);
+        }
+    }
     void formatted()
     {
         const auto html = MessageImport::decode("Content-Type: text/html; charset=UTF-8\n\n"
