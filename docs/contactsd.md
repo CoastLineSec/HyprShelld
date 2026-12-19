@@ -41,3 +41,35 @@ addresses can open directly with a saved provider. Review multi-line addresses
 and remove private instructions before opening them. The review changes only
 the destination sent to the browser. See [Maps](settings.md#maps) to change
 the provider for all applications.
+
+## Personalize a card
+
+In **Edit**, use **Add field** for nicknames, previous and phonetic names,
+pronouns, birthdays, anniversaries, relationships, roles, websites, messaging,
+social profiles and custom values. For dates, use `YYYY-MM-DD` or `--MM-DD`
+when you only know the month and day. Use the arrows beside an email, phone or
+address to put the preferred entry first.
+
+Choose **Add photo** for a local JPEG or PNG. Adjust the crop, zoom and position,
+then choose **Use photo** and save the card. The card keeps a small square
+copy. Removing the picture leaves the original file alone.
+
+Use **Private note** for a separate device-only note. Choose **Show private
+note** on an individual card to read it. Hiding the note is a display choice.
+Anyone who can edit the card on this device can read it.
+
+## Organize contacts
+
+- Select your own card and choose **Organize → Make My Card**. Find it again
+  under **My Card**. This designation does not change email sending identities.
+- In the editor, add a name under **Lists**. Give other contacts the same list
+  name to group them. Open **Organize** to view the list.
+- Enter a search, choose **Organize**, name the smart list and save. Smart lists
+  repeat that search across active contacts. Removing a smart list keeps the
+  contacts.
+- Choose **Organize → Link another card**, select the second person and review
+  the names and addresses. Confirm only if they belong together. All Contacts
+  shows one combined entry. Search and individual filters still show matches
+  from each original. Select the specific source above the card to edit or
+  delete only that record. To separate a source, select another card in the
+  group and choose **Organize → Unlink**. Up to seven records can be linked.

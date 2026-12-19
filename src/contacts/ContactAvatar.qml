@@ -9,6 +9,7 @@ Rectangle {
 
     required property string name
     property int size: 38
+    property string cardPhoto: ""
     readonly property color tint: [ShellTheme.primary, ShellTheme.secondary,
         ShellTheme.companion, ShellTheme.tertiary][(name.charCodeAt(0) || 0) % 4]
 
@@ -20,7 +21,20 @@ Rectangle {
     border.color: ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.outlineStrong
     Accessible.ignored: true
 
+    Image {
+        id: photo
+        anchors.fill: parent
+        source: avatar.cardPhoto.length <= 16384 && /^data:image\/jpeg;base64,[a-zA-Z0-9+/]+=*$/.test(avatar.cardPhoto)
+            ? avatar.cardPhoto : ""
+        sourceSize: Qt.size(avatar.size * Screen.devicePixelRatio, avatar.size * Screen.devicePixelRatio)
+        fillMode: Image.PreserveAspectCrop
+        cache: false
+        visible: status === Image.Ready
+        Accessible.ignored: true
+    }
+
     Label {
+        visible: !photo.visible
         anchors.centerIn: parent
         width: avatar.size - 4
         horizontalAlignment: Text.AlignHCenter

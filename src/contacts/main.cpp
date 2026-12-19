@@ -1,3 +1,4 @@
+#include "contact_photo.h"
 #include "contacts_client.h"
 #include "application/first_party_application_lifecycle.h"
 
@@ -46,6 +47,7 @@ int main(int argc, char **argv)
         return 1;
     ApplicationAvailabilityObserver authority(app, bus);
     Contacts::ContactsClient contacts(bus);
+    Contacts::ContactsPhoto photos;
     ContactsLifecycle lifecycle(&authority);
     lifecycle.setBusyProbe([&contacts] { return contacts.busy(); });
     QObject::connect(&contacts, &Contacts::ContactsClient::busyChanged, &lifecycle,
@@ -64,7 +66,7 @@ int main(int argc, char **argv)
             application.exit(1);
             return;
         }
-        engine.setInitialProperties({{"contacts", QVariant::fromValue(&contacts)}});
+        engine.setInitialProperties({{"contacts", QVariant::fromValue(&contacts)}, {"contactPhoto", QVariant::fromValue(&photos)}});
         engine.loadFromModule("HyprShelld.Contacts", "Main");
         if (engine.rootObjects().isEmpty())
             application.exit(1);

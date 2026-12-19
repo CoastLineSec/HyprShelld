@@ -32,6 +32,8 @@ TestCase {
                         firstName: name.split(" ")[0], lastName: name.split(" ")[1],
                         favorite: i === 0, deleted: false, organization: "Shoreline Press",
                         jobTitle: "Art director", notes: "Prefers a text before a call.",
+                        privateNote: "Local only", lists: ["Studio"],
+                        details: [{type: "birthday", label: "Birthday", value: "--02-29"}],
                         emails: [{label: "Personal", value: name.split(" ")[0].toLowerCase() + "@example.test"},
                                  {label: "Work", value: "studio" + i + "@example.test"}],
                         phones: [{label: "Mobile", value: "+1 313 555 0147"}],
@@ -39,8 +41,12 @@ TestCase {
                     }));
                     Qt.callLater(() => {
                         busy = false;
-                        finished(operation.action === "list" ? {ok: true, items, total: items.length}
-                            : {ok: false, error: "Unsaved changes"});
+                        if (operation.action === "list")
+                            finished({ok: true, items, total: items.length, lists: ["Studio"], smartLists: [], myCardId: "1"});
+                        else if (operation.action === "get")
+                            finished({ok: true, card: items[1]});
+                        else
+                            finished({ok: false, error: "Unsaved changes"});
                     });
                     return true;
                 }
@@ -56,6 +62,28 @@ TestCase {
                 }
             }
         }
+    }
+
+    function test_linked() {
+        const window = createTemporaryObject(harness, null, {width: 960, height: 740});
+        const view = window.view;
+        tryVerify(() => view.items.length === 5);
+        view.selectCard(Object.assign({}, view.items[0], {linkedIds: ["2"]}));
+        tryVerify(() => view.sources.length === 2);
+        compare(view.displayCard.emails.length, 4);
+        verify(!findChild(view, "contactsEdit").visible);
+        findChild(view, "contactsSource").activated(2);
+        compare(view.sourceCard.displayName, "Jamie Chen");
+        compare(view.displayCard.emails.length, 2);
+        verify(findChild(view, "contactsEdit").visible);
+        view.edit(view.sourceCard);
+        compare(findChild(view, "contactFirstName").text, "Jamie");
+        view.save();
+        compare(window.lastOperation.card.id, "2");
+        compare(window.lastOperation.card.privateNote, "Local only");
+        compare(window.lastOperation.card.details[0].value, "--02-29");
+        compare(window.lastOperation.card.lists, ["Studio"]);
+        window.visible = false;
     }
 
     function test_card_data() {

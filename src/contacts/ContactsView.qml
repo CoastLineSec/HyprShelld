@@ -11,7 +11,65 @@ Item {
 
     required property var contacts
     property bool lifecycleBlocked: false
+    property var photoTool: null
     property var selected: null
+    property var linked: []
+    property int source: 0
+    property var linking: null
+    property var linkTarget: null
+    property var lists: []
+    property var smartLists: []
+    property string myCardId: ""
+    property string listName: ""
+    property string smartName: ""
+    readonly property var sources: selected ? [selected].concat(linked) : []
+    readonly property var sourceCard: sources[Math.max(0, source - 1)] || null
+    readonly property var displayCard: {
+        if (source !== 0 || !linked.length || !selected)
+            return sourceCard;
+        const card = Object.assign({}, selected);
+        for (const key of ["emails", "phones", "addresses", "details"]) {
+            const seen = new Set();
+            const rows = [];
+            for (const record of sources)
+                for (const row of record[key] || []) {
+                    const k = JSON.stringify([row.type, row.label, row.value]);
+                    if (!seen.has(k)) {
+                        seen.add(k);
+                        rows.push(row);
+                    }
+                }
+            card[key] = rows;
+        }
+        return card;
+    }
+    onSelectedChanged: {
+        linked = [];
+        source = 0;
+        if (selected?.linkedIds?.length)
+            Qt.callLater(root.loadLinked);
+    }
+    function loadLinked() {
+        if (!selected || !ready || editing || selected.deleted)
+            return;
+        const next = selected.linkedIds?.[linked.length];
+        if (next)
+            request({action: "get", id: next});
+    }
+    function beginLink(card) {
+        linking = card;
+        search.clear();
+        filterBy(0);
+        Qt.callLater(() => search.forceActiveFocus(Qt.ShortcutFocusReason));
+    }
+    function showList(name, smart) {
+        filterIndex = 0;
+        listName = smart ? "" : name;
+        smartName = smart ? name : "";
+        search.clear();
+        resetPage();
+        reload();
+    }
     property var items: []
     property var undoCard: null
     property int filterIndex: 0
@@ -28,21 +86,25 @@ Item {
     readonly property bool compact: width < 760
     readonly property bool threePanes: width >= 1000
     readonly property bool ready: !pending && !contacts.busy && !lifecycleBlocked
-        && !discard.visible && !trash.visible
-    readonly property var filters: [qsTr("All Contacts"), qsTr("Favorites"), qsTr("Trash")]
+        && !discard.visible && !trash.visible && !linkReview.visible && !editor.pickingPhoto
+    readonly property var filters: [qsTr("All Contacts"), qsTr("Favorites"), qsTr("Trash"), qsTr("My Card")]
     signal closeRequested()
 
     function request(payload) {
         pending = payload;
         error = "";
-        contacts.request(payload);
+        if (contacts.request(payload) === false) {
+            pending = null;
+            error = qsTr("Contacts is busy. Try again.");
+        }
     }
 
     function reload() {
         searchTimer.stop();
         if (editing || !ready)
             return;
-        request({action: "list", filter: ["all", "favorites", "trash"][filterIndex],
+        request({action: "list", filter: ["all", "favorites", "trash", "me"][filterIndex],
+            list: listName, smartList: smartName, unified: !linking,
             query: search.text, offset: offset, limit: 100});
     }
 
@@ -58,6 +120,7 @@ Item {
     function filterBy(index) {
         if (editing || !ready)
             return;
+        listName = smartName = "";
         filterIndex = index;
         resetPage();
         reload();
@@ -66,13 +129,22 @@ Item {
     function selectCard(card) {
         if (editing || !ready)
             return;
+        if (linking) {
+            if (card.id === linking.id || card.deleted || linking.linkedIds?.includes(card.id)) {
+                error = qsTr("Choose another active contact outside this group.");
+                return;
+            }
+            linkTarget = card;
+            linkReview.open();
+            return;
+        }
         selected = card;
         viewing = true;
         error = "";
     }
 
     function edit(card) {
-        if (!ready || editing || card?.deleted)
+        if (!ready || editing || card?.deleted || linking || library.visible)
             return;
         searchTimer.stop();
         error = "";
@@ -93,7 +165,7 @@ Item {
     }
 
     function requestClose(): bool {
-        if (writing || discard.visible || trash.visible)
+        if (writing || discard.visible || trash.visible || editor.pickingPhoto || linkReview.visible || library.visible)
             return false;
         if (!unsavedChanges)
             return true;
@@ -128,7 +200,33 @@ Item {
             error = reply.error || qsTr("Could not open the local address book.");
             return;
         }
+        if (command.action === "get") {
+            if (selected?.linkedIds?.[linked.length] === reply.card.id) {
+                linked = linked.concat([reply.card]);
+                Qt.callLater(root.loadLinked);
+            }
+            return;
+        }
+        if (["link","unlink","myCard","saveSmartList","deleteSmartList"].includes(command.action)) {
+            if (command.action === "deleteSmartList" && smartName === command.name)
+                smartName = "";
+            if (command.action === "link" || command.action === "unlink") {
+                linking = linkTarget = null;
+                search.clear();
+                resetPage();
+            }
+            Qt.callLater(root.reload);
+            return;
+        }
         if (command.action === "list") {
+            myCardId = reply.myCardId || "";
+            lists = reply.lists || [];
+            smartLists = reply.smartLists || [];
+            if (listName && !lists.includes(listName)) {
+                listName = "";
+                Qt.callLater(root.reload);
+                return;
+            }
             total = reply.total;
             items = reply.items;
             if (!items.length && offset > 0) {
@@ -154,6 +252,7 @@ Item {
             undoCard = null;
             search.clear();
             filterIndex = 0;
+            listName = smartName = "";
             resetPage();
             selected = reply.card;
             viewing = true;
@@ -191,9 +290,9 @@ Item {
     }
     Shortcut {
         sequence: "Ctrl+E"
-        enabled: root.ready && !root.editing && !!root.selected && !root.selected.deleted
+        enabled: root.ready && !root.editing && !!root.selected && !root.selected.deleted && (!root.linked.length || root.source > 0)
             && (!root.compact || root.viewing)
-        onActivated: root.edit(root.selected)
+        onActivated: root.edit(root.sourceCard)
     }
     Shortcut {
         sequence: "Escape"
@@ -234,6 +333,13 @@ Item {
                 implicitWidth: 32
             }
             ShellButton {
+                objectName: "contactsLibrary"
+                visible: !root.editing && !root.linking
+                text: qsTr("Organize")
+                enabled: root.ready
+                onClicked: library.open()
+            }
+            ShellButton {
                 objectName: "contactsBack"
                 visible: root.compact && root.viewing && !root.editing
                 text: qsTr("Back")
@@ -242,7 +348,7 @@ Item {
             }
             ShellButton {
                 objectName: "contactsNew"
-                visible: !root.editing
+                visible: !root.editing && !root.linking && !(root.compact && root.viewing)
                 enabled: root.ready
                 text: qsTr("New contact")
                 highlighted: true
@@ -250,6 +356,23 @@ Item {
             }
         }
 
+        RowLayout {
+            visible: !root.editing && (!!root.linking || !!root.smartName || !!root.listName)
+            Layout.fillWidth: true
+            Label {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+                text: root.linking ? qsTr("Choose a card to link to %1").arg(root.linking.displayName)
+                    : root.listName || root.smartName
+            }
+            ShellButton {
+                text: root.linking ? qsTr("Cancel") : qsTr("Clear list")
+                enabled: root.ready
+                onClicked: { root.linking = null; root.filterBy(0); }
+            }
+        }
         RowLayout {
             Layout.fillWidth: true
             visible: !!root.error || (!!root.undoCard && !root.editing)
@@ -304,7 +427,7 @@ Item {
                             implicitHeight: ControlMetrics.precise ? 38 : 44
                             enabled: root.ready && !root.editing
                             text: modelData
-                            selectedOption: root.filterIndex === index
+                            selectedOption: !root.listName && !root.smartName && root.filterIndex === index
                             Accessible.selected: selectedOption
                             font.weight: selectedOption ? Font.DemiBold : Font.Normal
                             onClicked: root.filterBy(index)
@@ -404,7 +527,7 @@ Item {
                             }
                             contentItem: RowLayout {
                                 spacing: 10
-                                ContactAvatar { name: person.modelData.displayName; size: ControlMetrics.precise ? 32 : 38 }
+                                ContactAvatar { name: person.modelData.displayName; cardPhoto: person.modelData.photo || ""; size: ControlMetrics.precise ? 32 : 38 }
                                 ColumnLayout {
                                     Layout.fillWidth: true
                                     Layout.minimumWidth: 0
@@ -497,21 +620,46 @@ Item {
                 Layout.fillHeight: true
                 Layout.minimumWidth: 0
                 visible: !root.compact || root.viewing || root.editing
-                ContactCard {
+                ColumnLayout {
                     anchors.fill: parent
                     anchors.margins: ControlMetrics.precise ? 13 : 18
                     visible: !root.editing && !!root.selected
-                    enabled: root.ready
-                    card: root.selected
-                    onEditRequested: root.edit(root.selected)
-                    onFavoriteRequested: root.request({action: "save",
-                        card: Object.assign({}, root.selected, {favorite: !root.selected.favorite})})
-                    onTrashRequested: trash.open()
-                    onRestoreRequested: root.request({action: "restore",
-                        id: root.selected.id, revision: root.selected.revision})
+                    ShellChoice {
+                        objectName: "contactsSource"
+                        visible: root.linked.length > 0
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        model: [qsTr("Combined")].concat(root.sources.map((c,i) => (i + 1) + " · " + c.displayName))
+                        currentIndex: root.source
+                        Accessible.name: qsTr("Linked card")
+                        onActivated: index => root.source = index
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        visible: root.linked.length > 0 && root.source === 0
+                        text: qsTr("Choose a source above to edit or delete a card.")
+                        color: ShellTheme.onSurfaceMuted
+                    }
+                    ContactCard {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        Layout.minimumHeight: 0
+                        visible: !root.editing && !!root.selected
+                        enabled: root.ready && !root.linking
+                        combined: root.linked.length > 0 && root.source === 0
+                        card: root.displayCard
+                        onEditRequested: root.edit(root.sourceCard)
+                        onFavoriteRequested: root.request({action: "save",
+                            card: Object.assign({}, root.sourceCard, {favorite: !root.sourceCard.favorite})})
+                        onTrashRequested: trash.open()
+                        onRestoreRequested: root.request({action: "restore",
+                            id: root.sourceCard.id, revision: root.sourceCard.revision})
+                    }
                 }
                 ContactEditor {
                     id: editor
+                    photoTool: root.photoTool
                     anchors.fill: parent
                     anchors.margins: ControlMetrics.precise ? 13 : 18
                     visible: root.editing
@@ -533,6 +681,35 @@ Item {
         }
     }
 
+    ContactLibrary {
+        id: library
+        view: root
+        query: search.text
+    }
+    ShellAppDialog {
+        id: linkReview
+        objectName: "contactsLinkReview"
+        anchors.centerIn: parent
+        width: Math.min(440, root.width - 32)
+        modal: true
+        title: qsTr("Link these contacts?")
+        standardButtons: Dialog.Yes | Dialog.Cancel
+        height: Math.min(root.height - 32, 315)
+        contentItem: ShellScrollView {
+            id: preview
+            clip: true
+            contentWidth: availableWidth
+            Label {
+                width: preview.availableWidth
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                text: [root.linking, root.linkTarget].map(card => [card?.displayName, card?.emails?.[0]?.value || card?.phones?.[0]?.value]
+                .filter(Boolean).join(" · ")).join("\n") + "\n\n" + qsTr("Both original cards will be kept. You can unlink them later.")
+            }
+        }
+        onAccepted: root.request({action: "link", id: root.linking.id, otherId: root.linkTarget.id})
+    }
+
     ShellAppDialog {
         id: trash
         objectName: "contactsTrashDialog"
@@ -542,7 +719,7 @@ Item {
         title: qsTr("Move this contact to Trash?")
         closePolicy: Popup.CloseOnEscape
         standardButtons: Dialog.Cancel | Dialog.Yes
-        onAccepted: root.request({action: "trash", id: root.selected.id, revision: root.selected.revision})
+        onAccepted: root.request({action: "trash", id: root.sourceCard.id, revision: root.sourceCard.revision})
     }
 
     ShellAppDialog {

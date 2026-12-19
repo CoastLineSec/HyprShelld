@@ -11,7 +11,33 @@ ColumnLayout {
     property var original: null
     property bool company: false
     property bool dirty: false
-    readonly property bool tooLong: notes.length > 8192 || addresses.tooLong
+    property var photoTool: null
+    property string cardPhoto: ""
+    readonly property bool pickingPhoto: photoPicker.busy
+    readonly property var detailTypes: [
+        {key: "nickname", title: qsTr("Nickname")},
+        {key: "pronouns", title: qsTr("Pronouns")},
+        {key: "birthday", title: qsTr("Birthday")},
+        {key: "anniversary", title: qsTr("Anniversary")},
+        {key: "otherDate", title: qsTr("Other date")},
+        {key: "relationship", title: qsTr("Relationship")},
+        {key: "website", title: qsTr("Website")},
+        {key: "messaging", title: qsTr("Messaging")},
+        {key: "social", title: qsTr("Social profile")},
+        {key: "department", title: qsTr("Department")},
+        {key: "role", title: qsTr("Role")},
+        {key: "prefix", title: qsTr("Prefix")},
+        {key: "middleName", title: qsTr("Middle name")},
+        {key: "suffix", title: qsTr("Suffix")},
+        {key: "previousFamilyName", title: qsTr("Previous family name")},
+        {key: "phoneticFirstName", title: qsTr("Phonetic first name")},
+        {key: "phoneticMiddleName", title: qsTr("Phonetic middle name")},
+        {key: "phoneticLastName", title: qsTr("Phonetic last name")},
+        {key: "phoneticOrganization", title: qsTr("Phonetic organization")},
+        {key: "pronunciation", title: qsTr("Pronunciation")},
+        {key: "custom", title: qsTr("Custom field")}
+    ]
+    readonly property bool tooLong: notes.length > 8192 || privateNote.length > 8192 || addresses.tooLong
     signal saveRequested()
     signal cancelRequested()
     spacing: ControlMetrics.panelGap
@@ -25,6 +51,11 @@ ColumnLayout {
         organization.text = card?.organization || "";
         jobTitle.text = card?.jobTitle || "";
         notes.text = card?.notes || "";
+        privateNote.text = card?.privateNote || "";
+        cardPhoto = card?.photo || "";
+        detailType.currentIndex = 0;
+        details.load(card?.details || []);
+        lists.load((card?.lists || []).map(name => ({label: "", value: name})));
         emails.load(card?.emails || []);
         phones.load(card?.phones || []);
         addresses.load(card?.addresses || []);
@@ -38,7 +69,8 @@ ColumnLayout {
         const card = {
             revision: original?.revision || 0, company: company, favorite: favorite.checked,
             firstName: firstName.text, lastName: lastName.text, organization: organization.text,
-            jobTitle: jobTitle.text, notes: notes.text,
+            jobTitle: jobTitle.text, notes: notes.text, privateNote: privateNote.text,
+            photo: cardPhoto, details: details.values(), lists: lists.values().map(row => row.value),
             emails: emails.values(), phones: phones.values(), addresses: addresses.values()
         };
         if (original)
@@ -72,6 +104,10 @@ ColumnLayout {
         required property string initialLabel
         required property int limit
         property bool multiline: false
+        property bool rich: false
+        property bool listNames: false
+        readonly property bool sortable: !rich && !listNames && entries.count > 1
+        readonly property bool canAdd: entries.count < (rich ? 64 : 32)
         property bool tooLong: false
         Layout.fillWidth: true
         spacing: 6
@@ -81,12 +117,19 @@ ColumnLayout {
                 item.focusValue();
         }
 
+        function add(caption, kind) {
+            if (!canAdd)
+                return;
+            entries.append({caption, content: "", kind});
+            Qt.callLater(fields.focusEntry, rows.itemAt(entries.count - 1));
+        }
+
         function load(rows) {
             entries.clear();
             for (const item of rows)
-                entries.append({caption: item.label, content: item.value});
-            if (rows.length === 0)
-                entries.append({caption: initialLabel, content: ""});
+                entries.append({caption: item.label || "", content: item.value, kind: item.type || ""});
+            if (rows.length === 0 && !rich && !listNames)
+                entries.append({caption: initialLabel, content: "", kind: ""});
             tooLong = false;
         }
 
@@ -95,7 +138,8 @@ ColumnLayout {
             for (let i = 0; i < entries.count; ++i) {
                 const item = entries.get(i);
                 if (item.content.trim())
-                    result.push({label: item.caption, value: item.content});
+                    result.push(rich ? {type: item.kind, label: item.caption, value: item.content}
+                        : {label: item.caption, value: item.content});
             }
             return result;
         }
@@ -109,17 +153,15 @@ ColumnLayout {
         ListModel { id: entries }
         RowLayout {
             Layout.fillWidth: true
-            Heading { text: fields.title }
+            visible: !fields.rich
+            Heading { text: fields.sortable ? qsTr("%1 · First is preferred").arg(fields.title) : fields.title }
             ShellButton {
                 objectName: fields.key + "Add"
                 text: qsTr("Add")
                 Accessible.name: qsTr("Add %1").arg(fields.placeholder)
                 implicitWidth: Math.max(62, implicitContentWidth + 22)
-                enabled: entries.count < 32
-                onClicked: {
-                    entries.append({caption: fields.initialLabel, content: ""});
-                    fields.focusEntry(rows.itemAt(entries.count - 1));
-                }
+                enabled: fields.canAdd
+                onClicked: fields.add(fields.initialLabel, "")
             }
         }
         Repeater {
@@ -131,7 +173,9 @@ ColumnLayout {
                 required property int index
                 required property string caption
                 required property string content
-                readonly property bool stack: fields.multiline || fields.width < 420
+                required property string kind
+                readonly property bool date: kind === "birthday" || kind === "anniversary"
+                readonly property bool stack: !fields.listNames && (fields.multiline || fields.width < (fields.sortable ? 505 : 420))
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 columns: stack ? 2 : 3
@@ -144,6 +188,9 @@ ColumnLayout {
 
                 ShellTextField {
                     objectName: fields.key + "Label" + row.index
+                    visible: !fields.listNames
+                    Layout.row: 0
+                    Layout.column: 0
                     Layout.fillWidth: row.stack
                     Layout.preferredWidth: 110
                     Layout.minimumWidth: 0
@@ -161,12 +208,13 @@ ColumnLayout {
                     visible: !fields.multiline
                     objectName: visible ? fields.key + "Value" + row.index : ""
                     Layout.row: row.stack ? 1 : 0
-                    Layout.column: row.stack ? 0 : 1
+                    Layout.column: fields.listNames || row.stack ? 0 : 1
                     Layout.columnSpan: row.stack ? 2 : 1
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    placeholderText: fields.placeholder
-                    Accessible.name: qsTr("%1 %2").arg(fields.placeholder).arg(row.index + 1)
+                    placeholderText: row.date ? qsTr("YYYY-MM-DD or --MM-DD")
+                        : fields.rich && row.caption ? row.caption : fields.placeholder
+                    Accessible.name: qsTr("%1 %2").arg(placeholderText).arg(row.index + 1)
                     maximumLength: fields.limit
                     text: row.content
                     onTextEdited: {
@@ -174,17 +222,44 @@ ColumnLayout {
                         fields.markChanged();
                     }
                 }
-                ShellButton {
-                    objectName: fields.key + "Remove" + row.index
+                RowLayout {
                     Layout.row: 0
-                    Layout.column: row.stack ? 1 : 2
-                    implicitWidth: 40
-                    text: "−"
-                    font.pixelSize: 18
-                    Accessible.name: qsTr("Remove %1 %2").arg(fields.placeholder).arg(row.index + 1)
-                    onClicked: {
-                        entries.remove(row.index);
-                        fields.markChanged();
+                    Layout.column: fields.listNames || row.stack ? 1 : 2
+                    spacing: 3
+                    ShellButton {
+                        objectName: fields.key + "Up" + row.index
+                        visible: fields.sortable
+                        enabled: row.index > 0
+                        implicitWidth: 37
+                        text: "↑"
+                        Accessible.name: qsTr("Move %1 %2 up").arg(fields.placeholder).arg(row.index + 1)
+                        onClicked: {
+                            entries.move(row.index, row.index - 1, 1);
+                            fields.markChanged();
+                        }
+                    }
+                    ShellButton {
+                        objectName: fields.key + "Down" + row.index
+                        visible: fields.sortable
+                        enabled: row.index + 1 < entries.count
+                        implicitWidth: 37
+                        text: "↓"
+                        Accessible.name: qsTr("Move %1 %2 down").arg(fields.placeholder).arg(row.index + 1)
+                        onClicked: {
+                            entries.move(row.index, row.index + 1, 1);
+                            fields.markChanged();
+                        }
+                    }
+                    ShellButton {
+                        objectName: fields.key + "Remove" + row.index
+                        implicitWidth: 37
+                        text: "−"
+                        font.pixelSize: 18
+                        Accessible.name: qsTr("Remove %1 %2").arg(fields.placeholder).arg(row.index + 1)
+                        onClicked: {
+                            entries.remove(row.index);
+                            fields.markChanged();
+                        }
                     }
                 }
                 ShellTextArea {
@@ -239,7 +314,7 @@ ColumnLayout {
         visible: root.tooLong
         color: ShellTheme.error
         wrapMode: Text.Wrap
-        text: notes.length > 8192 ? qsTr("Shorten the note to 8,192 characters.")
+        text: notes.length > 8192 || privateNote.length > 8192 ? qsTr("Shorten each note to 8,192 characters.")
             : qsTr("Shorten each address to 2,048 characters.")
     }
     ShellScrollView {
@@ -250,6 +325,8 @@ ColumnLayout {
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
         clip: true
         revealFocus: true
+        // Newly added rows receive focus before their final geometry is known.
+        onContentHeightChanged: if (activeFocus) Qt.callLater(scroll.revealKeyboardFocus)
         stableGutter: true
         ColumnLayout {
             width: scroll.availableWidth
@@ -279,6 +356,30 @@ ColumnLayout {
                     objectName: "contactFavorite"
                     text: qsTr("Favorite")
                     onToggled: root.dirty = true
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                visible: !!root.photoTool
+                ContactAvatar {
+                    name: [firstName.text, lastName.text].join(" ").trim() || organization.text
+                    cardPhoto: root.cardPhoto
+                    size: 48
+                }
+                ShellButton {
+                    objectName: "contactPhotoPick"
+                    text: root.cardPhoto ? qsTr("Change photo") : qsTr("Add photo")
+                    onClicked: photoPicker.pick()
+                }
+                ShellButton {
+                    objectName: "contactPhotoRemove"
+                    text: qsTr("Remove")
+                    Accessible.name: qsTr("Remove photo")
+                    visible: !!root.cardPhoto
+                    onClicked: {
+                        root.cardPhoto = "";
+                        root.dirty = true;
+                    }
                 }
             }
             NameField {
@@ -329,6 +430,46 @@ ColumnLayout {
                 limit: 2048
                 multiline: true
             }
+            Heading { text: qsTr("Details") }
+            RowLayout {
+                Layout.fillWidth: true
+                ShellComboBox {
+                    id: detailType
+                    objectName: "contactDetailType"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    model: root.detailTypes
+                    textRole: "title"
+                    Accessible.name: qsTr("Type of field")
+                }
+                ShellButton {
+                    objectName: "contactDetailAdd"
+                    text: qsTr("Add field")
+                    enabled: details.canAdd && detailType.currentIndex >= 0
+                    onClicked: {
+                        const choice = root.detailTypes[detailType.currentIndex];
+                        details.add(choice.title, choice.key);
+                    }
+                }
+            }
+            Fields {
+                id: details
+                key: "contactDetails"
+                rich: true
+                title: qsTr("Details")
+                placeholder: qsTr("Value")
+                initialLabel: ""
+                limit: 1024
+            }
+            Fields {
+                id: lists
+                key: "contactLists"
+                listNames: true
+                title: qsTr("Lists")
+                placeholder: qsTr("List name")
+                initialLabel: ""
+                limit: 64
+            }
             Heading { text: qsTr("Notes") }
             ShellTextArea {
                 id: notes
@@ -340,6 +481,30 @@ ColumnLayout {
                 textFormat: TextEdit.PlainText
                 Accessible.name: qsTr("Notes")
                 onTextChanged: root.dirty = true
+            }
+            Heading { text: qsTr("Private note · On this device") }
+            ShellTextArea {
+                id: privateNote
+                objectName: "contactPrivateNote"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.minimumHeight: 90
+                wrapMode: TextEdit.Wrap
+                textFormat: TextEdit.PlainText
+                placeholderText: qsTr("Never shared or synced")
+                Accessible.name: qsTr("Private note")
+                onTextChanged: root.dirty = true
+            }
+        }
+    }
+
+    PhotoDialog {
+        id: photoPicker
+        photoTool: root.photoTool
+        onChosen: value => {
+            if (root.visible && root.enabled) {
+                root.cardPhoto = value;
+                root.dirty = true;
             }
         }
     }

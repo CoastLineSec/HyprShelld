@@ -9,6 +9,7 @@ ApplicationWindow {
     id: root
 
     required property var contacts
+    required property var contactPhoto
     property bool lifecycleBlocked: false
     property bool confirmedClose: false
     readonly property bool unsavedChanges: view.unsavedChanges
@@ -38,6 +39,7 @@ ApplicationWindow {
         id: view
         anchors.fill: parent
         contacts: root.contacts
+        photoTool: root.contactPhoto
         lifecycleBlocked: root.lifecycleBlocked
         onCloseRequested: {
             root.confirmedClose = true;

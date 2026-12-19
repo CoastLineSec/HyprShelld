@@ -1,6 +1,6 @@
 qt_add_library(hyprshelld-contacts-store STATIC contact_store.cpp contact_store.h)
 target_include_directories(hyprshelld-contacts-store PUBLIC "${PROJECT_SOURCE_DIR}/src")
-target_link_libraries(hyprshelld-contacts-store PUBLIC Qt6::Core PRIVATE SQLite3::SQLite3)
+target_link_libraries(hyprshelld-contacts-store PUBLIC Qt6::Core PRIVATE SQLite3::SQLite3 Qt6::Gui)
 
 qt_add_executable(hyprshelld-contactsd main.cpp)
 target_compile_definitions(hyprshelld-contactsd PRIVATE

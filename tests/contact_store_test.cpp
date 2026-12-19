@@ -1,7 +1,9 @@
 #include "contactsd/contact_store.h"
 
+#include <QBuffer>
 #include <QDir>
 #include <QFile>
+#include <QImage>
 #include <QSet>
 #include <QTemporaryDir>
 #include <QTest>
@@ -91,6 +93,239 @@ private slots:
       QCOMPARE(::stat(QFile::encodeName(file.filePath()).constData(), &st), 0);
       QCOMPARE(st.st_mode & 0777, 0600u);
     }
+  }
+  void richFieldsAndPhoto() {
+    QTemporaryDir dir;
+    ContactStore s(dir.path());
+    QByteArray jpeg;
+    QBuffer image(&jpeg);
+    QVERIFY(image.open(QIODevice::WriteOnly));
+    QImage portrait(36, 36, QImage::Format_RGB32);
+    portrait.fill(Qt::blue);
+    QVERIFY(portrait.save(&image, "JPEG"));
+    const auto photo =
+        "data:image/jpeg;base64," + QString::fromLatin1(jpeg.toBase64());
+    const QVariantList details{
+        QVariantMap{{"type", "middleName"}, {"value", "V."}},
+        QVariantMap{
+            {"type", "nickname"}, {"label", "Travel"}, {"value", "Robin"}},
+        QVariantMap{{"type", "birthday"}, {"value", "--02-29"}},
+        QVariantMap{{"type", "anniversary"}, {"value", "2016-02-29"}}};
+    const auto result = save(s, {{"firstName", "Jordan"},
+                                 {"lastName", "Stone"},
+                                 {"details", details},
+                                 {"photo", photo},
+                                 {"privateNote", "Secret test text"}});
+    QVERIFY2(result.value("ok").toBool(),
+             qPrintable(result.value("error").toString()));
+    auto card = result.value("card").toMap();
+    QCOMPARE(card.value("displayName").toString(),
+             QStringLiteral("Jordan V. Stone"));
+    QCOMPARE(card.value("details").toList().size(), 4);
+    QCOMPARE(card.value("photo").toString(), photo);
+    QCOMPARE(list(s, "robin").value("total").toInt(), 1);
+    QCOMPARE(list(s, "Secret test text").value("total").toInt(), 0);
+    for (const auto &invalid :
+         QStringList{"file:///tmp/picture", "https://example.test/avatar",
+                     "data:image/jpeg;base64,QUJD"}) {
+      card.insert("photo", invalid);
+      QVERIFY(!save(s, card).value("ok").toBool());
+    }
+    for (const auto &date : QStringList{"--02-30", "--00-02", "2019-02-29",
+                                        "2004-04-21T00:00:00"}) {
+      QVERIFY(
+          !save(s, {{"firstName", "One"},
+                    {"details", QVariantList{QVariantMap{{"type", "birthday"},
+                                                         {"value", date}}}}})
+               .value("ok")
+               .toBool());
+    }
+    QCOMPARE(
+        perform(s, "get", card).value("card").toMap().value("photo").toString(),
+        photo);
+    card.insert("photo", "");
+    card.insert("privateNote", "");
+    const auto cleared = save(s, card).value("card").toMap();
+    QCOMPARE(cleared.value("revision").toInt(), 2);
+    QVERIFY(cleared.value("photo").toString().isEmpty());
+    QVERIFY(cleared.value("privateNote").toString().isEmpty());
+  }
+
+  void listsAndPersonalCard() {
+    QTemporaryDir dir;
+    ContactStore s(dir.path());
+    auto a =
+        save(s, {{"firstName", "Morgan"},
+                 {"lists", QStringList{"Family", "  family  ", "Book club"}}})
+            .value("card")
+            .toMap();
+    const auto id = a.value("id");
+    QCOMPARE(a.value("lists").toList().size(), 2);
+    QVERIFY(s.request({{"action", "myCard"}, {"id", id}}).value("ok").toBool());
+    QVERIFY(s.request({{"action", "saveSmartList"},
+                       {"name", "Readers"},
+                       {"query", "Morgan"}})
+                .value("ok")
+                .toBool());
+    QVERIFY(
+        !s.request(
+              {{"action", "saveSmartList"}, {"name", "Bad"}, {"query", " "}})
+             .value("ok")
+             .toBool());
+    ContactStore peer(dir.path());
+    QVERIFY(!s.request({{"action", "saveSmartList"},
+                        {"name", "  READERS  "},
+                        {"query", "different"}})
+                 .value("ok")
+                 .toBool());
+    auto page = list(peer);
+    QCOMPARE(page.value("myCardId"), id);
+    QCOMPARE(page.value("lists").toList().size(), 2);
+    QCOMPARE(page.value("smartLists").toList().size(), 1);
+    QCOMPARE(list(peer, "", "me").value("total").toInt(), 1);
+    const auto readers =
+        QVariantMap{{"action", "list"}, {"smartList", "readers"}};
+    const auto family = QVariantMap{{"action", "list"}, {"list", "Family"}};
+    QCOMPARE(peer.request(family).value("total").toInt(), 1);
+    QCOMPARE(peer.request(readers).value("total").toInt(), 1);
+    auto removed = perform(s, "trash", a).value("card").toMap();
+    QVERIFY(list(peer).value("myCardId").toString().isEmpty());
+    QVERIFY(
+        !s.request({{"action", "myCard"}, {"id", id}}).value("ok").toBool());
+    a = perform(s, "restore", removed).value("card").toMap();
+    a.insert("lists", QStringList{"Book club"});
+    a.insert("firstName", "Sam");
+    QVERIFY(save(s, a).value("ok").toBool());
+    QCOMPARE(peer.request(family).value("total").toInt(), 0);
+    QCOMPARE(peer.request(readers).value("total").toInt(), 0);
+    QVERIFY(s.request({{"action", "myCard"}, {"id", ""}}).value("ok").toBool());
+    QVERIFY(s.request({{"action", "deleteSmartList"}, {"name", "Readers"}})
+                .value("ok")
+                .toBool());
+    QVERIFY(!peer.request(readers).value("ok").toBool());
+    QVERIFY(list(peer).value("myCardId").toString().isEmpty());
+    QCOMPARE(list(peer).value("total").toInt(), 1);
+  }
+
+  void reversibleLinking() {
+    QTemporaryDir dir;
+    ContactStore s(dir.path());
+    auto makeCard = [&](const QString &name) {
+      return save(s, {{"firstName", name}}).value("card").toMap();
+    };
+    auto link = [&](const QVariantMap &a, const QVariantMap &b,
+                    QString action = "link") {
+      return s
+          .request({{"action", action},
+                    {"id", a.value("id")},
+                    {"otherId", b.value("id")}})
+          .value("ok")
+          .toBool();
+    };
+    const QVariantMap unified{{"action", "list"}, {"unified", true}};
+    auto peers = [&](const QVariantMap &card) {
+      return perform(s, "get", card)
+          .value("card")
+          .toMap()
+          .value("linkedIds")
+          .toList();
+    };
+    auto a = makeCard("Avery");
+    auto b = makeCard("A. Stone");
+    const auto c = makeCard("Aves"), d = makeCard("D");
+    QVERIFY(!link(a, a));
+    QVERIFY(link(a, b));
+    QVERIFY(link(a, c));
+    QCOMPARE(s.request(unified).value("total").toInt(), 2);
+    QCOMPARE(list(s).value("total").toInt(), 4);
+    QCOMPARE(peers(b).size(), 2);
+    QVERIFY(peers(b).contains(a.value("id")));
+    QVERIFY(peers(b).contains(c.value("id")));
+    auto searched = unified;
+    searched.insert("query", "stone");
+    QCOMPARE(
+        s.request(searched).value("items").toList().first().toMap().value("id"),
+        b.value("id"));
+    b.insert("firstName", "Changed");
+    b.insert("linkedIds", QVariantList{d.value("id")});
+    b = save(s, b).value("card").toMap();
+    QVERIFY(!peers(b).contains(d.value("id")));
+    QCOMPARE(perform(s, "get", a)
+                 .value("card")
+                 .toMap()
+                 .value("firstName")
+                 .toString(),
+             QStringLiteral("Avery"));
+    QVERIFY(link(b, a, "unlink"));
+    QVERIFY(peers(a).isEmpty());
+    QVERIFY(link(a, d));
+    QCOMPARE(peers(a), QVariantList{d.value("id")});
+    QCOMPARE(peers(b), QVariantList{c.value("id")});
+    auto removed = perform(s, "trash", b).value("card").toMap();
+    QVERIFY(peers(c).isEmpty());
+    QCOMPARE(s.request(unified).value("total").toInt(), 2);
+    QVERIFY(!link(a, removed));
+    b = perform(s, "restore", removed).value("card").toMap();
+    QCOMPARE(peers(c), QVariantList{b.value("id")});
+    QVERIFY(link(b, c, "unlink"));
+    QCOMPARE(s.request(unified).value("total").toInt(), 3);
+  }
+
+  void linkGroupLimit() {
+    QTemporaryDir dir;
+    ContactStore s(dir.path());
+    QVariantList ids;
+    for (int i = 0; i < 8; ++i)
+      ids.append(
+          save(s, {{"firstName", "Test"}}).value("card").toMap().value("id"));
+    for (int i = 1; i < 8; ++i)
+      QCOMPARE(s.request({{"action", "link"},
+                          {"id", ids.first()},
+                          {"otherId", ids.at(i)}})
+                   .value("ok")
+                   .toBool(),
+               i < 7);
+    QCOMPARE(s.request({{"action", "list"}, {"unified", true}})
+                 .value("total")
+                 .toInt(),
+             2);
+    QCOMPARE(s.request({{"action", "get"}, {"id", ids.first()}})
+                 .value("card")
+                 .toMap()
+                 .value("linkedIds")
+                 .toList()
+                 .size(),
+             6);
+  }
+  void migrateLocalBooks() {
+    QTemporaryDir dir;
+    QVariantMap before;
+    {
+      ContactStore s(dir.path());
+      before = save(s, {{"firstName", "Retained"}}).value("card").toMap();
+    }
+    sqlite3 *db = nullptr;
+    QCOMPARE(sqlite3_open(
+                 QFile::encodeName(dir.filePath("contacts.sqlite")).constData(),
+                 &db),
+             SQLITE_OK);
+    QCOMPARE(
+        sqlite3_exec(
+            db,
+            "DROP TABLE smart_lists; DROP TABLE memberships; DROP TABLE "
+            "personal; DROP TABLE links;"
+            "UPDATE cards SET card=json_remove(card,'$.lists','$.details'); "
+            "PRAGMA user_version=1;",
+            nullptr, nullptr, nullptr),
+        SQLITE_OK);
+    QCOMPARE(sqlite3_close(db), SQLITE_OK);
+    ContactStore migrated(dir.path());
+    auto after = perform(migrated, "get", before).value("card").toMap();
+    QCOMPARE(after.value("id"), before.value("id"));
+    QCOMPARE(after.value("firstName"), before.value("firstName"));
+    after.insert("lists", QStringList{"Saved"});
+    QVERIFY(save(migrated, after).value("ok").toBool());
+    QCOMPARE(list(migrated).value("lists").toList().size(), 1);
   }
   void conflictsTrashAndRestore() {
     QTemporaryDir dir;

@@ -47,7 +47,7 @@ RowLayout {
 
     component Action: ShellButton {
         Layout.minimumWidth: 0
-        implicitWidth: implicitContentWidth + 24
+        implicitWidth: implicitContentWidth + leftPadding + rightPadding + 4
         implicitHeight: ControlMetrics.precise ? 32 : 37
     }
 

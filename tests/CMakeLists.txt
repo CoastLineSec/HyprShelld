@@ -4419,7 +4419,7 @@ set_tests_properties(bluetooth-agent PROPERTIES TIMEOUT 30)
 
 qt_add_executable(hyprshelld-contact-store-test contact_store_test.cpp)
 target_link_libraries(hyprshelld-contact-store-test PRIVATE
-    hyprshelld-contacts-store Qt6::Test SQLite3::SQLite3)
+    hyprshelld-contacts-store Qt6::Gui Qt6::Test SQLite3::SQLite3)
 add_test(NAME contact-store COMMAND hyprshelld-contact-store-test)
 hyprshelld_add_visual_capture_test(contactsd-visual tst_contacts_visual.qml 1)
 set_tests_properties(contactsd-visual PROPERTIES LABELS "contacts;visual"
@@ -4430,3 +4430,10 @@ target_include_directories(hyprshelld-maps-test PRIVATE "${PROJECT_SOURCE_DIR}/s
 target_link_libraries(hyprshelld-maps-test PRIVATE hyprshelld-client Qt6::Test Qt6::Gui Qt6::Qml)
 add_test(NAME maps COMMAND hyprshelld-maps-test)
 set_tests_properties(maps PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+qt_add_executable(hyprshelld-contact-photo-test contact_photo_test.cpp
+    ../src/contacts/contact_photo.cpp ../src/contacts/contact_photo.h)
+target_include_directories(hyprshelld-contact-photo-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(hyprshelld-contact-photo-test PRIVATE Qt6::Test Qt6::Gui)
+add_test(NAME contact-photo COMMAND hyprshelld-contact-photo-test)
+set_tests_properties(contact-photo PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

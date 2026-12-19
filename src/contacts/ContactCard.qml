@@ -9,19 +9,40 @@ ColumnLayout {
     id: root
 
     required property var card
+    property bool combined: false
+
+    function formatValue(row) {
+        if (!["birthday", "anniversary", "otherDate"].includes(row.type))
+            return row.value;
+        const date = /^(\d{4}|-)-(\d{2})-(\d{2})$/.exec(row.value);
+        if (!date)
+            return row.value;
+        const parsed = new Date(2000, Number(date[2]) - 1, Number(date[3]));
+        if (date[1] !== "-")
+            parsed.setFullYear(Number(date[1]));
+        return date[1] === "-" ? Qt.formatDate(parsed, "MMMM d")
+            : parsed.toLocaleDateString(Qt.locale(), Locale.LongFormat);
+    }
+
     signal editRequested()
     signal favoriteRequested()
     signal trashRequested()
     signal restoreRequested()
 
     spacing: ControlMetrics.panelGap
-    onCardChanged: if (scroll.contentItem) (scroll.contentItem as Flickable).contentY = 0
+    onCardChanged: {
+        revealPrivate.checked = false;
+        if (scroll.contentItem)
+            (scroll.contentItem as Flickable).contentY = 0;
+    }
+    onVisibleChanged: if (!visible) revealPrivate.checked = false
 
     component Group: ColumnLayout {
         id: group
         required property string heading
         required property var rows
         property bool addresses: false
+        property bool preferredFirst: false
         Layout.fillWidth: true
         Layout.minimumWidth: 0
         spacing: 7
@@ -71,7 +92,9 @@ ColumnLayout {
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
                             Layout.topMargin: 5
-                            text: row.modelData.label
+                            readonly property string caption: row.modelData.label || row.modelData.type || ""
+                            text: group.preferredFirst && row.index === 0 && group.rows.length > 1
+                                ? caption ? qsTr("%1 · Preferred").arg(caption) : qsTr("Preferred") : caption
                             textFormat: Text.PlainText
                             wrapMode: Text.Wrap
                             color: ShellTheme.onSurfaceMuted
@@ -80,11 +103,11 @@ ColumnLayout {
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
                             Layout.bottomMargin: 7
-                            Layout.topMargin: row.modelData.label ? 0 : 6
+                            Layout.topMargin: row.modelData.label || row.modelData.type ? 0 : 6
                             readOnly: true
                             selectByMouse: true
                             activeFocusOnTab: true
-                            text: row.modelData.value
+                            text: root.formatValue(row.modelData)
                             textFormat: TextEdit.PlainText
                             wrapMode: TextEdit.Wrap
                             color: ShellTheme.onSurface
@@ -112,6 +135,7 @@ ColumnLayout {
     }
 
     RowLayout {
+        visible: !root.combined
         Layout.fillWidth: true
         spacing: 4
         Label {
@@ -177,6 +201,7 @@ ColumnLayout {
                 spacing: 15
                 ContactAvatar {
                     name: root.card?.displayName || ""
+                    cardPhoto: root.card?.photo || ""
                     size: root.width < 430 ? 54 : 74
                 }
                 ColumnLayout {
@@ -206,12 +231,29 @@ ColumnLayout {
                     }
                 }
             }
-            Group { heading: qsTr("Email"); rows: root.card?.emails || [] }
-            Group { heading: qsTr("Phone"); rows: root.card?.phones || [] }
-            Group { heading: qsTr("Addresses"); addresses: true; rows: root.card?.addresses || [] }
+            Group { heading: qsTr("Email"); preferredFirst: true; rows: root.card?.emails || [] }
+            Group { heading: qsTr("Phone"); preferredFirst: true; rows: root.card?.phones || [] }
+            Group { heading: qsTr("Addresses"); preferredFirst: true; addresses: true; rows: root.card?.addresses || [] }
+            Group { heading: qsTr("Details"); rows: root.card?.details || [] }
+            Group {
+                heading: qsTr("Lists")
+                rows: root.card?.lists?.length ? [{label: "", value: root.card.lists.join(" · ")}] : []
+            }
             Group {
                 heading: qsTr("Notes")
                 rows: root.card?.notes ? [{label: "", value: root.card.notes}] : []
+            }
+            ShellButton {
+                id: revealPrivate
+                objectName: "contactRevealPrivate"
+                visible: !root.combined && !!root.card?.privateNote
+                checkable: true
+                text: checked ? qsTr("Hide private note") : qsTr("Show private note")
+            }
+            Group {
+                heading: qsTr("Private note · On this device")
+                rows: revealPrivate.checked && root.card?.privateNote
+                    ? [{label: "", value: root.card.privateNote}] : []
             }
         }
     }
