@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <QUrl>
 #include <QVariantList>
 
 namespace HyprShelld {
@@ -24,6 +25,9 @@ public:
     Q_INVOKABLE void trash(const QVariantList &sources);
     Q_INVOKABLE void erase(const QVariantList &sources, bool confirmed);
     Q_INVOKABLE void restore(const QString &id);
+    Q_INVOKABLE void restoreSelected(const QStringList &ids);
+    Q_INVOKABLE void restoreTo(const QStringList &ids, const QString &folder, bool keepBoth);
+    Q_INVOKABLE QString localFolder(const QUrl &url) const;
     Q_INVOKABLE void purge(const QString &id, bool confirmed);
     Q_INVOKABLE void empty(bool confirmed);
     Q_INVOKABLE void undo();
@@ -36,8 +40,8 @@ signals:
 
 private:
     enum class Action { Refresh, Trash, Erase, Restore, Purge };
-    void submit(Action action, const QVariantList &selected);
-    QVariantList selection(const QString &id) const;
+    void submit(Action action, const QVariantList &selected, const QString &folder = {}, bool keepBoth = false);
+    QVariantList selection(const QStringList &ids) const;
 
     bool enabled_ = false;
     bool busy_ = false;

@@ -218,6 +218,7 @@ struct Result {
     QStringList volumes;
     QVariantList items;
     QVariantList undo;
+    QHash<QString, Stat> links;
     QString error;
 
     void list(const QString &root, const QString &volume)
@@ -330,7 +331,81 @@ QString eraseSelected(int dir, const QByteArray &name, const Stat &before, Stat 
     return {};
 }
 
-QString handleRecord(const QVariantMap &record, bool purge, Stat &remaining)
+struct RestoreTarget {
+    QString folder;
+    QString identity;
+    QByteArray name;
+};
+
+// Reserve incoming names before assigning numbered copies so a renamed
+// duplicate cannot take the name of another selected item.
+QString planRestore(const QVariantList &selected, const QString &folder, bool keepBoth, QList<RestoreTarget> &plan)
+{
+    QSet<QString> reserved, assigned;
+    QHash<QString, int> nextNumber;
+    for (const auto &item : selected) {
+        const auto record = item.toMap();
+        reserved.insert(folder.isEmpty() ? record.value("path").toString()
+                                         : QDir(folder).filePath(record.value("name").toString()));
+    }
+    for (const auto &item : selected) {
+        const auto record = item.toMap();
+        const auto root = record.value("root").toString();
+        const auto volume = record.value("volume").toString();
+        const auto key = QFile::encodeName(record.value("key").toString());
+        Bin bin;
+        Stat source{};
+        if (!bin.open(root, false) || readRecord(bin, root, volume, key) != record
+            || !inspect(bin.files.fd, key, source))
+            return issue();
+
+        const QFileInfo original(record.value("path").toString());
+        const auto dir = folder.isEmpty() ? original.path() : folder;
+        if (contains(homeTrash(), dir) || contains(root, dir)
+            || (!volume.isEmpty() && (contains(localTrash(volume), dir) || contains(sharedTrash(volume), dir))))
+            return FileRecovery::tr("Choose a destination outside Trash.");
+        const Handle to(directory(AT_FDCWD, QFile::encodeName(dir)));
+        Stat target{};
+        const auto parent = record.value("parent").toString();
+        if (to.fd < 0 || ::fstat(to.fd, &target) != 0
+            || (folder.isEmpty() && !parent.isEmpty() && Transfers::identity(target) != parent))
+            return folder.isEmpty()
+                ? FileRecovery::tr("An original folder is missing or changed. Use Restore to… to choose another folder.")
+                : FileRecovery::tr("Choose an existing folder without symbolic links.");
+        if (target.st_dev != source.st_dev)
+            return FileRecovery::tr("Restore to a folder on the original volume, then move the restored items.");
+
+        const auto name = original.fileName();
+        const auto base = QDir(dir).filePath(name);
+        auto path = base;
+        auto output = QFile::encodeName(name);
+        Stat existing{};
+        while ((path != base && reserved.contains(path)) || assigned.contains(path) || inspect(to.fd, output, existing)) {
+            if (!keepBoth)
+                return FileRecovery::tr("“%1” is already in use. Choose Restore to… and Keep both.").arg(name);
+            auto &counter = nextNumber[base];
+            if (++counter > 9999)
+                return FileRecovery::tr("No unused name was found. Choose another folder.");
+            const auto dot = S_ISDIR(source.st_mode) ? -1 : name.lastIndexOf('.');
+            const auto suffix = dot > 0 ? name.mid(dot) : QString();
+            auto stem = name.left(name.size() - suffix.size());
+            const auto ending = QStringLiteral(" (%1)").arg(counter + 1) + suffix;
+            while (!stem.isEmpty() && (stem + ending).toUtf8().size() > 255)
+                stem.chop(stem.back().isLowSurrogate() ? 2 : 1);
+            if (stem.isEmpty())
+                return FileRecovery::tr("The new name is too long. Choose another folder.");
+            output = QFile::encodeName(stem + ending);
+            path = QDir(dir).filePath(stem + ending);
+        }
+        if (errno != ENOENT)
+            return FileRecovery::tr("Cannot check the destination. Check the folder permissions.");
+        assigned.insert(path);
+        plan.append({dir, Transfers::identity(target), output});
+    }
+    return {};
+}
+
+QString handleRecord(const QVariantMap &record, const RestoreTarget *destination, Stat &remaining)
 {
     const auto root = record.value("root").toString();
     const auto volume = record.value("volume").toString();
@@ -341,27 +416,24 @@ QString handleRecord(const QVariantMap &record, bool purge, Stat &remaining)
     Stat s{};
     if (!inspect(bin.files.fd, key, s) || revision(s) != record.value("payload").toString())
         return issue();
-    if (purge) {
+    if (!destination) {
         if (const auto error = eraseSelected(bin.files.fd, key, s, remaining); !error.isEmpty())
             return error;
     } else {
-        const QFileInfo target(record.value("path").toString());
-        const Handle to(directory(AT_FDCWD, QFile::encodeName(target.path())));
-        const auto parent = record.value("parent").toString();
+        const Handle to(directory(AT_FDCWD, QFile::encodeName(destination->folder)));
         Stat folder{};
-        if (to.fd < 0 || ::fstat(to.fd, &folder) != 0
-            || (!parent.isEmpty() && Transfers::identity(folder) != parent))
-            return FileRecovery::tr("The original folder is missing or changed. The item is still in Trash.");
-        const auto name = QFile::encodeName(target.fileName());
+        if (to.fd < 0 || ::fstat(to.fd, &folder) != 0 || Transfers::identity(folder) != destination->identity)
+            return issue();
+        const auto &name = destination->name;
         if (::renameat2(bin.files.fd, key.constData(), to.fd, name.constData(), RENAME_NOREPLACE) != 0) {
             if (errno == EEXIST)
-                return FileRecovery::tr("The original name is in use. Move or rename that item, then try restoring again.");
-            return FileRecovery::tr("Could not restore the item. Check the original folder and its permissions.");
+                return FileRecovery::tr("The name is now in use. Review the destination and try again.");
+            return FileRecovery::tr("Could not restore the item. Check the destination and its permissions.");
         }
         Stat restored{};
         if (!inspect(to.fd, name, restored) || !sameObject(restored, s) || !rememberLinks(s, restored, remaining)
             || ::fsync(to.fd) != 0)
-            return FileRecovery::tr("Check the original folder. The restore could not be verified.");
+            return FileRecovery::tr("Check the destination. The restore could not be verified.");
     }
     if (!removeMetadata(bin.info.fd, key, record.value("metadata").toString()))
         return FileRecovery::tr("The item was processed but its Trash record could not be removed.");
@@ -472,18 +544,43 @@ void FileRecovery::clearError()
     }
 }
 
-QVariantList FileRecovery::selection(const QString &id) const
+QVariantList FileRecovery::selection(const QStringList &ids) const
 {
+    QSet<QString> wanted(ids.cbegin(), ids.cend());
+    if (wanted.size() != ids.size())
+        return {};
+    QVariantList selected;
     for (const auto &row : items_) {
-        if (row.toMap().value("id").toString() == id)
-            return {row};
+        if (wanted.remove(row.toMap().value("id").toString()))
+            selected.append(row);
     }
-    return {};
+    return wanted.isEmpty() ? selected : QVariantList{};
 }
 
 void FileRecovery::refresh() { submit(Action::Refresh, {}); }
 void FileRecovery::trash(const QVariantList &sources) { submit(Action::Trash, sources); }
-void FileRecovery::restore(const QString &id) { submit(Action::Restore, selection(id)); }
+void FileRecovery::restore(const QString &id) { restoreSelected({id}); }
+void FileRecovery::restoreSelected(const QStringList &ids) { submit(Action::Restore, selection(ids)); }
+
+QString FileRecovery::localFolder(const QUrl &url) const
+{
+    if (!url.isLocalFile() || !url.authority().isEmpty() || url.hasQuery() || url.hasFragment())
+        return {};
+    return url.toLocalFile();
+}
+
+void FileRecovery::restoreTo(const QStringList &ids, const QString &folder, bool keepBoth)
+{
+    if (!enabled_ || busy_)
+        return;
+    if (!validPath(folder)) {
+        error_ = tr("Choose an existing local folder with an absolute path.");
+        emit changed();
+        return;
+    }
+    submit(Action::Restore, selection(ids), folder, keepBoth);
+}
+
 void FileRecovery::undo() { submit(Action::Restore, undo_); }
 void FileRecovery::erase(const QVariantList &sources, bool confirmed)
 {
@@ -494,7 +591,7 @@ void FileRecovery::erase(const QVariantList &sources, bool confirmed)
 void FileRecovery::purge(const QString &id, bool confirmed)
 {
     if (confirmed)
-        submit(Action::Purge, selection(id));
+        submit(Action::Purge, selection({id}));
 }
 
 void FileRecovery::empty(bool confirmed)
@@ -503,7 +600,7 @@ void FileRecovery::empty(bool confirmed)
         submit(Action::Purge, items_);
 }
 
-void FileRecovery::submit(Action action, const QVariantList &selected)
+void FileRecovery::submit(Action action, const QVariantList &selected, const QString &folder, bool keepBoth)
 {
     if (!enabled_ || busy_)
         return;
@@ -532,6 +629,18 @@ void FileRecovery::submit(Action action, const QVariantList &selected)
                 QSet<QString> pending;
                 for (const auto &row : std::as_const(items_))
                     pending.insert(row.toMap().value("id").toString());
+                // Restoring one name of a hard link also changes the other
+                // names still in Trash. Only retain revisions we produced.
+                if (action == Action::Restore || action == Action::Purge) {
+                    for (auto &item : undo_) {
+                        auto record = item.toMap();
+                        const auto link = result.links.constFind(record.value("payload").toString());
+                        if (link != result.links.cend()) {
+                            bindPayload(record, link.value());
+                            item = record;
+                        }
+                    }
+                }
                 undo_.removeIf([&](const auto &record) {
                     return !pending.contains(record.toMap().value("id").toString());
                 });
@@ -541,7 +650,7 @@ void FileRecovery::submit(Action action, const QVariantList &selected)
         if (!refresh)
             emit mutationFinished();
     });
-    job->setFuture(QtConcurrent::run([action, selected, volumes = volumes_] {
+    job->setFuture(QtConcurrent::run([action, selected, folder, keepBoth, volumes = volumes_] {
         Result result;
         result.volumes = volumes;
         if (action == Action::Refresh) {
@@ -553,8 +662,17 @@ void FileRecovery::submit(Action action, const QVariantList &selected)
                     result.volumes.append(path);
             }
         }
+        QList<RestoreTarget> plan;
+        if (action == Action::Restore) {
+            result.error = planRestore(selected, folder, keepBoth, plan);
+            if (!result.error.isEmpty()) {
+                result.scan();
+                return result;
+            }
+        }
         const bool fromFolder = action == Action::Trash || action == Action::Erase;
-        QHash<QString, Stat> links;
+        qsizetype completed = 0;
+        auto &links = result.links;
         QHash<qsizetype, QString> linkedUndo;
         for (const auto &item : selected) {
             auto target = item.toMap();
@@ -569,9 +687,13 @@ void FileRecovery::submit(Action action, const QVariantList &selected)
             if (fromFolder)
                 result.error = handleSource(target, action == Action::Erase, result, remaining);
             else
-                result.error = handleRecord(target, action == Action::Purge, remaining);
-            if (!result.error.isEmpty())
+                result.error = handleRecord(target, action == Action::Restore ? &plan.at(completed) : nullptr, remaining);
+            if (!result.error.isEmpty()) {
+                if (action == Action::Restore && completed)
+                    result.error = tr("Restored %1 of %2. %3").arg(completed).arg(selected.size()).arg(result.error);
                 break;
+            }
+            ++completed;
             if (remaining.st_nlink) {
                 links.insert(original, remaining);
                 if (action == Action::Trash)

@@ -177,10 +177,24 @@ paths already available on your system. Connecting a drive in
 
 ## Recover files or remove them permanently
 
-Select items and press **Delete** to put them in **Trash**. Choose **Trash**
-in the sidebar, select the original path and click **Restore**. If another
-item has taken that name, move it aside before restoring. If Trash is
+Select items and press **Delete** to put them in **Trash**. If Trash is
 unavailable on a volume, Files leaves the original in place.
+
+Choose **Trash** in the sidebar. Tick the items to recover or use
+**Ctrl+click** to toggle individual items, **Shift+click** for a range
+or **Ctrl+A** for all. With the list focused, use **Ctrl+Up** or **Ctrl+Down** to move
+without changing the selection and **Space** to toggle a row.
+
+- **Restore** or **Enter** returns the selection to its original folders.
+- **Restore to…** lets you browse for another folder or type its absolute
+  path. This works even if the original folder is gone. Choose an existing
+  folder on the same volume as the trashed items, using a path without
+  symbolic links. To recover to another
+  drive, restore on the original volume first and then move the files.
+- **Keep both for duplicate names** adds numbers to conflicting names.
+  Files checks the selection before restoring and never overwrites an
+  existing item. If a restore stops partway through, review the destination
+  and the remaining items in Trash before trying again.
 
 **Ctrl+Z** undoes the last eligible operation in this session. It can restore
 trashed items, move a renamed or moved item back, or send newly created

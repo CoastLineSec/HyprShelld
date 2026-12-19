@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QTemporaryDir>
 #include <QTest>
+#include <algorithm>
 #include <unistd.h>
 
 using namespace HyprShelld;
@@ -37,6 +38,13 @@ struct Fixture {
     }
 
     QString id() const { return recovery.items().value(0).toMap().value("id").toString(); }
+    QStringList ids() const
+    {
+        QStringList result;
+        for (const auto &item : recovery.items())
+            result.append(item.toMap().value("id").toString());
+        return result;
+    }
 };
 
 } // namespace
@@ -94,6 +102,140 @@ private slots:
         QCOMPARE(reopened.error(), QString());
         QCOMPARE(readFile(f.name), "original");
         QCOMPARE(readFile(f.name + ".new"), "new");
+    }
+
+    void restoreMissingFolders()
+    {
+        Fixture f;
+        const auto origin = f.folder.filePath("Old");
+        const auto destination = f.folder.filePath("New # 100%");
+        QVERIFY(QDir().mkpath(origin + "/Folder"));
+        QVERIFY(QDir().mkdir(destination));
+        QVERIFY(writeFile(origin + "/Folder/child", "nested"));
+        QVERIFY(writeFile(origin + "/東京.txt", "personal"));
+        QVERIFY(writeFile(f.name));
+        f.recovery.trash({describe(f.name), describe(origin + "/Folder"), describe(origin + "/東京.txt")});
+        QTRY_VERIFY(!f.recovery.busy());
+        QCOMPARE(f.recovery.items().size(), 3);
+        QVERIFY(QDir().rmdir(origin));
+        auto chosen = f.ids();
+        const auto untouched = std::find_if(chosen.begin(), chosen.end(), [](const auto &id) {
+            return id.contains("/report/");
+        });
+        QVERIFY(untouched != chosen.end());
+        chosen.erase(untouched);
+        f.recovery.restoreSelected(chosen);
+        QTRY_VERIFY(!f.recovery.busy());
+        QVERIFY(!f.recovery.error().isEmpty());
+        QCOMPARE(f.recovery.items().size(), 3);
+        QCOMPARE(f.recovery.localFolder(QUrl::fromLocalFile(destination)), destination);
+        QVERIFY(f.recovery.localFolder(QUrl("file://host/folder")).isEmpty());
+        QVERIFY(f.recovery.localFolder(QUrl("smb://host/folder")).isEmpty());
+        f.recovery.restoreTo(chosen, destination, false);
+        QTRY_VERIFY(!f.recovery.busy());
+        QCOMPARE(f.recovery.error(), QString());
+        QCOMPARE(readFile(destination + "/Folder/child"), "nested");
+        QCOMPARE(readFile(destination + "/東京.txt"), "personal");
+        QCOMPARE(f.recovery.items().size(), 1);
+        QVERIFY(!QFile::exists(f.name));
+        f.recovery.undo();
+        QTRY_VERIFY(!f.recovery.busy());
+        QCOMPARE(readFile(f.name), "original");
+    }
+
+    void restoreConflicts()
+    {
+        Fixture f;
+        const auto first = f.folder.filePath("first");
+        const auto second = f.folder.filePath("second");
+        const auto to = f.folder.filePath("to");
+        for (const auto &path : {first, second, to})
+            QVERIFY(QDir().mkdir(path));
+        QVERIFY(writeFile(first + "/A.txt", "one"));
+        QVERIFY(writeFile(second + "/A.txt", "two"));
+        QVERIFY(writeFile(first + "/A (2).txt", "three"));
+        QVERIFY(writeFile(to + "/A.txt", "keep"));
+        f.recovery.trash({describe(first + "/A.txt"), describe(second + "/A.txt"), describe(first + "/A (2).txt")});
+        QTRY_VERIFY(!f.recovery.busy());
+        const auto ids = f.ids();
+        QCOMPARE(ids.size(), 3);
+        f.recovery.restoreTo(ids, to, false);
+        QTRY_VERIFY(!f.recovery.busy());
+        QVERIFY(!f.recovery.error().isEmpty());
+        QCOMPARE(f.recovery.items().size(), 3);
+        QVERIFY(!QFile::exists(to + "/A (2).txt"));
+        QVERIFY(!QFile::exists(to + "/A (3).txt"));
+        f.recovery.restoreTo(ids, to, true);
+        QTRY_VERIFY(!f.recovery.busy());
+        QCOMPARE(f.recovery.error(), QString());
+        QVERIFY(f.recovery.items().isEmpty());
+        QCOMPARE(readFile(to + "/A.txt"), "keep");
+        QCOMPARE(readFile(to + "/A (2).txt"), "three");
+        const QSet<QByteArray> copies{readFile(to + "/A (3).txt"), readFile(to + "/A (4).txt")};
+        QCOMPARE(copies, (QSet<QByteArray>{"one", "two"}));
+    }
+
+    void restoreToRejectsStaleOrUnsafe()
+    {
+        Fixture f;
+        const auto alt = f.folder.filePath("alias");
+        const auto to = f.folder.filePath("destination");
+        QVERIFY(QDir().mkdir(to));
+        QVERIFY(QFile::link(to, alt));
+        QVERIFY(writeFile(f.name));
+        QVERIFY(writeFile(f.name + "2"));
+        f.recovery.trash({describe(f.name), describe(f.name + "2")});
+        QTRY_VERIFY(!f.recovery.busy());
+        const auto ids = f.ids();
+        QCOMPARE(ids.size(), 2);
+        for (const auto &destination : QStringList{{}, "relative", alt, f.bin + "/files", to + "/../destination"}) {
+            f.recovery.restoreTo(ids, destination, true);
+            QTRY_VERIFY(!f.recovery.busy());
+            QVERIFY(!f.recovery.error().isEmpty());
+            QCOMPARE(f.recovery.items().size(), 2);
+        }
+        f.recovery.restoreTo({ids.first(), "unknown"}, to, false);
+        QVERIFY(!f.recovery.busy());
+        QVERIFY(!f.recovery.error().isEmpty());
+        f.recovery.restoreTo({ids.first(), ids.first()}, to, false);
+        QVERIFY(!f.recovery.busy());
+        QVERIFY(!f.recovery.error().isEmpty());
+        const auto last = f.recovery.items().last().toMap()["key"].toString();
+        QVERIFY(writeFile(f.bin + "/files/" + last, "changed"));
+        f.recovery.restoreTo(ids, to, true);
+        QTRY_VERIFY(!f.recovery.busy());
+        QVERIFY(!f.recovery.error().isEmpty());
+        QCOMPARE(f.recovery.items().size(), 2);
+        QVERIFY(QDir(to).isEmpty());
+        f.recovery.restoreSelected(f.ids());
+        QTRY_VERIFY(!f.recovery.busy());
+        QCOMPARE(f.recovery.error(), QString());
+        QVERIFY(f.recovery.items().isEmpty());
+        QCOMPARE(readFile(f.folder.filePath(last)), "changed");
+    }
+
+    void restoreLinkedSubset()
+    {
+        Fixture f;
+        const auto alias = f.name + "2";
+        const auto to = f.folder.filePath("restored");
+        QVERIFY(QDir().mkdir(to));
+        QVERIFY(writeFile(f.name));
+        QVERIFY(::link(QFile::encodeName(f.name).constData(), QFile::encodeName(alias).constData()) == 0);
+        f.recovery.trash({describe(f.name), describe(alias)});
+        QTRY_VERIFY(!f.recovery.busy());
+        const auto first = f.recovery.items().first().toMap()["name"].toString();
+        f.recovery.restoreTo({f.id()}, to, false);
+        QTRY_VERIFY(!f.recovery.busy());
+        QCOMPARE(f.recovery.error(), QString());
+        QCOMPARE(f.recovery.items().size(), 1);
+        QVERIFY(f.recovery.canUndo());
+        const auto remaining = f.recovery.items().first().toMap()["path"].toString();
+        f.recovery.undo();
+        QTRY_VERIFY(!f.recovery.busy());
+        QVERIFY(f.recovery.items().isEmpty());
+        QVERIFY(writeFile(remaining, "shared"));
+        QCOMPARE(readFile(to + "/" + first), "shared");
     }
 
     void hardLinkBatch()

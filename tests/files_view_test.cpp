@@ -515,6 +515,57 @@ private slots:
         capture("trash");
         click("restoreTrash");
         QTRY_VERIFY(!recovery.busy() && home.exists(path));
+
+        const auto source = home.filePath("Desktop/Retired");
+        const auto to = home.filePath("Desktop/Restored");
+        QVERIFY(home.mkpath(source) && home.mkpath(to));
+        QVERIFY(write(source + "/One.txt", "first"));
+        QVERIFY(write(source + "/Two.txt", "second"));
+        QVERIFY(write(to + "/One.txt", "existing"));
+        recovery.trash({Transfers::describe(source + "/One.txt"), Transfers::describe(source + "/Two.txt")});
+        QTRY_VERIFY(!recovery.busy() && item("trashItem-1"));
+        QVERIFY(home.rmdir(source));
+        click("trashItem-0");
+        QTest::keyClick(window, Qt::Key_Down, Qt::ShiftModifier);
+        QTRY_VERIFY(!item("purgeTrash")->isEnabled() && item("restoreToTrash")->isEnabled());
+        click("restoreTrash");
+        QTRY_VERIFY(!recovery.busy() && !recovery.error().isEmpty());
+        QCOMPARE(recovery.items().size(), 2);
+        click("trashItem-0");
+        click("selectTrashed-1");
+        QTRY_VERIFY(!item("purgeTrash")->isEnabled() && item("restoreToTrash")->isEnabled());
+        auto *row = item("trashItem-1");
+        QVERIFY(row);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::ControlModifier,
+                          row->mapToScene(row->boundingRect().center()).toPoint());
+        QTRY_VERIFY(item("purgeTrash")->isEnabled());
+        click("restoreToTrash");
+        QTRY_VERIFY(item("restoreFolder") && item("restoreFolder")->hasActiveFocus());
+        click("cancelRestoreTo");
+        QCOMPARE(recovery.items().size(), 2);
+        click("trashItem-0");
+        QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+        QTRY_VERIFY(!item("purgeTrash")->isEnabled() && item("restoreToTrash")->isEnabled());
+        capture("trash-selected");
+        const auto size = window->size();
+        window->resize(360, 360);
+        capture("trash-small");
+        click("restoreToTrash");
+        QTRY_VERIFY(item("restoreFolder"));
+        QVERIFY(item("restoreFolder")->setProperty("text", to));
+        click("restoreKeepBoth");
+        capture("trash-compact");
+        for (const auto *control : {"restoreFolder", "browseRestore", "restoreKeepBoth", "confirmRestoreTo"}) {
+            auto *button = item(control);
+            QVERIFY(button);
+            const QRectF geometry(0, 0, button->width(), button->height());
+            QVERIFY2(QRectF(QPointF(), window->size()).contains(button->mapRectToScene(geometry)), control);
+        }
+        window->resize(size);
+        capture("trash-destination");
+        click("confirmRestoreTo");
+        QTRY_VERIFY(!recovery.busy() && recovery.items().isEmpty());
+        QVERIFY(home.exists(to + "/One.txt") && home.exists(to + "/One (2).txt") && home.exists(to + "/Two.txt"));
         click("closeTrash");
         QTRY_VERIFY(!files.busy() && files.count() == 1);
         click("file-0");
