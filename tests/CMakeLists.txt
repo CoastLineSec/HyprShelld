@@ -4527,6 +4527,10 @@ endforeach()
 
 target_link_libraries(hyprshelld-files-archive-test PRIVATE libzip::zip)
 
+qt_add_executable(hyprshelld-files-storage-test storage_locations_test.cpp)
+target_link_libraries(hyprshelld-files-storage-test PRIVATE hyprshelld-files-core Qt6::Test PkgConfig::CalendarAppGio)
+add_test(NAME files-storage COMMAND hyprshelld-files-storage-test)
+
 qt_add_executable(hyprshelld-files-view-test files_view_test.cpp)
 target_link_libraries(hyprshelld-files-view-test PRIVATE
     hyprshelld-files-core Qt6::DBus Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Test)

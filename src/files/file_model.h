@@ -49,6 +49,7 @@ public:
 
     Q_INVOKABLE void start();
     Q_INVOKABLE QObject *archive(QObject *owner);
+    Q_INVOKABLE QObject *storage(QObject *owner);
     Q_INVOKABLE QObject *createPane(QObject *owner, const QString &location);
     Q_INVOKABLE QVariantList rowsNamed(const QStringList &names) const;
     Q_INVOKABLE void navigate(const QString &location);

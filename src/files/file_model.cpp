@@ -1,4 +1,5 @@
 #include "file_model.h"
+#include "storage_locations.h"
 #include "file_archive.h"
 #include "media_preview.h"
 #include "transfer_engine.h"
@@ -539,6 +540,14 @@ QObject *FileModel::archive(QObject *owner)
 {
     auto *service = new FileArchive(owner);
     connect(this, &FileModel::enabledChanged, service, &FileArchive::setEnabled);
+    service->setEnabled(d->enabled);
+    return service;
+}
+
+QObject *FileModel::storage(QObject *owner)
+{
+    auto *service = new StorageLocations(owner);
+    connect(this, &FileModel::enabledChanged, service, &StorageLocations::setEnabled);
     service->setEnabled(d->enabled);
     return service;
 }

@@ -1,0 +1,345 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import HyprShelld.UI
+
+Item {
+    id: root
+    required property var storage
+    required property var files
+    required property var transfers
+    readonly property bool active: panel.visible
+    readonly property bool editing: active && !!storage.prompt.target
+    property bool network: false
+    readonly property var current: storage.items[locations.currentIndex]
+    readonly property bool detaching: !network && !!(current?.canUnmount || current?.canEject)
+
+    function showNetwork() {
+        network = true;
+        panel.open();
+        storage.discover();
+    }
+    function showDevices() {
+        network = false;
+        panel.open();
+        storage.devices();
+    }
+    function cancelEdit() {
+        storage.cancel();
+        password.clear();
+    }
+    function connectToAddress() {
+        if (editing || storage.busy || !address.text.trim())
+            return;
+        storage.connectAddress(address.text);
+        address.clear();
+    }
+    function activateSelection() {
+        const item = current;
+        if (storage.busy || !item)
+            return;
+        const action = item.kind === "server" ? "browse"
+                     : item.kind === "share" ? "connect" : item.mounted ? "open" : "mount";
+        storage.activate(item.id, action);
+    }
+
+    Connections {
+        target: root.storage
+        enabled: panel.visible
+        function onOpenRequested(path) {
+            panel.close();
+            root.files.navigate(path);
+        }
+    }
+
+    onEditingChanged: {
+        password.clear();
+        guest.checked = false;
+        user.text = editing ? storage.prompt.user : "";
+        domain.text = editing ? storage.prompt.domain : "";
+        if (editing)
+            Qt.callLater(() => (user.visible && !user.text ? user : password).forceActiveFocus());
+    }
+
+    component Line: Label {
+        Layout.fillWidth: true
+        color: ShellTheme.onSurface
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+        maximumLineCount: 3
+        elide: Text.ElideRight
+    }
+
+    ShellAppDialog {
+        id: panel
+        objectName: "storageDialog"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(644, (parent?.width ?? root.width) - 24)
+        height: Math.min(524, (parent?.height ?? root.height) - 24)
+        title: root.editing ? (root.network ? qsTr("Connect to a share") : qsTr("Unlock device"))
+            : root.network ? qsTr("Network") : qsTr("Devices")
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape
+        onOpened: locations.forceActiveFocus()
+        onClosed: {
+            password.clear();
+            user.clear();
+            domain.clear();
+            address.clear();
+            root.storage.close();
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 10
+            RowLayout {
+                Layout.fillWidth: true
+                visible: !root.editing && root.network
+                ShellTextField {
+                    id: address
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    objectName: "storageAddress"
+                    placeholderText: qsTr("Server name or smb://server/share")
+                    Accessible.name: qsTr("Server name or SMB address")
+                    maximumLength: 1024
+                    onAccepted: root.connectToAddress()
+                }
+                ShellButton {
+                    objectName: "storageConnect"
+                    text: qsTr("Connect")
+                    enabled: !!address.text.trim() && !root.storage.busy
+                    onClicked: root.connectToAddress()
+                }
+            }
+            RowLayout {
+                visible: !root.editing && root.network && !!root.storage.server
+                ShellButton {
+                    text: qsTr("All servers")
+                    enabled: !root.storage.busy
+                    onClicked: root.storage.discover()
+                }
+                Line {
+                    text: root.storage.server
+                    font.weight: Font.DemiBold
+                }
+            }
+            Line {
+                visible: !root.editing && !!text
+                objectName: "storageError"
+                text: root.storage.error
+                color: ShellTheme.error
+                Accessible.role: Accessible.AlertMessage
+            }
+            Line {
+                visible: !root.editing && root.storage.busy
+                text: qsTr("Looking for locations…")
+                color: ShellTheme.onSurfaceMuted
+            }
+
+            ListView {
+                id: locations
+                objectName: "storageList"
+                visible: !root.editing
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                model: root.storage.items
+                enabled: !root.storage.busy
+                Accessible.name: panel.title
+                ScrollBar.vertical: ShellScrollBar {}
+                Keys.onReturnPressed: root.activateSelection()
+                Keys.onEnterPressed: root.activateSelection()
+                Line {
+                    anchors.centerIn: parent
+                    width: Math.max(0, parent.width - 24)
+                    horizontalAlignment: Text.AlignHCenter
+                    visible: !locations.count && !root.storage.busy && !root.storage.error
+                    text: !root.network ? qsTr("No devices found. Check the connection or GVfs volume monitor.")
+                        : root.storage.server ? qsTr("No shares found. Try a complete SMB address.")
+                        : qsTr("No servers found. You can still connect by name.")
+                    color: ShellTheme.onSurfaceMuted
+                }
+
+                delegate: ShellItemDelegate {
+                    id: row
+                    required property int index
+                    required property var modelData
+                    objectName: "storageItem-" + index
+                    width: Math.max(0, locations.width - 12)
+                    height: ControlMetrics.precise ? 60 : 70
+                    selectedOption: ListView.isCurrentItem
+                    Accessible.name: modelData.name + " " + modelData.detail
+                    onClicked: {
+                        locations.currentIndex = index;
+                        locations.forceActiveFocus();
+                    }
+                    contentItem: RowLayout {
+                        spacing: 12
+                        FileIcon {
+                            name: row.modelData.kind === "share" ? "folder"
+                                : row.modelData.kind === "server" ? "desktop" : "drive"
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Line {
+                                text: row.modelData.name
+                                font.weight: Font.DemiBold
+                                maximumLineCount: 1
+                            }
+                            Line {
+                                text: row.modelData.detail
+                                color: ShellTheme.onSurfaceMuted
+                                font.pixelSize: 12
+                                maximumLineCount: 1
+                                elide: Text.ElideMiddle
+                            }
+                        }
+                        Label {
+                            visible: !root.network && panel.width > 460
+                            color: ShellTheme.onSurfaceMuted
+                            text: row.modelData.mounted ? qsTr("Mounted") : qsTr("Not mounted")
+                        }
+                    }
+                }
+            }
+
+            ShellScrollView {
+                id: form
+                visible: root.editing
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                contentWidth: availableWidth
+                clip: true
+                revealFocus: true
+                ColumnLayout {
+                    width: form.availableWidth
+                    spacing: 10
+                    Line {
+                        text: root.storage.prompt.target ?? ""
+                        font.weight: Font.DemiBold
+                    }
+                    Line {
+                        text: qsTr("Check this location before signing in. Files does not save your password.")
+                        color: ShellTheme.onSurfaceMuted
+                    }
+                    ShellCheckBox {
+                        id: guest
+                        visible: !!root.storage.prompt.guest
+                        text: qsTr("Connect as guest")
+                        onCheckedChanged: password.clear()
+                    }
+                    ShellTextField {
+                        id: user
+                        objectName: "storageUser"
+                        Layout.fillWidth: true
+                        visible: !!root.storage.prompt.needsUser && !guest.checked
+                        Accessible.name: qsTr("Username")
+                        placeholderText: Accessible.name
+                        maximumLength: 256
+                    }
+                    ShellTextField {
+                        id: domain
+                        Layout.fillWidth: true
+                        visible: !!root.storage.prompt.needsDomain && !guest.checked
+                        Accessible.name: qsTr("Domain")
+                        placeholderText: Accessible.name
+                        maximumLength: 256
+                    }
+                    ShellTextField {
+                        id: password
+                        objectName: "storagePassword"
+                        Layout.fillWidth: true
+                        visible: !!root.storage.prompt.needsPassword && !guest.checked
+                        Accessible.name: qsTr("Password")
+                        placeholderText: Accessible.name
+                        echoMode: TextInput.Password
+                        inputMethodHints: Qt.ImhSensitiveData | Qt.ImhHiddenText | Qt.ImhNoPredictiveText
+                        maximumLength: 4096
+                        onAccepted: if (signIn.enabled) signIn.submit()
+                    }
+                }
+            }
+
+            Line {
+                visible: !root.editing && root.detaching && !!root.transfers.busy
+                text: qsTr("Finish transfers before unmounting or ejecting a device.")
+            }
+
+            GridLayout {
+                Layout.fillWidth: true
+                visible: !root.editing
+                columns: panel.width >= 565 ? 5 : 2
+                ShellButton {
+                    Layout.fillWidth: true
+                    objectName: "storageRefresh"
+                    text: root.storage.busy ? qsTr("Stop") : qsTr("Refresh")
+                    onClicked: {
+                        if (root.storage.busy)
+                            root.storage.cancel();
+                        else if (!root.network)
+                            root.storage.devices();
+                        else if (root.storage.server)
+                            root.storage.connectAddress(root.storage.server);
+                        else
+                            root.storage.discover();
+                    }
+                }
+                ShellButton {
+                    Layout.fillWidth: true
+                    visible: !!root.current?.canUnmount
+                    enabled: !root.storage.busy && !root.transfers.busy
+                    text: qsTr("Unmount")
+                    onClicked: root.storage.activate(root.current.id, "unmount")
+                }
+                ShellButton {
+                    Layout.fillWidth: true
+                    visible: !!root.current?.canEject
+                    enabled: !root.storage.busy && !root.transfers.busy
+                    text: qsTr("Eject")
+                    onClicked: root.storage.activate(root.current.id, "eject")
+                }
+                ShellButton {
+                    Layout.fillWidth: true
+                    text: qsTr("Close")
+                    onClicked: panel.close()
+                }
+                ShellButton {
+                    Layout.fillWidth: true
+                    objectName: "storageOpen"
+                    highlighted: true
+                    enabled: !root.storage.busy && !!root.current
+                        && (root.network || !!root.current.mounted || !!root.current.canMount)
+                    text: root.network ? (root.storage.server ? qsTr("Connect") : qsTr("Browse shares"))
+                        : root.current?.mounted ? qsTr("Open") : qsTr("Mount")
+                    onClicked: root.activateSelection()
+                }
+            }
+            RowLayout {
+                visible: root.editing
+                ShellButton {
+                    Layout.fillWidth: true
+                    text: qsTr("Cancel")
+                    onClicked: root.cancelEdit()
+                }
+                ShellButton {
+                    id: signIn
+                    objectName: "storageSignIn"
+                    Layout.fillWidth: true
+                    highlighted: true
+                    text: root.network ? qsTr("Connect") : qsTr("Unlock")
+                    enabled: root.editing && (!user.visible || !!user.text.trim())
+                    function submit() {
+                        root.storage.authenticate(user.text, domain.text, password.text, guest.checked);
+                        password.clear();
+                    }
+                    onClicked: submit()
+                }
+            }
+        }
+    }
+}

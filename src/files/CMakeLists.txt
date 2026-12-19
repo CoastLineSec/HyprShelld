@@ -8,6 +8,7 @@ install(TARGETS hyprshelld-filesd RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 
 qt_add_library(hyprshelld-files-core STATIC
     file_archive.cpp file_archive.h
+    storage_locations.cpp storage_locations.h
     file_library.cpp file_library.h
     media_preview.cpp media_preview.h
     folder_requests.cpp folder_requests.h
@@ -21,7 +22,7 @@ qt_add_executable(hyprshelld-files main.cpp)
 add_dependencies(hyprshelld-files hyprshelld-filesd)
 qt_add_qml_module(hyprshelld-files
     URI HyprShelld.Files
-    QML_FILES ArchiveDialog.qml LibraryDialog.qml MediaImage.qml MediaPreviewPanel.qml Main.qml FileWorkspace.qml FilesView.qml FileBrowser.qml FileIcon.qml FileDialogs.qml
+    QML_FILES StorageDialog.qml ArchiveDialog.qml LibraryDialog.qml MediaImage.qml MediaPreviewPanel.qml Main.qml FileWorkspace.qml FilesView.qml FileBrowser.qml FileIcon.qml FileDialogs.qml
         FileOperations.qml TransfersDialog.qml RecoveryDialogs.qml)
 target_link_libraries(hyprshelld-files PRIVATE
     Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 hyprshelld-files-core

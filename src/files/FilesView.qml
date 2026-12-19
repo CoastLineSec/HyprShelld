@@ -36,7 +36,7 @@ Item {
         onPressedChanged: if (pressed) root.activated()
     }
     onActiveFocusChanged: if (activeFocus && visible) activated()
-    readonly property bool editing: archive.busy || dialogs.editing || operations.editing || recoveryDialogs.editing
+    readonly property bool editing: storageDialog.editing || archive.busy || dialogs.editing || operations.editing || recoveryDialogs.editing
     readonly property bool compact: width < 760
     readonly property bool narrow: width < 560
     readonly property int rail: ControlMetrics.precise ? 182 : 198
@@ -44,7 +44,7 @@ Item {
     property bool enteringPath: false
     readonly property bool ready: enabled && !files.mutating && !opener.busy && !recovery.busy
     readonly property bool canEdit: ready && files.valid && !files.busy
-    readonly property bool shortcuts: activePane && visible && !browser.previewOpen && !collection.visible && !archive.visible && ready && !operations.active && !dialogs.active && !recoveryDialogs.active
+    readonly property bool shortcuts: activePane && visible && !browser.previewOpen && !collection.visible && !archive.visible && !storageDialog.active && ready && !operations.active && !dialogs.active && !recoveryDialogs.active
         && !enteringPath && !drawer.visible && !menu.visible
     readonly property string issue: details.error || recovery.error || operations.error || opener.error || files.error
     readonly property var selection: browser.selected
@@ -53,7 +53,9 @@ Item {
     readonly property color divider: ControlMetrics.highContrast ? ShellTheme.outlineStrong : Qt.alpha(ShellTheme.outline, 0.45)
 
     function cancelEdit() {
-        if (recoveryDialogs.editing)
+        if (storageDialog.editing)
+            storageDialog.cancelEdit();
+        else if (recoveryDialogs.editing)
             recoveryDialogs.cancelEdit();
         else if (operations.editing)
             operations.cancelEdit();
@@ -83,6 +85,13 @@ Item {
     }
     onCompactChanged: if (!compact) drawer.close()
 
+    StorageDialog {
+        id: storageDialog
+        anchors.fill: parent
+        files: root.files
+        transfers: root.transfers
+        storage: root.files.storage(storageDialog)
+    }
     ArchiveDialog {
         id: archive
         files: root.files
@@ -266,6 +275,22 @@ Item {
                         text: qsTr("Trash")
                         color: ShellTheme.onSurface
                         font.pixelSize: 14
+                    }
+                }
+            }
+            Repeater {
+                model: [qsTr("Devices"), qsTr("Network")]
+                delegate: ShellItemDelegate {
+                    required property int index
+                    required property string modelData
+                    width: placeList.width
+                    objectName: index === 0 ? "devices" : "network"
+                    text: modelData
+                    height: ControlMetrics.precise ? 33 : 37
+                    onClicked: {
+                        drawer.close();
+                        if (index === 0) storageDialog.showDevices();
+                        else storageDialog.showNetwork();
                     }
                 }
             }

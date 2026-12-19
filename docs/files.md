@@ -216,3 +216,18 @@ Files supports unencrypted stored and deflated ZIP entries. It rejects
 unsafe paths, links, special files and duplicate destinations. Limits are
 4,096 entries, 32 levels, 128 MiB of input for creation, 160 MiB per ZIP
 and 512 MiB when extracted.
+
+## Connect to a share or removable drive
+
+Choose **Network** in the sidebar to discover nearby SMB servers by name.
+Select a server to see its advertised shares. Select the share you want and
+choose **Connect**. If a server does not advertise, enter its host name,
+address or a location such as `smb://storage/photos`. The system needs
+GVfs and its SMB backend for browsing. Files asks for credentials only
+when needed for a connection and requests no password storage. A mounted
+share must provide a local path through the desktop's mount service.
+
+Choose **Devices** to see volumes and mounts. Select a volume to mount,
+unlock or open it. Finish active transfers before choosing **Unmount** or
+**Eject**. Available actions depend on the device and installed services.
+If the device is busy, close files using it and try again.
