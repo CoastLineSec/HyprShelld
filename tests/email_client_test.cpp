@@ -1820,6 +1820,81 @@ private slots:
         QCOMPARE(runtime.draftCalls, 2);
     }
 
+    void replyDraftUsesOnlyTheInvitedAddress()
+    {
+        using namespace HyprShelld::Emaild;
+        FakeEmailRuntime runtime(imapSnapshot());
+        runtime.mailbox = cachedMailbox();
+        runtime.mailbox["filingFolders"] = QVariantMap{{profileId, filingChoices()}};
+        const auto sender = [](const QString &id, const QString &address) {
+            return QVariantMap{{"id", id}, {"address", address}, {"name", "From name"}, {"preferred", false}};
+        };
+        const auto alias = sender(identityId, "me@example.test");
+        runtime.directories[profileId] = QVariantMap{{"profileId", profileId}, {"version", 1u}, {"defaultId", accountId},
+            {"available", true}, {"identities", QVariantList{sender(accountId, "other@example.test"), alias}}};
+        const QByteArray bytes("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\n"
+            "UID:workshop@example.test\r\nSUMMARY:Workshop\r\nDTSTAMP:20270101T140000Z\r\nDTSTART:20270102T140000Z\r\n"
+            "ORGANIZER:mailto:host@example.test\r\nATTENDEE;RSVP=TRUE:mailto:me@example.test\r\n"
+            "ATTENDEE:mailto:bystander@example.test\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
+        const auto part = receivedPart(u"one", u"invitation.ics", u"text/calendar", bytes.size());
+        QVariantMap headers{{"sender", "Host <host@example.test>"}, {"subject", "Private subject"},
+            {"messageId", "<invited@example.test>"}, {"receivedAtUtcMs", 1725728376000LL}, {"sent", false},
+            {"to", QStringList{"me@example.test"}}, {"cc", QStringList{"bystander@example.test"}},
+            {"replyTo", QStringList{"redirect@example.test"}}, {"references", QStringList{}}};
+        runtime.bodyOverrides = {{"replyHeaders", headers}, {"plainText", "Private message"},
+            {"attachments", partList({part})}};
+        runtime.fileOverrides = {{"data", bytes}};
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        auto *files = static_cast<EmailAttachments *>(client.receivedStore());
+        QSignalSpy preview(files, &EmailAttachments::previewReady);
+        QSignalSpy done(&client, &EmailClient::draftFinished);
+        client.start();
+        QTRY_VERIFY(!client.busy() && client.messages().size() == 1);
+        client.selectMessage(messageId);
+        QTRY_VERIFY(client.reading().value("replyReady").toBool());
+        client.downloadAttachment(part.id);
+        QTRY_COMPARE(files->items().size(), 1);
+        client.prepareCalendarReply(part.id, identityId, "accept");
+        QCOMPARE(runtime.draftCalls, 0);
+        files->preview(part.id);
+        QTRY_COMPARE(preview.size(), 1);
+        const auto card = preview.first().last().toMap();
+        QVERIFY(!card.contains("attendees") && !card.contains("response"));
+        const auto choices = card.value("replyIdentities").toList();
+        QCOMPARE(choices.size(), 1);
+        QCOMPARE(choices.first().toMap().value("id"), identityId);
+        client.prepareCalendarReply(part.id, accountId, "accept");
+        client.prepareCalendarReply(part.id, identityId, "forward");
+        client.prepareCalendarReply(accountId, identityId, "accept");
+        QCOMPARE(runtime.draftCalls, 0);
+        done.clear();
+        client.prepareCalendarReply(part.id, identityId, "tentative");
+        QTRY_COMPARE(done.size(), 1);
+        QCOMPARE(done.last().at(0).toString(), "calendarReply");
+        QCOMPARE(done.last().at(3).toString(), "");
+        const auto draft = done.last().at(2).toMap();
+        QCOMPARE(draft.value("to").toString(), "host@example.test");
+        QCOMPARE(draft.value("identityAddress").toString(), "me@example.test");
+        QVERIFY(draft.value("cc").toString().isEmpty() && draft.value("bcc").toString().isEmpty());
+        QVERIFY(!draft.value("plainBody").toString().contains("Private"));
+        QCOMPARE(runtime.submittedFiles.size(), 1);
+        const auto ics = runtime.submittedFiles[0].toMap().value("data").toByteArray();
+        QVERIFY(ics.contains("METHOD:REPLY") && ics.contains("PARTSTAT=TENTATIVE"));
+        QVERIFY(!ics.contains("bystander") && !ics.contains("redirect"));
+        headers["sender"] = "different@example.test";
+        runtime.bodyOverrides["replyHeaders"] = headers;
+        client.selectMessage(messageId);
+        QTRY_VERIFY(client.reading().value("replyReady").toBool());
+        client.downloadAttachment(part.id);
+        QTRY_COMPARE(files->items().size(), 1);
+        files->preview(part.id);
+        QTRY_COMPARE(preview.size(), 2);
+        QVERIFY(preview.last().last().toMap().value("replyIdentities").toList().isEmpty());
+        client.prepareCalendarReply(part.id, identityId, "accept");
+        QCOMPARE(runtime.draftCalls, 1);
+    }
+
     void reviewedCalendarChangesNeedMatchingReferences()
     {
         FakeEmailRuntime runtime(imapSnapshot());

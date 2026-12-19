@@ -9,6 +9,11 @@ ShellAppDialog {
     id: viewer
 
     property bool calendarEligible: false
+    property bool replyAvailable: false
+    property bool reviewingReply: false
+    readonly property bool offerReply: calendar && calendarEligible && replyAvailable
+        && content.action !== "cancel" && !!content.organizer && !!content.replyIdentities?.length
+    signal calendarReplyRequested(string fileId, string decision, var content)
     property var contactBook: null
     property string contactStatus: ""
     readonly property bool contact: content.kind === "vcard"
@@ -46,12 +51,12 @@ ShellAppDialog {
     parent: Overlay.overlay
     anchors.centerIn: parent
     width: Math.min(compact ? 568 : 760, parent ? parent.width - 32 : 760)
-    height: Math.min(compact ? 448 : 640, parent ? parent.height - 32 : 640)
+    height: Math.min(compact ? offerReply ? 580 : 448 : 640, parent ? parent.height - 32 : 640)
     modal: true
     focus: true
     title: calendar ? qsTr("Calendar attachment")
         : contact ? qsTr("Contact card") : qsTr("Attachment preview")
-    closePolicy: saver.busy ? Popup.NoAutoClose : Popup.CloseOnEscape
+    closePolicy: saver.busy || reviewingReply ? Popup.NoAutoClose : Popup.CloseOnEscape
     onOpened: focusSave()
     onClosed: {
         contactStatus = "";
@@ -70,7 +75,7 @@ ShellAppDialog {
     }
     Shortcut {
         sequences: [StandardKey.Save]
-        enabled: viewer.visible && !viewer.saver.busy
+        enabled: viewer.visible && !viewer.saver.busy && !viewer.reviewingReply
         onActivated: viewer.saver.saveAs(viewer.file)
     }
 
@@ -83,7 +88,21 @@ ShellAppDialog {
         font.pixelSize: 14
     }
 
+    component ReplyChoice: EmailButton {
+        required property string decision
+        objectName: "emailInvitation-" + decision
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        implicitHeight: ControlMetrics.precise ? 34 : 40
+        horizontalPadding: 8
+        Accessible.description: qsTr("Review a reply draft before sending")
+        Keys.onReturnPressed: event => { if (!event.isAutoRepeat) click(); }
+        Keys.onEnterPressed: event => { if (!event.isAutoRepeat) click(); }
+        onClicked: viewer.calendarReplyRequested(viewer.file.id, decision, viewer.content)
+    }
+
     contentItem: ColumnLayout {
+        enabled: !viewer.reviewingReply
         spacing: 8
         Keys.onPressed: event => {
             if (viewer.calendar && !viewer.saver.busy) {
@@ -158,6 +177,7 @@ ShellAppDialog {
         ShellScrollView {
             id: invitation
             objectName: "emailInvitation"
+            revealFocus: true
             visible: viewer.calendar
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -270,6 +290,15 @@ ShellAppDialog {
                         visible: !!text
                         text: viewer.content.organizer || ""
                     }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: viewer.offerReply
+                    enabled: visible && !viewer.loading && !viewer.saver.busy && !viewer.store.calendarBusy
+                    spacing: 8
+                    ReplyChoice { text: qsTr("Accept…"); decision: "accept" }
+                    ReplyChoice { text: qsTr("Tentative…"); decision: "tentative" }
+                    ReplyChoice { text: qsTr("Decline…"); decision: "decline" }
                 }
                 LocationActions {
                     objectName: "emailInvitationActions"

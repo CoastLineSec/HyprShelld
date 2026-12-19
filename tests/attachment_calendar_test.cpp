@@ -267,6 +267,95 @@ private slots:
         QVERIFY(calendarMailChange(fixtureEvent(fields, "CANCEL").replace("mailto:", "https:")).isEmpty());
     }
 
+    void singleAttendeeReply()
+    {
+        const auto request = fixtureEvent(
+            "DTSTART:20270605T120000Z\r\nSEQUENCE:5\r\n"
+            "ORGANIZER;CN=Private:mailto:host@example.test\r\n"
+            "ATTENDEE;CN=Private;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:guest@example.test\r\n"
+            "ATTENDEE;ROLE=OPT-PARTICIPANT;CUTYPE=INDIVIDUAL:mailto:other@example.test\r\n"
+            "ATTENDEE;CUTYPE=GROUP:mailto:group@example.test\r\n"
+            "ATTENDEE;ROLE=CHAIR:mailto:host@example.test\r\n"
+            "SUMMARY:Private review\r\nDESCRIPTION:Private notes\r\n"
+            "URL:https://private.example.test/");
+        const auto options = calendarReplyOptions(request);
+        QCOMPARE(options.size(), 2);
+        QCOMPARE(options.value("organizer"), u"host@example.test"_s);
+        QCOMPARE(options.value("attendees").toStringList(), QStringList({u"guest@example.test"_s, u"other@example.test"_s}));
+        const QMap<QString, QByteArray> states{{u"accept"_s, "ACCEPTED"}, {u"tentative"_s, "TENTATIVE"},
+                                                {u"decline"_s, "DECLINED"}};
+        for (auto it = states.cbegin(); it != states.cend(); ++it) {
+            const auto reply = calendarReply(request, u"guest@example.test"_s, it.key());
+            QVERIFY(reply.startsWith("BEGIN:VCALENDAR\r\n"));
+            QVERIFY(reply.contains("\r\nMETHOD:REPLY\r\n"));
+            QVERIFY(reply.contains("\r\nUID:event@example.test\r\n"));
+            QVERIFY(reply.contains("\r\nSEQUENCE:5\r\n"));
+            QVERIFY(reply.contains("\r\nORGANIZER:mailto:host@example.test\r\n"));
+            QCOMPARE(reply.count("\r\nATTENDEE"), 1);
+            QVERIFY(reply.contains("\r\nATTENDEE;PARTSTAT=" + it.value() + ":mailto:guest@example.test\r\n"));
+            const auto stamp = reply.mid(reply.indexOf("DTSTAMP:") + 8, 16);
+            QVERIFY(QDateTime::fromString(QString::fromLatin1(stamp), u"yyyyMMdd'T'HHmmss'Z'"_s).isValid());
+            QVERIFY(!reply.toLower().contains("private") && !reply.contains("other@") && !reply.contains("group@"));
+            QVERIFY(reply.endsWith("END:VEVENT\r\nEND:VCALENDAR\r\n"));
+        }
+        QVERIFY(calendarReply(request, u"host@example.test"_s, u"accept"_s).isEmpty());
+        QVERIFY(calendarReply(request, u"uninvited@example.test"_s, u"accept"_s).isEmpty());
+        QVERIFY(calendarReply(request, u"group@example.test"_s, u"accept"_s).isEmpty());
+        QVERIFY(calendarReply(request, u"guest@example.test"_s, u"ACCEPTED"_s).isEmpty());
+        QVERIFY(calendarReply(request, u"guest@example.test"_s, u"decline\r\n"_s).isEmpty());
+    }
+
+    void foldedInvitationIdentity()
+    {
+        const auto uid = QString(127, QChar(0x65e5)).toUtf8() + "\\,review\\;series@example.test";
+        const auto request = fixtureEvent(
+            "DTSTART:20270605T120000Z\r\nORGANIZER:mailto:host@example.test\r\n"
+            "ATTENDEE:mailto:guest@example.test").replace("event@example.test", uid);
+        auto reply = calendarReply(request, u"guest@example.test"_s, u"accept"_s);
+        QVERIFY(!reply.isEmpty());
+        for (const auto &line : reply.split('\n')) {
+            QVERIFY(line.size() <= 76); // Includes the trailing CR.
+            QVERIFY(line.isValidUtf8());
+        }
+        reply.replace("\r\n ", "");
+        QVERIFY(reply.contains("\r\nUID:" + uid + "\r\n"));
+    }
+
+    void replyRequiresDirectInvitation()
+    {
+        const QByteArray start = "DTSTART:20270605T120000Z\r\n";
+        const QByteArray host = "ORGANIZER:mailto:host@example.test\r\n";
+        const QByteArray attendee = "ATTENDEE:mailto:guest@example.test";
+        const auto fields = start + host + attendee;
+        const auto valid = fixtureEvent(fields);
+        const auto reply = calendarReply(valid, u"Guest@example.test"_s, u"tentative"_s);
+        QVERIFY(reply.contains("SEQUENCE:0\r\n"));
+        QVERIFY(reply.contains("mailto:Guest@example.test\r\n"));
+        const auto rejected = [](const QByteArray &input) {
+            return calendarReplyOptions(input).isEmpty()
+                && calendarReply(input, u"guest@example.test"_s, u"decline"_s).isEmpty();
+        };
+        for (const auto parameter : {"SENT-BY=\"mailto:delegate@example.test\"", "DELEGATED-TO=\"mailto:x@example.test\"",
+                                     "DELEGATED-FROM=\"mailto:x@example.test\"", "MEMBER=\"mailto:group@example.test\"",
+                                     "ROLE=NON-PARTICIPANT", "RSVP=FALSE", "CUTYPE=GROUP", "CUTYPE=ROOM",
+                                     "RSVP=TRUE;RSVP=FALSE", "PARTSTAT=DELEGATED", "EMAIL=other@example.test"}) {
+            QVERIFY2(rejected(fixtureEvent(start + host + "ATTENDEE;" + parameter + ":mailto:guest@example.test")), parameter);
+        }
+        QVERIFY(rejected(fixtureEvent(start + "ORGANIZER;SENT-BY=\"mailto:other@example.test\":mailto:host@example.test\r\n" + attendee)));
+        QVERIFY(rejected(fixtureEvent(fields + "\r\nATTENDEE:mailto:Guest@example.test")));
+        QVERIFY(rejected(fixtureEvent(fields + "\r\nRRULE:FREQ=WEEKLY")));
+        QVERIFY(rejected(fixtureEvent(fields + "\r\nRECURRENCE-ID:20270605T120000Z")));
+        QVERIFY(rejected(fixtureEvent(fields + "\r\nSTATUS:CANCELLED")));
+        QVERIFY(rejected(fixtureEvent(fields, "PUBLISH")));
+        QVERIFY(rejected(fixtureEvent(fields, "CANCEL")));
+        QVERIFY(rejected(fixtureEvent(fields, {})));
+        QVERIFY(rejected(fixtureEvent(start + attendee)));
+        QVERIFY(rejected(fixtureEvent(start + host + "SUMMARY:Missing attendee")));
+        QVERIFY(rejected(QByteArray(valid).replace("host@", "host?foo@")));
+        QVERIFY(rejected(QByteArray(valid).replace("host@", "host%2C@")));
+        QVERIFY(rejected(QByteArray(valid).replace("UID:event", "UID:bad\\nvalue")));
+    }
+
     void ignoresUnusablePresentationFields()
     {
         const auto item = calendarPreview(fixtureEvent("DTSTART:20260605T120000Z\r\n"

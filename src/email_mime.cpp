@@ -145,7 +145,8 @@ bool appendContent(QByteArray &message, const Content &content, const QByteArray
     if (!validText(content.to, 4096) || !validText(content.cc, 4096)
         || !validText(content.subject, 998) || !validText(content.plainBody, 1024 * 1024, true)
         || !EmailThread::valid(content.inReplyTo, content.references)
-        || content.attachments.size() > EmailAttachment::maxFiles)
+        || content.attachments.size() > EmailAttachment::maxFiles
+        || (!content.calendarReply.isEmpty() && !content.attachments.isEmpty()))
         return false;
     const auto html = EmailFormatting::render(content.plainBody, content.formatting);
     if (!content.formatting.isEmpty() && html.isEmpty())
@@ -177,7 +178,7 @@ bool appendContent(QByteArray &message, const Content &content, const QByteArray
         message += "--" + boundary + "\r\n";
     }
     QByteArray alternative;
-    if (!html.isEmpty()) {
+    if (!html.isEmpty() || !content.calendarReply.isEmpty()) {
         alternative = "alt_" + boundary;
         message += "Content-Type: multipart/alternative;\r\n boundary=\"" + alternative + "\"\r\n\r\n";
         message += "--" + alternative + "\r\n";
@@ -189,8 +190,14 @@ bool appendContent(QByteArray &message, const Content &content, const QByteArray
     if (!html.isEmpty()) {
         message += "--" + alternative + "\r\nContent-Type: text/html; charset=UTF-8\r\n";
         appendPayload(message, html.toUtf8());
-        message += "--" + alternative + "--\r\n";
     }
+    if (!content.calendarReply.isEmpty()) {
+        message += "--" + alternative + "\r\nContent-Type: text/calendar; method=REPLY; charset=UTF-8;\r\n"
+                                       " component=VEVENT\r\nContent-Disposition: inline\r\n";
+        appendPayload(message, content.calendarReply);
+    }
+    if (!alternative.isEmpty())
+        message += "--" + alternative + "--\r\n";
 
     for (const auto &file : content.attachments) {
         message += "--" + boundary + "\r\nContent-Type: ";

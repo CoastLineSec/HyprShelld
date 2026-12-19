@@ -22,7 +22,7 @@ Item {
     readonly property bool compact: width < 900
     readonly property bool sideBySide: preferences.readingPane !== "hidden"
     readonly property bool readerModal: drafts.templatesOpen || chooseAccount.visible || mailtoDialog.visible || replyDialog.visible
-        || linkReview.visible || contactDialog.visible || !!(attachments.item as EmailReceivedAttachments)?.modal
+        || linkReview.visible || contactDialog.visible || rsvp.visible || !!(attachments.item as EmailReceivedAttachments)?.modal
     readonly property bool canRespond: mail.available && !mail.busy && !lifecycleBlocked && !downloading
         && !readerModal && !drafts.editing && !drafts.pending && !previewLoader.active
         && !preferencesDialog.visible && !messagePicker.visible && !closeDialog.visible
@@ -31,7 +31,7 @@ Item {
         && !!selectedMessage.messageId && mail.reading?.messageId === selectedMessage.messageId
     readonly property bool downloading: mail.transfer?.state === "downloading"
     readonly property bool unsavedChanges: preferencesDialog.dirty || drafts.unsavedChanges || !!preview?.busy
-        || replyDialog.saving || !!mail.receivedStore?.exporting
+        || replyDialog.saving || rsvp.saving || !!mail.receivedStore?.exporting
     property var flagRequest: null
     property var failedFlags: null
     readonly property bool changingFlags: !!flagRequest || mail.changingFlags === true
@@ -1130,6 +1130,161 @@ Item {
         onClosed: root.restoreSeparateReader()
     }
 
+    // Keep the review alive independently of the attachment loader. Account
+    // changes can retire the preview while a local draft is being written.
+    ShellAppDialog {
+        id: rsvp
+        objectName: "emailRsvpDialog"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(480, parent ? parent.width - 32 : 480)
+        height: Math.min(implicitHeight, parent ? parent.height - 32 : 520)
+        modal: true
+        focus: true
+        property var request: null
+        property string identityId: ""
+        property string failure: ""
+        property bool saving: false
+        readonly property var account: request && root.profiles.find(profile => profile.draftScope === request.scope
+            && profile.syncEligible && !profile.unified && profile.profileId === request.profileId)
+        readonly property var identities: account?.identityState === "ready" ? request.identities.filter(candidate =>
+            Array.from(account.identities || []).some(row => row.id === candidate.id && row.address === candidate.address)) : []
+        readonly property bool current: !!account && root.mail.available && !root.lifecycleBlocked
+            && root.selectedMessageId === request.messageId && root.mail.reading?.messageId === request.messageId
+            && root.mail.reading.sourceScope === request.scope && root.mail.reading.replyReady === true
+            && root.mail.reading.calendarEligible === true && !!root.mail.prepareCalendarReply
+            && Array.from(root.mail.receivedStore?.items || []).some(copy => copy.id === request.fileId)
+        readonly property bool ready: current && !!sender.selected && !saving && !root.mail.busy
+            && !root.localBusy && !root.downloading && !drafts.editing && !drafts.pending
+        title: request?.decision === "accept" ? qsTr("Accept invitation?")
+            : request?.decision === "tentative" ? qsTr("Reply as tentative?") : qsTr("Decline invitation?")
+        closePolicy: saving ? Popup.NoAutoClose : Popup.CloseOnEscape
+        onOpened: (sender.enabled ? sender : cancelResponse).forceActiveFocus(Qt.TabFocusReason)
+        onClosed: {
+            request = null;
+            identityId = "";
+            failure = "";
+            root.restoreSeparateReader();
+        }
+
+        function show(fileId, decision, content) {
+            const scope = root.mail.reading?.sourceScope;
+            const profile = root.profiles.find(row => row.draftScope === scope && row.syncEligible && !row.unified);
+            if (visible || saving || !scope || !["accept", "tentative", "decline"].includes(decision))
+                return;
+            request = {fileId, decision, scope, profileId: profile?.profileId, messageId: root.selectedMessageId,
+                title: content.title, organizer: content.organizer, identities: Array.from(content.replyIdentities)};
+            identityId = identities.length === 1 ? identities[0].id : "";
+            open();
+        }
+        Connections {
+            target: root.mail
+            function onDraftFinished(operation, scope, result, error) {
+                if (!rsvp.saving || operation !== "calendarReply" || (scope !== rsvp.request.scope && (scope || !error)))
+                    return;
+                rsvp.saving = false;
+                if (error || !rsvp.current || !sender.selected || !result?.draftId || result.identityId !== rsvp.identityId) {
+                    if (!error)
+                        root.mail.attachmentStore.clear();
+                    rsvp.failure = error || qsTr("Account access changed. Check local drafts before trying again.");
+                    return;
+                }
+                const profileId = rsvp.account.profileId;
+                rsvp.close();
+                root.editCreatedDraft(profileId, Object.assign({}, result, {fresh: "calendarReply"}));
+            }
+        }
+        component ReplyDetail: Label {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            textFormat: Text.PlainText
+            color: ShellTheme.onSurface
+            wrapMode: Text.Wrap
+        }
+        contentItem: ColumnLayout {
+            spacing: 12
+            ShellScrollView {
+                id: responseDetails
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.preferredHeight: Math.min(responseContent.implicitHeight, 320)
+                Layout.minimumHeight: 0
+                clip: true
+                stableGutter: true
+                revealFocus: true
+                contentWidth: availableWidth
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                ColumnLayout {
+                    id: responseContent
+                    width: responseDetails.availableWidth
+                    spacing: 10
+                    ReplyDetail {
+                        objectName: "emailRsvpTitle"
+                        text: rsvp.request?.title || qsTr("Untitled event")
+                        font.weight: Font.DemiBold
+                        font.pixelSize: 18
+                    }
+                    ReplyDetail {
+                        objectName: "emailRsvpOrganizer"
+                        text: qsTr("To organizer · %1").arg(rsvp.request?.organizer || "")
+                    }
+                    ReplyDetail {
+                        text: qsTr("From · %1").arg(rsvp.account?.accountName || "")
+                        color: ShellTheme.onSurfaceMuted
+                    }
+                    EmailIdentityBox {
+                        id: sender
+                        objectName: "emailRsvpIdentity"
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        profile: ({identityState: "ready", identities: rsvp.identities})
+                        identityId: rsvp.identityId
+                        enabled: rsvp.current && !rsvp.saving && (identities.length > 1 || !selected)
+                        onChosen: id => { rsvp.identityId = id; rsvp.failure = ""; }
+                    }
+                    ReplyDetail {
+                        objectName: "emailRsvpDisclosure"
+                        text: qsTr("Check the organizer and your address. Emaild will create a local reply draft for review. Nothing is sent and your calendar stays unchanged.")
+                        color: ShellTheme.onSurfaceMuted
+                    }
+                }
+            }
+            ReplyDetail {
+                objectName: "emailRsvpError"
+                visible: !!text
+                text: rsvp.failure || (rsvp.request && (!rsvp.current || !rsvp.identities.length || sender.missing)
+                    ? qsTr("The invitation or From address is unavailable. Refresh the account and reopen the invitation.") : "")
+                color: ShellTheme.error
+                Accessible.role: Accessible.AlertMessage
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                EmailButton {
+                    id: cancelResponse
+                    objectName: "emailRsvpCancel"
+                    enabled: !rsvp.saving
+                    text: qsTr("Cancel")
+                    onClicked: rsvp.close()
+                }
+                EmailButton {
+                    objectName: "emailRsvpCreate"
+                    text: rsvp.saving ? qsTr("Preparing…") : qsTr("Create draft")
+                    implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding + 2
+                    enabled: rsvp.ready
+                    highlighted: true
+                    Keys.onReturnPressed: event => { if (!event.isAutoRepeat) click(); }
+                    Keys.onEnterPressed: event => { if (!event.isAutoRepeat) click(); }
+                    onClicked: {
+                        rsvp.failure = "";
+                        rsvp.saving = true;
+                        root.mail.prepareCalendarReply(rsvp.request.fileId, rsvp.identityId, rsvp.request.decision);
+                    }
+                }
+            }
+        }
+    }
+
     EmailPreferences {
         id: preferencesDialog
         contactBook: root.activeContacts
@@ -1151,6 +1306,8 @@ Item {
         sourceComponent: EmailReceivedAttachments {
             mail: root.mail
             contactBook: root.activeContacts
+            reviewingReply: rsvp.visible
+            onCalendarReplyRequested: (fileId, decision, content) => rsvp.show(fileId, decision, content)
         }
     }
 

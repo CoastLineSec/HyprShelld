@@ -24,6 +24,8 @@ struct Content {
     QString references;
     QList<Attachment> attachments;
     QString formatting;
+    // A validated iTIP reply is an alternative body, never a file upload.
+    QByteArray calendarReply;
 };
 
 [[nodiscard]] bool appendContent(QByteArray &message, const Content &content, const QByteArray &boundary);

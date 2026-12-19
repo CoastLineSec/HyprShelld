@@ -41,6 +41,33 @@ def verify(scenario, wire):
     assert [a.addr_spec for a in msg["From"].addresses] == ["studio@example.test"]
     plain = msg.get_body(("plain",))
     assert plain.get_content_charset() == "utf-8"
+    if scenario.startswith("rsvp-"):
+        decision = scenario.removeprefix("rsvp-")
+        assert msg.get_content_type() == "multipart/alternative"
+        assert [a.addr_spec for a in msg["To"].addresses] == ["avery@example.test"]
+        assert "Cc" not in msg
+        assert plain.get_content() == decision
+        parts = list(msg.iter_parts())
+        expected_types = ["text/plain", "text/calendar"]
+        if decision == "TENTATIVE":
+            expected_types.insert(1, "text/html")
+        assert [part.get_content_type() for part in parts] == expected_types
+        reply = parts[-1]
+        assert reply.get_content_disposition() == "inline" and reply.get_filename() is None
+        assert reply.get_param("method") == "REPLY" and reply.get_param("component") == "VEVENT"
+        assert reply.get_content_charset() == "utf-8"
+        data = reply.get_payload(decode=True)
+        for line in data.split(b"\r\n"):
+            assert len(line) <= 75
+            line.decode("utf-8")
+        assert data.replace(b"\r\n ", b"").decode("utf-8").split("\r\n") == [
+            "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//HyprShelld//Email//EN",
+            "METHOD:REPLY", "BEGIN:VEVENT", "UID:meeting-\\;\\,\\\\" + "夏" * 52,
+            "DTSTAMP:20231114T221320Z", "SEQUENCE:17", "ORGANIZER:mailto:avery@example.test",
+            f"ATTENDEE;PARTSTAT={decision}:mailto:studio@example.test", "END:VEVENT", "END:VCALENDAR", ""
+        ]
+        return
+
     if scenario == "blind":
         assert not msg["To"].addresses
         assert [g.display_name.lower() for g in msg["To"].groups] == ["undisclosed-recipients"]

@@ -3,6 +3,7 @@
 #include "email_identity.h"
 #include "email_mime.h"
 #include "email_recipients.h"
+#include "email_rsvp.h"
 #include "email_storage.h"
 #include "email_thread.h"
 
@@ -35,6 +36,18 @@ bool appendEnvelope(OutboundMessage &message, QStringView field) {
 
 } // namespace
 
+bool validReplyAttachments(const LocalDraft &draft) {
+  if (!draft.attachments)
+    return true;
+  for (const auto &file : *draft.attachments) {
+    if (file.name == EmailRsvp::fileName)
+      return draft.attachmentCount == 1 && draft.attachments->size() == 1 &&
+             file.data && !file.id.isEmpty() && file.id == EmailRsvp::attachmentId(*file.data) &&
+             EmailRsvp::matches(*file.data, draft.identityAddress, draft.to, draft.cc, draft.bcc);
+  }
+  return true;
+}
+
 std::optional<OutboundMessage> prepareMessage(const LocalDraft &draft,
                                               QStringView outboxId,
                                               qint64 createdUtcMs) {
@@ -43,6 +56,7 @@ std::optional<OutboundMessage> prepareMessage(const LocalDraft &draft,
       createdUtcMs <= 0 ||
       !EmailIdentity::validAddress(draft.identityAddress) ||
       !EmailRecipients::validate(draft.to, draft.cc, draft.bcc).isEmpty() ||
+      !validReplyAttachments(draft) ||
       draft.attachmentCount > EmailAttachment::maxFiles ||
       draft.attachmentCount !=
           (draft.attachments ? draft.attachments->size() : 0))
@@ -78,7 +92,10 @@ std::optional<OutboundMessage> prepareMessage(const LocalDraft &draft,
     for (const auto &file : *draft.attachments) {
       if (!file.data)
         return std::nullopt;
-      content.attachments.append({file.name, *file.data});
+      if (file.name == EmailRsvp::fileName)
+        content.calendarReply = *file.data;
+      else
+        content.attachments.append({file.name, *file.data});
     }
   }
 
@@ -99,6 +116,8 @@ std::optional<OutboundMessage> prepareMessage(const LocalDraft &draft,
   const auto prefix = result.mime;
   if (!EmailMime::appendContent(result.mime, content, boundary))
     return std::nullopt;
+  // Graph excludes inline parts from hasAttachments. Keep the calendar
+  // alternative in the MIME upload even for a formatted response.
   result.hasAttachments = !content.attachments.isEmpty();
   // Leave room for base64 expansion and the private recipient field in
   // Graph's 4 MiB request. Larger files use attachment requests.

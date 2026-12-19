@@ -1,8 +1,10 @@
 #include "email_attachment.h"
 #include "email_formatting.h"
 #include "email_storage.h"
+#include "email_rsvp.h"
 #include "email_thread.h"
 #include "outbound_message.h"
+#include "graph_submission.h"
 
 #include <QProcess>
 #include <QTest>
@@ -115,6 +117,128 @@ private slots:
         QVERIFY(retry);
         QVERIFY(retry->mime == sent->mime);
         QCOMPARE(retry->detachedMime, sent->detachedMime);
+    }
+
+    void calendarRepliesAreAlternatives()
+    {
+        auto draft = savedDraft();
+        draft.bcc.clear();
+        draft.subject = u"Meeting response"_s;
+        const auto id = uuid();
+        const auto uid = u"meeting-;,\\"_s + u"夏"_s.repeated(52);
+        const auto stamp = QDateTime::fromMSecsSinceEpoch(queuedAt, QTimeZone::UTC);
+        for (const auto &decision : {u"ACCEPTED"_s, u"TENTATIVE"_s, u"DECLINED"_s}) {
+            draft.plainBody = decision;
+            draft.formatting = decision == u"TENTATIVE" ? u"[[0,1,1]]"_s : QString{};
+            const auto bytes = EmailRsvp::encode(uid, 17, u"avery@example.test"_s,
+                                                draft.identityAddress, decision, stamp);
+            QVERIFY(!bytes.isEmpty());
+            QVERIFY(EmailRsvp::matches(bytes, draft.identityAddress, draft.to, {}, {}));
+            const auto attachment = EmailRsvp::attachmentId(bytes);
+            QVERIFY(!QUuid(attachment).isNull());
+            *draft.attachments = {{attachment, EmailRsvp::fileName.toString(), bytes}};
+            draft.attachmentCount = 1;
+            QVERIFY(validReplyAttachments(draft));
+            const auto prepared = prepareMessage(draft, id, queuedAt);
+            QVERIFY(prepared);
+            QVERIFY(!prepared->hasAttachments);
+            QVERIFY(prepared->detachedMime.isEmpty() && prepared->files.isEmpty());
+            QVERIFY(!prepared->mime.contains(attachment.toLatin1()));
+            const auto upload = privateSubmissionMime(*prepared);
+            QVERIFY(upload && *upload == prepared->mime);
+            reopen(u"rsvp-"_s + decision, *upload);
+            const auto retry = prepareMessage(draft, id, queuedAt);
+            QVERIFY(retry && retry->mime == prepared->mime);
+        }
+    }
+
+    void graphUsesInlineCalendarMime()
+    {
+        auto draft = savedDraft();
+        draft.bcc.clear();
+        const auto bytes = EmailRsvp::encode(u"event-23"_s, 1, u"avery@example.test"_s, draft.identityAddress,
+                                            u"DECLINED"_s, QDateTime::fromMSecsSinceEpoch(queuedAt, QTimeZone::UTC));
+        *draft.attachments = {{EmailRsvp::attachmentId(bytes), EmailRsvp::fileName.toString(), bytes}};
+        draft.attachmentCount = 1;
+        const auto message = prepareMessage(draft, uuid(), queuedAt);
+        QVERIFY(message);
+        QList<GraphSubmission::Request> requests;
+        const auto exchange = [&](const GraphSubmission::Request &request) -> ApiMailAdapter::Response {
+            requests.append(request);
+            if (requests.size() == 1)
+                return {201, R"({"id":"draft","changeKey":"one","isDraft":true})"};
+            if (requests.size() == 2)
+                return {200, R"({"id":"draft","changeKey":"one","isDraft":true,"hasAttachments":false,
+                    "subject":"Proof","from":{"emailAddress":{"address":"studio@example.test"}},
+                    "toRecipients":[{"emailAddress":{"address":"avery@example.test"}}]})"};
+            return {202, {}};
+        };
+        const auto result = GraphSubmission::submit(*message, exchange, [](const QString &id) { return id == u"draft"; });
+        QCOMPARE(result, SubmissionOutcome::Accepted);
+        QCOMPARE(requests.size(), 3);
+        QCOMPARE(requests.first().contentType, "text/plain");
+        QCOMPARE(QByteArray::fromBase64(requests.first().body), message->mime);
+        QVERIFY(message->mime.contains("text/calendar; method=REPLY"));
+        QVERIFY(requests.last().url.path().endsWith(u"/send"));
+        for (const auto &request : requests)
+            QVERIFY(!request.url.path().contains(u"/attachments"));
+    }
+
+    void calendarReplyEnvelopeCannotChange()
+    {
+        auto draft = savedDraft();
+        draft.bcc.clear();
+        const auto stamp = QDateTime::fromMSecsSinceEpoch(queuedAt, QTimeZone::UTC);
+        const auto bytes = EmailRsvp::encode(u"event-42"_s, 0, u"avery@example.test"_s,
+                                            draft.identityAddress, u"ACCEPTED"_s, stamp);
+        QVERIFY(!bytes.isEmpty());
+        *draft.attachments = {{EmailRsvp::attachmentId(bytes), EmailRsvp::fileName.toString(), bytes}};
+        draft.attachmentCount = 1;
+        const auto refuse = [](const LocalDraft &candidate) {
+            QVERIFY(!validReplyAttachments(candidate));
+            QVERIFY(!prepareMessage(candidate, uuid(), queuedAt));
+        };
+        for (const auto field : {&LocalDraft::to, &LocalDraft::cc, &LocalDraft::bcc,
+                                 &LocalDraft::identityAddress}) {
+            auto other = draft;
+            other.*field = u"other@example.test"_s;
+            refuse(other);
+        }
+        auto other = draft;
+        other.to += u", other@example.test";
+        refuse(other);
+        other = draft;
+        other.attachments->append({uuid(), u"notes.txt"_s, "Extra"_ba});
+        ++other.attachmentCount;
+        refuse(other);
+        other = draft;
+        other.attachments->first().id = uuid();
+        refuse(other);
+        for (const auto &altered : {
+                 QByteArray(bytes).replace("METHOD:REPLY", "METHOD:REQUEST"),
+                 QByteArray(bytes).replace("ACCEPTED", "DELEGATED"),
+                 QByteArray(bytes).replace("SEQUENCE:0", "SEQUENCE:-1"),
+                 QByteArray(bytes).replace("20231114", "20231344"),
+                 QByteArray(bytes).replace("END:VEVENT", "ATTENDEE:mailto:other@example.test\r\nEND:VEVENT"),
+                 QByteArray(bytes).replace("END:VEVENT", "BEGIN:VALARM\r\nEND:VALARM\r\nEND:VEVENT"),
+                 QByteArray(bytes).replace("UID:event-42", "UID:event-42\\nextra"),
+                 QByteArray(bytes).replace("\r\n", "\n"),
+                 QByteArray(5000, 'a')}) {
+            other = draft;
+            auto &file = other.attachments->first();
+            file.data = altered;
+            file.id = EmailRsvp::attachmentId(altered);
+            refuse(other);
+        }
+        for (const auto &name : {u"invitation.ics"_s, u"hyprshelld-rsvp.ICS"_s, u"ordinary.bin"_s}) {
+            other = draft;
+            other.attachments->first().name = name;
+            other.attachments->first().id = uuid();
+            const auto ordinary = prepareMessage(other, uuid(), queuedAt);
+            QVERIFY(ordinary && ordinary->hasAttachments);
+            QVERIFY(ordinary->mime.contains("Content-Type: application/octet-stream"));
+            QVERIFY(!ordinary->mime.contains("text/calendar"));
+        }
     }
 
     void replyWithAttachments()

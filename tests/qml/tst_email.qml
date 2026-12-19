@@ -263,6 +263,11 @@ TestCase {
                 function setVisibleMessage(id) { visibilityRequests = visibilityRequests.concat([id]); }
                 property var reading: ({})
                 property var calendarRequests: []
+                property var calendarReplyRequests: []
+                property var invitationIdentities: []
+                function prepareCalendarReply(fileId, identityId, decision) {
+                    calendarReplyRequests = [...calendarReplyRequests, {fileId, identityId, decision}];
+                }
                 function reviewCalendarSuggestion(id) {
                     calendarRequests = [...calendarRequests, ["review", id]];
                     reading = Object.assign({}, reading, {calendarBusy: true});
@@ -365,7 +370,8 @@ TestCase {
                     function preview(id, page) {
                         if (id === "calendar") {
                             previewReady(id, {kind: "calendar", title: "<b>Workshop</b>", method: "Invitation",
-                                canAdd: true, time: "Friday, December 18", date: "2026-12-18", organizer: "team@example.test"});
+                                canAdd: true, time: "Friday, December 18", date: "2026-12-18", organizer: "team@example.test",
+                                replyIdentities: fakeMail.invitationIdentities});
                             return;
                         }
                         previewReady(id, id === "pdf" ? {page: page || 0, pageCount: 3}
@@ -5246,6 +5252,98 @@ TestCase {
         compare(findChild(reader, "emailBody").text, reading.plainText);
     }
 
+    function rsvpWindow(single, separate = false) {
+        const window = replyWindow({width: separate ? 1160 : 480, height: 500}, separate);
+        const mail = window.mail;
+        mail.profiles = mail.profiles.map(row => withSenders(row));
+        mail.invitationIdentities = mail.profiles[0].identities.slice(single ? 1 : 0);
+        const file = {id: "calendar", mimeType: "text/calendar", name: "invite.ics", downloadable: true, size: 280};
+        mail.reading = Object.assign({}, mail.reading, {calendarEligible: true, attachments: [file]});
+        mail.receivedStore.items = [file];
+        const panel = findChild(window, "emailReceivedAttachments");
+        const preview = findChild(panel, "emailReceivedPreview-0");
+        tryVerify(() => preview.visible && preview.enabled);
+        preview.click();
+        const viewer = findChild(panel, "emailAttachmentDialog");
+        tryCompare(viewer, "opened", true);
+        return {window, mail, viewer, dialog: findChild(window, "emailRsvpDialog")};
+    }
+
+    function test_calendarReply_data() {
+        return ["accept", "tentative", "decline"].map(decision => ({tag: decision, decision}));
+    }
+
+    function test_calendarReply(data) {
+        const single = data.decision === "decline";
+        const {window, mail, viewer, dialog} = rsvpWindow(single, data.decision === "tentative");
+        const action = findChild(viewer, "emailInvitation-" + data.decision);
+        tryVerify(() => action.visible && action.enabled);
+        action.forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Return);
+        tryCompare(dialog, "opened", true);
+        compare(findChild(dialog, "emailRsvpTitle").textFormat, Text.PlainText);
+        compare(findChild(dialog, "emailRsvpTitle").text, "<b>Workshop</b>");
+        verify(findChild(dialog, "emailRsvpOrganizer").text.includes("team@example.test"));
+        const identity = findChild(dialog, "emailRsvpIdentity");
+        const create = findChild(dialog, "emailRsvpCreate");
+        if (single) {
+            verify(!identity.enabled);
+        } else {
+            verify(!create.enabled && identity.enabled);
+            identity.activated(1);
+        }
+        compare(identity.displayText, "proofs@personal.test");
+        compare(mail.calendarReplyRequests.length, 0);
+        verify(create.enabled);
+        create.click();
+        compare(mail.calendarReplyRequests, [{fileId: "calendar", identityId: "personal-proofs", decision: data.decision}]);
+        verify(!create.enabled && !findChild(dialog, "emailRsvpCancel").enabled);
+        verify(!findChild(viewer, "emailAttachmentClose").enabled);
+        verify(!window.view.requestClose());
+        keyClick(Qt.Key_Escape);
+        verify(dialog.opened && viewer.opened);
+        mail.draftFinished("calendarReply", "studio", {}, "Other account");
+        verify(dialog.saving);
+        mail.draftFinished("calendarReply", "", {}, "Unable to prepare reply");
+        tryVerify(() => create.enabled && findChild(dialog, "emailRsvpError").visible);
+        compare(findChild(dialog, "emailRsvpError").text, "Unable to prepare reply");
+        create.click();
+        compare(mail.calendarReplyRequests.length, 2);
+        compare(mail.receivedStore.eventRequest, "");
+        compare(mail.receivedStore.dayRequests, 0);
+        mail.draftFinished("calendarReply", "personal", {draftId: "rsvp", revision: "1", interrupted: true,
+            identityId: "personal-proofs", identityAddress: "proofs@personal.test", to: "team@example.test",
+            cc: "", bcc: "", subject: "Workshop response", plainBody: "Meeting reply"}, "");
+        tryCompare(dialog, "visible", false);
+        compare(window.view.selectedProfileId, "profile-1");
+        compare(draftControl(window, "Identity").displayText, "proofs@personal.test");
+        compare(draftControl(window, "To").text, "team@example.test");
+        compare(draftControl(window, "Body").text, "Meeting reply");
+        compare(mail.sendConfirmations, 0);
+    }
+
+    function test_calendarReplyLosesAuthorization() {
+        const {window, mail, viewer, dialog} = rsvpWindow(true);
+        const choice = findChild(viewer, "emailInvitation-accept");
+        tryVerify(() => choice.visible && choice.enabled);
+        choice.click();
+        tryCompare(dialog, "opened", true);
+        const create = findChild(dialog, "emailRsvpCreate");
+        const original = mail.profiles;
+        mail.profiles = [Object.assign({}, original[0], {identities: [original[0].identities[0]]}), original[1]];
+        verify(!create.enabled);
+        mail.profiles = original;
+        tryCompare(create, "enabled", true);
+        create.click();
+        mail.profiles = [Object.assign({}, original[0], {draftScope: "replacement"}), original[1]];
+        mail.draftFinished("calendarReply", "personal", {draftId: "rsvp", identityId: "personal-proofs"}, "");
+        verify(findChild(dialog, "emailRsvpError").text.includes("Account access changed"));
+        verify(!create.enabled && !findChild(window, "emailDraftBody"));
+        findChild(dialog, "emailRsvpCancel").click();
+        tryCompare(dialog, "visible", false);
+        compare(mail.calendarReplyRequests.length, 1);
+    }
+
     function test_receivedInvitationIsExplicit() {
         const window = receivedWindow({width: 480, height: 480});
         const mail = window.mail;
@@ -5260,6 +5358,7 @@ TestCase {
         tryCompare(viewer, "opened", true);
         compare(store.dayRequests, 0);
         compare(store.eventRequest, "");
+        verify(!findChild(viewer, "emailInvitation-accept").visible);
         const add = findChild(viewer, "emailInvitationAdd");
         verify(add.visible && add.enabled);
         add.forceActiveFocus(Qt.TabFocusReason);

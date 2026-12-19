@@ -172,6 +172,7 @@ public:
     Q_INVOKABLE void setVisibleMessage(const QString &messageId);
     Q_INVOKABLE bool openMessageLink(const QString &messageId, int index, const QString &expectedUrl);
     Q_INVOKABLE void checkAttachments();
+    Q_INVOKABLE void prepareCalendarReply(const QString &fileId, const QString &identityId, const QString &decision);
     Q_INVOKABLE bool openCalendarMail(const QString &key);
     Q_INVOKABLE void reviewCalendarSuggestion(const QString &messageId);
     Q_INVOKABLE void dismissCalendarSuggestion(const QString &messageId);
@@ -242,6 +243,8 @@ private:
     void finishChange(bool interrupted);
     void requestMessage(const QString &messageId, bool check);
     void startTransfer(const QStringList &ids, bool all);
+    QVariantList invitedIdentities(const QString &message, const QVariantMap &options) const;
+    ReplyMessage::Result calendarResponse(const QString &scope, const QVariantMap &values) const;
     ReplyMessage::Result responseDraft(const QString &operation, const QString &scope, const QVariantMap &values);
     void downloadNext();
     void finishTransfer(const QString &state);

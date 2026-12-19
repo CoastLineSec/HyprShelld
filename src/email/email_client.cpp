@@ -5,6 +5,8 @@
 #include "email_spelling.h"
 #include "message_link.h"
 #include "confirmation_event.h"
+#include "attachment_calendar.h"
+#include "email_rsvp.h"
 #include "application/mail_event.h"
 #include "application/mail_event_history.h"
 #include <QGuiApplication>
@@ -680,7 +682,7 @@ QVariantMap identityDirectory(const QVariant &value, const QString &profile)
 
 bool isResponse(QStringView operation)
 {
-    return operation == u"reply" || operation == u"replyAll" || operation == u"forward";
+    return operation == u"reply" || operation == u"replyAll" || operation == u"forward" || operation == u"calendarReply";
 }
 
 std::optional<ReplyMessage::Source> replySource(const QVariant &headers, const QString &body)
@@ -918,6 +920,8 @@ QString outboxIssue(const QString &code)
         return EmailClient::tr("Delivery was rejected. Return to drafts and review the addresses and content.");
     if (code == u"delivery-failed")
         return EmailClient::tr("Some recipients may not have received this message. Check your account before sending a new copy.");
+    if (code == u"invalid-calendar-reply")
+        return EmailClient::tr("Keep the original RSVP file, invited From address and organizer as the only recipient, or remove the RSVP file.");
     if (code == u"invalid-attachments")
         return EmailClient::tr("Check the saved attachments before trying again.");
     return EmailClient::tr("Check this message in Local drafts or the Outbox before trying again.");
@@ -1155,6 +1159,9 @@ EmailClient::EmailClient(QObject *parent)
 EmailClient::EmailClient(QDBusConnection connection, QObject *parent, EngineVerifier verifyEngine)
     : QObject(parent), connection_(std::move(connection)), verifyEngine_(std::move(verifyEngine))
 {
+    received_.setReplyIdentities([this](const QString &message, const QVariantMap &options) {
+        return invitedIdentities(message, options);
+    });
     received_.setCalendarBinding([this](const QVariantMap &event, const QString &id, bool external) {
         return bindCalendarProposal(event, id, external);
     });
@@ -1928,6 +1935,68 @@ QString EmailClient::newDraftId() const
     return QUuid::createUuid().toString(QUuid::WithoutBraces);
 }
 
+QVariantList EmailClient::invitedIdentities(const QString &message, const QVariantMap &options) const
+{
+    const auto source = messageSources_.value(message);
+    const auto scope = reading_.value(u"sourceScope"_s).toString();
+    const auto organizer = options.value(u"organizer"_s).toString();
+    if (!available() || !replySource_ || replySource_->sent || !calendarEligible(source)
+        || reading_.value(u"messageId"_s) != message || mailboxScopes_.value(source.profile) != scope
+        || !draftBindings_.contains(scope) || organizer.isEmpty()
+        || EmailRecipients::mailbox(replySource_->sender).address.compare(organizer, Qt::CaseInsensitive))
+        return {};
+    const auto attendees = options.value(u"attendees"_s).toStringList();
+    const auto directory = directories_.value(scope);
+    QVariantList matches;
+    for (const auto &entry : directory.value(u"identities"_s).toList()) {
+        const auto row = entry.toMap();
+        const auto address = row.value(u"address"_s).toString();
+        if (attendees.contains(address, Qt::CaseInsensitive))
+            matches.append(QVariantMap{{u"id"_s, row.value(u"id"_s)}, {u"address"_s, address}});
+    }
+    return matches;
+}
+
+void EmailClient::prepareCalendarReply(const QString &fileId, const QString &identityId, const QString &decision)
+{
+    requestDraft(u"calendarReply"_s, reading_.value(u"sourceScope"_s).toString(),
+        {{u"messageId"_s, reading_.value(u"messageId"_s)}, {u"fileId"_s, fileId},
+         {u"identityId"_s, identityId}, {u"decision"_s, decision}});
+}
+
+ReplyMessage::Result EmailClient::calendarResponse(const QString &scope, const QVariantMap &values) const
+{
+    const auto id = values.value(u"messageId"_s).toString();
+    const auto choice = values.value(u"decision"_s).toString();
+    const auto identity = values.value(u"identityId"_s).toString();
+    const auto data = received_.invitationBytes(scope, id, values.value(u"fileId"_s).toString());
+    if (values.size() != 4 || data.isEmpty() || scope != reading_.value(u"sourceScope"_s))
+        return {{}, tr("Reopen the invitation and select your response.")};
+    const auto options = calendarReplyOptions(data);
+    const auto identities = invitedIdentities(id, options);
+    const auto selected = std::ranges::find_if(identities, [&](const QVariant &entry) {
+        return entry.toMap().value(u"id"_s) == identity;
+    });
+    if (selected == identities.end())
+        return {{}, tr("Check that your invited address is still verified for this account.")};
+    const auto address = selected->toMap().value(u"address"_s).toString();
+    const auto organizer = options.value(u"organizer"_s).toString();
+    const auto bytes = calendarReply(data, address, choice);
+    if (bytes.isEmpty() || !EmailRsvp::matches(bytes, address, organizer, QString{}, QString{}))
+        return {{}, tr("This invitation cannot be answered safely.")};
+
+    const auto response = choice == u"accept" ? tr("Accepted") : choice == u"tentative" ? tr("Tentative") : tr("Declined");
+    const auto title = calendarPreview(data).value(u"title"_s).toString();
+    const auto text = tr("%1 — %2").arg(response, title);
+    const auto file = QVariantMap{{u"id"_s, EmailRsvp::attachmentId(bytes)},
+        {u"name"_s, EmailRsvp::fileName.toString()}, {u"data"_s, bytes}};
+    // A scheduling reply goes only to the organizer. Do not reuse the
+    // message's Reply-To, other attendees, signature or quoted conversation.
+    return {{{u"to"_s, organizer}, {u"cc"_s, QString{}}, {u"bcc"_s, QString{}},
+             {u"subject"_s, text}, {u"plainBody"_s, text}, {u"interrupted"_s, true},
+             {u"attachments"_s, QVariantList{file}}}, {}};
+}
+
 ReplyMessage::Result EmailClient::responseDraft(const QString &operation, const QString &scope,
                                                  const QVariantMap &values)
 {
@@ -1938,6 +2007,9 @@ ReplyMessage::Result EmailClient::responseDraft(const QString &operation, const 
         || sourceScope.isEmpty() || mailboxScopes_.value(messageSources_.value(messageId).profile) != sourceScope
         || !mailboxScopes_.values().contains(scope) || readCall_ || !pendingFiles_.isEmpty())
         return {{}, tr("Reopen the message and choose an active account.")};
+
+    if (operation == u"calendarReply")
+        return calendarResponse(scope, values);
 
     // The UI supplies only opaque IDs. Neither recipients nor quoted text
     // can be supplied by a message's HTML or a stale combined mailbox row.
@@ -2219,7 +2291,7 @@ void EmailClient::processDraft(const QString &operation, const QString &scope,
             // Persist the visible signature with the first recovery checkpoint.
             // Imported messages and copies already contain their complete text.
             const auto settings = identityRow(directory, sender).value(u"signature"_s).toMap();
-            if (settings.value(u"replies"_s).toBool()) {
+            if (operation != u"calendarReply" && settings.value(u"replies"_s).toBool()) {
                 auto body = draft->value(u"plainBody"_s).toString();
                 const int start = settings.value(u"placement"_s) == u"beforeQuote"_s ? 0 : int(body.size());
                 const auto block = EmailSignature::separator.toString() + settings.value(u"text"_s).toString();

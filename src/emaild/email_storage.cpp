@@ -1,4 +1,5 @@
 #include "email_storage.h"
+#include "outbound_message.h"
 #include "camel_imap_adapter.h"
 #include "email_attachment.h"
 #include "email_formatting.h"
@@ -3942,6 +3943,8 @@ preparedCopy(sqlite3 *db, QStringView id, const LocalDraft &draft,
              sender->address.compare(draft.identityAddress, Qt::CaseInsensitive) != 0)
       issue = QStringLiteral("invalid-identity");
   }
+  if (issue.isEmpty() && !validReplyAttachments(draft))
+    issue = QStringLiteral("invalid-calendar-reply");
   if (!issue.isEmpty())
     return {{}, {.state = issue == u"unavailable-identity" ? QStringLiteral("retryable")
                                                            : QStringLiteral("user-action"),

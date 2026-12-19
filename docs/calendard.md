@@ -139,7 +139,8 @@ with a simpler rule. Read-only explanations and calendar warnings identify
 unsupported data. A series that shifts all future occurrences using an advanced
 calendar rule may be omitted with a warning until another calendar application
 edits it; its saved data remains unchanged. Existing invitations remain read-only:
-Calendard does not send invitation messages or RSVP responses.
+Calendard does not send invitation messages or RSVP responses. You can
+[reply to eligible invitations in Emaild](emaild.md#review-a-calendar-invitation).
 
 ### Move or resize an event
 

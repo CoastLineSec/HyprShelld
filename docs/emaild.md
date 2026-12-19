@@ -635,6 +635,19 @@ the date goes to Calendard. The preview leaves your calendar untouched and
 sends no reply. An all-day event or a floating time keeps its original
 date. An ambiguous time or an unknown time zone disables the date button.
 
+For a meeting request, **Accept…**, **Tentative…** and **Decline…** appear
+when the organizer matches the message sender and an invited address matches
+a verified sending identity on the receiving account. This comparison
+cannot prove who sent the message. Check the organizer and select your
+invited address, then choose **Create draft**. Review and send the draft
+through the usual Outbox. Sending a response and saving a personal calendar
+copy are separate actions.
+
+Keep the generated `hyprshelld-rsvp.ics` file and the organizer as the
+only recipient. The file becomes the calendar response when sent. Removing
+it leaves an ordinary email. The exact filename is reserved for replies.
+Recurring meetings and invitations that require delegation are unsupported.
+
 The card supports single-event iCalendar files up to 128 KiB. Multi-event
 calendars and unsupported formats may show only text. If the event cannot be opened, choose **Save as…** and review
 the saved file in your preferred app. Meeting requests that the provider

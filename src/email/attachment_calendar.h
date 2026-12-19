@@ -10,4 +10,9 @@ namespace HyprShelld {
 [[nodiscard]] QVariantMap calendarMailDraft(const QByteArray &bytes);
 [[nodiscard]] QVariantMap calendarMailChange(const QByteArray &bytes);
 
+// Internal matching only. Do not expose the invited address list to the UI.
+[[nodiscard]] QVariantMap calendarReplyOptions(const QByteArray &bytes);
+[[nodiscard]] QByteArray calendarReply(const QByteArray &bytes, const QString &verifiedAddress,
+                                       const QString &decision);
+
 } // namespace HyprShelld

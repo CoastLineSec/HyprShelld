@@ -186,6 +186,7 @@ QVariantMap makePreview(QByteArray data, int page)
     }
 
     if (auto invitation = calendarPreview(data); !invitation.isEmpty()) {
+        invitation.insert(u"response"_s, calendarReplyOptions(data));
         auto draft = calendarMailDraft(data);
         if (draft.isEmpty())
             draft = calendarMailChange(data);
@@ -483,6 +484,9 @@ void EmailAttachments::preview(const QString &id, int page)
                 calendarDraft_ = content.take(u"proposal"_s).toMap();
                 calendarExternal_ = content.value(u"external"_s).toBool();
                 calendarId_ = id;
+                const auto options = content.take(u"response"_s).toMap();
+                if (!options.isEmpty() && replyIdentities_)
+                    content.insert(u"replyIdentities"_s, replyIdentities_(draftId_, options));
                 refreshCalendarStatus();
                 content.insert(u"canAdd"_s, !calendarDraft_.isEmpty());
                 content.insert(u"estimatedEnd"_s, calendarDraft_.value(u"estimatedEnd"_s).toBool());
@@ -526,6 +530,19 @@ void EmailAttachments::openCalendarDay()
     if (calendarBusy_ || calendarGeneration_ != generation_ || !isCalendardDate(calendarDate_))
         return;
     openCalendar({}, false);
+}
+
+QByteArray EmailAttachments::invitationBytes(const QString &scope, const QString &messageId, const QString &id) const
+{
+    if (id.isEmpty() || id != calendarId_ || calendarGeneration_ != generation_
+        || messageId != draftId_ || scope != scope_ || exporting_ || importing_)
+        return {};
+    for (const auto &entry : files_) {
+        const auto item = entry.toMap();
+        if (item.value(u"id"_s) == id)
+            return item.value(u"data"_s).toByteArray();
+    }
+    return {};
 }
 
 void EmailAttachments::addCalendarEvent(const QString &id)

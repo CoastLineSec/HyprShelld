@@ -1,10 +1,12 @@
 #include "attachment_calendar.h"
 #include "email_identity.h"
+#include "email_rsvp.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QLocale>
+#include <QSet>
 #include <QTimeZone>
 
 #include <libical/ical.h>
@@ -221,7 +223,86 @@ QVariantMap eventDraft(icalcomponent *event, const EventTime &start, const QStri
             {u"estimatedEnd"_s, estimated}};
 }
 
-enum class CalendarRequest { Preview, Create, Change };
+bool replyParticipant(icalproperty *field, const QString &address, bool attendee)
+{
+    if (!EmailRsvp::validMailbox(address))
+        return false;
+    QSet<icalparameter_kind> seen;
+    for (auto *parameter = icalproperty_get_first_parameter(field, ICAL_ANY_PARAMETER); parameter;
+         parameter = icalproperty_get_next_parameter(field, ICAL_ANY_PARAMETER)) {
+        const auto kind = icalparameter_isa(parameter);
+        if (seen.contains(kind))
+            return false;
+        seen.insert(kind);
+        switch (kind) {
+        case ICAL_CN_PARAMETER:
+        case ICAL_LANGUAGE_PARAMETER:
+        case ICAL_DIR_PARAMETER:
+            break; // Ignore presentation fields. No directory lookups.
+        case ICAL_EMAIL_PARAMETER:
+            if (address.compare(QString::fromUtf8(icalparameter_get_email(parameter)), Qt::CaseInsensitive) != 0)
+                return false;
+            break;
+        case ICAL_VALUE_PARAMETER:
+            if (icalparameter_get_value(parameter) != ICAL_VALUE_CALADDRESS)
+                return false;
+            break;
+        case ICAL_CUTYPE_PARAMETER:
+            if (icalparameter_get_cutype(parameter) != ICAL_CUTYPE_INDIVIDUAL)
+                return false;
+            break;
+        case ICAL_ROLE_PARAMETER: {
+            const auto role = icalparameter_get_role(parameter);
+            if (!attendee || (role != ICAL_ROLE_REQPARTICIPANT && role != ICAL_ROLE_OPTPARTICIPANT && role != ICAL_ROLE_CHAIR))
+                return false;
+            break;
+        }
+        case ICAL_PARTSTAT_PARAMETER: {
+            const auto state = icalparameter_get_partstat(parameter);
+            if (!attendee || (state != ICAL_PARTSTAT_NEEDSACTION && state != ICAL_PARTSTAT_ACCEPTED
+                && state != ICAL_PARTSTAT_DECLINED && state != ICAL_PARTSTAT_TENTATIVE))
+                return false;
+            break;
+        }
+        case ICAL_RSVP_PARAMETER:
+            if (!attendee || icalparameter_get_rsvp(parameter) != ICAL_RSVP_TRUE)
+                return false;
+            break;
+        default:
+            // Delegation, SENT-BY, group membership and unknown routing
+            // parameters cannot authorize a direct response.
+            return false;
+        }
+    }
+    return true;
+}
+
+QVariantMap replyRequest(icalcomponent *event, const QString &organizer, const QString &uid, int sequence)
+{
+    auto *host = icalcomponent_get_first_property(event, ICAL_ORGANIZER_PROPERTY);
+    if (!host || !replyParticipant(host, organizer, false) || icalcomponent_count_properties(event, ICAL_ATTENDEE_PROPERTY) > 256)
+        return {};
+    QSet<QString> seen;
+    QStringList attendees;
+    for (auto *field = icalcomponent_get_first_property(event, ICAL_ATTENDEE_PROPERTY); field;
+         field = icalcomponent_get_next_property(event, ICAL_ATTENDEE_PROPERTY)) {
+        const auto uri = QString::fromUtf8(icalproperty_get_attendee(field));
+        if (!uri.startsWith(u"mailto:", Qt::CaseInsensitive))
+            continue;
+        const auto address = uri.mid(7);
+        const auto key = address.toLower();
+        if (seen.contains(key))
+            return {};
+        seen.insert(key);
+        if (address.compare(organizer, Qt::CaseInsensitive) != 0 && replyParticipant(field, address, true))
+            attendees.append(address);
+    }
+    if (attendees.isEmpty())
+        return {};
+    return {{u"organizer"_s, organizer}, {u"attendees"_s, attendees}, {u"uid"_s, uid}, {u"sequence"_s, sequence}};
+}
+
+enum class CalendarRequest { Preview, Create, Change, Reply };
 
 QVariantMap readCalendar(const QByteArray &bytes, CalendarRequest request)
 {
@@ -293,13 +374,22 @@ QVariantMap readCalendar(const QByteArray &bytes, CalendarRequest request)
     }
     if (request != CalendarRequest::Preview) {
         const bool change = request == CalendarRequest::Change;
-        if (change != (cancelled || sequence > 0) || (change && organizer.isEmpty()))
+        const bool reply = request == CalendarRequest::Reply;
+        if (reply) {
+            if (cancelled || method != ICAL_METHOD_REQUEST || organizer.isEmpty())
+                return {};
+        } else if (change != (cancelled || sequence > 0) || (change && organizer.isEmpty())) {
             return {};
+        }
         if (status != ICAL_STATUS_NONE && (cancelled ? status != ICAL_STATUS_CANCELLED
             : status != ICAL_STATUS_CONFIRMED && status != ICAL_STATUS_TENTATIVE))
             return {};
         auto draft = eventDraft(event, start, title, location, organizer, cancelled, sequence);
-        if (change && !cancelled && !draft.isEmpty()) {
+        if (draft.isEmpty())
+            return {};
+        if (reply)
+            return replyRequest(event, organizer, draft.value(u"invitationUid"_s).toString(), sequence);
+        if (change && !cancelled) {
             draft.insert(u"action"_s, u"update"_s);
             draft.insert(u"sequence"_s, sequence);
         }
@@ -330,6 +420,29 @@ QVariantMap calendarMailDraft(const QByteArray &bytes)
 QVariantMap calendarMailChange(const QByteArray &bytes)
 {
     return readCalendar(bytes, CalendarRequest::Change);
+}
+
+QVariantMap calendarReplyOptions(const QByteArray &bytes)
+{
+    const auto request = readCalendar(bytes, CalendarRequest::Reply);
+    if (request.isEmpty())
+        return {};
+    return {{u"organizer"_s, request.value(u"organizer"_s)}, {u"attendees"_s, request.value(u"attendees"_s)}};
+}
+
+QByteArray calendarReply(const QByteArray &bytes, const QString &verifiedAddress, const QString &decision)
+{
+    const auto state = decision == u"accept" ? u"ACCEPTED"_s
+        : decision == u"tentative" ? u"TENTATIVE"_s : decision == u"decline" ? u"DECLINED"_s : QString{};
+    if (state.isEmpty() || !EmailRsvp::validMailbox(verifiedAddress))
+        return {};
+    // Reparse the exact attachment at action time. Never build a response
+    // from the preview labels or an address supplied by the invitation UI.
+    const auto request = readCalendar(bytes, CalendarRequest::Reply);
+    if (!request.value(u"attendees"_s).toStringList().contains(verifiedAddress, Qt::CaseInsensitive))
+        return {};
+    return EmailRsvp::encode(request.value(u"uid"_s).toString(), request.value(u"sequence"_s).toInt(),
+                             request.value(u"organizer"_s).toString(), verifiedAddress, state, QDateTime::currentDateTimeUtc());
 }
 
 } // namespace HyprShelld

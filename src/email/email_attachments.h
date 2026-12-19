@@ -64,6 +64,9 @@ public:
     [[nodiscard]] bool calendarBusy() const { return calendarBusy_; }
     [[nodiscard]] QString calendarError() const { return calendarError_; }
     Q_INVOKABLE void openCalendarDay();
+    using ReplyIdentities = std::function<QVariantList(const QString &, const QVariantMap &)>;
+    void setReplyIdentities(ReplyIdentities lookup) { replyIdentities_ = std::move(lookup); }
+    QByteArray invitationBytes(const QString &scope, const QString &messageId, const QString &id) const;
     using CalendarBinding = std::function<QVariantMap(const QVariantMap &, const QString &, bool)>;
     void setCalendarBinding(CalendarBinding bind) { bindCalendar_ = std::move(bind); }
     Q_PROPERTY(bool eventAdded READ eventAdded NOTIFY calendarChanged)
@@ -107,6 +110,7 @@ private:
     quint64 calendarGeneration_ = 0;
     void openCalendar(const QVariantMap &draft, bool external);
     QString calendarDate_;
+    ReplyIdentities replyIdentities_;
     CalendarBinding bindCalendar_;
     bool eventAdded_ = false;
     QString calendarId_;

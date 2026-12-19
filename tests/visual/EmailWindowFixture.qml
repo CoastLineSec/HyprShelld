@@ -202,6 +202,8 @@ ApplicationWindow {
         }
         property var reading: ({})
         property int calendarRequests: 0
+        property var invitationIdentities: []
+        function prepareCalendarReply(fileId, identityId, decision) { ++calendarRequests; }
         function reviewCalendarSuggestion(id) { ++calendarRequests; }
         function dismissCalendarSuggestion(id) { ++calendarRequests; }
         property int openedLinks: 0
@@ -265,6 +267,7 @@ ApplicationWindow {
                 if (id === "invitation")
                     previewReady(id, {
                         kind: "calendar", canAdd: true, method: "Invitation", title: "Saturday print workshop",
+                        replyIdentities: fakeMail.invitationIdentities,
                         date: "2027-03-13", time: "Saturday, March 13, 2027 · 10:30 AM EDT",
                         location: "Lakeside Print Studio · Room 203", organizer: "avery@example.test",
                         text: "Saturday print workshop · Lakeside Print Studio"

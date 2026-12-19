@@ -2,6 +2,7 @@
 #include "emaild/email_quiescence_recovery.h"
 #include "emaild/email_storage.h"
 #include "email_attachment.h"
+#include "email_rsvp.h"
 #include "email_search.h"
 
 #include <QDir>
@@ -274,6 +275,7 @@ private slots:
   void discardDraftSelectionIsAtomic();
   void draftScopeAndOutboxProtection();
   void reviewedQueueIsAtomicAndReplaySafe();
+  void calendarReplyBoundToReviewedEnvelope();
   void queuedSenderRequiresExplicitRetry();
   void outboxPagesAndLegacyRecovery();
   void submissionRequiresUnchangedPrivateEnvelope();
@@ -1574,6 +1576,45 @@ void EmaildStorageTest::reviewedQueueIsAtomicAndReplaySafe() {
   QVERIFY(!storage.cancelOutbox(scope, key).ok());
   QVERIFY(!storage.retryOutbox(scope, key).ok());
   QCOMPARE(storage.listOutbox(scope, 0).entries.first().outboxId, second);
+}
+
+void EmaildStorageTest::calendarReplyBoundToReviewedEnvelope() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath(QStringLiteral("emaild")));
+  auto profile = binding();
+  profile.adapterKind = QStringLiteral("fastmail-jmap-mail");
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  const auto alias = Identity::make(u"store", u"sales@example.test").value();
+  QVERIFY(storage.replaceIdentities(scope, {alias}, true).ok());
+  LocalDraft draft{.draftId = id()};
+  draft.to = QStringLiteral("host@example.test");
+  draft.identityId = alias.id;
+  draft.identitySpecified = true;
+  draft.subject = QStringLiteral("Accepted");
+  const auto data = HyprShelld::EmailRsvp::encode(QStringLiteral("dinner@example.test"), 3, draft.to,
+      alias.address, QStringLiteral("ACCEPTED"), QDateTime::currentDateTimeUtc());
+  const auto file = HyprShelld::EmailRsvp::attachmentId(data);
+  draft.attachments = QVector<DraftAttachment>{{file, HyprShelld::EmailRsvp::fileName.toString(), data}};
+  QCOMPARE(storage.saveDraft(scope, draft).revision, 1ULL);
+  storage.close();
+  QVERIFY(storage.open().ok());
+  const auto first = storage.reviewDraft(scope, {draft.draftId, 1});
+  QCOMPARE(first.entry.state, u"ready");
+  QCOMPARE(first.entry.draft.attachments->first().data.value(), data);
+  draft.attachments = QVector<DraftAttachment>{{file, {}, std::nullopt}};
+  draft.revision = 1;
+  draft.bcc = QStringLiteral("other@example.test");
+  QCOMPARE(storage.saveDraft(scope, draft).revision, 2ULL);
+  QCOMPARE(storage.reviewDraft(scope, {draft.draftId, 2}).entry.issue, u"invalid-calendar-reply");
+  QCOMPARE(storage.queueDraft(scope, {draft.draftId, 2}).entry.issue, u"invalid-calendar-reply");
+  draft.revision = 2;
+  draft.bcc.clear();
+  draft.to = QStringLiteral("another@example.test");
+  QCOMPARE(storage.saveDraft(scope, draft).revision, 3ULL);
+  QCOMPARE(storage.queueDraft(scope, {draft.draftId, 3}).entry.issue, u"invalid-calendar-reply");
+  QVERIFY(storage.listOutbox(scope, 0).entries.isEmpty());
 }
 
 void EmaildStorageTest::queuedSenderRequiresExplicitRetry() {

@@ -96,6 +96,7 @@ TestCase {
                     rows.push({tag: state + "-" + style + "-" + layout, mode, state, style, layout});
                 rows.push({tag: "attachment-warning-" + style + "-" + layout, mode, state: "attachment-warning", style, layout});
                 rows.push({tag: "invitation-" + style + "-" + layout, mode, state: "invitation", style, layout});
+                rows.push({tag: "rsvp-" + style + "-" + layout, mode, state: "rsvp", style, layout});
                 rows.push({tag: "confirmation-" + style + "-" + layout, mode, state: "confirmation", style, layout});
                 rows.push({tag: "links-" + style + "-" + layout, mode, state: "links", style, layout});
                 rows.push({tag: "reply-" + style + "-" + layout, mode, state: "reply", style, layout});
@@ -490,7 +491,7 @@ TestCase {
         const junkReview = ["junk", "not-junk"].includes(data.state);
         const junkFolder = ["not-junk", "all-junk"].includes(data.state);
         const managing = junkReview || ["flags", "flag-retry", "organize", "move", "undo"].includes(data.state);
-        const withFiles = ["received", "attachment-warning", "invitation", "reply", "sender", "review", "outbox", "confirm", "undo-send", "scheduled"].includes(data.state);
+        const withFiles = ["received", "attachment-warning", "invitation", "rsvp", "reply", "sender", "review", "outbox", "confirm", "undo-send", "scheduled"].includes(data.state);
         const window = createTemporaryObject(harness, testCase, {
             width: data.layout === "wide" ? 1240 : 480,
             height: data.layout === "wide" ? 820 : withFiles || data.state === "confirmation" ? 760 : data.layout === "minimum" ? 480 : 620
@@ -752,7 +753,7 @@ TestCase {
                 tryVerify(() => findChild(window, "emailDraftBody") !== null);
                 compare(findChild(window, "emailSaveStatus").text, "Recovered");
             }
-        } else if (conversation || searching || managing || junkFolder || ["headers", "unified", "alias", "sent", "reading", "cached", "retry", "received", "attachment-warning", "invitation", "confirmation", "links", "reply", "sender", "new-message", "compose-account"].includes(data.state)) {
+        } else if (conversation || searching || managing || junkFolder || ["headers", "unified", "alias", "sent", "reading", "cached", "retry", "received", "attachment-warning", "invitation", "rsvp", "confirmation", "links", "reply", "sender", "new-message", "compose-account"].includes(data.state)) {
             const sent = data.state === "sent";
             const alias = ["alias", "cached"].includes(data.state);
             const compose = ["new-message", "compose-account"].includes(data.state);
@@ -770,7 +771,7 @@ TestCase {
                 profileId: "unified-" + kind, accountName: ["All Inboxes", "All Sent", "All Trash", "All Junk"][index],
                 unified: true, role: kind, syncEligible: true
             })));
-            window.mail.profiles = compose || data.state === "sender" ? rows.map(row => row.unified ? row : senderProfile(row)) : rows;
+            window.mail.profiles = compose || ["sender", "rsvp"].includes(data.state) ? rows.map(row => row.unified ? row : senderProfile(row)) : rows;
             window.mail.folders = unified ? [{profileId, folderId, name: rows.find(row => row.profileId === profileId).accountName, role}]
                 : folders().filter(folder => folder.profileId === profileId)
                     .map(folder => Object.assign({}, folder, {unread: folder.role === "inbox" ? 2 : 0}))
@@ -1026,7 +1027,9 @@ TestCase {
                     verify(p.y >= -0.5 && p.y + item.height <= window.height + 0.5, key);
                 }
                 compare(window.mail.calendarRequests, 0);
-            } else if (data.state === "invitation") {
+            } else if (data.state === "invitation" || data.state === "rsvp") {
+                if (data.state === "rsvp")
+                    window.mail.invitationIdentities = window.mail.profiles.find(row => row.profileId === "coastline").identities.slice(0, 2);
                 const file = {id: "invitation", name: "Print workshop.ics", mimeType: "text/calendar",
                     size: 1271, downloadable: true};
                 window.mail.reading = {messageId: "design", state: "loaded", sourceScope: "coastline",
@@ -1049,6 +1052,25 @@ TestCase {
                     const point = item.mapToItem(window.captureRoot, 0, 0);
                     verify(point.x >= -0.5 && point.x + item.width <= window.width + 0.5);
                     verify(point.y >= -0.5 && point.y + item.height <= window.height + 0.5);
+                }
+                if (data.state === "rsvp") {
+                    for (const name of ["accept", "tentative", "decline"]) {
+                        const choice = findChild(dialog, "emailInvitation-" + name);
+                        verify(choice.visible && choice.enabled && !choice.contentItem.truncated);
+                    }
+                    findChild(dialog, "emailInvitation-accept").click();
+                    const response = findChild(window, "emailRsvpDialog");
+                    tryCompare(response, "opened", true);
+                    findChild(response, "emailRsvpIdentity").activated(1);
+                    verify(waitForRendering(response.contentItem));
+                    for (const key of ["Title", "Organizer", "Identity", "Disclosure", "Cancel", "Create"]) {
+                        const item = findChild(response, "emailRsvp" + key);
+                        verify(item.visible && item.enabled, key);
+                        const p = item.mapToItem(window.captureRoot, 0, 0);
+                        verify(p.x >= -0.5 && p.x + item.width <= window.width + 0.5, key);
+                        verify(p.y >= -0.5 && p.y + item.height <= window.height + 0.5, key);
+                    }
+                    compare(window.mail.calendarRequests, 0);
                 }
             } else if (withFiles) {
                 const attachments = [

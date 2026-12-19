@@ -10,6 +10,10 @@ Item {
 
     property var contactBook: null
     required property var mail
+    property bool reviewingReply: false
+    signal calendarReplyRequested(string fileId, string decision, var content)
+    property string previewSource: ""
+    readonly property string currentSource: JSON.stringify([mail.reading?.sourceScope, mail.reading?.messageId])
     readonly property var store: mail.receivedStore
     readonly property var files: Array.from(mail.reading?.attachments || [])
     readonly property var copies: Array.from(store.items)
@@ -225,6 +229,7 @@ Item {
                                 Accessible.description: entry.copy?.warning || ""
                                 onClicked: {
                                     root.lastAction = preview;
+                                    root.previewSource = root.currentSource;
                                     viewer.showFile(entry.copy);
                                 }
                             }
@@ -317,6 +322,14 @@ Item {
     EmailAttachmentViewer {
         id: viewer
         calendarEligible: root.mail.reading?.calendarEligible === true
+        reviewingReply: root.reviewingReply
+        replyAvailable: !!root.mail.prepareCalendarReply && root.mail.available && root.mail.reading?.replyReady === true
+            && !!root.mail.reading?.sourceScope && root.previewSource === root.currentSource
+            && root.copies.some(copy => copy.id === viewer.file.id)
+        onCalendarReplyRequested: (fileId, decision, content) => {
+            if (viewer.offerReply && !viewer.reviewingReply)
+                root.calendarReplyRequested(fileId, decision, content);
+        }
         contactBook: root.contactBook
         store: root.store
         saver: exporter

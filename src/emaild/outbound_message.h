@@ -37,6 +37,8 @@ struct OutboundMessage final {
   QList<EmailMime::Attachment> files;
 };
 
+[[nodiscard]] bool validReplyAttachments(const LocalDraft &draft);
+
 [[nodiscard]] std::optional<OutboundMessage>
 prepareMessage(const LocalDraft &draft, QStringView outboxId, qint64 createdUtcMs);
 
