@@ -33,7 +33,7 @@ inline std::optional<Query> parse(const QVariantMap &input) {
   Query query;
   auto &fields = query.fields;
   bool constrained = false;
-  for (const auto &key : {u"text"_s, u"sender"_s, u"recipient"_s, u"subject"_s,
+  for (const auto &key : {u"text"_s, u"exclude"_s, u"sender"_s, u"recipient"_s, u"subject"_s,
                           u"profileId"_s, u"folderId"_s, u"fromDate"_s, u"toDate"_s}) {
     const auto value = input.value(key, QString{});
     if (value.metaType().id() != QMetaType::QString)
@@ -83,6 +83,9 @@ inline std::optional<Query> parse(const QVariantMap &input) {
       || (fields.value(u"profileId"_s).toString().isEmpty()
           && !fields.value(u"folderId"_s).toString().isEmpty()))
     return {};
+  // Preserve the canonical form of searches saved before exclusions.
+  if (fields.value(u"exclude"_s).toString().isEmpty())
+    fields.remove(u"exclude"_s);
   return query;
 }
 

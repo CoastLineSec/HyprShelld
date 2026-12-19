@@ -208,6 +208,15 @@ private slots:
       for (int i = 0; i < 5; ++i)
         QCOMPARE(page.hits.at(i).message.uid, quint64(41'000 - 10'000 * i));
     });
+    const MessageSearch excluded{.exclude = QStringLiteral("STATUS UPDATE 50000")};
+    measure("exclude-phrase", [&](const ProfileScope &scope) {
+      const auto page = store.searchMessages(scope, excluded, pageSize);
+      QVERIFY2(page.ok(), qPrintable(page.detail));
+      QCOMPARE(page.hits.size(), pageSize);
+      QCOMPARE(page.hits.first().message.uid, messageCount - 1);
+      QCOMPARE(page.hits.last().message.uid, messageCount - pageSize);
+      QVERIFY(page.hits.first().snippet.isEmpty());
+    });
     const MessageSearch advanced{.sender = QStringLiteral("dispatch"),
                                  .recipient = QStringLiteral("operations"),
                                  .subject = QStringLiteral("status"),

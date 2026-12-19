@@ -377,7 +377,7 @@ TestCase {
             .concat(profiles().map(senderProfile));
         mail.folders = [{profileId, folderId: profileId, name: names.inbox, role: "inbox"}];
         mail.smartMailboxes = [
-            {id: "studio", name: "Studio proofs", revision: 2, query: {text: "proofs", attachments: true}},
+            {id: "studio", name: "Studio proofs", revision: 2, query: {text: "proofs", exclude: "draft", attachments: true}},
             {id: "unread", name: "Unread from Avery", revision: 1, query: {sender: "Avery", unread: true}}
         ];
         tryCompare(window.view, "selectedProfileId", profileId);
@@ -404,7 +404,7 @@ TestCase {
             tryCompare(list, "count", 3);
             tryVerify(() => !!list.itemAtIndex(0)?.snippet);
             compare(findChild(window, "emailMessageListTitle").text, "Studio proofs");
-            compare(findChild(window, "emailSearchScope").text, "All accounts · Attachments");
+            compare(findChild(window, "emailSearchScope").text, "All accounts · Excludes “draft” · Attachments");
             if (!window.view.compact) {
                 window.view.selectMessage("design");
                 mail.reading = {messageId: "design", state: "cached", sourceScope: "coastline",
@@ -416,6 +416,7 @@ TestCase {
         tryCompare(dialog, "opened", true);
         compare(findChild(dialog, "emailSmartMailboxName").text, "Studio proofs");
         compare(findChild(dialog, "emailSearchTerms").text, "proofs");
+        compare(findChild(dialog, "emailSearchExclude").text, "draft");
         verify(findChild(dialog, "emailSearchAttachments").checked);
         verify(findChild(dialog, "emailApplySearch").enabled);
         const remove = findChild(dialog, "emailDeleteSmartMailbox");
@@ -832,6 +833,7 @@ TestCase {
                     const dialog = findChild(window, "emailSearchDialog");
                     tryCompare(dialog, "opened", true);
                     findChild(dialog, "emailSearchFromDate").text = "2026-11-01";
+                    findChild(dialog, "emailSearchExclude").text = "cancelled";
                     findChild(dialog, "emailSearchToDate").text = "2026-12-17";
                     findChild(dialog, "emailSearchAttachments").click();
                     if (data.state === "history") {
@@ -840,6 +842,13 @@ TestCase {
                     }
                     wait(ControlMetrics.popupDuration);
                     const action = findChild(dialog, data.state === "filters" ? "emailApplySearch" : "emailClearSearchHistory");
+                    if (data.state === "filters") {
+                        const excluded = findChild(dialog, "emailSearchExclude");
+                        verify(excluded.visible && excluded.enabled);
+                        const p = excluded.mapToItem(window.captureRoot, 0, 0);
+                        verify(p.x >= -0.5 && p.x + excluded.width <= window.width + 0.5);
+                        verify(p.y >= -0.5 && p.y + excluded.height <= window.height + 0.5);
+                    }
                     verify(action.enabled && action.visible);
                     const point = action.mapToItem(window.captureRoot, 0, 0);
                     verify(point.x >= -0.5 && point.x + action.width <= window.width + 0.5);

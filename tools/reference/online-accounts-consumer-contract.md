@@ -241,7 +241,10 @@ and a single catalog transaction. They do not require background access.
 
 ListSearchFolders checks the selected account receipt and generation before
 returning selectable local folder IDs and names. SearchMessages accepts
-literal text and filters from the verified EmailApp1 owner. An optional
+literal text and filters from the verified EmailApp1 owner. The optional
+exclude phrase checks the same headers and, when enabled, cached text.
+Exclusions apply before paging. A matching copy under another selectable
+label excludes that message in an all-folder search. An optional
 profile ID restricts the search to that active profile. A folder ID also
 requires its profile. Dates use local midnight boundaries with an exclusive
 upper limit on the following day. The engine checks the active bindings at

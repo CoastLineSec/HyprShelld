@@ -7275,13 +7275,15 @@ MessageSearchResult searchPage(sqlite3 *db, quint64 generation, bool native,
   // different label. Apply the page boundary after picking one native message.
   const bool deduplicate = native && folderId.isEmpty();
   const bool bodies = search.includeBody && !search.text.isEmpty();
+  const bool excluding = !search.exclude.isEmpty();
+  const bool excludeBodies = search.includeBody && excluding;
   QByteArray sql = "SELECT id FROM (SELECT m.rowid AS id,m.message_id,m.internal_date_utc_ms";
   if (deduplicate)
     sql += ",row_number() OVER(PARTITION BY m.imap_uid ORDER BY m.internal_date_utc_ms DESC,"
            "(f.special_use='inbox') DESC,m.message_id) AS occurrence";
   sql += " FROM messages m JOIN folders f ON m.folder_id=f.folder_id "
          "AND m.binding_generation=f.binding_generation ";
-  if (bodies || search.attachments)
+  if (bodies || search.attachments || excludeBodies)
     sql += "LEFT JOIN message_text t ON t.message_id=m.message_id ";
   sql += "WHERE m.binding_generation=?1 AND m.imap_uid>0 AND f.selectable=1 "
          "AND f.uid_validity>0 AND m.internal_date_utc_ms>=?2 "
@@ -7292,7 +7294,23 @@ MessageSearchResult searchPage(sqlite3 *db, quint64 generation, bool native,
       !search.recipient.isEmpty() || search.attachments) {
     sql += "AND mail_matches(m.sender,m.subject,m.recipients,";
     sql += bodies ? "t.plain_text," : "NULL,";
-    sql += search.attachments ? "t.attachment_info)" : "NULL)";
+    sql += search.attachments ? "t.attachment_info) " : "NULL) ";
+  }
+  if (excluding) {
+    sql += "AND NOT mail_excludes(m.sender,m.subject,m.recipients,";
+    sql += excludeBodies ? "t.plain_text,NULL) " : "NULL,NULL) ";
+    if (deduplicate) {
+      // The only cached body may belong to a different label. Probe its
+      // native ID index without collecting the IDs of every excluded row.
+      sql += "AND (m.native_id='' OR NOT EXISTS (SELECT 1 FROM messages x "
+             "CROSS JOIN folders xf ON x.folder_id=xf.folder_id AND x.binding_generation=xf.binding_generation ";
+      if (excludeBodies)
+        sql += "LEFT JOIN message_text xt ON xt.message_id=x.message_id ";
+      sql += "WHERE x.native_id<>'' AND x.native_id=m.native_id AND x.message_id<>m.message_id "
+             "AND x.binding_generation=?1 AND x.imap_uid>0 AND xf.selectable=1 "
+             "AND xf.uid_validity>0 AND mail_excludes(x.sender,x.subject,x.recipients,";
+      sql += excludeBodies ? "xt.plain_text,NULL)))" : "NULL,NULL)))";
+    }
   }
   sql += ") WHERE ";
   if (deduplicate)
@@ -7306,10 +7324,14 @@ MessageSearchResult searchPage(sqlite3 *db, quint64 generation, bool native,
   auto folded = search;
   for (auto *term : {&folded.text, &folded.sender, &folded.subject, &folded.recipient})
     *term = term->toCaseFolded();
+  // Run exactly the same Unicode and literal matching for the excluded phrase.
+  MessageSearch excluded{.text = search.exclude.toCaseFolded(), .includeBody = search.includeBody};
   Statement page;
   Statement item;
   if (sqlite3_create_function(db, "mail_matches", 5, SQLITE_UTF8 | SQLITE_DIRECTONLY,
                               &folded, mailMatches, nullptr, nullptr) != SQLITE_OK ||
+      (excluding && sqlite3_create_function(db, "mail_excludes", 5, SQLITE_UTF8 | SQLITE_DIRECTONLY,
+                                             &excluded, mailMatches, nullptr, nullptr) != SQLITE_OK) ||
       !page.prepare(db, sql.constData()) ||
       !bindUnsigned(page.get(), 1, generation) ||
       !bindUnsigned(page.get(), 2, search.fromUtcMs) ||
@@ -7355,11 +7377,13 @@ MessageSearchResult EmailStorage::searchMessages(
     const ProfileScope &scope, const MessageSearch &search, qsizetype limit,
     qint64 beforeUtcMs, QStringView beforeMessageId, CancellationCheck cancelled) const {
   if (!validSingleLine(search.text, 256) || !validSingleLine(search.sender, 256) ||
+      !validSingleLine(search.exclude, 256) || search.exclude != search.exclude.trimmed() ||
       !validSingleLine(search.recipient, 256) || !validSingleLine(search.subject, 256) ||
       (!search.folderId.isEmpty() && !validUuid(search.folderId)) ||
       search.fromUtcMs < 0 || search.untilUtcMs < 0 ||
       (search.untilUtcMs && search.fromUtcMs >= search.untilUtcMs) ||
-      (search.text.isEmpty() && search.sender.isEmpty() && search.recipient.isEmpty() &&
+      (search.text.isEmpty() && search.exclude.isEmpty() &&
+       search.sender.isEmpty() && search.recipient.isEmpty() &&
        search.subject.isEmpty() && !search.fromUtcMs && !search.untilUtcMs &&
        !search.attachments && !search.starred && !search.unread) ||
       beforeUtcMs < 0 || (beforeMessageId.isEmpty() ? beforeUtcMs != 0

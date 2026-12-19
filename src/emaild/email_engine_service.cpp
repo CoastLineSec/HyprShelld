@@ -1435,6 +1435,7 @@ QVariantMap EmailEngineService::SearchMessages(
   const auto profileId = fields.value(u"profileId"_s).toString();
   const MessageSearch search{
       .text = fields.value(u"text"_s).toString(),
+      .exclude = fields.value(u"exclude"_s).toString(),
       .sender = fields.value(u"sender"_s).toString(),
       .recipient = fields.value(u"recipient"_s).toString(),
       .subject = fields.value(u"subject"_s).toString(),

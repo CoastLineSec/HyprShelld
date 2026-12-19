@@ -32,7 +32,7 @@ ShellAppDialog {
         if (needsFolders(profileId) && profiles.some(row => row.profileId === profileId))
             mail.loadSearchFolders(profileId);
     }
-    readonly property bool hasCriteria: !!(terms.text.trim() || sender.text.trim() || recipient.text.trim()
+    readonly property bool hasCriteria: !!(terms.text.trim() || excluded.text.trim() || sender.text.trim() || recipient.text.trim()
         || subject.text.trim() || fromDate.text || toDate.text || unread.checked || starred.checked || attachments.checked)
     readonly property string error: externalFolders && mail.searchFoldersError ? mail.searchFoldersError
         : missingScope && !loadingFolders ? qsTr("Choose an available account and folder.")
@@ -104,6 +104,7 @@ ShellAppDialog {
         const selected = query.folderId && foldersFor(query.profileId).find(row => row.folderId === query.folderId);
         return [query.profileId ? account?.accountName || qsTr("Saved account") : qsTr("All accounts"),
             query.folderId ? selected?.name || qsTr("Saved folder") : "",
+            query.exclude ? qsTr("Excludes “%1”").arg(query.exclude) : "",
             query.sender ? qsTr("From %1").arg(query.sender) : "",
             query.recipient ? qsTr("To %1").arg(query.recipient) : "",
             query.subject ? qsTr("Subject %1").arg(query.subject) : "",
@@ -116,6 +117,7 @@ ShellAppDialog {
         profileId = query.profileId || "";
         folderId = query.folderId || "";
         terms.text = query.text || "";
+        excluded.text = query.exclude || "";
         sender.text = query.sender || "";
         recipient.text = query.recipient || "";
         subject.text = query.subject || "";
@@ -147,6 +149,8 @@ ShellAppDialog {
             subject: subject.text.trim(), fromDate: fromDate.text, toDate: toDate.text,
             profileId, folderId, unread: unread.checked, starred: starred.checked,
             attachments: attachments.checked, includeBody: body.checked};
+        if (excluded.text.trim())
+            query.exclude = excluded.text.trim();
         if (saving) {
             attempted = true;
             mail.saveSmartMailbox(mailbox?.id || "", mailbox?.revision || 0, mailboxName.text.trim(), query);
@@ -162,6 +166,13 @@ ShellAppDialog {
         color: ShellTheme.onSurface
         font.weight: Font.Medium
         font.pixelSize: 13
+    }
+    component Phrase: ShellSearchField {
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        maximumLength: 256
+        placeholderText: qsTr("Words or phrase")
+        onAccepted: root.submit()
     }
     component Entry: ShellTextField {
         Layout.fillWidth: true
@@ -214,21 +225,25 @@ ShellAppDialog {
                     font.pixelSize: 12
                     text: qsTr("These filters stay on this device even when search history is off.")
                 }
-                ShellSearchField {
-                    id: terms
-                    objectName: "emailSearchTerms"
-                    Layout.fillWidth: true
-                    maximumLength: 256
-                    placeholderText: qsTr("Words or phrase")
-                    Accessible.name: placeholderText
-                    onAccepted: root.submit()
-                }
                 GridLayout {
                     Layout.fillWidth: true
                     columns: 2
                     uniformCellWidths: true
                     columnSpacing: 10
                     rowSpacing: 6
+                    Caption { text: qsTr("Contains") }
+                    Caption { text: qsTr("Doesn’t contain") }
+                    Phrase {
+                        id: terms
+                        objectName: "emailSearchTerms"
+                        Accessible.name: qsTr("Contains")
+                    }
+                    Phrase {
+                        id: excluded
+                        objectName: "emailSearchExclude"
+                        Accessible.name: qsTr("Doesn’t contain")
+                        Accessible.description: qsTr("Skip messages containing this phrase, ignoring case.")
+                    }
                     Caption { text: qsTr("Account") }
                     Caption { text: qsTr("Folder") }
                     ShellComboBox {

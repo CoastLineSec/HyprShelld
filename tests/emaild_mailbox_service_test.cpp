@@ -597,7 +597,8 @@ void EmaildMailboxServiceTest::smartMailboxesUseLiveScopedSearch() {
   });
   QVERIFY(engine.registerObject(emailObjectPath, &service,
       QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals));
-  const QVariantMap query{{"sender", "avery"}, {"profileId", work.profileId}, {"folderId", office}};
+  const QVariantMap query{{"sender", "avery"}, {"exclude", "  Shipping  "},
+                          {"profileId", work.profileId}, {"folderId", office}};
   auto invalid = query;
   invalid["folderId"] = home;
   QVERIFY(call("SaveSmartMailbox", {QString{}, 0ULL, "Private", invalid}).contains("error"));
@@ -619,6 +620,7 @@ void EmaildMailboxServiceTest::smartMailboxesUseLiveScopedSearch() {
   QVERIFY(client.openSmartMailbox(key));
   QTRY_VERIFY(!client.busy() && client.messages().size() == 1);
   QCOMPARE(client.messages().first().toMap().value("messageId"), second);
+  QCOMPARE(client.searchQuery().value("exclude").toString(), u"Shipping"_s);
   QVERIFY(client.searchHistory().isEmpty());
   QSignalSpy saved(&client, &HyprShelld::EmailClient::smartMailboxSaved);
   client.saveSmartMailbox(key, 1, u"Both"_s, {{"unread", true}});
@@ -671,6 +673,18 @@ void EmaildMailboxServiceTest::searchesBoundedLocalMailAcrossAccounts() {
   const auto next = last.value("messages").toList().value(0).toMap();
   QCOMPARE(next.value("messageId").toString(), qMax(first, second));
   QVERIFY(row.value("accountName") != next.value("accountName"));
+  auto narrowed = query;
+  narrowed["exclude"] = "WORKSHOP";
+  const auto remaining = search(narrowed, 1);
+  QCOMPARE(remaining.value("messages").toList().size(), 1);
+  QCOMPARE(remaining.value("messages").toList().first().toMap().value("messageId"), second);
+  QVERIFY(!remaining.value("hasMore").toBool());
+  narrowed["includeBody"] = false;
+  QCOMPARE(search(narrowed).value("messages").toList().size(), 2);
+  const auto hidden = search({{"exclude", "fixture"}});
+  QCOMPARE(hidden.value("state").toString(), QStringLiteral("ready"));
+  QVERIFY(hidden.value("messages").toList().isEmpty());
+  QVERIFY(search({{"exclude", false}}).contains("error"));
   const auto body = search({{"text", "WORKSHOP"}}).value("messages").toList();
   QCOMPARE(body.size(), 1);
   const auto match = body.first().toMap();

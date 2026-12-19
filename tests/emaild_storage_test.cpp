@@ -2,6 +2,7 @@
 #include "emaild/email_quiescence_recovery.h"
 #include "emaild/email_storage.h"
 #include "email_attachment.h"
+#include "email_search.h"
 
 #include <QDir>
 #include <QDirIterator>
@@ -335,6 +336,7 @@ private slots:
   void pagesLargeMailboxAcrossMigration();
   void cachedTextSurvivesRefreshAndExpiresWithItsSource();
   void upgradedHeadersGainNativeIdsWithoutLosingTheirLocalIds();
+  void searchExclusionPreservesSavedFilters();
   void searchCombinesFiltersAndRestrictsCachedText();
   void searchPaginatesAfterLabelDeduplication();
   void searchChecksScopeBeforeAndAfterScan();
@@ -5603,6 +5605,38 @@ PRAGMA user_version=7;
   QCOMPARE(refreshed.source.messageId, original.messageId);
 }
 
+void EmaildStorageTest::searchExclusionPreservesSavedFilters() {
+  using namespace Qt::StringLiterals;
+  using HyprShelld::MailSearch::parse;
+  const auto old = parse({{"unread", true}});
+  const auto blank = parse({{"unread", true}, {"exclude", "  "}});
+  QVERIFY(old && blank && !old->fields.contains("exclude"));
+  QCOMPARE(blank->fields, old->fields);
+  const auto exclude = parse({{"exclude", "  Orders  "}});
+  QVERIFY(exclude);
+  QCOMPARE(exclude->fields["exclude"], u"Orders"_s);
+  QCOMPARE(exclude->fields["includeBody"], true);
+  const auto headers = parse({{"exclude", "Only"}, {"includeBody", false}});
+  QVERIFY(headers && !headers->fields["includeBody"].toBool());
+  QVERIFY(!parse({{"exclude", true}}));
+  QVERIFY(!parse({{"exclude", "  "}}));
+  QVERIFY(!parse({{"exclude", "First\nSecond"}}));
+  QVERIFY(!parse({{"exclude", QString(257, u'a')}}));
+
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(binding()).ok());
+  QVERIFY(storage.saveSmartMailbox(id(), 0, u"Before"_s, old->fields).ok());
+  QVERIFY(storage.saveSmartMailbox(id(), 0, u"Exclude"_s, exclude->fields).ok());
+  storage.close();
+  QVERIFY(storage.open().ok());
+  const auto saved = storage.smartMailboxes();
+  QVERIFY(saved && saved->size() == 2);
+  QCOMPARE(saved->first().toMap()["query"].toMap(), old->fields);
+  QCOMPARE(saved->last().toMap()["query"].toMap(), exclude->fields);
+}
+
 void EmaildStorageTest::searchCombinesFiltersAndRestrictsCachedText() {
   QTemporaryDir temporary;
   EmailStorage storage(temporary.filePath("emaild"));
@@ -5664,6 +5698,17 @@ void EmaildStorageTest::searchCombinesFiltersAndRestrictsCachedText() {
       QVERIFY(row.snippet.isEmpty());
   };
   results({.text = QStringLiteral("%_")}, 1);
+  results({.exclude = QStringLiteral("%_")}, 2);
+  results({.exclude = QStringLiteral("HÉLÈNE")}, 2);
+  results({.exclude = QStringLiteral("work@example")}, 2);
+  results({.exclude = query.text}, 2);
+  results({.exclude = query.text, .includeBody = false}, 3);
+  results({.exclude = QStringLiteral("html-only")}, 3);
+  results({.exclude = QStringLiteral("private.pdf")}, 3);
+  results({.text = QStringLiteral("Résumé"), .exclude = query.text}, 2);
+  results({.text = query.text, .exclude = QStringLiteral("HELLO@example")}, 0);
+  results({.text = QStringLiteral("Résumé"), .exclude = QStringLiteral("résumé")}, 0);
+  results({.exclude = QStringLiteral("20%_off"), .unread = true}, 1);
   results({.text = QStringLiteral("html-only")}, 0);
   results({.text = QStringLiteral("private.pdf")}, 0);
   results({.text = QStringLiteral("work@example")}, 1);
@@ -5732,6 +5777,17 @@ void EmaildStorageTest::searchPaginatesAfterLabelDeduplication() {
     QVERIFY(body.ok());
     QCOMPARE(body.hits.size(), 1);
     QCOMPARE(body.hits.first().message.sourceFolderId, label.folderId);
+    const MessageSearch filtered{.text = QStringLiteral("order"), .exclude = QStringLiteral("STORED ONLY")};
+    const auto excluded = storage.searchMessages(scope, filtered, 1);
+    QVERIFY2(excluded.ok(), qPrintable(excluded.detail));
+    QCOMPARE(excluded.hits.size(), 1);
+    QCOMPARE(excluded.hits.first().message.messageId, native ? next.messageId : first.messageId);
+    auto scopedExclude = filtered;
+    scopedExclude.folderId = inbox.folderId;
+    QCOMPARE(storage.searchMessages(scope, scopedExclude, 5).hits.size(), 2);
+    scopedExclude.folderId = label.folderId;
+    const auto missing = storage.searchMessages(scope, scopedExclude, 5);
+    QVERIFY(missing.ok() && missing.hits.isEmpty());
     auto folder = all;
     folder.folderId = label.folderId;
     const auto scoped = storage.searchMessages(scope, folder, 10);
@@ -5773,6 +5829,10 @@ void EmaildStorageTest::searchChecksScopeBeforeAndAfterScan() {
            StorageError::Conflict);
   QCOMPARE(storage.searchMessages(scope, {}, 10).error, StorageError::InvalidValue);
   QCOMPARE(storage.searchMessages(scope, {.text = QString(257, u'a')}, 1).error,
+           StorageError::InvalidValue);
+  QCOMPARE(storage.searchMessages(scope, {.exclude = QString(257, u'a')}, 1).error,
+           StorageError::InvalidValue);
+  QCOMPARE(storage.searchMessages(scope, {.exclude = QStringLiteral("  ")}, 1).error,
            StorageError::InvalidValue);
   QCOMPARE(storage.searchMessages(scope, {.fromUtcMs = 20, .untilUtcMs = 20}, 1).error,
            StorageError::InvalidValue);

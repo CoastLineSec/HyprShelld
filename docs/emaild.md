@@ -273,6 +273,11 @@ invoice, choose the account, enter the vendor under **From**, enter
 - **From**, **To or Cc** and **Subject** match parts of a name, address or
   subject. Text matches ignore case. Punctuation is literal. Each additional
   filter narrows the results.
+- **Doesn’t contain** skips messages with that phrase. For example, use
+  `invoice` under **Contains** and `paid in full` under **Doesn’t contain**.
+  You can also use the exclusion alone or save it in a Smart Mailbox.
+  It only checks headers and any included cached text. Unopened messages
+  can still appear until Emaild has their text.
 - **Received from** and **Through** include both dates in your local time
   zone. Use `YYYY-MM-DD`. You can leave either date blank.
 - **Unread**, **Starred** and **Has attachments** use the information saved

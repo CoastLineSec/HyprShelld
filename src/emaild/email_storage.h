@@ -490,6 +490,7 @@ struct NotificationMessages final : StorageResult {
 
 struct MessageSearch final {
   QString text;
+  QString exclude;
   QString sender;
   QString recipient;
   QString subject;

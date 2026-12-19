@@ -6186,6 +6186,8 @@ TestCase {
         findChild(window, "emailSearchFilters").click();
         tryCompare(dialog, "opened", true);
         findChild(dialog, "emailSearchUnread").click();
+        const excluded = findChild(dialog, "emailSearchExclude");
+        excluded.text = "  receipts  ";
         findChild(dialog, "emailSaveSmartMailbox").click();
         verify(name.visible && !apply.enabled);
         name.text = "  New mail  ";
@@ -6198,6 +6200,7 @@ TestCase {
         tryCompare(dialog, "opened", false);
         compare(mail.activeSmartMailbox, "saved");
         verify(mail.searchQuery.unread);
+        compare(mail.searchQuery.exclude, "receipts");
         compare(mail.searchHistory.length, 0);
         const title = findChild(window, "emailMessageListTitle");
         tryCompare(title, "text", "New mail");
@@ -6209,6 +6212,8 @@ TestCase {
         findChild(window.view, "emailEditSmartMailbox-saved").click();
         tryCompare(dialog, "opened", true);
         verify(findChild(dialog, "emailSearchUnread").checked);
+        compare(excluded.text, "receipts");
+        excluded.clear();
         compare(name.text, "New mail");
         name.text = "Starred";
         findChild(dialog, "emailSearchStarred").click();
@@ -6216,6 +6221,7 @@ TestCase {
         tryCompare(dialog, "opened", false);
         tryCompare(title, "text", "Starred");
         verify(mail.searchQuery.starred);
+        verify(!("exclude" in mail.searchQuery));
         compare(mail.smartMailboxes[0].revision, 2);
         findChild(window.view, "emailEditSmartMailbox-saved").click();
         tryCompare(dialog, "opened", true);
@@ -6233,6 +6239,50 @@ TestCase {
         compare(mail.smartMailboxes.length, 0);
         verify(!mail.searchActive);
         compare(mail.messages.length, 2);
+    }
+
+    function test_searchExclusions() {
+        const window = searchWindow({width: 480, height: 480});
+        const mail = window.mail;
+        mail.rememberSearches = true;
+        const filters = findChild(window, "emailSearchFilters");
+        const dialog = findChild(window, "emailSearchDialog");
+        const excluded = findChild(dialog, "emailSearchExclude");
+        const apply = findChild(dialog, "emailApplySearch");
+        const phrase = "<b>Draft</b> [a.+]";
+        filters.click();
+        tryCompare(dialog, "opened", true);
+        excluded.text = "   ";
+        verify(!apply.enabled);
+        excluded.text = "  " + phrase + "  ";
+        verify(apply.enabled);
+        excluded.forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Return);
+        tryCompare(dialog, "opened", false);
+        compare(mail.searchQuery.exclude, phrase);
+        compare(mail.searchQuery.text, "");
+        compare(mail.searchHistory[0].exclude, phrase);
+        const scope = findChild(window, "emailSearchScope");
+        compare(scope.textFormat, Text.PlainText);
+        verify(scope.text.includes(phrase));
+        filters.click();
+        tryCompare(dialog, "opened", true);
+        compare(excluded.text, phrase);
+        findChild(dialog, "emailResetFilters").click();
+        compare(excluded.text, "");
+        verify(!apply.enabled);
+        findChild(dialog, "emailSearchHistory").click();
+        tryVerify(() => !!findChild(dialog.contentItem, "emailRecentSearch-0")?.visible);
+        const recent = findChild(dialog.contentItem, "emailRecentSearch-0");
+        verify(recent.text.includes(phrase));
+        recent.click();
+        compare(excluded.text, phrase);
+        findChild(dialog, "emailSearchTerms").text = "file";
+        findChild(dialog, "emailSearchBody").click();
+        apply.click();
+        compare(mail.searchQuery.exclude, phrase);
+        compare(mail.searchQuery.text, "file");
+        verify(!mail.searchQuery.includeBody);
     }
 
     function test_searchFiltersAndHistoryAtMinimumSize() {
