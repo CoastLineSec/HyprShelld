@@ -121,6 +121,30 @@ class OnlineAccountsCoverage(unittest.TestCase):
             with self.subTest(method=method):
                 self.assertIn(f'<method name="{method}">', email_xml)
 
+    def test_emaild_operation_coverage_and_storage_versions(self):
+        reference = (ROOT / "tools/reference/emaild-requirement-coverage.md").read_text()
+        source = (ROOT / "src/emaild/email_storage.cpp").read_text()
+        header = (ROOT / "src/emaild/email_storage.h").read_text()
+        catalog = re.search(r"currentCatalogSchema = (\d+);", source).group(1)
+        profile = re.search(r"emailStorageSchemaVersion = (\d+);", header).group(1)
+        self.assertIn(f"Catalog schema version {catalog} plus isolated profile schema version {profile}", reference)
+        section = reference.split("## Adapter operation matrix\n", 1)[1].split("\n## ", 1)[0]
+        table = [[cell.strip() for cell in line.strip("|").split("|")]
+                 for line in section.splitlines() if line.startswith("|")]
+        self.assertEqual(table[0], ["Operation", "IMAP and SMTP", "Proton Mail Bridge",
+                                    "Gmail API", "Microsoft Graph", "Fastmail JMAP"])
+        operations = set()
+        for row in table[2:]:
+            with self.subTest(operation=row[0]):
+                self.assertEqual(len(row), len(table[0]))
+                self.assertTrue(all(row))
+                self.assertNotIn(row[0], operations)
+                operations.add(row[0])
+        self.assertTrue({"Credential gate", "Discover folders", "Read without marking read",
+                         "Download selected file", "Read state and stars", "Junk and restore",
+                         "Verified From", "Submit after confirmation", "Blind recipients",
+                         "Reconcile Sent", "Scheduled checks and new mail alerts"} <= operations)
+
     def test_package_check_selects_every_connector_suite(self):
         cmake = (ROOT / "tests/CMakeLists.txt").read_text()
         match = re.search(

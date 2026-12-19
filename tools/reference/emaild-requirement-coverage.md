@@ -1,7 +1,7 @@
-# Emaild foundation requirement coverage
+# Emaild requirement coverage
 
-This record defines the accepted boundary for Emaild's product and consumer
-foundation. It covers account handoff, local drafts, manual folder refreshes,
+This record covers the Emaild application, its engine and its use of Online Accounts.
+It includes account handoff, local drafts, manual folder refreshes,
 scheduled Inbox checks, explicit read and star changes, filing and Undo, formatted reading, offline copies and
 received attachment downloads, Outbox recovery, message preparation and
 submission through Gmail, Microsoft Graph, Fastmail JMAP and encrypted SMTP.
@@ -23,7 +23,7 @@ separate acceptance work.
 | --- | --- |
 | Email service | `org.hyprshelld.Email1`, interface version 1 |
 | Online Accounts | Registry version 11 and service-model version 6 |
-| Local storage | Catalog schema version 9 plus isolated profile schema version 24 |
+| Local storage | Catalog schema version 10 plus isolated profile schema version 27 |
 | Product processes | On-demand `hyprshelld-email` window and background `hyprshelld-emaild` engine |
 | Credential channel | Private, bounded AF_UNIX lease protocol version 2 with endpoint and transport binding. No public D-Bus method returns credentials. |
 
@@ -259,13 +259,17 @@ The selected account and sender come from the current profile snapshot.
 The normal draft, signature, recovery and Outbox rules still apply.
 
 The profile stores a private native message ID and a separate table of
-plain text, optional filtered fragments and bounded attachment inventories.
+plain text, optional filtered fragments, bounded link lists and attachment
+inventories.
 The inventory holds display metadata and opaque part IDs. The reader keeps
 the downloaded payloads in a separate in-memory store. No received file
 payloads enter the cache, mailbox signals or QML. Cache reads require an active account binding. The engine
 rechecks the message source before committing a response. A foreign key
 removes text when its header is deleted. Unchanged header refreshes retain
-the copy. Each profile retains at most 128 bodies with at most 512 KiB per representation in UTF-8.
+the copy. The default retention is 128 bodies per profile. Each profile can
+choose 16, 64, 128, 256 or 512. Each representation is limited to 512 KiB of
+UTF-8 and each private link list to 64 KiB. Clearing the cache deletes the
+associated link and attachment inventories.
 These copies are disposable on profile retirement.
 
 The [API fixtures](../../tests/emaild_api_mail_test.cpp) cover label and
@@ -337,7 +341,7 @@ mutation rejection, and exact request binding for denial replies.
 | Drafts are scoped to one active profile, receipt and generation. Summary pages omit the body, Cc and Bcc. Saves and confirmed discards check the exact revision and cannot modify a queued draft. | **Implemented** | [Storage](../../src/emaild/email_storage.cpp), [Email1 methods](../../src/emaild/org.hyprshelld.Email1.xml), storage, authorization and client tests. The application and engine verify the peer's service and executable. Installed identity checks still require live qualification. |
 | Catalog/profile migration, WAL recovery and restart preserve a valid last state or fail closed. | **Implemented** | [Emaild storage](../../src/emaild/email_storage.cpp) and migration/crash/recovery storage tests |
 | Disable, pause and profile retirement preserve dirty drafts, queued outbox work, unknown submission outcomes and pending local mutations. | **Implemented** | [storage barriers](../../src/emaild/email_storage.cpp) and storage/lifecycle tests |
-| Folder inventory, selected headers, flags and cursor commit together under the current account binding. | **Implemented** | [Storage](../../src/emaild/email_storage.cpp) and [tests](../../tests/emaild_storage_test.cpp) cover migration, restart, rollback, UID validity changes, removal and stale bindings. No message bodies or full-text index are populated. |
+| Folder inventory, selected headers, flags and cursor commit together under the current account binding. | **Implemented** | [Storage](../../src/emaild/email_storage.cpp) and [tests](../../tests/emaild_storage_test.cpp) cover migration, restart, rollback, UID validity changes, removal and stale bindings. Header sync leaves the body cache alone. Opening a message can populate it. There is no separate full-text index. |
 
 ## Visible application
 
@@ -348,7 +352,7 @@ mutation rejection, and exact request binding for denial replies.
 | The Email1 snapshot is strictly parsed and private account/connection/receipt identifiers are removed before QML presentation. | **Implemented** | [UI client](../../src/email/email_client.cpp) and `email-client` malformed/owner-replacement/sentinel cases |
 | Density and reading-pane preferences save to Email1; an unsaved dialog cannot be discarded accidentally. | **Implemented** | [preferences dialog](../../src/email/EmailPreferences.qml), [UI client](../../src/email/email_client.cpp), and QML/client tests |
 | Light/dark, LTR/RTL, compact/wide, minimum-size and 100/125/150/200% scale states can be constructed and captured under the generic Qt theme. | **Implemented; automated matrix and owner visual review passed** | [visual matrix](../../tests/visual/tst_email_visual.qml), QML functional geometry assertions and generated capture inspection |
-| Local plain-text composition, autosaving, reopening, recovery and confirmed discard work across window sizes. | **Implemented** | [Draft list](../../src/email/EmailDrafts.qml), [editor](../../src/email/EmailComposer.qml), `email-drafts`, `qml-email-basic` and the visual matrix |
+| Direct composition from a mailbox, explicit account selection in a combined view, autosaving, reopening, recovery and confirmed discard work across window sizes. | **Implemented** | [Draft list](../../src/email/EmailDrafts.qml), [editor](../../src/email/EmailComposer.qml), `email-drafts`, `qml-email-basic` and the visual matrix |
 | Local draft search covers subject, recipient fields and attachment names before paging. Recovery and attachment filters combine with creation or modification order. Confirmed page selections discard up to 50 exact revisions atomically. | **Implemented** | [Draft list](../../src/email/EmailDrafts.qml), [storage](../../src/emaild/email_storage.cpp), `emaild-storage`, `emaild-authorization`, `email-client`, `email-drafts` and `qml-email-basic` |
 | Duplicating a draft creates independent attachment copies in its account. Export produces a local unsent MIME message with To, Cc and attachments, excludes Bcc and checks filename conflicts before writing. | **Implemented** | [Draft actions](../../src/email/EmailDraftActions.qml), [message encoding](../../src/email/draft_message.cpp), [independent reader](../../tests/email_draft_reopen.py), `email-draft-message`, `email-client`, `email-drafts`, `email-attachment-export` and `qml-email-basic` |
 | Mail links require review and an explicit account-bound create action. Invalid or hidden fields, stale senders, unverified handoffs and conflicts with an editor or preview are rejected. | **Implemented** | [Review dialog](../../src/email/EmailMailtoDialog.qml), [launcher](../../src/email/application_lifecycle.cpp), `email-mailto-link`, `email-drafts`, `emaild-disable-lifecycle`, `staged-install` and `qml-email-basic` |
@@ -391,13 +395,70 @@ mutation rejection, and exact request binding for denial replies.
 
 ## Adapter operation matrix
 
-| Adapter | Foundation binding | Credential prototype | Mailbox operations |
-| --- | --- | --- | --- |
-| IMAP/SMTP | **Implemented** typed binding and explicit activation | **Implemented prototype** for exact incoming/outgoing password roles | **Implemented** manual and scheduled IMAP folder discovery and bounded folder headers with implicit TLS or mandatory STARTTLS. Opening a message requests only its structure and bounded plain-text and HTML alternatives via BODY.PEEK. **Implemented prototype** for authenticated SMTP submission and a single IMAP Sent append after confirmed acceptance. |
-| Proton Mail Bridge | **Implemented** typed binding to the local companion record | **Implemented prototype** with a loopback-only certificate pin | **Implemented** IMAP reading with repeated refresh and certificate rotation covered by a local fixture. **Implemented prototype** for SMTP submission and lookup of the provider-filed Sent copy. Live Bridge acceptance remains open. |
-| Gmail API | **Implemented** typed binding | **Implemented prototype** for the Gmail access token | **Implemented** label discovery, verified send-as addresses, paged metadata and selected text from the bounded MIME response |
-| Microsoft Graph Mail | **Implemented** typed binding | **Implemented prototype** for the Graph Mail access token | **Implemented** well-known and nested folders, paged properties and HTML and text body projections. **Implemented prototype** for verified primary senders, confirmed submission and Sent recovery |
-| Fastmail JMAP Mail | **Implemented** typed binding | **Implemented prototype** for the JMAP access token | **Implemented** personal account check, Identity/get, Mailbox/get, Email/query and bounded Email/get metadata and textBody and htmlBody values. **Implemented prototype** for confirmed submission and Sent recovery |
+The tests exercise these source capabilities with synthetic accounts. Provider operations
+remain **implemented prototypes** until live qualification. **Local** means Emaild
+owns the operation on this device. **Deferred** means there is no working control
+for it. Every connection requires explicit activation in Online Accounts. The
+three browser-based providers also require a configured OAuth client.
+
+| Operation | IMAP and SMTP | Proton Mail Bridge | Gmail API | Microsoft Graph | Fastmail JMAP |
+| --- | --- | --- | --- | --- | --- |
+| Credential gate | Incoming and outgoing passwords over TLS | Local Bridge credentials and pinned loopback TLS | Gmail modify access | Mail.ReadWrite and Mail.Send, plus User.Read for the sender | Personal account with Core, Mail and Submission |
+| Discover folders | Selectable folders and special-use roles | Bridge IMAP folders | Labels and derived Archive view | Well-known and nested folders | Mailbox/get with mailbox rights |
+| Refresh and load older | UID window and UIDVALIDITY | Same IMAP bounds | Page tokens | Checked next links | Email/query pages |
+| Read without marking read | BODY.PEEK | BODY.PEEK | Bounded MIME parts | HTML or text projection | Checked bodyValues |
+| Conversations | Message-ID ancestry | Message-ID ancestry | threadId | conversationId | threadId |
+| Download selected file | One MIME section | One MIME section | Embedded data or current attachment ID | File attachments only | Blob/get or authorized same-host download |
+| Read state and stars | Writable folder and permanent flag | Same IMAP checks | UNREAD and STARRED | isRead and flag | Conditional keyword change with rights |
+| Archive, move, trash and restore | MOVE and UIDPLUS required | Same IMAP checks | Label changes | Move with immutable ID | Conditional mailbox changes |
+| Junk and restore | Move only | Move only | SPAM and INBOX | reportMessage with move | Junk keywords and mailbox changes |
+| Verified From | Outgoing login address | Bridge login address | Primary and accepted send-as aliases | Primary mailbox only | Concrete Identity/get addresses |
+| Submit after confirmation | SMTP after all recipients accepted | All recipients required | messages.send | Send verified server draft | Email/import and EmailSubmission/set |
+| Blind recipients | Envelope only | Envelope only | Private upload header | Private draft recipients | Submission envelope only |
+| Reconcile Sent | Sender and Message-ID, one guarded APPEND after acceptance | Lookup only, Proton files Sent | Exact ID or unique verified Sent match | Immutable ID and non-draft Sent copy | Exact email and submission evidence |
+| Unified Inbox, Sent, Trash and Junk | Local | Local | Local | Local | Local |
+| Account colors, folder aliases, included folders and mutes | Local | Local | Local | Local | Local |
+| Read cached text, clear copies or set retention | Local | Local | Local | Local | Local |
+| Preview images, PDFs, calendar files and web links | Local | Local | Local | Local | Local |
+| Reply, Reply All, Forward and choose files | Local | Local | Local | Local | Local |
+| Open, import and export .eml files | Local | Local | Local | Local | Local |
+| Signatures, spelling and recipient history | Local | Local | Local | Local | Local |
+| Search, Smart Mailboxes and Snooze | Local | Local | Local | Local | Local |
+| Compose, format, use templates, duplicate and autosave | Local | Local | Local | Local | Local |
+| Undo Send and Send Later | Local | Local | Local | Local | Local |
+| Scheduled checks and new mail alerts | Opt-in polling | Requires running Bridge | Opt-in polling | Opt-in polling | Opt-in polling |
+| Provider search, draft mirroring, push sync and queued offline edits | Deferred | Deferred | Deferred | Deferred | Deferred |
+
+Across all adapters the reader supports filtered HTML with a plain-text fallback,
+on-demand attachment previews and saving, web link review and a single-event
+calendar preview when the provider supplies the file. Opening the day in
+Calendard transfers only the date. Remote images, event mutation, RSVP and
+permanent deletion have no controls. A provider draft created during submission
+serves only that submission. New mail checks use scheduled polling. Local
+search scans synchronized headers and selected cached text. No provider
+receives the search terms. Offline reading and draft editing work locally.
+Changes to provider folders or flags require a connection and confirmation
+of the affected messages. There is no automatic replay of failed edits.
+
+Send Later and Undo Send hold the message on this machine until submission.
+Permitted background execution, account readiness and the machine's clock
+determine whether a scheduled attempt can run. A transport acknowledgement
+does not establish delivery to a recipient. An interrupted attempt requires
+reconciliation before another send. No adapter offers recall after acceptance.
+
+Explicit remote image loading, inline image composition, provider rules,
+Outlook categories and Focused Inbox, Searchd content indexing, and
+cryptographic signing and encryption are outside this operation set.
+Contact suggestions use per-account local history until a Contacts consumer
+is available. A calendar file opens a date only. No calendar account access
+is implied by an email grant.
+
+The [mailbox tests](../../tests/emaild_mailbox_service_test.cpp),
+[IMAP fixtures](../../tests/emaild_imap_sync_test.cpp),
+[SMTP submission tests](../../tests/emaild_smtp_send_test.cpp) and
+[API fixtures](../../tests/emaild_api_mail_test.cpp) cover the shared operations
+and provider differences. See the [Emaild manual](../../docs/emaild.md) for
+permissions, scheduling, file limits and recovery steps.
 
 For explicit flag changes, Gmail modifies only UNREAD or STARRED. Microsoft
 Graph patches isRead or flag in groups of at most 20. JMAP checks the rights
@@ -443,8 +504,8 @@ reader accepts ten listed files, 10 MiB decoded per file and 25 MiB of
 completed copies per message. The save and preview controls share the local
 draft file limits and destination checks.
 
-Fresh API requests replace the selected folder's cached header pages on success.
-Older pages append to that sequence. IMAP refreshes reconcile a bounded UID
+A successful manual API refresh replaces the selected folder's cached header
+pages. Scheduled checks preserve older pages. Load older appends to the sequence. IMAP refreshes reconcile a bounded UID
 window and track the oldest scanned UID separately. No adapter subscribes to
 server changes. An IMAP rename without stable identity can appear as a new
 folder. The user may need to include it again. Fastmail sessions must use the

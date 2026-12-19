@@ -7,6 +7,19 @@ follows the desktop's colors and typography, and keeps account access separate
 from the application itself. Connecting Email in Online Accounts does not give
 Emaild access until you explicitly enable that account for Emaild.
 
+## What stays on this device
+
+| Action | Where it happens |
+| --- | --- |
+| Search, Smart Mailboxes, Snooze, custom colors and folder names | In Emaild on this device. Other mail applications keep their own views. |
+| Write, format, autosave and duplicate drafts | In the selected local account. Other devices do not see these drafts. |
+| Read messages and preview attachments | Emaild fetches missing content on request. Web images stay blocked. A link requires separate review before opening a browser. |
+| Mark, move, archive or report junk | At the provider when it grants access. Check any failed items before trying again. |
+| Send later | This computer holds the message. Background delivery depends on the account and this computer being ready. |
+
+The [provider comparison](../tools/reference/emaild-requirement-coverage.md#adapter-operation-matrix)
+lists the available operations and the live tests still required for each connection.
+
 ## Open Emaild
 
 Enable **Emaild** under **Settings → Components → Shell Applications**, then
@@ -100,8 +113,8 @@ Save or discard your changes before switching accounts.
   **Quiet hours** applies to the account. Use local 24-hour times, for
   example `22:30` to `07:00` for an overnight break. Sync and Snooze
   returns continue. Suppressed alerts do not queue up for later.
-- **Offline cache** limits how many opened message bodies and attachment
-  lists to keep. The default is 128 per account. Choose 16, 64, 128, 256
+- **Offline cache** limits how many opened message bodies, link lists
+  and attachment inventories to keep. The default is 128 per account. Choose 16, 64, 128, 256
   or 512. Lowering the limit removes older copies when needed. **Clear
   cached messages on save** removes all these copies for the account.
   Confirm the change to apply it. Headers, local drafts, downloaded files

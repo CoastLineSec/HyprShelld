@@ -133,7 +133,8 @@ and their preview level separately for each account.
 change its return time or bring it back early from **Snoozed**.
 Press **Ctrl+F** to
 [search synced mail](docs/emaild.md#search-synced-mail) across accounts,
-including message text already saved on this device. Opening a message loads its body
+including message text already saved on this device. You can exclude a phrase
+or [save a Smart Mailbox](docs/emaild.md#save-a-smart-mailbox). Opening a message loads its body
 on demand and leaves its read status unchanged. You can
 [mark messages as read or unread and manage stars](docs/emaild.md#mark-messages-and-manage-stars)
 one at a time or in batches. [Organize messages](docs/emaild.md#organize-messages)
@@ -143,9 +144,14 @@ You can undo the last move in the same session. Separately, you can
 after reviewing what each provider will do.
 Emaild shows filtered HTML or plain text and
 saves a bounded offline copy. You can download selected attachments, preview
-images and PDFs, and save one file or a batch.
+images, PDFs and [calendar invitations](docs/emaild.md#review-a-calendar-invitation),
+and save one file or a batch. [Review links](docs/emaild.md#read-a-message)
+shows the host before you decide whether to open your browser.
+[Mailbox options](docs/emaild.md#customize-a-mailbox) include colors, local
+folder names, quiet hours, muted folders and offline retention.
 
-Reply, Reply All and Forward create recoverable local drafts under the
+**Ctrl+N** opens a new message. [Format selected text](docs/emaild.md#format-message-text)
+with bold, italic and underline. Reply, Reply All and Forward create recoverable local drafts under the
 account you choose. [Save a template](docs/emaild.md#reuse-a-message-with-templates)
 to start a new draft with just the subject and message. You can also
 [review email links](docs/emaild.md#open-an-email-link)

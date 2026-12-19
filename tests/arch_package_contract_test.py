@@ -231,6 +231,9 @@ class ArchPackageContract(unittest.TestCase):
                       "emaild-storage", "emaild-search-performance",
                       "emaild-sync-conditions", "emaild-background-sync", "emaild-notifications", "emaild-authorization", "email-client",
                       "email-mailto-link", "email-drafts", "emaild-disable-lifecycle",
+                      "email-draft-message", "emaild-outbound-message", "emaild-delivery",
+                      "email-attachment-export", "email-attachment-pdf", "email-attachment-calendar",
+                      "qml-email-recipients-basic",
                       "qml-online-accounts-basic", "qml-email-basic", "qml-email-attachment-reminder-basic"):
             self.assertIn(f"|{suite}|", recipe.replace("'^(", "|"))
         for suite in ("accounts-handoff", "online-accounts-coverage"):
