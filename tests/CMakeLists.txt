@@ -3412,6 +3412,7 @@ add_test(
         "-DEMAIL_EXECUTABLE=$<TARGET_FILE:hyprshelld-email>"
         "-DEMAILD_EXECUTABLE=$<TARGET_FILE:hyprshelld-emaild>"
         "-DCONTACTS_EXECUTABLE=$<TARGET_FILE:hyprshelld-contacts>"
+        "-DFILES_EXECUTABLE=$<TARGET_FILE:hyprshelld-files>"
         "-DCONTACTSD_EXECUTABLE=$<TARGET_FILE:hyprshelld-contactsd>"
         "-DWALLPAPER_IMAGE_EXECUTABLE=$<TARGET_FILE:hyprshelld-wallpaper-image>"
         "-DLOCK_EXECUTABLE=$<TARGET_FILE:hyprshelld-lock>"
@@ -4503,3 +4504,26 @@ foreach(provider IN ITEMS jmap google microsoft)
     add_test(NAME ${provider}-contacts COMMAND ${target})
     set_tests_properties(${provider}-contacts PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endforeach()
+
+qt_add_executable(hyprshelld-files-opener-test document_opener_test.cpp)
+target_link_libraries(hyprshelld-files-opener-test PRIVATE hyprshelld-files-core Qt6::Test)
+add_test(NAME files-opener COMMAND hyprshelld-files-opener-test)
+
+qt_add_executable(hyprshelld-files-model-test file_model_test.cpp)
+target_link_libraries(hyprshelld-files-model-test PRIVATE hyprshelld-files-core Qt6::Test)
+add_test(NAME files-model COMMAND hyprshelld-files-model-test)
+
+qt_add_executable(hyprshelld-files-view-test files_view_test.cpp)
+target_link_libraries(hyprshelld-files-view-test PRIVATE
+    hyprshelld-files-core Qt6::DBus Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Test)
+target_compile_definitions(hyprshelld-files-view-test PRIVATE
+    FILES_QML_PATH="${QT_QML_OUTPUT_DIRECTORY}"
+    FILES_WINDOW_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/visual/FilesWindowFixture.qml"
+    FILES_MAIN="${PROJECT_SOURCE_DIR}/src/files/Main.qml")
+add_dependencies(hyprshelld-files-view-test hyprshelld-files)
+add_test(NAME files-view COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- "${CMAKE_COMMAND}" -E env "FILES_TEST_SERVICE=$<TARGET_FILE:hyprshelld-files>"
+    "$<TARGET_FILE:hyprshelld-files-view-test>")
+set_tests_properties(files-view PROPERTIES TIMEOUT 60 ENVIRONMENT
+    "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=generic;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=Basic;QT_FATAL_WARNINGS=1;QTEST_DISABLE_STACK_DUMP=1")

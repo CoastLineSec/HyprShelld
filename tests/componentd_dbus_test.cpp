@@ -334,6 +334,7 @@ private slots:
                          QString::fromLatin1(HyprShelld::Components::calendardComponentId),
                          QString::fromLatin1(HyprShelld::Components::contactsdComponentId),
                          QString::fromLatin1(HyprShelld::Components::emaildComponentId),
+                         QString::fromLatin1(HyprShelld::Components::filesComponentId),
                          QString::fromLatin1(HyprShelld::Components::keepAwakeComponentId),
                          QString::fromLatin1(HyprShelld::Components::keyboardLayoutComponentId),
                          launcherId, QString::fromLatin1(HyprShelld::Components::mediaComponentId),

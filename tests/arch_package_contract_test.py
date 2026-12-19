@@ -70,6 +70,13 @@ class ArchPackageContract(unittest.TestCase):
                     "data/timezones/README.md",
                     "data/timezones/land.bin",
                     "tools/build-time-zone-index.py",
+                    "src/files/main.cpp",
+                    "src/files/Main.qml",
+                    "data/applications/hyprshelld-files.desktop.in",
+                    "data/components/io.github.coastlinesec.hyprshelld.files/manifest.json",
+                    "data/components/io.github.coastlinesec.hyprshelld.files/settings.schema.json",
+                    "data/systemd/hyprshelld-files.service.in",
+                    "interfaces/dbus/org.hyprshelld.FilesApp1.xml",
                     "src/searchd/main.cpp",
                     "src/notificationd/main.cpp",
                     "src/audiod/main.cpp",
@@ -195,6 +202,8 @@ class ArchPackageContract(unittest.TestCase):
                       "time-formatter", "appearance-schedule", "hyprsunset-controller",
                       "wallpaper-rotation", "lock-prepare", "audio-dbus", "audio-client",
                       "qml-notification-center-basic", "qml-audio-osd-basic", "qml-audio-widget-basic", "qml-audio-settings-basic", "qml-playback-mixer-basic", "qml-microphone-widget-basic", "network-client", "networkd-links", "nm-wifi", "iwd-wifi", "qml-network-ip-page-basic", "network-ip-client", "networkd-profile", "nm-ip-fields", "qml-network-widget-basic", "firewall-client", "qml-firewall-settings-basic", "tray-dbus", "tray-client", "qml-system-tray-basic"):
+            self.assertIn(f"|{check}|", recipe)
+        for check in ("files-view", "files-model", "files-opener"):
             self.assertIn(f"|{check}|", recipe)
         self.assertIn("|quickshell-launcher-ipc|", recipe)
         self.assertIn("|session-lock-state|", recipe)

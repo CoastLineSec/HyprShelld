@@ -51,9 +51,11 @@ int HyprShelld::runCoordinator(int argc, char **argv, PluginPermissionService::A
             return launch(FirstPartyApplication::Emaild);
         if (command == QStringLiteral("--launch-contacts"))
             return launch(FirstPartyApplication::Contactsd);
+        if (command == QStringLiteral("--launch-files"))
+            return launch(FirstPartyApplication::Files);
     }
     if (arguments.size() != 1) {
-        qCritical() << "Usage: hyprshelld [--launch-calendard|--launch-email|--launch-contacts]";
+        qCritical() << "Usage: hyprshelld [--launch-calendard|--launch-email|--launch-contacts|--launch-files]";
         return EXIT_FAILURE;
     }
 

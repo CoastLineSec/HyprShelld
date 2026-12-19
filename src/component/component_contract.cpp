@@ -376,6 +376,22 @@ void validateOptionalUrl(
     return authors;
 }
 
+[[nodiscard]] const char *protectedApplicationEntrypoint(const ComponentManifest &manifest)
+{
+    if (manifest.origin != ComponentOrigin::System
+        || manifest.type != ComponentType::ShellApplication)
+        return nullptr;
+    if (manifest.id == QLatin1StringView(calendardComponentId))
+        return calendardComponentEntrypoint;
+    if (manifest.id == QLatin1StringView(emaildComponentId))
+        return emaildComponentEntrypoint;
+    if (manifest.id == QLatin1StringView(contactsdComponentId))
+        return contactsdComponentEntrypoint;
+    if (manifest.id == QLatin1StringView(filesComponentId))
+        return filesComponentEntrypoint;
+    return nullptr;
+}
+
 [[nodiscard]] ComponentRuntime parseRuntime(
     const QJsonValue &value,
     ValidationErrors &errors,
@@ -985,21 +1001,10 @@ ValidationResult<ComponentManifest> parseComponentManifest(
             QStringLiteral("componentApiVersion must be a strict major.minor version.")
         );
     }
-    const char *protectedEntrypoint = nullptr;
-    if (origin == ComponentOrigin::System
-        && manifest.type == ComponentType::ShellApplication) {
-        if (manifest.id == QLatin1StringView(calendardComponentId)) {
-            protectedEntrypoint = calendardComponentEntrypoint;
-        } else if (manifest.id == QLatin1StringView(emaildComponentId)) {
-            protectedEntrypoint = emaildComponentEntrypoint;
-        } else if (manifest.id == QLatin1StringView(contactsdComponentId)) {
-            protectedEntrypoint = contactsdComponentEntrypoint;
-        }
-    }
     manifest.runtime = parseRuntime(
         object.value(QStringLiteral("runtime")),
         result.errors,
-        protectedEntrypoint
+        protectedApplicationEntrypoint(manifest)
     );
     manifest.settingsSchema = optionalString(
         object,
@@ -1180,18 +1185,12 @@ ValidationErrors validateCurrentHostSupport(const ComponentManifest &manifest)
             == QLatin1StringView(currentComponentApiVersion)
         && manifest.runtime.kind == RuntimeKind::BuiltinV1
         && manifest.runtime.factory == QLatin1StringView(timeComponentFactory);
-    const auto supportedApplication = manifest.origin == ComponentOrigin::System
-        && manifest.type == ComponentType::ShellApplication
-        && manifest.componentApiVersion
-            == QLatin1StringView(currentComponentApiVersion)
+    const auto *entrypoint = protectedApplicationEntrypoint(manifest);
+    const auto supportedApplication = entrypoint
+        && manifest.componentApiVersion == QLatin1StringView(currentComponentApiVersion)
         && manifest.runtime.kind == RuntimeKind::ProcessV1
         && manifest.runtime.arguments == QStringList{QStringLiteral("--run-service")}
-        && ((manifest.id == QLatin1StringView(calendardComponentId)
-             && manifest.runtime.entrypoint == QLatin1StringView(calendardComponentEntrypoint))
-            || (manifest.id == QLatin1StringView(emaildComponentId)
-                && manifest.runtime.entrypoint == QLatin1StringView(emaildComponentEntrypoint))
-            || (manifest.id == QLatin1StringView(contactsdComponentId)
-                && manifest.runtime.entrypoint == QLatin1StringView(contactsdComponentEntrypoint)));
+        && manifest.runtime.entrypoint == QLatin1StringView(entrypoint);
     const auto supportedBuiltin = supportedWorkspace || supportedLauncher
         || supportedStatus || supportedTime || supportedApplication;
     const auto supportedDeclarative = manifest.origin == ComponentOrigin::User
@@ -1204,7 +1203,7 @@ ValidationErrors validateCurrentHostSupport(const ComponentManifest &manifest)
             errors,
             QStringLiteral("$"),
             QStringLiteral("component.unsupported-by-host"),
-            QStringLiteral("The current host supports its protected Launcher, Notifications, System Tray, Power, Network, Audio, Microphone, Time, workspace switcher, Calendard, Emaild and Contactsd, plus data-only declarative user bar widgets.")
+            QStringLiteral("The current host supports its protected Launcher, Notifications, System Tray, Power, Network, Audio, Microphone, Time, workspace switcher, Calendard, Emaild, Contactsd and Files, plus data-only declarative user bar widgets.")
         );
     }
     if (!manifest.dependencies.isEmpty()) {

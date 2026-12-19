@@ -1,0 +1,13 @@
+[Unit]
+Description=HyprShelld file manager
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=org.hyprshelld.FilesApp1
+ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/hyprshelld-files --run-service
+Slice=app.slice
+Restart=no
+TimeoutStopSec=15s
+UMask=0077

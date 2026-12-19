@@ -1,0 +1,208 @@
+#include "files/document_opener.h"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+
+#include <sys/stat.h>
+
+using HyprShelld::DocumentOpener;
+namespace {
+constexpr auto first = "org.example.Reader.desktop";
+constexpr auto second = "org.example.Editor.desktop";
+constexpr auto defaults = "[Default Applications]\ntext/plain=org.example.Reader.desktop;\n";
+
+bool writeFile(const QString &path, const QByteArray &data)
+{
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(data) == data.size();
+}
+
+QByteArray readFile(const QString &path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+}
+} // namespace
+
+class DocumentOpenerTest : public QObject {
+    Q_OBJECT
+    const QString data = qEnvironmentVariable("XDG_DATA_HOME");
+    const QString settings = qEnvironmentVariable("XDG_CONFIG_HOME") + "/mimeapps.list";
+    const QString marker = data + "/opened";
+    const QString path = data + "/Notes 'é' \"draft\" $HOME #1 %; &.txt";
+
+private slots:
+    void initTestCase()
+    {
+        // Share only the MIME database. Every discoverable app is a private test fixture.
+        const auto system = qEnvironmentVariable("XDG_DATA_DIRS");
+        QVERIFY(QDir().mkpath(system));
+        QVERIFY(QFile::link("/usr/share/mime", system + "/mime"));
+        const auto dir = data + "/applications/";
+        QVERIFY(QDir().mkpath(dir));
+        QVERIFY(QDir().mkpath(qEnvironmentVariable("XDG_CONFIG_HOME")));
+        QVERIFY(writeFile(settings, defaults));
+        const auto script = data + "/record.sh";
+        QVERIFY(writeFile(script, "printf '%s:%s:%s' \"$1\" \"$#\" \"$2\" > \"$XDG_DATA_HOME/opened\"\n"));
+        const auto app = "[Desktop Entry]\nType=Application\nMimeType=text/plain;\nExec=/bin/sh \""
+            + script.toUtf8() + "\" ";
+        QVERIFY(writeFile(dir + first, app + "reader %f\nName=Reader\n"));
+        QVERIFY(writeFile(dir + second, app + "editor %f\nName=Editor\n"));
+        QVERIFY(writeFile(dir + "org.example.None.desktop", app + "none\nName=No file support\n"));
+        QVERIFY(writeFile(dir + "org.example.Hidden.desktop", app + "hidden %f\nName=Hidden\nNoDisplay=true\n"));
+        QVERIFY(writeFile(dir + "mimeinfo.cache", "[MIME Cache]\ntext/plain=org.example.Reader.desktop;"
+                           "org.example.Editor.desktop;org.example.Hidden.desktop;org.example.None.desktop;\n"));
+    }
+
+    void init()
+    {
+        QFile::remove(marker);
+        QVERIFY(writeFile(path, "Document\n"));
+    }
+
+    void defaultApplicationReceivesOneLiteralPath()
+    {
+        DocumentOpener opener;
+        QSignalSpy launched(&opener, &DocumentOpener::launchFinished);
+        opener.open(path);
+        QVERIFY(!opener.busy());
+        QVERIFY(!launched.count());
+        opener.setEnabled(true);
+        opener.open(path);
+        QVERIFY(opener.busy());
+        opener.open(path);
+        QTRY_COMPARE(launched.count(), 1);
+        QVERIFY2(launched.first().first().toBool(), qPrintable(opener.error()));
+        QVERIFY(!opener.busy());
+        QTRY_COMPARE(readFile(marker), "reader:2:" + path.toUtf8());
+    }
+
+    void openWithDoesNotChangeTheDefault()
+    {
+        DocumentOpener opener;
+        opener.setEnabled(true);
+        QSignalSpy ready(&opener, &DocumentOpener::choicesReady);
+        QSignalSpy launched(&opener, &DocumentOpener::launchFinished);
+        opener.choose(path);
+        QTRY_VERIFY(!opener.busy());
+        QVERIFY2(ready.count() == 1, qPrintable(opener.error()));
+        const auto apps = opener.applications();
+        QCOMPARE(apps.size(), 2);
+        QCOMPARE(apps.first().toMap().value("id").toString(), first);
+        QCOMPARE(apps.first().toMap().value("name").toString(), "Reader");
+        QVERIFY(apps.first().toMap().value("isDefault").toBool());
+        QCOMPARE(apps.last().toMap().value("id").toString(), second);
+        QVERIFY(!apps.last().toMap().value("isDefault").toBool());
+        QVERIFY(!QFile::exists(marker));
+
+        opener.launch("org.example.Hidden.desktop");
+        QCOMPARE(launched.count(), 1);
+        QVERIFY(!launched.takeFirst().first().toBool());
+        QVERIFY(!opener.error().isEmpty());
+        QVERIFY(!QFile::exists(marker));
+        opener.launch(second);
+        QTRY_COMPARE(launched.count(), 1);
+        QVERIFY2(launched.first().first().toBool(), qPrintable(opener.error()));
+        QTRY_COMPARE(readFile(marker), "editor:2:" + path.toUtf8());
+        QVERIFY(opener.applications().isEmpty());
+        QCOMPARE(readFile(settings), defaults);
+    }
+
+    void cancelAndDisableDiscardPendingChoices()
+    {
+        DocumentOpener opener;
+        opener.setEnabled(true);
+        QSignalSpy ready(&opener, &DocumentOpener::choicesReady);
+        opener.choose(path);
+        opener.cancel();
+        QTRY_VERIFY(!opener.busy());
+        QVERIFY(!ready.count());
+        opener.choose(path);
+        QTRY_COMPARE(ready.count(), 1);
+        opener.setEnabled(false);
+        QVERIFY(opener.applications().isEmpty());
+        opener.launch(first);
+        opener.setEnabled(true);
+        opener.launch(second);
+        QVERIFY(!opener.busy());
+        QVERIFY(!opener.error().isEmpty());
+        QVERIFY(!QFile::exists(marker));
+    }
+
+    void replacedTargetInvalidatesSelection()
+    {
+        DocumentOpener opener;
+        opener.setEnabled(true);
+        opener.choose(path);
+        QTRY_VERIFY(!opener.busy());
+        QVERIFY(!opener.applications().isEmpty());
+        QVERIFY(QFile::rename(path, path + ".old"));
+        QVERIFY(writeFile(path, "Replacement\n"));
+        opener.launch(second);
+        QTRY_VERIFY(!opener.busy());
+        QVERIFY(!opener.error().isEmpty());
+        QVERIFY(!QFile::exists(marker));
+    }
+
+    void scriptsOpenAsText()
+    {
+        const auto script = data + "/script.sh";
+        QVERIFY(writeFile(script, "#!/bin/sh\nprintf 'executed' > \"$XDG_DATA_HOME/opened\"\n"));
+        QCOMPARE(chmod(QFile::encodeName(script).constData(), 0700), 0);
+        DocumentOpener opener;
+        opener.setEnabled(true);
+        opener.open(script);
+        QTRY_VERIFY(!opener.busy());
+        QVERIFY2(opener.error().isEmpty(), qPrintable(opener.error()));
+        QTRY_COMPARE(readFile(marker), "reader:2:" + script.toUtf8());
+    }
+
+    void rejectNonDocumentsAndLaunchers()
+    {
+        DocumentOpener opener;
+        opener.setEnabled(true);
+        const auto fifo = data + "/pipe";
+        const auto launcher = data + "/run.desktop";
+        QCOMPARE(mkfifo(QFile::encodeName(fifo).constData(), 0600), 0);
+        QVERIFY(writeFile(launcher, "[Desktop Entry]\nType=Application\nName=Do not launch\nExec=/bin/false\n"));
+        QSignalSpy launched(&opener, &DocumentOpener::launchFinished);
+        for (const auto &file : QStringList{"relative.txt", "https://example.invalid/file", path + QChar::Null,
+                                            path + ".missing", data, fifo, launcher}) {
+            opener.open(file);
+            QTRY_COMPARE(launched.count(), 1);
+            QVERIFY(!launched.takeFirst().first().toBool());
+            QVERIFY(!opener.error().isEmpty());
+            QVERIFY(!opener.error().contains(data));
+            opener.clearError();
+            QVERIFY(opener.error().isEmpty());
+        }
+        QVERIFY(!QFile::exists(marker));
+    }
+};
+
+int main(int argc, char **argv)
+{
+    QTemporaryDir root;
+    if (!root.isValid())
+        return 2;
+    const auto base = root.path().toUtf8();
+    qputenv("HOME", base);
+    qputenv("XDG_CACHE_HOME", base + "/cache");
+    qputenv("XDG_STATE_HOME", base + "/state");
+    qputenv("XDG_CONFIG_HOME", base + "/config");
+    qputenv("XDG_CONFIG_DIRS", base + "/system-config");
+    qputenv("XDG_DATA_HOME", base + "/data");
+    qputenv("XDG_DATA_DIRS", base + "/system-data");
+    qputenv("XDG_CURRENT_DESKTOP", "Hyprland");
+    qputenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=" + base + "/unused-bus");
+    qputenv("GIO_USE_VFS", "local");
+    QCoreApplication app(argc, argv);
+    DocumentOpenerTest test;
+    return QTest::qExec(&test, argc, argv);
+}
+
+#include "document_opener_test.moc"

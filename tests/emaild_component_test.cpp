@@ -16,6 +16,10 @@ const QString contactsComponentId =
     QString::fromLatin1(Components::contactsdComponentId);
 const QString contactsDesktopId =
     QString::fromLatin1(Searchd::contactsdDesktopId);
+const QString filesComponentId =
+    QString::fromLatin1(Components::filesComponentId);
+const QString filesDesktopId =
+    QString::fromLatin1(Searchd::filesDesktopId);
 const QString calendarDesktopId =
     QString::fromLatin1(Searchd::calendardDesktopId);
 const QString emailDesktopId =
@@ -113,6 +117,10 @@ public:
                 .name = QStringLiteral("Contactsd"),
             })),
             Searchd::GioApplicationEntry(Searchd::ApplicationRecord({
+                .desktopId = filesDesktopId,
+                .name = QStringLiteral("Files"),
+            })),
+            Searchd::GioApplicationEntry(Searchd::ApplicationRecord({
                 .desktopId = calendarDesktopId,
                 .name = QStringLiteral("Calendard"),
             })),
@@ -152,7 +160,7 @@ class EmaildComponentTest final : public QObject {
 private slots:
     void protectedCatalogIsClosedAndExact()
     {
-        QCOMPARE(firstPartyApplications().size(), std::size_t{3});
+        QCOMPARE(firstPartyApplications().size(), std::size_t{4});
         const auto &descriptor = firstPartyApplicationDescriptor(
             FirstPartyApplication::Emaild
         );
@@ -206,6 +214,35 @@ private slots:
         nearby.runtime.entrypoint = QString::fromLatin1(Components::contactsdComponentEntrypoint);
         QVERIFY(Components::validateCurrentHostSupport(nearby).isEmpty());
         nearby.origin = Components::ComponentOrigin::User;
+        QVERIFY(!Components::validateCurrentHostSupport(nearby).isEmpty());
+    }
+
+    void filesHasOnlyOneProtectedWindow()
+    {
+        constexpr auto app = FirstPartyApplication::Files;
+        const auto &descriptor = firstPartyApplicationDescriptor(app);
+        QCOMPARE(descriptor.componentId, Components::filesComponentId);
+        QCOMPARE(descriptor.entrypoint, Components::filesComponentEntrypoint);
+        QCOMPARE(descriptor.systemdUnit, "hyprshelld-files.service");
+        QCOMPARE(descriptor.desktopId, Searchd::filesDesktopId);
+        const auto endpoints = firstPartyApplicationDisableEndpoints(app);
+        QCOMPARE(endpoints.size(), std::size_t{1});
+        QCOMPARE(endpoints[0].bus, "org.hyprshelld.FilesApp1");
+        QCOMPARE(endpoints[0].path, "/org/hyprshelld/FilesApp1");
+        QCOMPARE(endpoints[0].disableProtocol, FirstPartyDisableProtocol::ApplicationBooleanV1);
+
+        const auto loaded = Components::SystemCatalog::load(
+            QFileInfo(componentDirectory()).absolutePath());
+        QVERIFY2(loaded.ok(), qPrintable(loaded.error));
+        const auto *entry = loaded.catalog->find(filesComponentId);
+        QVERIFY(entry);
+        QCOMPARE(entry->packageDigest, defaultState().components.value(filesComponentId).packageDigest);
+        auto nearby = entry->manifest;
+        QVERIFY(Components::validateCurrentHostSupport(nearby).isEmpty());
+        nearby.origin = Components::ComponentOrigin::User;
+        QVERIFY(!Components::validateCurrentHostSupport(nearby).isEmpty());
+        nearby.origin = Components::ComponentOrigin::System;
+        nearby.id = contactsComponentId;
         QVERIFY(!Components::validateCurrentHostSupport(nearby).isEmpty());
     }
 
@@ -341,9 +378,18 @@ private slots:
         QCOMPARE(rejected.revision, quint64(0));
     }
 
-    void contactsDoesNotInheritMailAuthority()
+    void separateApplicationsDoNotInheritMailAuthority_data()
     {
-        constexpr auto app = FirstPartyApplication::Contactsd;
+        QTest::addColumn<bool>("files");
+        QTest::newRow("Contactsd") << false;
+        QTest::newRow("Files") << true;
+    }
+
+    void separateApplicationsDoNotInheritMailAuthority()
+    {
+        QFETCH(bool, files);
+        const auto app = files ? FirstPartyApplication::Files : FirstPartyApplication::Contactsd;
+        const auto &descriptor = firstPartyApplicationDescriptor(app);
         const auto state = defaultState();
         const QVariantMap properties{
             {QStringLiteral("Available"), true},
@@ -361,9 +407,9 @@ private slots:
             return decodeApplicationAvailability(app, properties, snapshot, reply(fields));
         };
         QVERIFY(!available().available);
-        fields[15] = QString::fromLatin1(Components::contactsdComponentEntrypoint);
+        fields[15] = QString::fromLatin1(descriptor.entrypoint);
         QVERIFY(!available().available);
-        fields[22] = catalog().entries.value(contactsComponentId).packageDigest;
+        fields[22] = catalog().entries.value(QString::fromLatin1(descriptor.componentId)).packageDigest;
         QVERIFY(available().available);
         QVERIFY(available().enabled);
         fields[16] = QStringList{QStringLiteral("--other")};
@@ -403,10 +449,18 @@ private slots:
         QCOMPARE(ComponentStore(paths).load(catalog()).state, expected);
     }
 
-    void legacyStateAddsOnlyContactsAndPreservesExistingChoices()
+    void legacyStateAddsApplicationAndPreservesExistingChoices_data()
     {
+        QTest::addColumn<QString>("id");
+        QTest::newRow("Contactsd") << contactsComponentId;
+        QTest::newRow("Files") << filesComponentId;
+    }
+
+    void legacyStateAddsApplicationAndPreservesExistingChoices()
+    {
+        QFETCH(QString, id);
         auto previous = defaultState();
-        previous.components.remove(contactsComponentId);
+        previous.components.remove(id);
         previous.components[emailComponentId].enabled = false;
         previous.revision = 32;
         QTemporaryDir root;
@@ -416,14 +470,14 @@ private slots:
         QVERIFY(Tests::writeBytes(paths.activeFile, bytes));
         QVERIFY(Tests::writeBytes(paths.recoveryFile, bytes));
         auto expected = previous;
-        expected.components.insert(contactsComponentId, defaultState().components.value(contactsComponentId));
+        expected.components.insert(id, defaultState().components.value(id));
         ++expected.revision;
         const auto loaded = ComponentStore(paths).load(catalog());
         QVERIFY2(loaded.available && loaded.writable, qPrintable(loaded.error));
         QCOMPARE(loaded.state, expected);
         QCOMPARE(ComponentStore(paths).load(catalog()).state, expected);
 
-        expected.components[contactsComponentId].enabled = false;
+        expected.components[id].enabled = false;
         ++expected.revision;
         QVERIFY(Tests::writeBytes(paths.activeFile, Components::serializeComponentConfiguration(expected)));
         QCOMPARE(ComponentStore(paths).load(catalog()).state, expected);
@@ -437,6 +491,7 @@ private slots:
         bool calendarAuthorized = false;
         bool emailAuthorized = false;
         bool contactsAuthorized = false;
+        bool filesAuthorized = false;
         int checks = 0;
         Searchd::GioApplicationActivationBackend backend(
             source,
@@ -444,6 +499,7 @@ private slots:
             [&](const FirstPartyApplication application) {
                 ++checks;
                 if (application == FirstPartyApplication::Contactsd) return contactsAuthorized;
+                if (application == FirstPartyApplication::Files) return filesAuthorized;
                 return application == FirstPartyApplication::Calendard
                     ? calendarAuthorized
                     : emailAuthorized;
@@ -510,6 +566,21 @@ private slots:
         QCOMPARE(backend.activate(contactsRequest).status(),
                  Searchd::ApplicationActivationStatus::EntryUnavailable);
         QCOMPARE(executor.calls, 3);
+
+        QVERIFY(!source.snapshot()->application(filesDesktopId));
+        source.setProtectedApplicationEnabled(FirstPartyApplication::Files, true);
+        QVERIFY(source.snapshot()->application(filesDesktopId));
+        const Searchd::ApplicationActivationRequest filesRequest(generation, filesDesktopId);
+        QCOMPARE(backend.activate(filesRequest).status(),
+                 Searchd::ApplicationActivationStatus::EntryUnavailable);
+        filesAuthorized = true;
+        QCOMPARE(backend.activate(filesRequest).status(),
+                 Searchd::ApplicationActivationStatus::Accepted);
+        source.setProtectedApplicationEnabled(FirstPartyApplication::Files, false);
+        QVERIFY(!source.snapshot()->application(filesDesktopId));
+        QCOMPARE(backend.activate(filesRequest).status(),
+                 Searchd::ApplicationActivationStatus::EntryUnavailable);
+        QCOMPARE(executor.calls, 4);
     }
 };
 

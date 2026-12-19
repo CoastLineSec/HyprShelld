@@ -15,6 +15,7 @@ MANIFESTS = {
     "calendard": json.loads((COMPONENTS / "io.github.coastlinesec.hyprshelld.calendard/manifest.json").read_text()),
     "emaild": json.loads((COMPONENTS / "io.github.coastlinesec.hyprshelld.emaild/manifest.json").read_text()),
     "contactsd": json.loads((COMPONENTS / "io.github.coastlinesec.hyprshelld.contactsd/manifest.json").read_text()),
+    "files": json.loads((COMPONENTS / "io.github.coastlinesec.hyprshelld.files/manifest.json").read_text()),
 }
 
 

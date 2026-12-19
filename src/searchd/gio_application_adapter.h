@@ -20,6 +20,8 @@ inline constexpr auto emaildDesktopId =
     "io.github.CoastLineSec.HyprShelld.Email.desktop";
 inline constexpr auto contactsdDesktopId =
     "io.github.CoastLineSec.HyprShelld.Contacts.desktop";
+inline constexpr auto filesDesktopId =
+    "io.github.CoastLineSec.HyprShelld.Files.desktop";
 
 // An immutable GIO catalog entry. Its native handle is intentionally opaque:
 // callers can inspect typed launcher data but cannot obtain an Exec line or a

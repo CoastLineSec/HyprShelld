@@ -65,57 +65,25 @@ inline Components::ConfigurationCatalog configurationCatalog(
         QByteArrayView(readBytes(timeSchemaPath))
     );
     Q_ASSERT(timeSchema);
-    const auto calendardSchemaPath = QDir(QFileInfo(schemaFile).absolutePath())
-        .filePath(QStringLiteral("../io.github.coastlinesec.hyprshelld.calendard/settings.schema.json"));
-    const auto calendardSchema = Components::parseSettingsSchema(
-        QByteArrayView(readBytes(calendardSchemaPath))
-    );
-    Q_ASSERT(calendardSchema);
-    const auto emaildSchemaPath = QDir(QFileInfo(schemaFile).absolutePath())
-        .filePath(QStringLiteral("../io.github.coastlinesec.hyprshelld.emaild/settings.schema.json"));
-    const auto emaildSchema = Components::parseSettingsSchema(
-        QByteArrayView(readBytes(emaildSchemaPath))
-    );
-    Q_ASSERT(emaildSchema);
-    const auto contactsdSchemaPath = QDir(QFileInfo(schemaFile).absolutePath())
-        .filePath(QStringLiteral("../io.github.coastlinesec.hyprshelld.contactsd/settings.schema.json"));
-    const auto contactsdSchema = Components::parseSettingsSchema(
-        QByteArrayView(readBytes(contactsdSchemaPath))
-    );
-    Q_ASSERT(contactsdSchema);
-
     Components::ConfigurationCatalog catalog;
     catalog.digest = QString(64, QLatin1Char('a'));
-    catalog.entries.insert(QString::fromLatin1(Components::calendardComponentId), {
-        .packageDigest = desired.value(QString::fromLatin1(Components::calendardComponentId))
-            .toObject().value(QStringLiteral("packageDigest")).toString(),
-        .type = Components::ComponentType::ShellApplication,
-        .origin = Components::ComponentOrigin::System,
-        .settingsSchema = *calendardSchema.value,
-        .componentApiVersion = QString::fromLatin1(Components::currentComponentApiVersion),
-        .runtimeKind = Components::RuntimeKind::ProcessV1,
-        .activationSupported = true,
-    });
-    catalog.entries.insert(QString::fromLatin1(Components::emaildComponentId), {
-        .packageDigest = desired.value(QString::fromLatin1(Components::emaildComponentId))
-            .toObject().value(QStringLiteral("packageDigest")).toString(),
-        .type = Components::ComponentType::ShellApplication,
-        .origin = Components::ComponentOrigin::System,
-        .settingsSchema = *emaildSchema.value,
-        .componentApiVersion = QString::fromLatin1(Components::currentComponentApiVersion),
-        .runtimeKind = Components::RuntimeKind::ProcessV1,
-        .activationSupported = true,
-    });
-    catalog.entries.insert(QString::fromLatin1(Components::contactsdComponentId), {
-        .packageDigest = desired.value(QString::fromLatin1(Components::contactsdComponentId))
-            .toObject().value(QStringLiteral("packageDigest")).toString(),
-        .type = Components::ComponentType::ShellApplication,
-        .origin = Components::ComponentOrigin::System,
-        .settingsSchema = *contactsdSchema.value,
-        .componentApiVersion = QString::fromLatin1(Components::currentComponentApiVersion),
-        .runtimeKind = Components::RuntimeKind::ProcessV1,
-        .activationSupported = true,
-    });
+    for (const auto *application : {Components::calendardComponentId, Components::emaildComponentId,
+                                    Components::contactsdComponentId, Components::filesComponentId}) {
+        const auto id = QString::fromLatin1(application);
+        const auto path = QDir(QFileInfo(schemaFile).absolutePath())
+            .filePath(QStringLiteral("../%1/settings.schema.json").arg(id));
+        const auto schema = Components::parseSettingsSchema(QByteArrayView(readBytes(path)));
+        Q_ASSERT(schema);
+        catalog.entries.insert(id, {
+            .packageDigest = desired.value(id).toObject().value(QStringLiteral("packageDigest")).toString(),
+            .type = Components::ComponentType::ShellApplication,
+            .origin = Components::ComponentOrigin::System,
+            .settingsSchema = *schema.value,
+            .componentApiVersion = QString::fromLatin1(Components::currentComponentApiVersion),
+            .runtimeKind = Components::RuntimeKind::ProcessV1,
+            .activationSupported = true,
+        });
+    }
     catalog.entries.insert(QString::fromLatin1(Components::notificationsComponentId), {
         .packageDigest = desired.value(QString::fromLatin1(Components::notificationsComponentId))
             .toObject().value(QStringLiteral("packageDigest")).toString(),

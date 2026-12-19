@@ -45,6 +45,12 @@ inline QString contactsdComponentDirectory(const QString &catalogRoot)
         + QString::fromLatin1(Components::contactsdComponentId);
 }
 
+inline QString filesComponentDirectory(const QString &catalogRoot)
+{
+    return catalogRoot + QLatin1Char('/')
+        + QString::fromLatin1(Components::filesComponentId);
+}
+
 inline bool copyFile(
     const QString &source,
     const QString &destination,
@@ -110,6 +116,7 @@ inline bool createValidCatalog(
     const auto calendardDestination = calendardComponentDirectory(catalogRoot);
     const auto emaildDestination = emaildComponentDirectory(catalogRoot);
     const auto contactsdDestination = contactsdComponentDirectory(catalogRoot);
+    const auto filesDestination = filesComponentDirectory(catalogRoot);
     if (!QDir().mkpath(workspaceDestination)
         || !QDir().mkpath(launcherDestination)
         || !QDir().mkpath(notificationsDestination)
@@ -128,7 +135,8 @@ inline bool createValidCatalog(
         || !QDir().mkpath(timeDestination)
         || !QDir().mkpath(calendardDestination)
         || !QDir().mkpath(emaildDestination)
-        || !QDir().mkpath(contactsdDestination)) {
+        || !QDir().mkpath(contactsdDestination)
+        || !QDir().mkpath(filesDestination)) {
         error = QStringLiteral("Cannot create fixture directory: %1")
                     .arg(catalogRoot);
         return false;
@@ -147,6 +155,8 @@ inline bool createValidCatalog(
         + QLatin1Char('/') + QString::fromLatin1(Components::calendardComponentId);
     const auto sourceContactsdDirectory = sourceCatalogDirectory
         + QLatin1Char('/') + QString::fromLatin1(Components::contactsdComponentId);
+    const auto sourceFilesDirectory = sourceCatalogDirectory
+        + QLatin1Char('/') + QString::fromLatin1(Components::filesComponentId);
     const auto sourceEmaildDirectory = sourceCatalogDirectory
         + QLatin1Char('/') + QString::fromLatin1(Components::emaildComponentId);
 
@@ -300,6 +310,16 @@ inline bool createValidCatalog(
         && copyFile(
                sourceContactsdDirectory + QStringLiteral("/settings.schema.json"),
                contactsdDestination + QStringLiteral("/settings.schema.json"),
+               error
+           )
+        && copyFile(
+               sourceFilesDirectory + QStringLiteral("/manifest.json"),
+               filesDestination + QStringLiteral("/manifest.json"),
+               error
+           )
+        && copyFile(
+               sourceFilesDirectory + QStringLiteral("/settings.schema.json"),
+               filesDestination + QStringLiteral("/settings.schema.json"),
                error
            );
 }

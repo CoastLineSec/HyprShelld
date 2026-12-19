@@ -1,0 +1,665 @@
+#include "file_model.h"
+
+#include <QCollator>
+#include <QDateTime>
+#include <QDir>
+#include <QFileSystemWatcher>
+#include <QFutureWatcher>
+#include <QMimeDatabase>
+#include <QScopeGuard>
+#include <QStandardPaths>
+#include <QTimer>
+#include <QtConcurrentRun>
+
+#include <algorithm>
+#include <cerrno>
+#include <cstdio>
+#include <dirent.h>
+#include <fcntl.h>
+#include <optional>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace HyprShelld {
+namespace {
+
+enum Role {
+    FileName = Qt::UserRole + 1,
+    IsFolder, IsLink, SizeText, Modified, Kind, CanRename, CanOpenWith,
+};
+
+struct Identity {
+    dev_t device;
+    ino_t inode;
+    timespec changed;
+};
+
+struct Item {
+    QString name;
+    Identity id{};
+    qint64 modified = 0;
+    qint64 size = -1;
+    bool directory = false;
+    bool link = false;
+    bool usable = false;
+};
+
+struct Folder {
+    dev_t device = 0;
+    ino_t inode = 0;
+    QList<Item> items;
+    QString error;
+
+    std::shared_ptr<DIR> reopen(const QString &path) const
+    {
+        auto *dir = ::opendir(QFile::encodeName(path).constData());
+        if (!dir)
+            return {};
+        std::shared_ptr<DIR> stream(dir, ::closedir);
+        struct stat info{};
+        if (::fstat(::dirfd(dir), &info) != 0 || info.st_dev != device || info.st_ino != inode)
+            return {};
+        return stream;
+    }
+};
+
+struct Edit {
+    std::shared_ptr<DIR> stream;
+    Item source;
+};
+
+struct Location {
+    QString path;
+    QString selected;
+};
+
+QString kind(const Item &item)
+{
+    if (item.directory)
+        return "folder";
+    const auto mime = QMimeDatabase().mimeTypeForFile(item.name, QMimeDatabase::MatchExtension).name();
+    for (const auto *type : {"image", "audio", "video", "text"})
+        if (mime.startsWith(QString::fromLatin1(type) + u'/'))
+            return type;
+    if (mime == "application/pdf")
+        return "pdf";
+    if (mime == "application/zip" || mime.endsWith("-tar") || mime.endsWith("zip")
+        || mime.endsWith("archive") || mime == "application/x-xz" || mime == "application/zstd")
+        return "archive";
+    return "file";
+}
+
+QString folderError(const QString &path, int reason)
+{
+    if (reason == EACCES || reason == EPERM)
+        return FileModel::tr("You don’t have permission to open “%1”.").arg(path);
+    if (reason == ENOENT || reason == ENOTDIR)
+        return FileModel::tr("Folder “%1” is unavailable. Check its location or choose another folder.").arg(path);
+    return FileModel::tr("Couldn’t read “%1”. Try again or choose another folder.").arg(path);
+}
+
+QString changed()
+{
+    return FileModel::tr("The folder or item changed. Refresh and try again.");
+}
+
+bool sameFolder(const QString &path, int fd)
+{
+    struct stat current{}, original{};
+    return ::stat(QFile::encodeName(path).constData(), &current) == 0 && ::fstat(fd, &original) == 0
+        && current.st_dev == original.st_dev && current.st_ino == original.st_ino;
+}
+
+bool sameItem(int fd, const Item &item, bool requireUnchanged)
+{
+    struct stat current{};
+    if (::fstatat(fd, QFile::encodeName(item.name).constData(), &current, AT_SYMLINK_NOFOLLOW) != 0
+        || current.st_dev != item.id.device || current.st_ino != item.id.inode)
+        return false;
+    // A download into a subfolder changes its ctime without notifying the parent.
+    // Only a rename needs the exact revision the user reviewed.
+    return !requireUnchanged || (current.st_ctim.tv_sec == item.id.changed.tv_sec
+                                 && current.st_ctim.tv_nsec == item.id.changed.tv_nsec);
+}
+
+void scan(QPromise<Folder> &promise, const QString &path, bool hidden, const QString &key, bool descending)
+{
+    if (promise.isCanceled())
+        return;
+    auto fail = [&](int reason) { promise.addResult(Folder{.error = folderError(path, reason)}); };
+    Folder folder;
+    DIR *dir = ::opendir(QFile::encodeName(path).constData());
+    if (!dir)
+        return fail(errno);
+    // An open descriptor delays IN_DELETE_SELF, so only retain one during an edit.
+    auto close = qScopeGuard([dir] { ::closedir(dir); });
+    const int fd = ::dirfd(dir);
+    struct stat parent{};
+    if (::faccessat(fd, ".", X_OK, AT_EACCESS) != 0 || ::fstat(fd, &parent) != 0)
+        return fail(errno);
+    folder.device = parent.st_dev;
+    folder.inode = parent.st_ino;
+
+    while (!promise.isCanceled()) {
+        errno = 0;
+        auto *record = ::readdir(dir);
+        if (!record) {
+            if (errno)
+                return fail(errno);
+            break;
+        }
+        const QByteArray bytes(record->d_name);
+        if (bytes == "." || bytes == ".." || (!hidden && bytes.startsWith('.')))
+            continue;
+        Item item;
+        item.name = QFile::decodeName(bytes);
+        struct stat info{};
+        if (::fstatat(fd, bytes.constData(), &info, AT_SYMLINK_NOFOLLOW) != 0) {
+            if (errno != ENOENT)
+                folder.items.append(item);
+            continue;
+        }
+        item.id = {info.st_dev, info.st_ino, info.st_ctim};
+        item.modified = info.st_mtim.tv_sec * 1000 + info.st_mtim.tv_nsec / 1000000;
+        item.link = S_ISLNK(info.st_mode);
+        // Unrepresentable names must never address a different entry after UTF-8 conversion.
+        item.usable = QFile::encodeName(item.name) == bytes;
+        if (!item.link || ::fstatat(fd, bytes.constData(), &info, 0) == 0) {
+            item.directory = S_ISDIR(info.st_mode);
+            if (S_ISREG(info.st_mode))
+                item.size = info.st_size;
+        }
+        folder.items.append(std::move(item));
+    }
+    if (promise.isCanceled())
+        return;
+
+    QCollator collator;
+    collator.setCaseSensitivity(Qt::CaseInsensitive);
+    collator.setNumericMode(true);
+    std::sort(folder.items.begin(), folder.items.end(), [&](const Item &a, const Item &b) {
+        if (a.directory != b.directory)
+            return a.directory;
+        if (key == "size" && a.size != b.size)
+            return descending ? a.size > b.size : a.size < b.size;
+        if (key == "modified" && a.modified != b.modified)
+            return descending ? a.modified > b.modified : a.modified < b.modified;
+        int compare = collator.compare(a.name, b.name);
+        if (compare == 0)
+            compare = a.name.compare(b.name);
+        return descending ? compare > 0 : compare < 0;
+    });
+    if (!sameFolder(path, fd))
+        return fail(ENOENT);
+    promise.addResult(std::move(folder));
+}
+
+QString writeItem(const QString &path, const std::shared_ptr<DIR> &stream, const Item &source, const QString &name)
+{
+    const int fd = ::dirfd(stream.get());
+    if (!sameFolder(path, fd))
+        return changed();
+    const auto to = QFile::encodeName(name);
+    if (source.name.isEmpty()) {
+        if (::mkdirat(fd, to.constData(), 0777) == 0)
+            return {};
+    } else {
+        if (!sameItem(fd, source, true))
+            return changed();
+        if (source.name == name || ::renameat2(fd, QFile::encodeName(source.name).constData(),
+                                               fd, to.constData(), RENAME_NOREPLACE) == 0)
+            return {};
+    }
+    switch (errno) {
+    case EEXIST:
+    case ENOTEMPTY:
+        return FileModel::tr("That name is already taken. Choose another name.");
+    case EACCES:
+    case EPERM:
+    case EROFS:
+        return FileModel::tr("You don’t have permission to make changes here.");
+    case ENAMETOOLONG:
+        return FileModel::tr("Choose a shorter name.");
+    case ENOSPC:
+    case EDQUOT:
+        return FileModel::tr("There isn’t enough free space for this change.");
+    case ENOENT:
+        return changed();
+    default:
+        return FileModel::tr("Couldn’t save the change. Check the folder and try again.");
+    }
+}
+
+} // namespace
+
+struct FileModel::State {
+    bool enabled = false;
+    bool started = false;
+    bool hidden = false;
+    bool descending = false;
+    QString key = "name";
+    QString error;
+    QList<Location> history;
+    int current = -1;
+    Folder folder;
+    QFutureWatcher<Folder> *read = nullptr;
+    QFutureWatcher<QString> *write = nullptr;
+    QFileSystemWatcher watch;
+    QTimer debounce;
+    std::optional<Edit> edit;
+};
+
+FileModel::FileModel(QObject *parent) : QAbstractListModel(parent), d(std::make_unique<State>())
+{
+    d->debounce.setSingleShot(true);
+    d->debounce.setInterval(120);
+    connect(&d->watch, &QFileSystemWatcher::directoryChanged, this, [this](const QString &name) {
+        if (name == path() && !d->edit)
+            d->debounce.start();
+    });
+    connect(&d->debounce, &QTimer::timeout, this, [this] {
+        if (!busy() && !d->edit)
+            refresh();
+    });
+}
+
+FileModel::~FileModel()
+{
+    if (d->read)
+        d->read->cancel();
+}
+
+QHash<int, QByteArray> FileModel::roleNames() const
+{
+    return {{FileName, "fileName"}, {IsFolder, "isFolder"}, {IsLink, "isLink"}, {SizeText, "sizeText"},
+            {Modified, "modified"}, {Kind, "kind"}, {CanRename, "canRename"}, {CanOpenWith, "canOpenWith"}};
+}
+
+int FileModel::rowCount(const QModelIndex &parent) const
+{
+    return parent.isValid() ? 0 : count();
+}
+
+QVariant FileModel::data(const QModelIndex &index, int role) const
+{
+    if (!index.isValid() || index.row() >= count() || index.column() != 0 || index.model() != this)
+        return {};
+    const Item &item = d->folder.items.at(index.row());
+    switch (role) {
+    case Qt::DisplayRole:
+    case FileName: return item.name;
+    case IsFolder: return item.directory;
+    case IsLink: return item.link;
+    case SizeText: return item.size < 0 ? QString() : QLocale().formattedDataSize(item.size);
+    case Modified: return QDateTime::fromMSecsSinceEpoch(item.modified);
+    case Kind: return kind(item);
+    case CanRename: return item.usable;
+    case CanOpenWith: return item.usable && item.size >= 0;
+    default: return {};
+    }
+}
+
+QVariantMap FileModel::entry(int row) const
+{
+    QVariantMap result;
+    if (row >= 0 && row < count()) {
+        const auto roles = roleNames();
+        for (auto it = roles.begin(); it != roles.end(); ++it)
+            result.insert(QString::fromLatin1(it.value()), data(index(row), it.key()));
+    }
+    return result;
+}
+
+int FileModel::count() const { return d->folder.items.size(); }
+QString FileModel::path() const { return d->current < 0 ? QString() : d->history.at(d->current).path; }
+bool FileModel::valid() const { return d->current >= 0 && d->folder.error.isEmpty(); }
+bool FileModel::canBack() const { return d->current > 0; }
+bool FileModel::canForward() const { return d->current + 1 < d->history.size(); }
+bool FileModel::canUp() const { return d->current >= 0 && path() != "/"; }
+bool FileModel::busy() const { return d->read || mutating(); }
+bool FileModel::mutating() const { return d->write; }
+bool FileModel::showHidden() const { return d->hidden; }
+QString FileModel::sortKey() const { return d->key; }
+bool FileModel::descending() const { return d->descending; }
+QString FileModel::error() const { return d->error; }
+
+QVariantList FileModel::places() const
+{
+    using P = QStandardPaths;
+    QVariantList result;
+    QStringList paths;
+    auto add = [&](const QString &label, const QString &path, const QString &icon) {
+        if (!path.isEmpty() && !paths.contains(path) && (icon == "home" || QDir(path).exists())) {
+            result.append(QVariantMap{{"label", label}, {"path", path}, {"icon", icon}});
+            paths.append(path);
+        }
+    };
+    add(tr("Home"), QDir::homePath(), "home");
+    add(tr("Desktop"), P::writableLocation(P::DesktopLocation), "desktop");
+    add(tr("Downloads"), P::writableLocation(P::DownloadLocation), "downloads");
+    add(tr("Documents"), P::writableLocation(P::DocumentsLocation), "documents");
+    add(tr("Pictures"), P::writableLocation(P::PicturesLocation), "pictures");
+    add(tr("Music"), P::writableLocation(P::MusicLocation), "music");
+    add(tr("Videos"), P::writableLocation(P::MoviesLocation), "videos");
+    add(tr("File System"), "/", "drive");
+    return result;
+}
+
+QVariantList FileModel::breadcrumbs() const
+{
+    const auto location = path();
+    if (location.isEmpty())
+        return {};
+    const auto home = QDir::homePath();
+    const bool inHome = location == home || location.startsWith(home + '/');
+    QString current = inHome ? home : QStringLiteral("/");
+    QVariantList result{QVariantMap{{"label", inHome ? tr("Home") : tr("File System")}, {"path", current}}};
+    for (const auto &part : location.mid(current.size()).split('/', Qt::SkipEmptyParts)) {
+        current = QDir(current).filePath(part);
+        result.append(QVariantMap{{"label", part}, {"path", current}});
+    }
+    return result;
+}
+
+void FileModel::setError(const QString &message)
+{
+    if (d->error != message) {
+        d->error = message;
+        emit errorChanged();
+    }
+}
+
+void FileModel::clearError()
+{
+    setError({});
+}
+
+void FileModel::setEnabled(bool enabled)
+{
+    if (d->enabled == enabled)
+        return;
+    d->enabled = enabled;
+    if (enabled) {
+        if (d->started)
+            start();
+        return;
+    }
+
+    if (d->read)
+        d->read->cancel();
+    if (d->write)
+        d->write->cancel();
+    d->read = nullptr;
+    d->write = nullptr;
+    d->debounce.stop();
+    if (!d->watch.directories().isEmpty())
+        d->watch.removePaths(d->watch.directories());
+    beginResetModel();
+    d->history.clear();
+    d->current = -1;
+    d->folder = {};
+    d->edit.reset();
+    endResetModel();
+    clearError();
+    emit countChanged();
+    emit pathChanged();
+    emit stateChanged();
+}
+
+void FileModel::start()
+{
+    d->started = true;
+    if (d->enabled && path().isEmpty() && !busy())
+        navigate(QDir::homePath());
+}
+
+void FileModel::navigate(const QString &location)
+{
+    if (!d->enabled || mutating() || d->edit)
+        return;
+    if (location.isEmpty() || location.contains(QChar::Null) || !location.isValidUtf16()
+        || location.contains("://")) {
+        setError(tr("Enter a local folder path."));
+        return;
+    }
+    QString target = location;
+    if (target == "~" || target.startsWith("~/"))
+        target.replace(0, 1, QDir::homePath());
+    if (!target.startsWith('/'))
+        target = QDir(path().isEmpty() ? QDir::homePath() : path()).filePath(target);
+    target = QDir::cleanPath(target);
+    load(target, target == path() ? d->current : -1);
+}
+
+void FileModel::back()
+{
+    if (canBack())
+        load(d->history.at(d->current - 1).path, d->current - 1);
+}
+
+void FileModel::forward()
+{
+    if (canForward())
+        load(d->history.at(d->current + 1).path, d->current + 1);
+}
+
+void FileModel::up()
+{
+    if (canUp())
+        navigate("..");
+}
+
+void FileModel::refresh()
+{
+    if (d->current >= 0)
+        load(path(), d->current);
+    else
+        start();
+}
+
+void FileModel::setShowHidden(bool show)
+{
+    if (show == d->hidden || busy() || d->edit || !d->enabled)
+        return;
+    d->hidden = show;
+    emit showHiddenChanged();
+    refresh();
+}
+
+void FileModel::sortBy(const QString &key)
+{
+    if (busy() || d->edit || !d->enabled || (key != "name" && key != "size" && key != "modified"))
+        return;
+    d->descending = key == d->key ? !d->descending : key != "name";
+    d->key = key;
+    emit sortChanged();
+    refresh();
+}
+
+void FileModel::rememberSelection(int row)
+{
+    if (d->current >= 0 && !busy())
+        d->history[d->current].selected = row >= 0 && row < count() ? d->folder.items.at(row).name : QString();
+}
+
+void FileModel::load(const QString &location, int historyIndex)
+{
+    if (!d->enabled || mutating() || d->edit)
+        return;
+    if (d->read)
+        d->read->cancel();
+    d->debounce.stop();
+    auto *job = new QFutureWatcher<Folder>(this);
+    d->read = job;
+    clearError();
+    emit stateChanged();
+    connect(job, &QFutureWatcher<Folder>::finished, this, [this, job, location, historyIndex] {
+        job->deleteLater();
+        if (job != d->read)
+            return;
+        auto folder = job->future().takeResult();
+        const auto message = folder.error;
+        const bool moved = path() != location;
+        // A failed navigation must not discard the current directory or create
+        // a history entry. A failed refresh must clear obsolete actions.
+        if (!message.isEmpty() && moved && d->current >= 0) {
+            if (historyIndex >= 0) {
+                d->history.removeAt(historyIndex);
+                if (historyIndex < d->current)
+                    --d->current;
+            }
+            d->read = nullptr;
+            setError(message);
+            emit stateChanged();
+            return;
+        }
+
+        beginResetModel();
+        if (historyIndex < 0) {
+            d->history.resize(d->current + 1);
+            if (d->history.size() == 128)
+                d->history.removeFirst();
+            d->history.append(Location{location, {}});
+            d->current = d->history.size() - 1;
+        } else {
+            d->current = historyIndex;
+        }
+        d->folder = std::move(folder);
+        endResetModel();
+
+        if (moved && !d->watch.directories().isEmpty())
+            d->watch.removePaths(d->watch.directories());
+        if (valid() && d->watch.directories().isEmpty())
+            d->watch.addPath(location);
+
+        const QString selected = d->history.at(d->current).selected;
+        int row = -1;
+        for (int i = 0; !selected.isEmpty() && i < count(); ++i) {
+            if (d->folder.items.at(i).name == selected) {
+                row = i;
+                break;
+            }
+        }
+        d->read = nullptr;
+        setError(message);
+        emit countChanged();
+        if (moved)
+            emit pathChanged();
+        emit stateChanged();
+        emit selectRow(row);
+    });
+    job->setFuture(QtConcurrent::run(scan, location, d->hidden, d->key, d->descending));
+}
+
+void FileModel::activate(int row)
+{
+    open(row, false);
+}
+
+void FileModel::openWith(int row)
+{
+    open(row, true);
+}
+
+void FileModel::open(int row, bool choose)
+{
+    if (!valid() || busy() || d->edit || row < 0 || row >= count())
+        return;
+    const auto &item = d->folder.items.at(row);
+    const auto stream = d->folder.reopen(path());
+    if (!item.usable || !stream || !sameItem(::dirfd(stream.get()), item, false)) {
+        setError(changed());
+        return;
+    }
+    const auto target = QDir(path()).filePath(item.name);
+    if (item.directory && !choose) {
+        rememberSelection(row);
+        navigate(target);
+    } else if (item.size < 0) {
+        setError(tr("This item can’t be opened as a document."));
+    } else {
+        clearError();
+        if (choose)
+            emit chooseApplication(target);
+        else
+            emit documentRequested(target);
+    }
+}
+
+bool FileModel::beginEdit(int row)
+{
+    if (!valid() || busy() || d->edit || row < -1 || row >= count())
+        return false;
+    auto stream = d->folder.reopen(path());
+    if (!stream || (row >= 0 && !d->folder.items.at(row).usable)) {
+        setError(changed());
+        return false;
+    }
+    clearError();
+    d->edit = Edit{std::move(stream), row == -1 ? Item{} : d->folder.items.at(row)};
+    return true;
+}
+
+void FileModel::cancelEdit()
+{
+    if (d->edit && !mutating()) {
+        d->edit.reset();
+        refresh();
+    }
+}
+
+void FileModel::createFolder(const QString &name)
+{
+    submit({}, name);
+}
+
+void FileModel::renameItem(const QString &oldName, const QString &newName)
+{
+    if (oldName.isEmpty()) {
+        emit mutationFinished(changed());
+        return;
+    }
+    submit(oldName, newName);
+}
+
+void FileModel::submit(const QString &oldName, const QString &newName)
+{
+    if (!valid() || busy() || !d->edit || d->edit->source.name != oldName) {
+        emit mutationFinished(changed());
+        return;
+    }
+    if (newName.trimmed().isEmpty() || newName == "." || newName == ".." || newName.contains('/')
+        || newName.contains(QChar::Null) || !newName.isValidUtf16()) {
+        emit mutationFinished(tr("Enter a single name without a slash, other than “.” or “..”."));
+        return;
+    }
+
+    auto *job = new QFutureWatcher<QString>(this);
+    d->write = job;
+    emit stateChanged();
+    connect(job, &QFutureWatcher<QString>::finished, this, [this, job, newName] {
+        job->deleteLater();
+        if (job != d->write)
+            return;
+        d->write = nullptr;
+        const auto message = job->result();
+        if (message.isEmpty()) {
+            d->edit.reset();
+            d->history[d->current].selected = newName;
+            if (newName.startsWith('.') && !d->hidden) {
+                d->hidden = true;
+                emit showHiddenChanged();
+            }
+            refresh();
+        } else {
+            emit stateChanged();
+        }
+        emit mutationFinished(message);
+    });
+    job->setFuture(QtConcurrent::run([location = path(), edit = *d->edit, newName](QPromise<QString> &promise) {
+        if (!promise.isCanceled())
+            promise.addResult(writeItem(location, edit.stream, edit.source, newName));
+    }));
+}
+
+} // namespace HyprShelld

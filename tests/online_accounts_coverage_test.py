@@ -170,7 +170,7 @@ class OnlineAccountsCoverage(unittest.TestCase):
         self.assertIn("profile access (`User.Read`)", guide)
         self.assertIn("emaild.md#send-with-microsoft", guide)
         self.assertIn("[Send with SMTP](emaild.md#send-with-smtp)", guide)
-        self.assertIn("No file consumer, mount or offline copy is enabled", guide)
+        self.assertIn("The local [Files application](files.md) does not list, mount or synchronize connected drives", guide)
         self.assertRegex(
             guide, r"Searchd\s+does\s+not\s+index cloud account metadata or content"
         )

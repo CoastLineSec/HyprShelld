@@ -47,6 +47,10 @@ Enable **Notifications** in **Bar Widgets** to show the bell in its saved
 position. Click the bell to read and dismiss active items from the configured
 notification provider. See the [bar guide](bar.md#read-active-notifications).
 
+[Files](files.md) opens on demand from the launcher. Under **Shell
+Applications**, turn **Files** on or off without changing the default file
+manager or your documents.
+
 **Calendard** appears under **Shell Applications**. Enabled means available to
 launch, not started automatically. Its preferences live inside the
 [Calendard application](calendard.md). Save or discard an open draft before

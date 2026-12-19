@@ -424,6 +424,12 @@ CatalogLoadResult SystemCatalog::load(const QString &rootPath)
             QStringLiteral("System component catalog is missing Contactsd"),
         };
     }
+    if (!catalog.entries_.contains(QString::fromLatin1(filesComponentId))) {
+        return {
+            std::nullopt,
+            QStringLiteral("System component catalog is missing Files"),
+        };
+    }
 
     catalog.catalogDigest_ = deriveCatalogDigest(catalog.entries_);
     return {std::move(catalog), QString()};

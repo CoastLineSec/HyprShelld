@@ -154,6 +154,7 @@ set(required_files
     "${bin_root}/hyprshelld-calendard"
     "${bin_root}/hyprshelld-email"
     "${bin_root}/hyprshelld-contacts"
+    "${bin_root}/hyprshelld-files"
     "${bin_root}/hyprshelld-emaild"
     "${bin_root}/hyprshelld-contactsd"
     "${bin_root}/hyprshelld-colors"
@@ -265,6 +266,7 @@ set(required_files
     "${systemd_root}/hyprshelld-calendard.service"
     "${systemd_root}/hyprshelld-email.service"
     "${systemd_root}/hyprshelld-contacts.service"
+    "${systemd_root}/hyprshelld-files.service"
     "${systemd_root}/hyprshelld-emaild.service"
     "${systemd_root}/hyprshelld-contactsd.service"
     "${systemd_root}/hyprshelld-notificationd.service"
@@ -283,12 +285,15 @@ set(required_files
     "${data_root}/applications/io.github.CoastLineSec.HyprShelld.Calendard.desktop"
     "${data_root}/applications/io.github.CoastLineSec.HyprShelld.Email.desktop"
     "${data_root}/applications/io.github.CoastLineSec.HyprShelld.Contacts.desktop"
+    "${data_root}/applications/io.github.CoastLineSec.HyprShelld.Files.desktop"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.calendard/manifest.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.calendard/settings.schema.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.emaild/manifest.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.contactsd/manifest.json"
+    "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.files/manifest.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.emaild/settings.schema.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.contactsd/settings.schema.json"
+    "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.files/settings.schema.json"
     "${data_root}/mime/packages/org.hyprshelld.component.xml"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.launcher/manifest.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.notifications/manifest.json"
@@ -336,6 +341,7 @@ set(required_files
     "${data_root}/hyprshelld/dbus/org.hyprshelld.Accounts.Contacts1.xml"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.Contacts1.xml"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.ContactsApp1.xml"
+    "${data_root}/hyprshelld/dbus/org.hyprshelld.FilesApp1.xml"
     "${data_root}/hyprshelld/hyprland/action-catalog-v1.json"
     "${data_root}/hyprshelld/hyprland/action-catalog-v2.json"
     "${data_root}/hyprshelld/hyprland/config-catalog-v1.json"
@@ -701,6 +707,41 @@ execute_process(
 )
 if(NOT result EQUAL 0 OR NOT output MATCHES "Usage: hyprshelld-contacts")
     message(FATAL_ERROR "The staged Contacts help command failed\n${output}\n${error}")
+endif()
+
+set(files_desktop_file
+    "${data_root}/applications/io.github.CoastLineSec.HyprShelld.Files.desktop")
+execute_process(
+    COMMAND "${DESKTOP_FILE_VALIDATE}" "${files_desktop_file}"
+    RESULT_VARIABLE result
+    OUTPUT_VARIABLE output
+    ERROR_VARIABLE error
+    TIMEOUT 10
+)
+if(NOT result EQUAL 0)
+    message(FATAL_ERROR "The staged Files desktop entry is invalid\n${output}\n${error}")
+endif()
+
+execute_process(
+    COMMAND "${bin_root}/hyprshelld-files" --help
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT 10
+)
+if(NOT result EQUAL 0 OR NOT output MATCHES "Usage: hyprshelld-files")
+    message(FATAL_ERROR "The staged Files help command failed\n${output}\n${error}")
+endif()
+
+file(READ "${files_desktop_file}" files_desktop_contents)
+if(NOT files_desktop_contents MATCHES "/hyprshelld-files\n"
+   OR files_desktop_contents MATCHES "MimeType=")
+    message(FATAL_ERROR "The Files entry must launch without claiming a default handler")
+endif()
+file(GET_RUNTIME_DEPENDENCIES
+    EXECUTABLES "${bin_root}/hyprshelld-files"
+    RESOLVED_DEPENDENCIES_VAR files_resolved_dependencies
+    UNRESOLVED_DEPENDENCIES_VAR files_unresolved_dependencies)
+if(files_unresolved_dependencies)
+    message(FATAL_ERROR
+        "The staged Files application has unresolved dependencies: ${files_unresolved_dependencies}")
 endif()
 
 set(email_desktop_file

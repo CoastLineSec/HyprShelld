@@ -29,6 +29,7 @@ constexpr std::array protectedApplications{
     FirstPartyApplication::Calendard,
     FirstPartyApplication::Emaild,
     FirstPartyApplication::Contactsd,
+    FirstPartyApplication::Files,
 };
 constexpr std::array descriptors{
     FirstPartyApplicationDescriptor{
@@ -60,6 +61,16 @@ constexpr std::array descriptors{
         contactsdBus,
         contactsdPath,
         "io.github.CoastLineSec.HyprShelld.Contacts.desktop",
+    },
+    FirstPartyApplicationDescriptor{
+        FirstPartyApplication::Files,
+        filesId,
+        "Files",
+        Components::filesComponentEntrypoint,
+        "hyprshelld-files.service",
+        filesBus,
+        filesPath,
+        "io.github.CoastLineSec.HyprShelld.Files.desktop",
     },
 };
 constexpr std::array calendardDisableEndpoints{
@@ -100,6 +111,15 @@ constexpr std::array contactsdDisableEndpoints{
         "/org/hyprshelld/Contacts1",
         "org.hyprshelld.Contacts1",
         "Contactsd engine",
+        FirstPartyDisableProtocol::ApplicationBooleanV1,
+    },
+};
+constexpr std::array filesDisableEndpoints{
+    FirstPartyApplicationEndpoint{
+        filesBus,
+        filesPath,
+        filesBus,
+        "Files",
         FirstPartyDisableProtocol::ApplicationBooleanV1,
     },
 };
@@ -205,6 +225,8 @@ const FirstPartyApplicationDescriptor &firstPartyApplicationDescriptor(
         return descriptors[1];
     case FirstPartyApplication::Contactsd:
         return descriptors[2];
+    case FirstPartyApplication::Files:
+        return descriptors[3];
     }
     Q_UNREACHABLE_RETURN(descriptors[0]);
 }
@@ -224,6 +246,8 @@ std::span<const FirstPartyApplicationEndpoint> firstPartyApplicationDisableEndpo
         return emaildDisableEndpoints;
     case FirstPartyApplication::Contactsd:
         return contactsdDisableEndpoints;
+    case FirstPartyApplication::Files:
+        return filesDisableEndpoints;
     }
     Q_UNREACHABLE_RETURN(std::span<const FirstPartyApplicationEndpoint>{});
 }

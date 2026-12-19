@@ -36,8 +36,9 @@ and use the arrow keys to choose another style.
 | **Structured** | Defined fields and slim switches with On and Off labels where space allows | A line beside the current page, distinct control rows and underlined tabs |
 | **Precise** | Fine outlines, compact switches and distinct hover borders | Tighter spacing, smaller headings and outlines around the current page, groups and tabs |
 
-The saved choice updates controls in the running shell, Settings, Calendar
-and Email. Settings also uses the style for its layout, sliders, search fields,
+The saved choice updates controls in the running shell, Settings, Calendar,
+Email, Contactsd and [Files](files.md). Settings also uses the style for its
+layout, sliders, search fields,
 dropdown lists, scrollbars and dialogs. Open **Input** to compare the sidebar,
 tabs and keyboard controls together.
 

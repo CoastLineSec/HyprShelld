@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Files
+GenericName=File Manager
+Comment=Browse local folders and open files
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/hyprshelld-files
+Icon=system-file-manager
+Terminal=false
+Categories=System;FileTools;FileManager;
+Keywords=folders;directories;browse;
+StartupNotify=true

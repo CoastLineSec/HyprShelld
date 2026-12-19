@@ -25,13 +25,14 @@ system components. The host activates the protected workspace switcher,
 Launcher and Date & Time widgets and data-only declarative runtimes for
 third-party bar widgets.
 
-Three protected first-party shell applications use `process-v1`:
+Protected first-party shell applications use `process-v1`:
 
 | Component ID | Fixed entrypoint | Arguments |
 | --- | --- | --- |
 | `io.github.coastlinesec.hyprshelld.calendard` | `hyprshelld-calendard` | `--run-service` |
 | `io.github.coastlinesec.hyprshelld.emaild` | `hyprshelld-email` | `--run-service` |
 | `io.github.coastlinesec.hyprshelld.contactsd` | `hyprshelld-contacts` | `--run-service` |
+| `io.github.coastlinesec.hyprshelld.files` | `hyprshelld-files` | `--run-service` |
 
 Enabling an application makes it available to launch on demand. Each has
 a dedicated lifecycle and can open independently of the full shell target.

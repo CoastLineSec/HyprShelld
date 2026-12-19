@@ -114,6 +114,19 @@
           "required": ["id", "type", "runtime"]
         },
         {
+          "properties": {
+            "id": {"const": "io.github.coastlinesec.hyprshelld.files"},
+            "type": {"const": "shell-application"},
+            "runtime": {
+              "oneOf": [
+                {"$ref": "#/$defs/runtime"},
+                {"$ref": "#/$defs/filesRuntime"}
+              ]
+            }
+          },
+          "required": ["id", "type", "runtime"]
+        },
+        {
           "not": {
             "anyOf": [
               {
@@ -133,6 +146,13 @@
               {
                 "properties": {
                   "id": {"const": "io.github.coastlinesec.hyprshelld.contactsd"},
+                  "type": {"const": "shell-application"}
+                },
+                "required": ["id", "type"]
+              },
+              {
+                "properties": {
+                  "id": {"const": "io.github.coastlinesec.hyprshelld.files"},
                   "type": {"const": "shell-application"}
                 },
                 "required": ["id", "type"]
@@ -264,6 +284,17 @@
       "properties": {
         "kind": {"const": "process-v1"},
         "entrypoint": {"const": "hyprshelld-contacts"},
+        "arguments": {"const": ["--run-service"]}
+      }
+    },
+    "filesRuntime": {
+      "description": "Compiled first-party Files only. The native validator additionally requires protected system origin, which a manifest cannot claim.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "entrypoint", "arguments"],
+      "properties": {
+        "kind": {"const": "process-v1"},
+        "entrypoint": {"const": "hyprshelld-files"},
         "arguments": {"const": ["--run-service"]}
       }
     },

@@ -18,6 +18,12 @@ foreach(name IN ITEMS org.hyprshelld.Accounts1 org.hyprshelld.Email1 org.hyprshe
     endif()
 endforeach()
 
+# Files starts only through its checked application launcher.
+string(FIND "${activatable}" "\"org.hyprshelld.FilesApp1\"" files_position)
+if(NOT files_position EQUAL -1)
+    message(FATAL_ERROR "Files must not be directly activatable over D-Bus")
+endif()
+
 list(APPEND SHELL_BUS_NAMES org.hyprshelld.Coordinator1 org.freedesktop.Notifications)
 foreach(name IN LISTS SHELL_BUS_NAMES)
     string(FIND "${activatable}" "\"${name}\"" name_position)

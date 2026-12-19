@@ -200,6 +200,28 @@ private slots:
         QCOMPARE(activation.words("D-BUS Service", "Exec"), QStringList{QStringLiteral(HYPRSHELLD_INSTALL_ACCOUNTSD)});
     }
 
+    void filesRunsOnlyAsAnOnDemandWindow()
+    {
+        const auto unitRoot = QStringLiteral(HYPRSHELLD_SYSTEMD_UNIT_DIR) + QLatin1Char('/');
+        const IniFile unit(unitRoot + QStringLiteral("hyprshelld-files.service"));
+        QVERIFY2(unit.error().isEmpty(), qPrintable(unit.error()));
+        QCOMPARE(unit.words("Unit", "PartOf"), QStringList{"graphical-session.target"});
+        QCOMPARE(unit.words("Unit", "After"), QStringList{"graphical-session.target"});
+        QVERIFY(unit.words("Unit", "Requires").isEmpty());
+        QVERIFY(unit.words("Unit", "Wants").isEmpty());
+        QVERIFY(!unit.hasSection("Install"));
+        QCOMPARE(unit.words("Service", "Slice"), QStringList{"app.slice"});
+        QCOMPARE(unit.words("Service", "Type"), QStringList{"dbus"});
+        QCOMPARE(unit.words("Service", "BusName"), QStringList{"org.hyprshelld.FilesApp1"});
+        QCOMPARE(unit.words("Service", "UMask"), QStringList{"0077"});
+        QCOMPARE(unit.words("Service", "Restart"), QStringList{"no"});
+        const auto executable = QFileInfo(QStringLiteral(HYPRSHELLD_INSTALL_EMAIL)).path()
+            + QStringLiteral("/hyprshelld-files");
+        QCOMPARE(unit.words("Service", "ExecStart"),
+                 (QStringList{executable, QStringLiteral("--run-service")}));
+        QVERIFY(!QFileInfo::exists(unitRoot + QStringLiteral("hyprshelld-filesd.service")));
+    }
+
     void onDemandApplicationsHaveSeparateWindowAndEngineLifetimes_data()
     {
         QTest::addColumn<QString>("appName");
