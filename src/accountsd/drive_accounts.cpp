@@ -17,7 +17,7 @@
 
 namespace HyprShelld::Accounts {
 namespace {
-const QStringList supportedProviders{"nextcloud", "fastmail", "mailbox", "synology", "webdav", "custom"};
+const QStringList supportedProviders{"nextcloud", "fastmail", "mailbox", "synology", "webdav", "custom", "microsoft"};
 
 QString receipt(const QJsonArray &values)
 {
@@ -34,8 +34,15 @@ QString identity(const AccountSnapshot &snapshot, const ServiceConnection &conne
     const auto *account = findAccount(snapshot, connection.accountId);
     const auto *grant = findGrant(snapshot, connection.grantIds.first());
     if (!account || account->removalPending || !supportedProviders.contains(account->providerId)
-        || !grant || grant->accountId != account->id || grant->renewalPending
-        || !connection.files || connection.adapter != "webdav")
+        || !grant || grant->accountId != account->id || grant->renewalPending)
+        return {};
+    if (connection.registered && !connection.registered->resourceId.isEmpty()) {
+        return receipt({account->id, account->providerId, account->server, account->identity,
+                        connection.id, connection.adapter, grant->id, grant->authType,
+                        grant->credential.generation, grant->clientId, connection.registered->resourceId,
+                        QJsonArray::fromStringList(grant->grantedScopes)});
+    }
+    if (!connection.files || connection.adapter != "webdav")
         return {};
     const auto &endpoint = connection.files->endpoint;
     return receipt({account->id, account->providerId, account->server, account->identity,
@@ -90,7 +97,7 @@ QJsonObject DriveGrants::state(const AccountSnapshot &snapshot, const ServiceCon
     const auto row = grants_.value(connection.id).toObject();
     const auto generation = row.value("generation").toString();
     const bool visible = row.value("visible").toBool() && row.value("binding") == binding;
-    return {{"revision", receipt({binding, generation, visible})}, {"visible", visible}};
+    return {{"revision", receipt({visible ? QString{} : binding, generation, visible})}, {"visible", visible}};
 }
 
 QByteArray DriveGrants::status(const AccountSnapshot &snapshot) const
@@ -136,6 +143,36 @@ bool DriveGrants::setVisible(const AccountSnapshot &snapshot, const QString &acc
     }
     next.insert(connection->id, QJsonObject{{"binding", identity(snapshot, *connection)},
         {"generation", QUuid::createUuid().toString(QUuid::WithoutBraces)}, {"visible", enabled}});
+    return save(next);
+}
+
+void DriveGrants::renew(const AccountSnapshot &before, const AccountSnapshot &after, const QString &accountId)
+{
+    // Only an authenticated refresh of the same grant scope and resource may
+    // carry consent across a vault rotation. A fresh sign-in never calls this.
+    const auto *old = findFilesConnection(before, accountId);
+    const auto *next = findFilesConnection(after, accountId);
+    if (!old || !next || old->id != next->id || !old->registered || !next->registered
+        || old->registered->resourceId != next->registered->resourceId || old->adapter != next->adapter
+        || !state(before, *old).value("visible").toBool() || identity(after, *next).isEmpty())
+        return;
+    const auto &oldGrant = *findGrant(before, old->grantIds.first());
+    const auto &newGrant = *findGrant(after, next->grantIds.first());
+    const auto &oldAccount = *findAccount(before, accountId);
+    const auto &newAccount = *findAccount(after, accountId);
+    if (oldGrant.clientId != newGrant.clientId || oldGrant.grantedScopes != newGrant.grantedScopes
+        || oldAccount.providerId != newAccount.providerId || oldAccount.identity != newAccount.identity
+        || oldAccount.server != newAccount.server)
+        return;
+    auto rows = grants_;
+    auto row = rows.value(next->id).toObject();
+    row.insert("binding", identity(after, *next));
+    rows.insert(next->id, row);
+    save(rows);
+}
+
+bool DriveGrants::save(const QJsonObject &next)
+{
     const auto data = QJsonDocument(QJsonObject{{"version", 1}, {"drives", next}}).toJson(QJsonDocument::Compact);
     if (store_.saveDriveGrants(data) != StoreStatus::Ready) {
         // A rename may have succeeded before directory synchronization failed.
@@ -161,6 +198,10 @@ DriveAccountsService::DriveAccountsService(QDBusConnection bus, const QString &p
       last_(grants_.status(accounts_.credentialLeaseSnapshot()))
 {
     connect(&accounts_, &AccountsService::SnapshotChanged, this, &DriveAccountsService::notify);
+    accounts_.setDriveRenewal([self = QPointer<DriveAccountsService>(this)](
+            const AccountSnapshot &before, const AccountSnapshot &after, const QString &accountId) {
+        if (self) self->grants_.renew(before, after, accountId);
+    });
 }
 
 void DriveAccountsService::notify()
@@ -221,9 +262,17 @@ bool DriveAccountsService::Acquire(const QString &id, const QString &generation,
         if (!secret.isEmpty() && self->grants_.permits(snapshot, id, generation, operation)
             && self->admitted(request.service(), true)) {
             const auto *connection = findServiceConnection(snapshot, id);
-            const auto &endpoint = connection->files->endpoint;
-            QByteArray packet = QJsonDocument(QJsonObject{{"root", endpoint.server}, {"login", endpoint.loginName},
-                {"generation", generation}, {"operation", operation}}).toJson(QJsonDocument::Compact);
+            QJsonObject metadata{{"generation", generation}, {"operation", operation}};
+            if (connection->registered) {
+                const auto &provider = findAccount(snapshot, connection->accountId)->providerId;
+                metadata.insert("root", provider == "microsoft" ? "https://graph.microsoft.com/"
+                    : provider == "dropbox" ? "https://api.dropboxapi.com/" : "https://www.googleapis.com/");
+                metadata.insert("resourceId", connection->registered->resourceId);
+            } else {
+                metadata.insert("root", connection->files->endpoint.server);
+                metadata.insert("login", connection->files->endpoint.loginName);
+            }
+            QByteArray packet = QJsonDocument(metadata).toJson(QJsonDocument::Compact);
             packet.append('\0').append(secret);
             ok = ::send(channel.fileDescriptor(), packet.constData(), packet.size(), MSG_DONTWAIT | MSG_NOSIGNAL)
                 == packet.size();

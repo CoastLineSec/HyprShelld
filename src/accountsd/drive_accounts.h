@@ -22,10 +22,12 @@ public:
     QByteArray list(const AccountSnapshot &snapshot) const;
     bool setVisible(const AccountSnapshot &snapshot, const QString &accountId,
                     const QString &revision, bool enabled);
+    void renew(const AccountSnapshot &before, const AccountSnapshot &after, const QString &accountId);
     bool permits(const AccountSnapshot &snapshot, const QString &id,
                  const QString &generation, const QString &operation) const;
 
 private:
+    bool save(const QJsonObject &next);
     AccountStore store_;
     QJsonObject grants_;
     bool ready_ = false;

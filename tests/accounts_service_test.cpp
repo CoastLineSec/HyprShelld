@@ -969,6 +969,35 @@ private slots:
         QCOMPARE(state()["validation"].toString(), QString("valid"));
         QVERIFY(state()["connectionErrorCode"].toString().isEmpty());
     }
+    void driveCredentialUsesOnlyCheckedAccessToken() {
+        addMicrosoft();
+        const auto account = resolved(AccountStore(path_).load().snapshot, 0);
+        auto grant = registered("microsoft", "files", account.identity);
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginServiceAuthorization(requestId(), account.id, "files"));
+        QTRY_VERIFY(microsoft_->busy());
+        microsoft_->cancel();
+        emit microsoft_->serviceAuthorized(grant);
+        QTRY_COMPARE(completed.size(), 1);
+        const auto before = service_->credentialLeaseSnapshot();
+        const auto *connection = findFilesConnection(before, account.id);
+        QVERIFY(connection);
+        QList<QByteArray> issued;
+        auto accept = [&](const QByteArray &secret) { issued.append(secret); };
+        for (bool valid : {true, false}) {
+            QVERIFY(service_->requestDriveCredential(connection->id, accept));
+            QTRY_VERIFY(microsoft_->busy());
+            microsoft_->cancel();
+            grant.mailAccessExpiresAtUnixMs = QDateTime::currentMSecsSinceEpoch() + 60000;
+            grant.mailAccessToken = valid ? QByteArray("synthetic-access") : grant.credential.refreshToken;
+            emit microsoft_->serviceAuthorized(grant);
+            QTRY_COMPARE(issued.size(), 1);
+            QVERIFY(issued.takeFirst() == (valid ? QByteArray("synthetic-access") : QByteArray{}));
+            QVERIFY(!vault_->lastReadAllowedPrompt && !vault_->lastWriteAllowedPrompt);
+        }
+        QCOMPARE(completed.size(), 1);
+        QVERIFY(!service_->GetSnapshot().contains("synthetic-access"));
+    }
     void microsoftDriveWithoutLegacyIdCanBeCheckedAgain() {
         addMicrosoft();
         const auto account = resolved(AccountStore(path_).load().snapshot, 0);

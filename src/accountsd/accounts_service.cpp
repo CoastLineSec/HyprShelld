@@ -713,6 +713,7 @@ struct AccountsService::Operation {
     EmailCredentialLease::Granted apiLease;
     EmailApiLeaseCompletion apiLeaseCompleted;
     std::function<void(QByteArray)> driveCompleted;
+    qint64 driveTokenExpiry = 0;
     bool staged = false;
     bool committed = false;
     bool cancelled = false;
@@ -936,9 +937,16 @@ bool AccountsService::requestDriveCredential(const QString &connectionId,
     const auto *record = findAccount(saved_, connection->accountId);
     const auto *grant = findGrant(saved_, connection->grantIds.first());
     if (!record || record->removalPending || !grant || grant->renewalPending
-        || grant->accountId != record->id || !connection->files)
+        || grant->accountId != record->id)
         return false;
-    if (!admit(uuid(), "check-files", record->id))
+    if (connection->registered) {
+        if (connection->registered->resourceId.isEmpty()
+            || !checkRegisteredService(uuid(), record->id, "files"))
+            return false;
+        operation_->driveCompleted = std::move(completed);
+        return true;
+    }
+    if (!connection->files || !admit(uuid(), "check-files", record->id))
         return false;
     operation_->driveCompleted = std::move(completed);
     const auto &endpoint = connection->files->endpoint;
@@ -998,7 +1006,7 @@ bool AccountsService::save(AccountSnapshot candidate) {
     // An API renewal only rotates the private vault reference. Emaild is
     // already waiting for that lease and its consumer binding is unchanged.
     if (emailConsumerBridge_
-        && (!operation_ || (!operation_->apiLeaseCompleted
+        && (!operation_ || (!operation_->apiLeaseCompleted && !operation_->driveCompleted
             && operation_->kind != QStringLiteral("email-consumer-state"))))
         QTimer::singleShot(0, this, &AccountsService::replayEmailConsumerBindings);
     return true;
@@ -1703,7 +1711,7 @@ void AccountsService::writeServiceCredential(qsizetype index) {
     const auto reference = operation_->stagedReferences.at(index);
     auto credential = operation_->serviceCredentials.at(index);
     vaultWork([reference, credential = std::move(credential),
-               allowPrompt = !operation_->apiLeaseCompleted](
+               allowPrompt = !operation_->apiLeaseCompleted && !operation_->driveCompleted](
                   CredentialVault &vault, GCancellable *cancel) mutable {
         const auto status = vault.write(reference, credential, allowPrompt, cancel);
         credential.password.fill('\0');
@@ -1740,6 +1748,8 @@ void AccountsService::commitServiceCandidate() {
             return cleanup.credential == reference;
         });
     for (const auto &reference : operation_->replacedReferences) appendCleanup(committed, reference);
+    const bool rotation = driveRenewal_ && operation_->kind == "check-service" && operation_->serviceKind == "files";
+    const auto before = rotation ? saved_ : AccountSnapshot{};
     if (!save(committed)) {
         if (lastSaveMayHaveCommitted_) {
             operation_->committed = true;
@@ -1752,6 +1762,8 @@ void AccountsService::commitServiceCandidate() {
         return;
     }
     operation_->committed = true;
+    if (rotation)
+        driveRenewal_(before, saved_, operation_->accountId);
     if (operation_->kind == QStringLiteral("connect-email"))
         emailStatus_[operation_->accountId] = QStringLiteral("connected");
     else if (operation_->kind == QStringLiteral("connect-files"))
@@ -3198,13 +3210,13 @@ bool AccountsService::checkRegisteredService(const QString &id, const QString &a
     const auto generation = operation_->generation;
     QTimer::singleShot(0, this, [this, generation] {
         if (!operation_ || operation_->generation != generation) return;
-        cleanReferences(operation_->accountId, !operation_->apiLeaseCompleted, [this](QString error) {
+        cleanReferences(operation_->accountId, !operation_->apiLeaseCompleted && !operation_->driveCompleted, [this](QString error) {
             if (operation_->cancelled || operation_->timedOut) {
                 finish(operation_->timedOut ? "timed-out" : "cancelled"); return;
             }
             if (!error.isEmpty()) { finish(error); return; }
             const auto reference = operation_->readReferences.constFirst();
-            vaultWork([reference, allowPrompt = !operation_->apiLeaseCompleted](
+            vaultWork([reference, allowPrompt = !operation_->apiLeaseCompleted && !operation_->driveCompleted](
                           CredentialVault &vault, GCancellable *cancel) {
                 return vault.read(reference, allowPrompt, cancel);
             }, [this](VaultResult value) {
@@ -3606,7 +3618,9 @@ void AccountsService::finish(const QString &code) {
     publish();
     if (finished->driveCompleted) {
         const bool ready = code.isEmpty() && storeReady_ && !queuedRemoval_
-            && !finished->cancelled && !finished->timedOut;
+            && !finished->cancelled && !finished->timedOut
+            && (finished->kind == "check-files" || (finished->committed
+                && finished->driveTokenExpiry > QDateTime::currentMSecsSinceEpoch() + 5000));
         finished->driveCompleted(ready ? std::move(finished->filesCredential.password) : QByteArray{});
     } else if (finished->apiLeaseCompleted) {
         EmailCredentialLeaseResolution result;
@@ -3772,6 +3786,18 @@ void AccountsService::registeredServiceAuthorized(const RegisteredServiceAuthori
     auto *previousConnection = kind == QStringLiteral("calendar") ? findCalendarConnection(candidate, accountId)
         : kind == QStringLiteral("email") ? findEmailConnection(candidate, accountId)
         : findFilesConnection(candidate, accountId);
+    if (kind == "files" && operation_->kind == "check-service"
+        && previousConnection && previousConnection->registered) {
+        if (!previousConnection->registered->resourceId.isEmpty()
+            && authorization.details.resourceId != previousConnection->registered->resourceId) {
+            providerFailed("identity-mismatch");
+            return;
+        }
+        if (operation_->driveCompleted && authorization.mailAccessToken != authorization.credential.refreshToken) {
+            operation_->filesCredential.password = authorization.mailAccessToken;
+            operation_->driveTokenExpiry = authorization.mailAccessExpiresAtUnixMs;
+        }
+    }
     if (kind == QStringLiteral("email") && operation_->kind == QStringLiteral("check-service")
         && previousConnection && previousConnection->registered) {
         auto *grant = previousConnection->grantIds.size() == 1

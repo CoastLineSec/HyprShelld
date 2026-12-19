@@ -62,6 +62,9 @@ public:
     // exact authorized generation from Secret Service.
     Accounts::AccountSnapshot credentialLeaseSnapshot() const;
     Accounts::AccountSnapshot emailCredentialLeaseSnapshot() const { return credentialLeaseSnapshot(); }
+    using DriveRenewal = std::function<void(const Accounts::AccountSnapshot &, const Accounts::AccountSnapshot &,
+                                              const QString &)>;
+    void setDriveRenewal(DriveRenewal renew) { driveRenewal_ = std::move(renew); }
     bool requestDriveCredential(const QString &connectionId, std::function<void(QByteArray)> completed);
     bool requestEmailApiLease(const EmailCredentialLease::Request &request,
                               Accounts::EmailApiLeaseCompletion completed);
@@ -200,6 +203,7 @@ private:
                                    const QString &code);
     static QString vaultError(Accounts::VaultStatus status);
 
+    DriveRenewal driveRenewal_;
     std::function<bool(const QString &)> contactsDependency_;
     QDBusConnection bus_;
     Accounts::AccountStore store_;

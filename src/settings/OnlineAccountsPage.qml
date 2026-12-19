@@ -1306,7 +1306,9 @@ Page {
                                     if (root.officialCompanion(files))
                                         return qsTr("Official CLI · bounded root validation only · one session per Linux user");
                                     if (root.providerApi(files))
-                                        return qsTr("Provider API access: %1 · bounded metadata validation only").arg(root.authorizedOperationsText(files));
+                                        return root.selectedDrive
+                                            ? qsTr("Provider permissions · %1").arg(root.authorizedOperationsText(files))
+                                            : qsTr("Provider API access: %1 · bounded metadata validation only").arg(root.authorizedOperationsText(files));
                                     const capabilities = files.davCompliance && files.davCompliance.length > 0
                                         ? files.davCompliance.join(", ") : qsTr("No DAV capability labels reported");
                                     return qsTr("Advertised WebDAV capabilities: %1").arg(capabilities);

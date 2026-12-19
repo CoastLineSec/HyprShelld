@@ -112,6 +112,33 @@ private slots:
         QCOMPARE(grants.status(latest), "{}");
     }
 
+    void onlyRenewalOfTheSameRootPreservesConsent()
+    {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        const auto path = temporary.filePath("accounts.json");
+        DriveGrants grants(path);
+        auto original = fixture();
+        auto &account = original.accounts[0];
+        account.providerId = "microsoft";
+        auto &connection = original.serviceConnections[0];
+        connection.files.reset();
+        connection.registered = RegisteredServiceDetails{"drive", "Drive", {"read", "write"}};
+        connection.adapter = "microsoft-graph-files";
+        original.grants[0].authType = "microsoft-service-oauth";
+        QVERIFY(grants.setVisible(original, account.id, revision(grants, original), true));
+        auto renewed = original;
+        renewed.grants[0].credential.generation = uuid();
+        QCOMPARE(grants.list(renewed), "[]");
+        grants.renew(original, renewed, account.id);
+        QVERIFY(grants.list(renewed) != "[]");
+        QCOMPARE(DriveGrants(path).list(renewed), grants.list(renewed));
+        auto other = renewed;
+        other.serviceConnections[0].registered->resourceId = "other";
+        grants.renew(renewed, other, account.id);
+        QCOMPARE(grants.list(other), "[]");
+    }
+
     void invalidOrUnsafeRegistryDeniesAll()
     {
         QTemporaryDir temporary;

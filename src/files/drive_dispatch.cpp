@@ -1,6 +1,7 @@
 #include "drive_dispatch.h"
 #include "drive_authorization.h"
 #include "dav_drive.h"
+#include "graph_drive.h"
 #include "drive_sync.h"
 #include "drive_schedule.h"
 #include <QDateTime>
@@ -30,6 +31,8 @@ QVariantMap dispatch(const QVariantMap &drive, const QVariantMap &request, const
         if (!access)
             return error(reason.isEmpty() ? QObject::tr("Reconnect this drive in Online Accounts.") : reason);
         const auto adapter = drive.value("adapter").toString();
+        if (adapter == "microsoft-graph-files")
+            return graph(*access, task, valid);
         if (adapter == "webdav")
             return dav(*access, task, valid);
         return error(QObject::tr("This drive does not support browsing."));
@@ -44,7 +47,9 @@ QVariantMap dispatch(const QVariantMap &drive, const QVariantMap &request, const
     }
     if (request.value("operation") == "upload" && request.value("localIdentity").toString().isEmpty())
         return error(QObject::tr("Select the local file again before uploading."));
-    return invoke(request);
+    auto result = invoke(request);
+    result.remove("cursor");
+    return result;
 }
 
 // A local transfer also activates this unit. Keep automatic checks at least

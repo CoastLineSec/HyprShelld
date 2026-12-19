@@ -505,7 +505,7 @@ void MicrosoftProvider::authorizeService(const Accounts::RegisteredServiceDetail
       : serviceKind_ == QStringLiteral("email") ? QStringLiteral("microsoft-graph-mail")
       : QStringLiteral("microsoft-graph-files");
   authorization.details = details;
-  if (contacts || (refresh_ && serviceKind_ == QStringLiteral("email"))) {
+  if (contacts || (refresh_ && (serviceKind_ == "email" || serviceKind_ == "files"))) {
     authorization.mailAccessToken = std::move(accessToken_);
     authorization.mailAccessExpiresAtUnixMs = accessExpiresAtUnixMs_;
   }

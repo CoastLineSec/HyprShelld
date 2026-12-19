@@ -37,7 +37,7 @@ struct Credential {
 };
 
 // Private provider result. Only credential is serialized to Secret Service.
-// A refreshed mail access token is transient and never enters the registry.
+// An access token for Email, Contacts or Files is transient and never enters the registry.
 struct RegisteredServiceAuthorization {
     QString providerId;
     QString identity;

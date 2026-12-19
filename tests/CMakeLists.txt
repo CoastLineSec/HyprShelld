@@ -4523,6 +4523,11 @@ target_link_libraries(hyprshelld-drive-sync-test PRIVATE Qt6::Test hyprshelld-tr
 target_include_directories(hyprshelld-drive-sync-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
 add_test(NAME drive-sync COMMAND hyprshelld-drive-sync-test)
 
+qt_add_executable(hyprshelld-graph-drive-test graph_drive_test.cpp ../src/files/graph_drive.cpp ../src/files/drive_http.cpp)
+target_link_libraries(hyprshelld-graph-drive-test PRIVATE Qt6::Test Qt6::Network hyprshelld-transfers)
+target_include_directories(hyprshelld-graph-drive-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
+add_test(NAME graph-drive COMMAND hyprshelld-graph-drive-test)
+
 qt_add_executable(hyprshelld-dav-drive-test dav_drive_test.cpp ../src/files/dav_drive.cpp)
 target_link_libraries(hyprshelld-dav-drive-test PRIVATE Qt6::Test Qt6::Network hyprshelld-transfers)
 target_include_directories(hyprshelld-dav-drive-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
