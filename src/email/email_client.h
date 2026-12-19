@@ -168,6 +168,7 @@ public:
     Q_INVOKABLE void setMessageFlag(const QStringList &messageIds, const QString &action);
     Q_INVOKABLE void setSnooze(const QString &messageId, qint64 untilUtcMs);
     Q_INVOKABLE void selectMessage(const QString &messageId);
+    Q_INVOKABLE void setVisibleMessage(const QString &messageId);
     Q_INVOKABLE void checkAttachments();
     Q_INVOKABLE void downloadAttachment(const QString &id);
     Q_INVOKABLE void downloadAllAttachments();
@@ -331,6 +332,7 @@ private:
     };
     std::optional<ChangeBatch> batch_;
     QVariantMap reading_;
+    QString visibleMessageId_;
     std::optional<ReplyMessage::Source> replySource_;
     struct PendingResponse {
         QString operation, scope;

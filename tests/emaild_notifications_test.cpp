@@ -29,7 +29,8 @@ struct Inbox {
   QString folder = id();
   QStringList arrivals;
 
-  void seed(EmailStorage &storage, const QString &subject, const QString &preview) {
+  void seed(EmailStorage &storage, const QString &subject, const QString &preview,
+            bool trashOnly = false) {
     QVERIFY(storage.reconcileProfile(profile).ok());
     QVERIFY(storage.setSyncSettings(scope, {5, false, false, true, preview}).ok());
     ImapFolderInventoryEntry inbox{.folderId = folder, .serverIdentity = u"INBOX"_s,
@@ -37,8 +38,8 @@ struct Inbox {
         .specialUse = u"inbox"_s, .uidValidity = 41, .uidNext = 10};
     auto archive = inbox;
     archive.folderId = id();
-    archive.serverIdentity = u"Archive"_s;
-    archive.specialUse = u"archive"_s;
+    archive.serverIdentity = trashOnly ? u"Trash"_s : u"Archive"_s;
+    archive.specialUse = trashOnly ? u"trash"_s : u"archive"_s;
     QVERIFY(storage.replaceImapFolderInventory(scope.profileId, scope.bindingReceipt, 1,
                                                {inbox, archive}).ok());
     for (quint64 uid = 1; uid <= 3; ++uid) {
@@ -368,6 +369,71 @@ private slots:
     QVERIFY(watcher.isError());
     QTRY_COMPARE(senderClosures, before + 1);
     QVERIFY(!invoke(items.last(), 0));
+  }
+
+  void focusedReaderFiltersActionsAndClearsOnExit() {
+    QTemporaryDir temporary;
+    EmailStorage storage(temporary.filePath(u"emaild"_s));
+    QVERIFY(storage.open().ok());
+    Inbox inbox;
+    inbox.seed(storage, u"Private subject"_s, u"message"_s, true);
+    EmailEngineService service(storage, nullptr, [&](const auto &peer) {
+      return peer == app.baseService();
+    });
+    service.setNotificationRuntime(engine, Protocol::shellServer, verified, [] { return false; });
+    QList<MailboxTarget> writes;
+    service.setSyncRuntime([&](auto, MailboxTarget target, auto finish) {
+      if (target.background) {
+        EmailSyncOutcome response{u"metadata-ready"_s, {}};
+        response.newMessageIds = inbox.arrivals;
+        response.previewMessageId = inbox.arrivals.last();
+        response.previewText = u"Focused content"_s;
+        finish(response);
+      } else if (target.organization) {
+        writes.append(target);
+        EmailSyncOutcome response{u"complete"_s, {}};
+        response.confirmedMessages = target.organization->ids;
+        finish(response);
+      } else {
+        return false;
+      }
+      return true;
+    }, [](auto) {});
+    QVERIFY(engine.registerObject(emailObjectPath, &service, QDBusConnection::ExportAllSlots));
+    const auto focus = [&](const QString &folder, const QString &message, bool accepted) {
+      auto request = QDBusMessage::createMethodCall(emailBusName, emailObjectPath, emailBusName,
+                                                    u"SetVisibleMessage"_s);
+      if (message.isEmpty())
+        request << QString{} << QString{} << 0ULL << QString{} << QString{};
+      else
+        request << inbox.scope.profileId << inbox.scope.bindingReceipt << inbox.scope.generation
+                << folder << message;
+      QDBusPendingCallWatcher watcher(app.asyncCall(request));
+      QTRY_VERIFY(watcher.isFinished());
+      QVERIFY(!watcher.isError());
+      QCOMPARE(watcher.reply().arguments().first().toBool(), accepted);
+    };
+    const auto eligible = [&] { return storage.notificationMessages(inbox.scope, inbox.arrivals).messages; };
+    focus(id(), inbox.arrivals.last(), false);
+    QCOMPARE(eligible().size(), 2);
+    focus(inbox.folder, inbox.arrivals.last(), true);
+    QCOMPARE(eligible().size(), 1);
+    focus({}, {}, true);
+    QCOMPARE(eligible().size(), 2);
+    focus(inbox.folder, inbox.arrivals.last(), true);
+    service.setSyncConditions({.online = true, .meteringKnown = true});
+    QTRY_COMPARE_WITH_TIMEOUT(items.size(), 1, 10000);
+    QCOMPARE(items.first().title, u"1 new message"_s);
+    QVERIFY(!items.first().text.contains(u"Focused content"));
+    QCOMPARE(items.first().labels, QStringList({u"Open"_s, u"Mark read"_s, u"Move to Trash"_s}));
+    QVERIFY(invoke(items.first(), 2));
+    QTRY_COMPARE(writes.size(), 1);
+    QCOMPARE(writes.first().organization->action, u"trash"_s);
+    QCOMPARE(writes.first().organization->ids, QStringList{inbox.arrivals.first()});
+    QVERIFY(!invoke(items.first(), 2));
+    QVERIFY(app.unregisterService(u"org.hyprshelld.EmailApp1"_s));
+    QTRY_COMPARE(eligible().size(), 2);
+    QVERIFY(app.registerService(u"org.hyprshelld.EmailApp1"_s));
   }
 
   void scheduledActions() {

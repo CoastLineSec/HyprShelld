@@ -254,6 +254,10 @@ void MailNotifications::present(const ProfileScope &scope, const NotificationMes
     add(Action::Read, count == 1 ? tr("Mark read") : tr("Mark all read"));
     if (std::ranges::all_of(messages, &NotificationMessage::canArchive))
       add(Action::Archive, count == 1 ? tr("Archive") : tr("Archive all"));
+    // The shell has three action slots. Only offer a reversible Trash move
+    // for a single message when no Archive action is available.
+    else if (count == 1 && latest.canTrash)
+      add(Action::Trash, tr("Move to Trash"));
   }
   groups_.insert(profile, group);
   auto *watch = new QDBusPendingCallWatcher(bus_.asyncCall(

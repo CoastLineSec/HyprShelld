@@ -479,6 +479,7 @@ struct NotificationMessage final {
   QString excerpt;
   qint64 receivedUtcMs = 0;
   bool canArchive = false;
+  bool canTrash = false;
 };
 
 struct NotificationMessages final : StorageResult {
@@ -707,6 +708,9 @@ public:
       const ProfileScope &scope, const QVector<MessageSource> &confirmed,
       MessageFlagChange change);
   // Resolve committed arrivals again before display and before each action.
+  [[nodiscard]] bool setVisibleMessage(const ProfileScope &scope, const QString &folderId,
+                                       const QString &messageId);
+  void clearVisibleMessage();
   [[nodiscard]] NotificationMessages notificationMessages(
       const ProfileScope &scope, const QStringList &ids) const;
   [[nodiscard]] MessageReadResult readMessage(

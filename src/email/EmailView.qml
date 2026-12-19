@@ -69,6 +69,16 @@ Item {
     readonly property var visibleMessages: showMessages && selectedProfile.profileId
         ? messages.filter(message => message.profileId === selectedProfileId && message.folderId === selectedFolderId) : []
     readonly property var selectedMessage: messageById(selectedMessageId)
+    readonly property string visibleMessageId: visible && Window.active && Window.window !== null
+        && Window.window.visible && Window.window.visibility !== Window.Minimized
+        && (reader.visible || readingDialog.opened) && mail.available && !lifecycleBlocked
+        && !readerModal && !drafts.editing && !preferencesDialog.visible && !closeDialog.visible
+        && !previewLoader.active && !messagePicker.visible && !messageDrop.containsDrag
+        && !messageList.filtering && !snooze.visible && !organization.visible
+        && selectedMessage.messageId && mail.reading?.messageId === selectedMessage.messageId
+        && (mail.reading.state === "loaded" || mail.reading.state === "cached") ? selectedMessage.messageId : ""
+    onVisibleMessageIdChanged: if (mail?.setVisibleMessage) mail.setVisibleMessage(visibleMessageId)
+
     readonly property bool showStatus: !profiles.length || (!showMessages && (!compact || compactPage === 1))
     signal closeRequested()
 

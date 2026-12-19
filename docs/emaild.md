@@ -121,6 +121,11 @@ your schedule. Switching to **Manual** turns off both.
   text is cached, Emaild may read the newest arrival during the scheduled
   check. If that fails, the sender and subject are still available.
 
+While a message is open in the focused reader, Emaild leaves it out of
+alerts. Opening a message that already has an alert removes it from the
+group. Other arrivals can still appear. This leaves the message's read
+status alone.
+
 Each scheduled check groups new unread mail from an account's Inbox and
 included folders into one alert. A first sync, older pages and manual
 refreshes stay quiet. The [notification center](bar.md#read-active-notifications)
@@ -132,7 +137,9 @@ without replaying old alerts later.
 **Open** goes to the newest remaining unread message, or its folder if it
 has left the first page. Finish any open draft or dialog first. **Mark read**
 and **Archive** affect the remaining unread messages in that alert only.
-Archive requires an unambiguous destination. For groups over 100, open the
+Archive requires an unambiguous destination. For one message without an
+available Archive action, **Move to Trash** can occupy that button if the
+account has a single eligible Trash folder. For groups over 100, open the
 mailbox to make changes. If a provider cannot confirm a change, check the
 mailbox before trying again. Emaild never automatically retries that change.
 Use **×** to dismiss without changing any mail.

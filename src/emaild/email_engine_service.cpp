@@ -512,6 +512,8 @@ struct EmailEngineService::SearchRequest final {
 };
 
 EmailEngineService::~EmailEngineService() {
+  if (!visibleOwner_.isEmpty())
+    storage_.clearVisibleMessage();
   cancelSearch();
   searchPool_.waitForDone();
 }
@@ -613,6 +615,10 @@ EmailEngineService::EmailEngineService(EmailStorage &storage, QObject *parent,
           this, [this](const QString &, const QString &oldOwner, const QString &) {
     if (oldOwner.isEmpty())
       return;
+    if (visibleOwner_ == oldOwner) {
+      visibleOwner_.clear();
+      storage_.clearVisibleMessage();
+    }
     if (openRequest_ && openRequest_->owner == oldOwner)
       openRequest_.reset();
     if (sendReview_ && sendReview_->owner == oldOwner)
@@ -632,6 +638,8 @@ void EmailEngineService::setAuthorityAvailable(const bool available) {
   if (authorityAvailable_ == available)
     return;
   if (!available) {
+    visibleOwner_.clear();
+    storage_.clearVisibleMessage();
     sendReview_.reset();
     undoGroups_.clear();
     cancelSearch();
@@ -712,7 +720,8 @@ void EmailEngineService::notificationAction(ProfileScope scope, MailNotification
 
   QMap<QString, QStringList> folders;
   for (const auto &message : messages) {
-    if (action == MailNotifications::Action::Archive && !message.canArchive) {
+    if ((action == MailNotifications::Action::Archive && !message.canArchive) ||
+        (action == MailNotifications::Action::Trash && !message.canTrash)) {
       notifications_->reportFailure(scope);
       return;
     }
@@ -728,7 +737,8 @@ void EmailEngineService::notificationAction(ProfileScope scope, MailNotification
       if (action == MailNotifications::Action::Read)
         target.flags = FlagOperation{{true, true}, ids};
       else
-        target.organization = OrganizationOperation{QStringLiteral("archive"), ids, {}};
+        target.organization = OrganizationOperation{action == MailNotifications::Action::Trash
+            ? QStringLiteral("trash") : QStringLiteral("archive"), ids, {}};
       change->targets.append(std::move(target));
     }
   }
@@ -1263,6 +1273,29 @@ QVariantMap EmailEngineService::ListSearchFolders(
       folders.append(QVariantMap{{u"folderId"_s, entry.folder.folderId}, {u"name"_s, displayName(entry)}});
   }
   return {{u"version"_s, emailInterfaceVersion}, {u"profileId"_s, profileId}, {u"folders"_s, folders}};
+}
+
+bool EmailEngineService::SetVisibleMessage(const QString &profileId, const QString &bindingReceipt,
+                                            qulonglong generation, const QString &folderId,
+                                            const QString &messageId) {
+  watchApplication();
+  if (!admitApplicationAccess())
+    return false;
+  if (profileId.isEmpty() && bindingReceipt.isEmpty() && !generation &&
+      folderId.isEmpty() && messageId.isEmpty()) {
+    storage_.clearVisibleMessage();
+    visibleOwner_.clear();
+    return true;
+  }
+  const ProfileScope scope{profileId, bindingReceipt, generation};
+  if (!storage_.setVisibleMessage(scope, folderId, messageId)) {
+    visibleOwner_.clear();
+    return false;
+  }
+  visibleOwner_ = message().service();
+  if (notifications_)
+    notifications_->refresh(scope);
+  return true;
 }
 
 QVariantMap EmailEngineService::GetMailboxOptions(

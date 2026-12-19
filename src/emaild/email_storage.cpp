@@ -2692,6 +2692,14 @@ WHERE p.profile_id=? AND p.binding_receipt=? AND p.binding_generation=?
   Database catalog;
   FailureInjection failureInjection;
   std::function<qint64()> scheduleClock;
+  // Also consulted by background workers before requesting a text preview.
+  // Reader focus is transient and must never be restored after a restart.
+  struct VisibleMessage {
+    ProfileScope scope;
+    QString id;
+    QString nativeId;
+  };
+  VisibleMessage visible;
   mutable QMutex mutex;
 };
 
@@ -2768,6 +2776,7 @@ StorageResult EmailStorage::open() {
 
 void EmailStorage::close() {
   QMutexLocker lock(&impl_->mutex);
+  impl_->visible = {};
   impl_->catalog = Database{};
   impl_->root = FileDescriptor{};
 }
@@ -6130,6 +6139,28 @@ StorageResult EmailStorage::applyMessageFlags(
   return {};
 }
 
+void EmailStorage::clearVisibleMessage() {
+  QMutexLocker lock(&impl_->mutex);
+  impl_->visible = {};
+}
+
+bool EmailStorage::setVisibleMessage(const ProfileScope &scope, const QString &folderId,
+                                     const QString &messageId) {
+  QMutexLocker lock(&impl_->mutex);
+  impl_->visible = {};
+  Database database;
+  Statement source;
+  if (!validUuid(messageId) || !validUuid(folderId) ||
+      !impl_->openBoundProfile(scope, database, nullptr, true).ok() ||
+      !source.prepare(database.get(), "SELECT native_id FROM messages WHERE message_id=? "
+                                      "AND folder_id=? AND binding_generation=?") ||
+      !bindText(source.get(), 1, messageId) || !bindText(source.get(), 2, folderId) ||
+      !bindUnsigned(source.get(), 3, scope.generation) || sqlite3_step(source.get()) != SQLITE_ROW)
+    return false;
+  impl_->visible = {scope, messageId, readTextColumn(source.get(), 0)};
+  return true;
+}
+
 NotificationMessages EmailStorage::notificationMessages(
     const ProfileScope &scope, const QStringList &ids) const {
   QMutexLocker lock(&impl_->mutex);
@@ -6161,28 +6192,31 @@ NotificationMessages EmailStorage::notificationMessages(
   if (!alertsAllowedNow(db, now))
     return {};
 
-  // As for manual filing, an ambiguous destination disables Archive.
+  // Every action needs exactly one eligible destination.
   Statement folders;
   if (!folders.prepare(db, "SELECT server_name,special_use FROM folders "
                            "WHERE selectable=1 AND binding_generation=?") ||
       !bindUnsigned(folders.get(), 1, scope.generation))
     return {{StorageError::StorageFailure, sqliteDetail(db)}};
   QString archive;
+  int archives = 0, trashFolders = 0;
   int folderStep = SQLITE_ROW;
   while ((folderStep = sqlite3_step(folders.get())) == SQLITE_ROW) {
     const auto role = Organization::role(adapter, readTextColumn(folders.get(), 0),
                                         readTextColumn(folders.get(), 1));
-    if (!Organization::allows(u"archive", u"inbox", role))
-      continue;
-    if (!archive.isEmpty()) {
-      archive.clear();
-      break;
+    if (Organization::allows(u"archive", u"inbox", role)) {
+      archive = role;
+      ++archives;
     }
-    archive = role;
+    if (Organization::allows(u"trash", u"inbox", role))
+      ++trashFolders;
   }
-  if (folderStep != SQLITE_ROW && folderStep != SQLITE_DONE)
+  if (folderStep != SQLITE_DONE)
     return {{StorageError::StorageFailure, sqliteDetail(db)}};
 
+  const auto &reader = impl_->visible;
+  const bool focused = reader.scope.profileId == scope.profileId &&
+      reader.scope.bindingReceipt == scope.bindingReceipt && reader.scope.generation == scope.generation;
   // CASE keeps private fields out of the result and avoids a body lookup
   // unless the user explicitly requested a cached-text preview.
   constexpr auto excluded = imapMessageFlagSeen | imapMessageFlagDeleted |
@@ -6198,11 +6232,14 @@ NotificationMessages EmailStorage::notificationMessages(
           "AND m.binding_generation=f.binding_generation "
           "WHERE m.binding_generation=?1 AND (m.flags & ?2)=0 AND m.message_id=?4 "
           "AND f.muted=0 AND f.selectable=1 AND f.uid_validity>0 AND m.imap_uid>0 "
+          "AND m.message_id<>?6 AND (?7='' OR m.native_id<>?7) "
           "AND (f.special_use='inbox' OR (f.special_use='none' AND f.included_in_inbox=1)) "
           "AND m.message_id NOT IN (SELECT message_id FROM snoozed_members WHERE until_utc_ms>?5)") ||
       !bindUnsigned(row.get(), 1, scope.generation) ||
       !bindUnsigned(row.get(), 2, excluded) || !bindText(row.get(), 3, preview) ||
-      sqlite3_bind_int64(row.get(), 5, now) != SQLITE_OK)
+      sqlite3_bind_int64(row.get(), 5, now) != SQLITE_OK ||
+      !bindText(row.get(), 6, focused ? reader.id : QString{}) ||
+      !bindText(row.get(), 7, focused ? reader.nativeId : QString{}))
     return {{StorageError::StorageFailure, sqliteDetail(db)}};
 
   NotificationMessages result;
@@ -6227,7 +6264,8 @@ NotificationMessages EmailStorage::notificationMessages(
     result.messages.append({id, folderId, readTextColumn(row.get(), 4),
                             readTextColumn(row.get(), 5), readTextColumn(row.get(), 6).simplified(),
                             sqlite3_column_int64(row.get(), 1),
-                            Organization::allows(u"archive", from, archive)});
+                            archives == 1 && Organization::allows(u"archive", from, archive),
+                            trashFolders == 1 && Organization::allows(u"trash", from, u"trash")});
   }
   std::ranges::sort(result.messages, [](const auto &a, const auto &b) {
     return a.receivedUtcMs == b.receivedUtcMs ? a.messageId < b.messageId

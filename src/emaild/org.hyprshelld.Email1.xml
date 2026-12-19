@@ -82,6 +82,14 @@
     <method name="CancelSearch">
       <arg name="cancelled" type="b" direction="out"/>
     </method>
+    <method name="SetVisibleMessage">
+      <arg name="profileId" type="s" direction="in"/>
+      <arg name="bindingReceipt" type="s" direction="in"/>
+      <arg name="generation" type="t" direction="in"/>
+      <arg name="folderId" type="s" direction="in"/>
+      <arg name="messageId" type="s" direction="in"/>
+      <arg name="accepted" type="b" direction="out"/>
+    </method>
     <method name="GetMailboxOptions">
       <arg name="profileId" type="s" direction="in"/>
       <arg name="bindingReceipt" type="s" direction="in"/>

@@ -253,6 +253,12 @@ CancelSearch, replacement queries and owner or authority loss interrupt
 outstanding searches. Queries and excerpts never enter GetSnapshot, Searchd,
 account configuration or a provider request.
 
+SetVisibleMessage accepts a current profile binding, original folder and
+message ID from the verified window. An empty tuple clears the selection.
+The engine also clears it on window exit or loss of account authority.
+The visibility check applies to preview selection, grouped alerts and
+actions. It never writes a read flag or persists the selection.
+
 GetMailboxOptions and SetMailboxOptions require the verified window and
 an active profile, binding receipt and generation. Profile schema 25 uses
 an independent revision for color, mute, alias, alert times and cache policy.

@@ -259,6 +259,8 @@ TestCase {
                 property string requestedProfileId: ""
                 property string requestedFolderId: ""
                 property string requestedMessageId: ""
+                property var visibilityRequests: []
+                function setVisibleMessage(id) { visibilityRequests = visibilityRequests.concat([id]); }
                 property var reading: ({})
                 property var writes: []
                 property var drafts: []
@@ -3293,6 +3295,67 @@ TestCase {
         mail.available = true;
         verify(!findChild(window, "emailRetryOrganization").visible);
         verify(!panel.selecting);
+    }
+
+    function test_visibleMessageAcrossLayouts_data() {
+        return [{tag: "wide", width: 1160}, {tag: "compact", width: 480}, {tag: "dialog", width: 1160}];
+    }
+
+    function test_visibleMessageAcrossLayouts(data) {
+        const window = managementWindow({width: data.width, height: 640});
+        window.requestActivate();
+        tryCompare(window, "active", true);
+        if (data.tag === "dialog")
+            window.preferences.readingPane = "hidden";
+        const mail = window.mail;
+        window.view.selectMessage("message-1");
+        mail.reading = {messageId: "message-1", state: "unavailable"};
+        mail.reading = {messageId: "message-2", state: "loaded", plainText: "Previous message"};
+        compare(mail.visibilityRequests.length, 0);
+        mail.reading = {messageId: "message-1", state: "cached", plainText: "Opened here"};
+        tryCompare(window.view, "visibleMessageId", "message-1");
+        mail.reading = Object.assign({}, mail.reading, {state: "loaded"});
+        mail.messages = mail.messages.slice();
+        compare(mail.visibilityRequests, ["message-1"]);
+
+        if (data.tag === "compact")
+            findChild(window, "emailCompactBack").click();
+        else if (data.tag === "dialog")
+            findChild(window, "emailReadingDialog").close();
+        else
+            window.view.selectMessage("message-2");
+        tryCompare(window.view, "visibleMessageId", "");
+        compare(mail.visibilityRequests, ["message-1", ""]);
+        compare(mail.flagRequests.length, 0);
+    }
+
+    function test_visibleMessageRequiresFocusedUncoveredWindow() {
+        const window = replyWindow({width: 1160, height: 760});
+        const view = window.view;
+        tryCompare(view, "visibleMessageId", "message-1");
+        const preferences = view.preferencesEditor;
+        preferences.showPreferences();
+        tryCompare(preferences, "opened", true);
+        compare(view.visibleMessageId, "");
+        preferences.close();
+        tryCompare(view, "visibleMessageId", "message-1");
+        keyClick(Qt.Key_R, Qt.ControlModifier);
+        const reply = findChild(window, "emailReplyDialog");
+        tryCompare(reply, "opened", true);
+        compare(view.visibleMessageId, "");
+        findChild(reply, "emailReplyCancel").click();
+        tryCompare(view, "visibleMessageId", "message-1");
+        // Two transient windows with the same test parent can both be active.
+        const other = openWindow({transientParent: null}, false);
+        other.requestActivate();
+        tryCompare(other, "active", true);
+        tryCompare(window, "active", false);
+        tryCompare(view, "visibleMessageId", "");
+        window.requestActivate();
+        tryCompare(view, "visibleMessageId", "message-1");
+        window.hide();
+        tryCompare(view, "visibleMessageId", "");
+        compare(window.mail.flagRequests.length, 0);
     }
 
     function test_explicitReaderFlags_data() {

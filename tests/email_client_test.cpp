@@ -253,6 +253,7 @@ public:
     QDBusMessage identityRead;
     QVariantMap bodyOverrides;
     QList<QVariantList> bodyRequests;
+    QList<QVariantList> visibleRequests;
     QList<QVariantList> downloads;
     QStringList cancellations;
     QVariantMap fileOverrides;
@@ -389,6 +390,13 @@ public slots:
                                                {"defaultId", QString{}}, {"identities", QVariantList{}}});
         }
         return {};
+    }
+
+    bool SetVisibleMessage(const QString &id, const QString &receipt, qulonglong generation,
+                           const QString &folder, const QString &key)
+    {
+        visibleRequests.append(QVariantList{id, receipt, generation, folder, key});
+        return true;
     }
 
     QVariantMap ReadMessage(const QString &id, const QString &receipt, qulonglong generation,
@@ -1080,6 +1088,52 @@ private slots:
         }
         client.releaseRecipientHistory(studio);
         QVERIFY(client.recipientHistory().isEmpty());
+    }
+
+    void visibleMessageTracksOnlyTheVerifiedReader()
+    {
+        const auto state = imapSnapshot(2);
+        const auto work = state.value("profiles").toList().last().toMap();
+        const auto workId = work.value("profileId").toString();
+        FakeEmailRuntime runtime(state);
+        auto hit = cachedHeader();
+        hit.insert(QVariantMap{{"profileId", workId}, {"folderId", archiveId}, {"folderName", "Archive"},
+                               {"accountName", "Work"}, {"searchSnippet", ""}, {"hasAttachments", false}});
+        runtime.searchRows = {hit};
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        client.start();
+        QTRY_VERIFY(!client.busy() && client.messages().size() == 1);
+        client.searchMessages({{"text", "Lunch"}});
+        QTRY_VERIFY(!client.busy() && client.messages().size() == 1);
+        client.setVisibleMessage(messageId);
+        client.selectMessage(messageId);
+        client.setVisibleMessage(messageId);
+        QTRY_COMPARE(client.reading().value("state").toString(), "loaded");
+        QVERIFY(runtime.visibleRequests.isEmpty());
+
+        client.setVisibleMessage(resourceId);
+        client.setVisibleMessage(messageId);
+        client.setVisibleMessage(messageId);
+        client.setVisibleMessage({});
+        client.setVisibleMessage({});
+        client.setVisibleMessage(messageId);
+        client.clearSearch();
+        QTRY_COMPARE(runtime.visibleRequests.size(), 4);
+        const QVariantList visible{workId, work.value("bindingReceipt"), 4ULL, archiveId, messageId};
+        const QVariantList hidden{QString{}, QString{}, 0ULL, QString{}, QString{}};
+        QCOMPARE(runtime.visibleRequests, (QList<QVariantList>{visible, hidden, visible, hidden}));
+
+        QTRY_VERIFY(!client.busy() && client.messages().size() == 1);
+        client.setVisibleMessage(messageId);
+        client.selectMessage(messageId);
+        QTRY_COMPARE(client.reading().value("state").toString(), "loaded");
+        client.setVisibleMessage(messageId);
+        emit runtime.AuthorityChanged(false);
+        QTRY_COMPARE(runtime.visibleRequests.size(), 6);
+        QCOMPARE(runtime.visibleRequests.at(4), (QVariantList{profileId, bindingReceipt, 4ULL, inboxId, messageId}));
+        QCOMPARE(runtime.visibleRequests.at(5), hidden);
+        QVERIFY(!client.available() && runtime.flagRequests.isEmpty() && runtime.syncRequests.isEmpty());
     }
 
     void crossAccountSearchRetainsPrivateActionTargets()

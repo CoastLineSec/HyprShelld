@@ -274,6 +274,7 @@ void EmaildAuthorizationTest::exactOwnersAndBootstrapGateAreEnforced() {
            {"ListSearchFolders", {profileId, receipt, 1ULL}},
            {"SearchMessages", {QVariantMap{{"text", "private"}}, 0LL, QString{}, 50u}},
            {"CancelSearch", {}},
+           {"SetVisibleMessage", {profileId, receipt, 1ULL, profileId, profileId}},
            {"GetMailboxOptions", {profileId, receipt, 1ULL}},
            {"SetMailboxOptions", {profileId, receipt, 1ULL, 1ULL, QVariantMap{}}},
            {"ListSmartMailboxes", {}},

@@ -18,7 +18,7 @@ class MailNotifications final : public QObject {
 
 public:
   using PeerCheck = std::function<bool(const QDBusConnection &, const QString &)>;
-  enum class Action { Open, Read, Archive };
+  enum class Action { Open, Read, Archive, Trash };
 
   MailNotifications(EmailStorage &storage, QDBusConnection bus, QString server,
                     PeerCheck trusted, QObject *parent = nullptr);

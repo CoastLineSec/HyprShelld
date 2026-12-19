@@ -2981,6 +2981,7 @@ void EmailClient::selectFolder(const QString &profileId, const QString &folderId
 
 void EmailClient::clearReading()
 {
+    setVisibleMessage({});
     replySource_.reset();
     cancelAttachment();
     if (draftCall_ && isResponse(draftOperation_))
@@ -3309,6 +3310,35 @@ void EmailClient::finishChange(bool interrupted)
 void EmailClient::selectMessage(const QString &messageId)
 {
     requestMessage(messageId, false);
+}
+
+void EmailClient::setVisibleMessage(const QString &messageId)
+{
+    if (visibleMessageId_ == messageId)
+        return;
+    if (verifiedOwner_.isEmpty()) {
+        visibleMessageId_.clear();
+        return;
+    }
+
+    // Unified and search rows use presentation IDs. Only a completed read
+    // of the current page can identify a message for notification suppression.
+    QVariantList arguments{QString{}, QString{}, 0ULL, QString{}, QString{}};
+    if (!messageId.isEmpty()) {
+        const auto source = messageSources_.value(messageId);
+        const auto binding = draftBindings_.value(mailboxScopes_.value(source.profile));
+        const auto state = reading_.value(u"state"_s).toString();
+        if (!available() || binding.size() != 3 || reading_.value(u"messageId"_s) != messageId
+            || (state != u"loaded" && state != u"cached"))
+            return;
+        arguments = binding + QVariantList{source.folder, messageId};
+    }
+    auto call = QDBusMessage::createMethodCall(verifiedOwner_, QString::fromLatin1(path),
+        QString::fromLatin1(interface), u"SetVisibleMessage"_s);
+    call.setAutoStartService(false);
+    call.setArguments(arguments);
+    visibleMessageId_ = messageId;
+    connection_.asyncCall(call, timeout);
 }
 
 void EmailClient::checkAttachments()

@@ -127,6 +127,9 @@ public slots:
       const QVariantMap &query, qlonglong beforeUtcMs,
       const QString &beforeMessageId, uint limit);
   [[nodiscard]] bool CancelSearch();
+  [[nodiscard]] bool SetVisibleMessage(const QString &profileId, const QString &bindingReceipt,
+                                        qulonglong generation, const QString &folderId,
+                                        const QString &messageId);
   [[nodiscard]] QVariantMap GetMailboxOptions(
       const QString &profileId, const QString &bindingReceipt, qulonglong generation);
   [[nodiscard]] QVariantMap SetMailboxOptions(
@@ -383,6 +386,7 @@ private:
   QHash<QString, QPair<QString, quint64>> pendingSyncProfiles_;
   QHash<QString, MailboxTarget> pendingTargets_;
   QDBusServiceWatcher applicationWatcher_;
+  QString visibleOwner_;
   QHash<QString, QString> foregroundOwners_;
   QHash<QString, QString> syncErrors_;
   QHash<QString, std::shared_ptr<ReadRequest>> activeReads_;
