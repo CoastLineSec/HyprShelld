@@ -344,6 +344,7 @@ private slots:
                          QString::fromLatin1(HyprShelld::Components::notepaddComponentId),
                          QString::fromLatin1(HyprShelld::Components::notificationsComponentId),
                          QString::fromLatin1(HyprShelld::Components::powerComponentId),
+                         QString::fromLatin1(HyprShelld::Components::scratchPadComponentId),
                          QString::fromLatin1(HyprShelld::Components::systemMonitorComponentId),
                          QString::fromLatin1(HyprShelld::Components::systemTrayComponentId), timeId, id})
         );

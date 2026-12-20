@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "settings": [
+    {
+      "key": "showIndicator",
+      "scope": "instance",
+      "type": "boolean",
+      "label": "Show note indicator",
+      "description": "Show a dot on the bar icon when the Scratch Pad contains text.",
+      "group": "appearance",
+      "order": 10,
+      "default": true
+    }
+  ]
+}

@@ -187,6 +187,7 @@ Control {
                 : modelData.factory === "keyboard-layout" ? instanceKeyboardLayout
                 : modelData.factory === "keep-awake" ? instanceKeepAwake
                 : modelData.factory === "night-light" ? instanceNightLight
+                : modelData.factory === "scratch-pad" ? instanceScratchPad
                 : modelData.factory === "system-monitor" ? instanceSystemMonitor
                 : modelData.factory === "network" ? instanceNetwork : region.factories[modelData.factory] || null
             uprightOnSide: region.verticalBar && builtin !== null
@@ -238,6 +239,16 @@ Control {
                 BarNightLightSample {
                     settings: widget.modelData.settings
                     edge: root.barEdge
+                }
+            }
+
+            Component {
+                id: instanceScratchPad
+                ScratchPadButton {
+                    enabled: false
+                    edge: root.barEdge
+                    displaySettings: Object.assign({}, ScratchPadWidgetSettings.defaults, widget.modelData.settings)
+                    hasText: true
                 }
             }
 

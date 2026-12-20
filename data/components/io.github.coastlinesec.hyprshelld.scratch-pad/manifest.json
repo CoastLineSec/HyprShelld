@@ -1,0 +1,25 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.coastlinesec.hyprshelld.scratch-pad",
+  "version": "0.1.0",
+  "type": "bar-widget",
+  "name": "Scratch Pad",
+  "description": "Jot down a local note and continue editing it in Notepadd on any display.",
+  "authors": [
+    {
+      "name": "CoastLineSec",
+      "homepage": "https://github.com/CoastLineSec/HyprShelld"
+    }
+  ],
+  "license": "LicenseRef-HyprShelld",
+  "homepage": "https://github.com/CoastLineSec/HyprShelld",
+  "source": "https://github.com/CoastLineSec/HyprShelld",
+  "issues": "https://github.com/CoastLineSec/HyprShelld/issues",
+  "componentApiVersion": "1.0",
+  "runtime": {
+    "kind": "builtin-v1",
+    "factory": "scratch-pad"
+  },
+  "settingsSchema": "settings.schema.json",
+  "requestedCapabilities": []
+}

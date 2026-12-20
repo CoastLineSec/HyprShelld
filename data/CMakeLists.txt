@@ -291,6 +291,9 @@ install(FILES "components/io.github.coastlinesec.hyprshelld.keep-awake/manifest.
 install(FILES "components/io.github.coastlinesec.hyprshelld.night-light/manifest.json"
               "components/io.github.coastlinesec.hyprshelld.night-light/settings.schema.json"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.night-light")
+install(FILES "components/io.github.coastlinesec.hyprshelld.scratch-pad/manifest.json"
+              "components/io.github.coastlinesec.hyprshelld.scratch-pad/settings.schema.json"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.scratch-pad")
 install(FILES "components/io.github.coastlinesec.hyprshelld.system-monitor/manifest.json"
               "components/io.github.coastlinesec.hyprshelld.system-monitor/settings.schema.json"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.system-monitor")

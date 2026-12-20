@@ -1,4 +1,5 @@
 #include "notepadd/editor_tabs.h"
+#include "notepadd/scratch_pad.h"
 
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
@@ -71,6 +72,37 @@ class NotepaddViewTest final : public QObject {
     {
         QFile f(url.toLocalFile());
         return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray{};
+    }
+
+    void submitSaveDialog(QObject *save, const QUrl &path)
+    {
+        QTRY_VERIFY(save->property("visible").toBool());
+        // Quick dialogs can use a separate popup window. Drive the visible
+        // field so the dialog itself commits the selection on acceptance.
+        const auto field = []() -> QQuickItem * {
+            for (auto *w : QGuiApplication::allWindows()) {
+                if (auto *quick = qobject_cast<QQuickWindow *>(w))
+                    if (auto *input = visibleItem(quick->contentItem(), "fileNameTextField"))
+                        return input;
+            }
+            return nullptr;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(field(), 1800);
+        auto *input = field();
+        auto *dialogWindow = input->window();
+        input->forceActiveFocus();
+        QTest::keyClick(dialogWindow, Qt::Key_A, Qt::ControlModifier);
+        for (auto ch : path.fileName())
+            QTest::keyClick(dialogWindow, ch.toLatin1());
+        QTest::keyClick(dialogWindow, Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(!save->property("visible").toBool(), 1800);
+        QCOMPARE(save->property("selectedFile").toUrl(), path);
+        // The offscreen platform has no window manager to return keyboard
+        // focus from a separate file picker to its parent.
+        if (dialogWindow != window) {
+            window->requestActivate();
+            QTRY_COMPARE(QGuiApplication::focusWindow(), window);
+        }
     }
 
     void capture(const QString &filename)
@@ -339,27 +371,7 @@ private slots:
         QVERIFY(save);
         QVERIFY(save->setProperty("currentFolder", dir));
         click("save");
-        QTRY_VERIFY(save->property("visible").toBool());
-        // Quick dialogs can use a separate popup window. Drive the visible
-        // field so the dialog itself commits the selection on acceptance.
-        const auto field = []() -> QQuickItem * {
-            for (auto *w : QGuiApplication::allWindows()) {
-                if (auto *quick = qobject_cast<QQuickWindow *>(w))
-                    if (auto *input = visibleItem(quick->contentItem(), "fileNameTextField"))
-                        return input;
-            }
-            return nullptr;
-        };
-        QTRY_VERIFY_WITH_TIMEOUT(field(), 1800);
-        auto *input = field();
-        auto *dialogWindow = input->window();
-        input->forceActiveFocus();
-        QTest::keyClick(dialogWindow, Qt::Key_A, Qt::ControlModifier);
-        for (auto ch : path.fileName())
-            QTest::keyClick(dialogWindow, ch.toLatin1());
-        QTest::keyClick(dialogWindow, Qt::Key_Return);
-        QTRY_VERIFY_WITH_TIMEOUT(!save->property("visible").toBool(), 1800);
-        QCOMPARE(save->property("selectedFile").toUrl(), path);
+        submitSaveDialog(save, path);
         QCOMPARE(read(path), QByteArray("notepadd"));
         QVERIFY(!tabs->modified());
         click("newTab");
@@ -392,6 +404,168 @@ private slots:
         QCOMPARE(tabs->currentIndex(), 0);
         QCOMPARE(tabs->current()->text(), "new text");
         QVERIFY(tabs->modified());
+        QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(tabs->rowCount(), 25);
+        QVERIFY(tabs->current()->pad());
+        tabs->newTab();
+        QCOMPARE(tabs->rowCount(), 25);
+        QTest::keyClick(window, Qt::Key_W, Qt::ControlModifier);
+        QTRY_COMPARE(tabs->rowCount(), 24);
+        open(path);
+        QCOMPARE(tabs->current()->text(), "new text");
+    }
+
+    void sharedPadLivesOutsideDraftRecovery()
+    {
+        ScratchPad widget;
+        const QString sample = QStringLiteral("Field notes\n\nCheck trail markers near the bridge.\nPack extra batteries.");
+        widget.edit(sample);
+        QVERIFY(widget.flush());
+        click("openScratchPad");
+        QCOMPARE(tabs->rowCount(), 1);
+        QCOMPARE(tabs->current()->title(), "Scratch Pad");
+        QCOMPARE(tabs->current()->text(), sample);
+        QTRY_VERIFY(item("padStatus") && item("editor0"));
+        capture("scratch-pad.png");
+        QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(tabs->rowCount(), 1);
+        type("m");
+        QVERIFY(!tabs->recoveryPending());
+        QVERIFY(!tabs->current()->modified());
+        QTRY_COMPARE(widget.text(), "m" + sample);
+        QVERIFY(tabs->setRecoveryEnabled(false));
+        QTRY_COMPARE(item("padStatus")->property("text").toString(), "Saved locally");
+        widget.edit("new note");
+        QVERIFY(widget.flush());
+        QTRY_COMPARE(item("editor0")->property("text").toString(), "new note");
+        QVERIFY(!item("editor0")->property("canUndo").toBool());
+        open(file("alongside.txt", "file"));
+        QCOMPARE(tabs->rowCount(), 2);
+        click("openScratchPad");
+        QCOMPARE(tabs->currentIndex(), 0);
+        tabs->current()->setText("keep me");
+        click("closeTab0");
+        QTRY_COMPARE(tabs->rowCount(), 1);
+        QCOMPARE(tabs->current()->text(), "file");
+        QTRY_COMPARE(widget.text(), "keep me");
+        restartEditor();
+        QVERIFY(!tabs->recoveryEnabled());
+        QVERIFY(tabs->current()->text().isEmpty());
+        click("openScratchPad");
+        QCOMPARE(tabs->current()->text(), "keep me");
+        tabs->current()->setText("closing");
+        QVERIFY(window->close());
+        QTRY_COMPARE(widget.text(), "closing");
+    }
+
+    void clearRequiresSameRevision()
+    {
+        ScratchPad widget;
+        click("openScratchPad");
+        type("first");
+        QTRY_COMPARE(widget.text(), "first");
+        click("clearPad");
+        click("cancelPadAction");
+        QCOMPARE(tabs->current()->text(), "first");
+        click("clearPad");
+        widget.edit("newer");
+        QVERIFY(widget.flush());
+        QTRY_COMPARE(tabs->current()->text(), "newer");
+        click("confirmPadAction");
+        QCOMPARE(tabs->current()->text(), "newer");
+        QCOMPARE(widget.text(), "newer");
+        QTRY_VERIFY(!view->property("dialogOpen").toBool());
+        click("clearPad");
+        click("confirmPadAction");
+        QTRY_VERIFY(widget.text().isEmpty());
+        QVERIFY(tabs->current()->text().isEmpty());
+        QVERIFY(!item("editor0")->property("canUndo").toBool());
+        restartEditor();
+        click("openScratchPad");
+        QVERIFY(tabs->current()->text().isEmpty());
+    }
+
+    void saveSharedPadThroughDialogs()
+    {
+        ScratchPad widget;
+        widget.edit("sample");
+        QVERIFY(widget.flush());
+        auto *dialog = window->findChild<QObject *>("saveDialog");
+        QVERIFY(dialog);
+        const auto dir = QUrl::fromLocalFile(folder.path());
+        QVERIFY(dialog->setProperty("currentFolder", dir));
+        // During a cold launch the bar still has keyboard focus until the
+        // editor acknowledges the request and the panel retracts.
+        QQuickWindow bar;
+        bar.show();
+        bar.requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(&bar));
+        bool opened = false;
+        QVERIFY(QMetaObject::invokeMethod(view, "openScratchPad", Q_RETURN_ARG(bool, opened), Q_ARG(bool, true)));
+        QVERIFY(opened);
+        QCoreApplication::processEvents();
+        QVERIFY(!dialog->property("visible").toBool());
+        bar.hide();
+        window->requestActivate();
+        QTRY_VERIFY(dialog->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(dialog, "reject"));
+        QTRY_VERIFY(!view->property("dialogOpen").toBool());
+        QCOMPARE(widget.text(), "sample");
+        const auto dest = file("scratch.txt", "original");
+        click("save");
+        submitSaveDialog(dialog, dest);
+        click("cancelReplace");
+        QCOMPARE(read(dest), "original");
+        QCOMPARE(widget.text(), "sample");
+        click("save");
+        submitSaveDialog(dialog, dest);
+        widget.edit("newer");
+        QVERIFY(widget.flush());
+        click("confirmReplace");
+        QVERIFY(!tabs->error().isEmpty());
+        QCOMPARE(read(dest), "original");
+        QCOMPARE(widget.text(), "newer");
+        click("save");
+        submitSaveDialog(dialog, dest);
+        click("confirmReplace");
+        QCOMPARE(read(dest), "newer");
+        QTRY_VERIFY(widget.text().isEmpty());
+        QCOMPARE(tabs->current()->fileUrl(), dest);
+        QVERIFY(!tabs->current()->pad());
+        QVERIFY(!tabs->current()->modified());
+        type("x");
+        QVERIFY(tabs->recoveryPending());
+        click("openScratchPad");
+        QCOMPARE(tabs->rowCount(), 2);
+        QVERIFY(tabs->current()->text().isEmpty());
+    }
+
+    void failedPadFlushKeepsLocalEdits()
+    {
+        ScratchPad widget;
+        click("openScratchPad");
+        widget.edit("from bar");
+        QVERIFY(widget.flush());
+        // Both edits start before a directory change can be delivered.
+        tabs->current()->setText("from editor");
+        QVERIFY(!window->close());
+        click("keepPad");
+        QCOMPARE(tabs->current()->text(), "from editor");
+        QVERIFY(tabs->modified());
+        click("retryRecovery");
+        click("cancelPadAction");
+        QCOMPARE(tabs->current()->text(), "from editor");
+        auto *dialog = window->findChild<QObject *>("saveDialog");
+        QVERIFY(dialog);
+        QVERIFY(dialog->setProperty("currentFolder", QUrl::fromLocalFile(folder.path())));
+        QVERIFY(!window->close());
+        click("rescuePad");
+        const auto dest = QUrl::fromLocalFile(folder.filePath("local.txt"));
+        submitSaveDialog(dialog, dest);
+        QCOMPARE(read(dest), "from editor");
+        QCOMPARE(widget.text(), "from bar");
+        click("openScratchPad");
+        QCOMPARE(tabs->current()->text(), "from bar");
     }
 
     void overwriteNeedsConfirmation()
@@ -442,7 +616,7 @@ private slots:
                 QVERIFY(image.save(QDir(dir).filePath(style + ".png")));
             window->resize(420, 340);
             QTest::qWait(30);
-            for (const auto *name : {"save", "saveAs", "open", "find", "wrap", "newTab", "preferences"}) {
+            for (const auto *name : {"save", "saveAs", "open", "find", "wrap", "newTab", "preferences", "openScratchPad"}) {
                 auto *button = item(name);
                 QVERIFY2(button, name);
                 const auto rect = button->mapRectToScene(button->boundingRect());

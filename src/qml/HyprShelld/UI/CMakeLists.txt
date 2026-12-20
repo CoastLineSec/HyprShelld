@@ -31,6 +31,7 @@ qt_add_qml_module(
         keyboard_layout_catalog.cpp
         keyboard_layout_catalog.h
         keyboard_layout_widget_settings.h
+        scratch_pad_widget_settings.h
         keep_awake_widget_settings.h
         night_light_widget_settings.h
         media_widget_settings.h
@@ -99,6 +100,8 @@ qt_add_qml_module(
         MonitorMiniGraph.qml
         KeyboardLayoutButton.qml
         KeyboardLayoutPanel.qml
+        ScratchPadButton.qml
+        ScratchPadPanel.qml
         KeepAwakeButton.qml
         KeepAwakePanel.qml
         NightLightButton.qml

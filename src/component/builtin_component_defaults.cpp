@@ -201,6 +201,16 @@ bool isValidNightLightWidgetSettings(const QJsonObject &settings)
     return settings.size() == 1 && (display == u"icon" || display == u"icon-temperature");
 }
 
+QJsonObject scratchPadWidgetDefaults()
+{
+    return {{QStringLiteral("showIndicator"), true}};
+}
+
+bool isValidScratchPadWidgetSettings(const QJsonObject &settings)
+{
+    return settings.size() == 1 && settings.value(QStringLiteral("showIndicator")).isBool();
+}
+
 QJsonObject systemMonitorWidgetDefaults()
 {
     return {
@@ -424,6 +434,8 @@ QJsonObject statusWidgetDefaults(QStringView componentId)
         return keepAwakeWidgetDefaults();
     if (componentId == QLatin1StringView(nightLightComponentId))
         return nightLightWidgetDefaults();
+    if (componentId == QLatin1StringView(scratchPadComponentId))
+        return scratchPadWidgetDefaults();
     if (componentId == QLatin1StringView(systemMonitorComponentId))
         return systemMonitorWidgetDefaults();
     if (componentId == QLatin1StringView(mediaComponentId))
@@ -447,6 +459,8 @@ bool isValidStatusWidgetSettings(QStringView componentId, const QJsonObject &set
         return isValidKeepAwakeWidgetSettings(settings);
     if (componentId == QLatin1StringView(nightLightComponentId))
         return isValidNightLightWidgetSettings(settings);
+    if (componentId == QLatin1StringView(scratchPadComponentId))
+        return isValidScratchPadWidgetSettings(settings);
     if (componentId == QLatin1StringView(systemMonitorComponentId))
         return isValidSystemMonitorWidgetSettings(settings);
     if (componentId == QLatin1StringView(mediaComponentId))

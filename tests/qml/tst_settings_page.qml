@@ -3337,7 +3337,7 @@ TestCase {
         return [{tag: "bluetooth", name: "Bluetooth"}, {tag: "media", name: "Media Player"},
             {tag: "active-window", name: "Active Window"}, {tag: "system-monitor", name: "System Monitor"},
             {tag: "keyboard-layout", name: "Keyboard Layout"}, {tag: "night-light", name: "Night Light"},
-            {tag: "keep-awake", name: "Keep Awake"}];
+            {tag: "keep-awake", name: "Keep Awake"}, {tag: "scratch-pad", name: "Scratch Pad"}];
     }
 
     function test_unplacedSystemWidgetOffersAddEvenInThirdPartySafeMode(data) {
@@ -7688,6 +7688,72 @@ TestCase {
         compare(sample().displaySettings, defaults);
         page.componentWritable = false;
         verify(!findChild(page, "barConfigureDevice-first").enabled);
+    }
+
+    function test_scratchPadWidgetIndicator_data() {
+        return ["top", "bottom", "left", "right"].map(edge => ({tag: edge, edge}));
+    }
+
+    function test_scratchPadWidgetIndicator(data) {
+        const window = createTemporaryObject(widgetOrderWindow, this);
+        const page = createTemporaryObject(pageComponent, window.contentItem, {width: 520, standaloneBarEdge: data.edge});
+        enableCoreSettings(page);
+        enableWorkspaceSettings(page);
+        const id = "io.github.coastlinesec.hyprshelld.scratch-pad";
+        const defaults = ShellUI.ScratchPadWidgetSettings.defaults;
+        compare(defaults, {showIndicator: true});
+        page.widgetCatalog = [{id, name: "Scratch Pad", origin: "system", runtime: {factory: "scratch-pad"},
+            packageDigest: "aa", settingsDefinitions: [{key: "showIndicator", type: "boolean", label: "Show note indicator"}]}];
+        const snapshot = {
+            revision: "17", components: {[id]: {enabled: true, packageDigest: "aa"}},
+            instances: {first: {componentId: id, enabled: true, settings: {}}},
+            layouts: {bars: {main: {regions: {start: [], center: [], end: ["first"]}}}}
+        };
+        page.widgetSnapshot = snapshot;
+        const sample = () => findChild(page, "barPreviewWidget-first").widget;
+        const open = () => findChild(page, "barConfigureDevice-first").click();
+        let submitted = null;
+        page.widgetOrderSaveRequested.connect(next => { submitted = next; });
+        compare(sample().displaySettings, defaults);
+        compare(sample().edge, data.edge);
+        verify(!sample().enabled && sample().hasText);
+        compare(findChild(page, "barPreviewWidget-first").uprightOnSide, ["left", "right"].includes(data.edge));
+
+        open();
+        const dialog = findChild(page, "barScratchPadWidgetDialog");
+        tryCompare(dialog, "opened", true);
+        const preview = findChild(dialog.contentItem, "barScratchPadDraftPreview");
+        const indicator = findChild(preview, "scratchPadIndicator");
+        const toggle = findChild(dialog.contentItem, "componentSettingBoolean-showIndicator");
+        const reset = findChild(dialog.contentItem, "barScratchPadReset");
+        const save = findChild(dialog.footer, "saveBarScratchPadWidget");
+        verify(!preview.enabled && !save.enabled && !reset.enabled);
+        verify(toggle.checked && indicator.visible);
+        toggle.click();
+        verify(!indicator.visible && save.enabled && reset.enabled);
+        compare(sample().displaySettings, defaults);
+        reset.click();
+        verify(toggle.checked && indicator.visible && !save.enabled);
+        dialog.draft = {showIndicator: true, text: "private note"};
+        verify(!save.enabled);
+        dialog.draft = defaults;
+        toggle.click();
+        save.click();
+        compare(submitted.instances.first.settings, {showIndicator: false});
+        compare(submitted.layouts, snapshot.layouts);
+        page.widgetSnapshot = submitted;
+        tryCompare(dialog, "visible", false);
+        compare(sample().displaySettings, {showIndicator: false});
+        open();
+        tryCompare(dialog, "opened", true);
+        verify(!findChild(dialog.contentItem, "componentSettingBoolean-showIndicator").checked);
+        verify(!indicator.visible);
+        reset.click();
+        save.click();
+        compare(submitted.instances.first.settings, defaults);
+        page.widgetSnapshot = submitted;
+        tryCompare(dialog, "visible", false);
+        compare(sample().displaySettings, defaults);
     }
 
     function test_keyboardLayoutWidgetDisplay_data() {

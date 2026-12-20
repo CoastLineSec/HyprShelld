@@ -36,6 +36,7 @@ ApplicationWindow {
     }
 
     function openFile(url: url): bool { return view.openFile(url); }
+    function openScratchPad(saveAs: bool): bool { return view.openScratchPad(saveAs); }
     onClosing: close => { close.accepted = confirmedClose || view.requestClose(); }
 
     EditorView {

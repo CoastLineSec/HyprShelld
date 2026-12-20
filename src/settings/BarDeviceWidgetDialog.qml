@@ -18,6 +18,7 @@ BarWidgetSettingsDialog {
     readonly property bool windowWidget: factory === "active-window"
     readonly property bool keepAwake: factory === "keep-awake"
     readonly property bool nightLight: factory === "night-light"
+    readonly property bool scratchPad: factory === "scratch-pad"
     readonly property bool keyboardLayout: factory === "keyboard-layout"
     readonly property bool systemMonitor: factory === "system-monitor"
     readonly property bool miniGraphs: systemMonitor && ["graph", "graph-percent"].includes(draft.display)
@@ -34,10 +35,12 @@ BarWidgetSettingsDialog {
     signal refreshKeyboardsRequested()
     readonly property string widgetName: systemMonitor ? "SystemMonitor" : windowWidget ? "ActiveWindow"
         : keepAwake ? "KeepAwake" : nightLight ? "NightLight"
+        : scratchPad ? "ScratchPad"
         : keyboardLayout ? "KeyboardLayout" : media ? "Media" : bluetooth ? "Bluetooth" : "Audio"
     readonly property var defaults: systemMonitor ? SystemMonitorWidgetSettings.defaults
         : keepAwake ? KeepAwakeWidgetSettings.defaults
         : nightLight ? NightLightWidgetSettings.defaults
+        : scratchPad ? ScratchPadWidgetSettings.defaults
         : keyboardLayout ? KeyboardLayoutWidgetSettings.defaults
         : windowWidget ? ActiveWindowWidgetSettings.defaults : media ? MediaWidgetSettings.defaults
         : bluetooth ? BluetoothWidgetSettings.defaults : AudioWidgetSettings.defaults
@@ -49,6 +52,7 @@ BarWidgetSettingsDialog {
     title: systemMonitor ? qsTr("System Monitor widget")
         : keepAwake ? qsTr("Keep Awake widget")
         : nightLight ? qsTr("Night Light widget")
+        : scratchPad ? qsTr("Scratch Pad widget")
         : keyboardLayout ? qsTr("Keyboard Layout widget")
         : windowWidget ? qsTr("Active Window widget") : media ? qsTr("Media Player widget")
         : bluetooth ? qsTr("Bluetooth widget") : factory === "microphone" ? qsTr("Microphone") : qsTr("Audio")
@@ -112,6 +116,7 @@ BarWidgetSettingsDialog {
         return systemMonitor ? SystemMonitorWidgetSettings.valid(values)
             : keepAwake ? KeepAwakeWidgetSettings.valid(values)
             : nightLight ? NightLightWidgetSettings.valid(values)
+            : scratchPad ? ScratchPadWidgetSettings.valid(values)
             : keyboardLayout ? KeyboardLayoutWidgetSettings.valid(values)
             : windowWidget ? ActiveWindowWidgetSettings.valid(values) : media ? MediaWidgetSettings.valid(values)
             : bluetooth ? BluetoothWidgetSettings.valid(values) : AudioWidgetSettings.valid(values);
@@ -201,11 +206,13 @@ BarWidgetSettingsDialog {
 
         Label {
             objectName: root.keepAwake ? "barKeepAwakePreviewCaption"
+                : root.scratchPad ? "barScratchPadPreviewCaption"
                 : root.nightLight ? "barNightLightPreviewCaption" : "barKeyboardPreviewCaption"
             Layout.alignment: Qt.AlignHCenter
             Layout.maximumWidth: root.availableWidth
-            visible: root.keyboardLayout || root.nightLight || root.keepAwake
+            visible: root.keyboardLayout || root.nightLight || root.keepAwake || root.scratchPad
             text: root.keepAwake ? qsTr("Example with Keep Awake on")
+                : root.scratchPad ? qsTr("Example with a note in the Scratch Pad")
                 : root.nightLight ? qsTr("Example at 4000 K") : qsTr("Example using the US layout")
             wrapMode: Text.Wrap
             font.pixelSize: 12
@@ -222,6 +229,7 @@ BarWidgetSettingsDialog {
             sourceComponent: root.systemMonitor ? systemMonitorSample
                 : root.keepAwake ? keepAwakeSample
                 : root.nightLight ? nightLightSample
+                : root.scratchPad ? scratchPadSample
                 : root.keyboardLayout ? keyboardLayoutSample
                 : root.windowWidget ? activeWindowSample : root.media ? mediaSample
                 : root.bluetooth ? bluetoothSample : audioSample
@@ -256,6 +264,16 @@ BarWidgetSettingsDialog {
                 objectName: "barNightLightDraftPreview"
                 settings: root.draft
                 edge: root.barEdge
+            }
+        }
+        Component {
+            id: scratchPadSample
+            ScratchPadButton {
+                objectName: "barScratchPadDraftPreview"
+                enabled: false
+                edge: root.barEdge
+                displaySettings: Object.assign({}, ScratchPadWidgetSettings.defaults, root.draft)
+                hasText: true
             }
         }
         Component {
@@ -571,7 +589,8 @@ BarWidgetSettingsDialog {
                 }
                 ShellButton {
                     objectName: "bar" + root.widgetName + "Reset"
-                    visible: root.media || root.windowWidget || root.keyboardLayout || root.nightLight || root.keepAwake || root.systemMonitor
+                    visible: root.media || root.windowWidget || root.keyboardLayout || root.nightLight
+                        || root.keepAwake || root.scratchPad || root.systemMonitor
                     enabled: root.editable && !root.same(root.draft, root.defaults)
                     text: qsTr("Restore defaults")
                     onClicked: root.draft = Object.assign({}, root.defaults)

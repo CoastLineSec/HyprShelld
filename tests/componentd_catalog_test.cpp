@@ -90,6 +90,7 @@ private slots:
         const auto keyboardLayoutId = QString::fromLatin1(HyprShelld::Components::keyboardLayoutComponentId);
         const auto keepAwakeId = QString::fromLatin1(HyprShelld::Components::keepAwakeComponentId);
         const auto nightLightId = QString::fromLatin1(HyprShelld::Components::nightLightComponentId);
+        const auto scratchPadId = QString::fromLatin1(HyprShelld::Components::scratchPadComponentId);
         const auto activeWindowId = QString::fromLatin1(HyprShelld::Components::activeWindowComponentId);
         const auto mediaId = QString::fromLatin1(HyprShelld::Components::mediaComponentId);
         const auto trayId = QString::fromLatin1(HyprShelld::Components::systemTrayComponentId);
@@ -108,7 +109,7 @@ private slots:
                          keepAwakeId, keyboardLayoutId, launcherId, mediaId, microphoneId, networkId, nightLightId,
                          QString::fromLatin1(HyprShelld::Components::notepaddComponentId), notificationsId,
                          QString::fromLatin1(HyprShelld::Components::powerComponentId),
-                         systemMonitorId, trayId, timeId, workspaceId})
+                         scratchPadId, systemMonitorId, trayId, timeId, workspaceId})
         );
         QCOMPARE(
             first.catalog->catalogDigest(),
@@ -163,7 +164,7 @@ private slots:
         QVERIFY(tray->settingsSchema.isEmpty());
         QVERIFY(tray->manifest.requestedCapabilities.isEmpty());
         for (const auto &id : {activeWindowId, audioId, microphoneId, bluetoothId, keyboardLayoutId,
-                               mediaId, keepAwakeId, nightLightId, systemMonitorId}) {
+                               mediaId, keepAwakeId, nightLightId, scratchPadId, systemMonitorId}) {
             const auto *entry = first.catalog->find(id);
             QVERIFY(entry);
             QVERIFY(entry->manifest.origin == HyprShelld::Components::ComponentOrigin::System);
@@ -201,6 +202,8 @@ private slots:
                                       << QStringLiteral("missing Keep Awake");
         QTest::newRow("night-light") << QString::fromLatin1(HyprShelld::Components::nightLightComponentId)
                                       << QStringLiteral("missing Night Light");
+        QTest::newRow("scratch-pad") << QString::fromLatin1(HyprShelld::Components::scratchPadComponentId)
+                                      << QStringLiteral("missing Scratch Pad");
         QTest::newRow("system-monitor") << QString::fromLatin1(HyprShelld::Components::systemMonitorComponentId)
                                          << QStringLiteral("missing System Monitor");
         QTest::newRow("media") << QString::fromLatin1(HyprShelld::Components::mediaComponentId)

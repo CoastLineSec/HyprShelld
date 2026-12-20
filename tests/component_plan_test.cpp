@@ -181,6 +181,9 @@ private slots:
         QTest::newRow("night-light") << QStringLiteral("9cdade08-81e1-45cd-bbe0-4b77426c0b2f")
                                       << QString::fromLatin1(nightLightComponentId)
                                       << QString::fromLatin1(nightLightComponentFactory);
+        QTest::newRow("scratch-pad") << QStringLiteral("9af4cde7-703f-4735-bb1e-acaa76a1f90b")
+                                      << QString::fromLatin1(scratchPadComponentId)
+                                      << QString::fromLatin1(scratchPadComponentFactory);
         QTest::newRow("keyboard-layout") << QStringLiteral("5bf1b129-5319-46d7-a84f-19d838db4ef6")
                                           << QString::fromLatin1(keyboardLayoutComponentId)
                                           << QString::fromLatin1(keyboardLayoutComponentFactory);
@@ -260,7 +263,8 @@ private slots:
         const bool keyboardLayout = component == QLatin1StringView(keyboardLayoutComponentId);
         const bool keepAwake = component == QLatin1StringView(keepAwakeComponentId);
         const bool nightLight = component == QLatin1StringView(nightLightComponentId);
-        if (activeWindow || keyboardLayout || keepAwake || nightLight || systemMonitor
+        const bool scratchPad = component == QLatin1StringView(scratchPadComponentId);
+        if (activeWindow || keyboardLayout || keepAwake || nightLight || scratchPad || systemMonitor
             || media || isAudioWidget(component)
             || component == QLatin1StringView(bluetoothComponentId)) {
             auto settings = statusWidgetDefaults(component);
@@ -276,6 +280,8 @@ private slots:
                 settings[QStringLiteral("display")] = QStringLiteral("icon-remaining");
             } else if (nightLight) {
                 settings[QStringLiteral("display")] = QStringLiteral("icon-temperature");
+            } else if (scratchPad) {
+                settings[QStringLiteral("showIndicator")] = false;
             } else if (keyboardLayout) {
                 settings[QStringLiteral("keyboard")] = QStringLiteral("external-keyboard-2");
                 settings[QStringLiteral("display")] = QStringLiteral("icon-code");

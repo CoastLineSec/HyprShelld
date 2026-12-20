@@ -373,6 +373,9 @@ CatalogLoadResult SystemCatalog::load(const QString &rootPath)
     if (!catalog.entries_.contains(QString::fromLatin1(nightLightComponentId))) {
         return {std::nullopt, QStringLiteral("System component catalog is missing Night Light")};
     }
+    if (!catalog.entries_.contains(QString::fromLatin1(scratchPadComponentId))) {
+        return {std::nullopt, QStringLiteral("System component catalog is missing Scratch Pad")};
+    }
     if (!catalog.entries_.contains(QString::fromLatin1(systemMonitorComponentId))) {
         return {std::nullopt, QStringLiteral("System component catalog is missing System Monitor")};
     }

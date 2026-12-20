@@ -21,9 +21,15 @@ Version 1 reserves these component and runtime names:
 
 Visual component types may use only visual runtime kinds. Applications and
 services may use only `process-v1`. `builtin-v1` is available only to protected
-system components. The host activates the protected workspace switcher,
-Launcher and Date & Time widgets and data-only declarative runtimes for
-third-party bar widgets.
+system components. The bar hosts built-in widgets such as the workspace
+switcher, Launcher, Date & Time and Scratch Pad. Third-party bar widgets use
+data-only declarative runtimes.
+
+The optional `io.github.coastlinesec.hyprshelld.scratch-pad` widget uses the
+`scratch-pad` factory. Its only instance setting is the boolean
+`showIndicator`, which defaults to `true`. All placements share one local
+note with Notepadd. The note is stored separately from component settings
+and stays out of the bar layout and Settings previews.
 
 Protected first-party shell applications use `process-v1`:
 

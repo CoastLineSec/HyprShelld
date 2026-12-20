@@ -108,6 +108,8 @@ inline bool createValidCatalog(
         QString::fromLatin1(Components::keepAwakeComponentId));
     const auto nightLightDestination = QDir(catalogRoot).filePath(
         QString::fromLatin1(Components::nightLightComponentId));
+    const auto scratchPadDestination = QDir(catalogRoot).filePath(
+        QString::fromLatin1(Components::scratchPadComponentId));
     const auto systemMonitorDestination = QDir(catalogRoot).filePath(
         QString::fromLatin1(Components::systemMonitorComponentId));
     const auto mediaDestination = QDir(catalogRoot).filePath(
@@ -133,6 +135,7 @@ inline bool createValidCatalog(
         || !QDir().mkpath(keyboardLayoutDestination)
         || !QDir().mkpath(keepAwakeDestination)
         || !QDir().mkpath(nightLightDestination)
+        || !QDir().mkpath(scratchPadDestination)
         || !QDir().mkpath(systemMonitorDestination)
         || !QDir().mkpath(mediaDestination)
         || !QDir().mkpath(powerDestination)
@@ -222,6 +225,14 @@ inline bool createValidCatalog(
                QDir(sourceCatalogDirectory).filePath(QString::fromLatin1(Components::nightLightComponentId)
                    + QStringLiteral("/settings.schema.json")),
                nightLightDestination + QStringLiteral("/settings.schema.json"), error)
+        && copyFile(
+               QDir(sourceCatalogDirectory).filePath(QString::fromLatin1(Components::scratchPadComponentId)
+                   + QStringLiteral("/manifest.json")),
+               scratchPadDestination + QStringLiteral("/manifest.json"), error)
+        && copyFile(
+               QDir(sourceCatalogDirectory).filePath(QString::fromLatin1(Components::scratchPadComponentId)
+                   + QStringLiteral("/settings.schema.json")),
+               scratchPadDestination + QStringLiteral("/settings.schema.json"), error)
         && copyFile(
                QDir(sourceCatalogDirectory).filePath(QString::fromLatin1(Components::systemMonitorComponentId)
                    + QStringLiteral("/manifest.json")),

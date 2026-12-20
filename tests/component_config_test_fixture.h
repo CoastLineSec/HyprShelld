@@ -105,6 +105,7 @@ inline Components::ConfigurationCatalog configurationCatalog(
                                Components::activeWindowComponentId, Components::keyboardLayoutComponentId,
                                Components::keepAwakeComponentId,
                                Components::nightLightComponentId,
+                               Components::scratchPadComponentId,
                                Components::systemMonitorComponentId}) {
         const auto id = QString::fromLatin1(widget);
         const auto path = QDir(QFileInfo(schemaFile).absolutePath())

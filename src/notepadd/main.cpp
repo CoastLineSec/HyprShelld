@@ -30,7 +30,9 @@ bool validPath(const QString &path)
         && bytes.size() < 4096 && QFile::decodeName(bytes) == path && path == QDir::cleanPath(path);
 }
 
-bool launch(const QString &file, QString &error)
+enum class Request { Window, File, ScratchPad, SaveScratchPad };
+
+bool launch(Request request, const QString &file, QString &error)
 {
     const auto bus = QDBusConnection::sessionBus();
     QDBusServiceWatcher watcher(notepaddBus, bus, QDBusServiceWatcher::WatchForRegistration);
@@ -38,7 +40,7 @@ bool launch(const QString &file, QString &error)
     QObject::connect(&watcher, &QDBusServiceWatcher::serviceRegistered, &waiting, &QEventLoop::quit);
     if (!launchFirstPartyApplication(app, bus, error))
         return false;
-    if (file.isEmpty())
+    if (request == Request::Window)
         return true;
 
     auto owner = bus.interface()->serviceOwner(notepaddBus);
@@ -53,8 +55,12 @@ bool launch(const QString &file, QString &error)
         return false;
     }
 
-    auto call = QDBusMessage::createMethodCall(owner.value(), notepaddPath, notepaddBus, "OpenFile");
-    call << file;
+    auto call = QDBusMessage::createMethodCall(owner.value(), notepaddPath, notepaddBus,
+        request == Request::File ? "OpenFile" : "OpenScratchPad");
+    if (request == Request::File)
+        call << file;
+    else
+        call << (request == Request::SaveScratchPad);
     const QDBusReply<bool> reply = bus.call(call, QDBus::Block, 12000);
     if (reply.isValid() && reply.value())
         return true;
@@ -66,10 +72,12 @@ int command(int argc, char **argv)
 {
     int count = 1;
     QCoreApplication application(count, argv);
+    const bool scratch = argc == 2 && QByteArrayView(argv[1]) == "--scratch-pad";
+    const bool saveScratch = argc == 2 && QByteArrayView(argv[1]) == "--save-scratch-pad";
     const bool separator = argc > 1 && QByteArrayView(argv[1]) == "--";
-    const int first = separator ? 2 : 1;
-    if (argc > first + 1 || (!separator && argc > 1 && argv[1][0] == '-')) {
-        QTextStream(stdout) << "Usage: hyprshelld-notepadd [--] [FILE]\n";
+    const int first = separator || scratch || saveScratch ? 2 : 1;
+    if (argc > first + 1 || (first == 1 && argc > 1 && argv[1][0] == '-')) {
+        QTextStream(stdout) << "Usage: hyprshelld-notepadd [--] [FILE] | --scratch-pad | --save-scratch-pad\n";
         return argc == 2 && QByteArrayView(argv[1]) == "--help" ? 0 : 2;
     }
     QString file;
@@ -83,7 +91,9 @@ int command(int argc, char **argv)
         }
     }
     QString error;
-    if (launch(file, error))
+    const auto request = scratch ? Request::ScratchPad : saveScratch ? Request::SaveScratchPad
+        : file.isEmpty() ? Request::Window : Request::File;
+    if (launch(request, file, error))
         return 0;
     QTextStream(stderr) << error << Qt::endl;
     return 1;
@@ -104,9 +114,12 @@ public:
             if (!deadline_.isActive())
                 return;
             bool opened = false;
-            const auto url = QUrl::fromLocalFile(pending_.arguments().first().toString());
-            const bool invoked = QMetaObject::invokeMethod(window, "openFile", Qt::DirectConnection,
-                Q_RETURN_ARG(bool, opened), Q_ARG(QUrl, url));
+            const auto argument = pending_.arguments().first();
+            const bool invoked = pending_.member() == "OpenScratchPad"
+                ? QMetaObject::invokeMethod(window, "openScratchPad", Qt::DirectConnection,
+                    Q_RETURN_ARG(bool, opened), Q_ARG(bool, argument.toBool()))
+                : QMetaObject::invokeMethod(window, "openFile", Qt::DirectConnection,
+                    Q_RETURN_ARG(bool, opened), Q_ARG(QUrl, QUrl::fromLocalFile(argument.toString())));
             finish(invoked && opened);
         });
         setBusyProbe([this] { return deadline_.isActive() || (window_ && window_->property("dialogOpen").toBool()); });
@@ -123,7 +136,21 @@ public:
 public slots:
     bool OpenFile(const QString &path)
     {
-        if (!calledFromDBus() || !message().isReplyRequired() || deadline_.isActive() || !validPath(path)
+        return validPath(path) && queueRequest();
+    }
+
+    bool OpenScratchPad(bool)
+    {
+        return queueRequest();
+    }
+
+private slots:
+    void checkWindow() { reconcileWindow(); }
+
+private:
+    bool queueRequest()
+    {
+        if (!calledFromDBus() || !message().isReplyRequired() || deadline_.isActive()
             || !isSessionBusPeer(connection(), message().service(), nullptr, HYPRSHELLD_NOTEPADD_INSTALL_PATH))
             return false;
         setDelayedReply(true);
@@ -133,10 +160,6 @@ public slots:
         return true;
     }
 
-private slots:
-    void checkWindow() { reconcileWindow(); }
-
-private:
     void finish(bool result)
     {
         deadline_.stop();
@@ -185,7 +208,7 @@ int main(int argc, char **argv)
     EditorTabs tabs;
     QObject::connect(&application, &QCoreApplication::aboutToQuit, &tabs, &EditorTabs::flushRecovery);
     QObject::connect(&application, &QGuiApplication::applicationStateChanged, &tabs, [&](Qt::ApplicationState state) {
-        if (state != Qt::ApplicationActive && tabs.recoveryPending())
+        if (state != Qt::ApplicationActive)
             tabs.flushRecovery();
     });
     QQmlApplicationEngine engine;

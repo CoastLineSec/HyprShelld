@@ -7,6 +7,8 @@
 
 namespace HyprShelld {
 
+class ScratchPad;
+
 class TextDocument final : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString text READ text WRITE setText NOTIFY textChanged)
@@ -17,16 +19,19 @@ class TextDocument final : public QObject {
     Q_PROPERTY(QUrl fileUrl READ fileUrl NOTIFY fileUrlChanged)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
     Q_PROPERTY(QString lineEnding READ lineEnding NOTIFY lineEndingChanged)
+    Q_PROPERTY(QObject *pad READ pad NOTIFY titleChanged)
 
 public:
     explicit TextDocument(QObject *parent = nullptr) : QObject(parent) {}
+    TextDocument(ScratchPad *pad, QObject *parent);
 
     QString text() const { return text_; }
     void setText(const QString &text);
     bool modified() const { return modified_; }
     bool recovered() const { return recovered_; }
     bool originalChanged() const { return originalChanged_; }
-    QString title() const { return fileUrl_.isEmpty() ? tr("Untitled") : fileUrl_.fileName(); }
+    QString title() const { return pad_ ? tr("Scratch Pad") : fileUrl_.isEmpty() ? tr("Untitled") : fileUrl_.fileName(); }
+    QObject *pad() const;
     QUrl fileUrl() const { return fileUrl_; }
     QString error() const { return error_; }
     QString lineEnding() const { return crlf_ ? QStringLiteral("CRLF") : QStringLiteral("LF"); }
@@ -57,6 +62,7 @@ private:
                 bool bom, bool crlf, const TextDocument *original = nullptr);
 
     QString text_;
+    ScratchPad *pad_ = nullptr;
     QString savedText_;
     QUrl fileUrl_;
     QString error_;

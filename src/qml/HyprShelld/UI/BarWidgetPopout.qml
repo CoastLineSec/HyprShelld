@@ -6,7 +6,7 @@ import "FrameOutlinePath.js" as Outline
 FocusScope {
     id: root
 
-    enum Kind { NoPanel, Sample, Notifications, Calendar, Tray, Audio, Microphone, ApproximateLocation, UnitConverter, Network, Power, Bluetooth, Media, ActiveWindow, SystemMonitor, KeyboardLayout, NightLight, KeepAwake }
+    enum Kind { NoPanel, Sample, Notifications, Calendar, Tray, Audio, Microphone, ApproximateLocation, UnitConverter, Network, Power, Bluetooth, Media, ActiveWindow, SystemMonitor, KeyboardLayout, NightLight, KeepAwake, ScratchPad }
 
     property string barEdge: "top"
     property string dockEdge: "bottom"
@@ -230,7 +230,8 @@ FocusScope {
                 width: Math.max(0, Math.round(FrameGeometry.vertical(root.barEdge) ? motion.fullHeight : motion.fullWidth))
                 height: Math.max(0, Math.round(FrameGeometry.vertical(root.barEdge) ? motion.fullWidth : motion.fullHeight))
                 opacity: motion.ease((motion.growth - 0.65) / 0.35)
-                enabled: root.requestedOpen && opacity === 1
+                // Capture the first keystroke even if the pad is still unfolding.
+                enabled: root.requestedOpen && (opacity === 1 || item instanceof ScratchPadPanel)
                 focus: true
                 sourceComponent: root.contentComponent
             }

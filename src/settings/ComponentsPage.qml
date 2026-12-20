@@ -254,6 +254,7 @@ Page {
                     "io.github.coastlinesec.hyprshelld.keyboard-layout",
                     "io.github.coastlinesec.hyprshelld.keep-awake",
                     "io.github.coastlinesec.hyprshelld.night-light",
+                    "io.github.coastlinesec.hyprshelld.scratch-pad",
                     "io.github.coastlinesec.hyprshelld.system-monitor"
                 ].includes(component.id)))
             && component.type === "bar-widget"

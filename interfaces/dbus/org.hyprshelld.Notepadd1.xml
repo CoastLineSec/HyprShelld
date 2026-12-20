@@ -1,6 +1,10 @@
 <node>
   <interface name="org.hyprshelld.Notepadd1">
     <method name="Activate"/>
+    <method name="OpenScratchPad">
+      <arg type="b" name="saveAs" direction="in"/>
+      <arg type="b" name="opened" direction="out"/>
+    </method>
     <method name="OpenFile">
       <arg type="s" name="path" direction="in"/>
       <arg type="b" name="queued" direction="out"/>

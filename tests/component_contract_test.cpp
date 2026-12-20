@@ -96,6 +96,8 @@ private slots:
                                           << QString::fromLatin1(keepAwakeComponentFactory);
         QTest::newRow("night-light") << QString::fromLatin1(nightLightComponentId)
                                           << QString::fromLatin1(nightLightComponentFactory);
+        QTest::newRow("scratch-pad") << QString::fromLatin1(scratchPadComponentId)
+                                      << QString::fromLatin1(scratchPadComponentFactory);
         QTest::newRow("system-monitor") << QString::fromLatin1(systemMonitorComponentId)
                                          << QString::fromLatin1(systemMonitorComponentFactory);
         QTest::newRow("media") << QString::fromLatin1(mediaComponentId)

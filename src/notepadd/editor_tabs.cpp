@@ -1,4 +1,5 @@
 #include "editor_tabs.h"
+#include "scratch_pad.h"
 
 #include <QFileInfo>
 #include <QQuickTextDocument>
@@ -46,11 +47,11 @@ bool EditorTabs::openStore()
 
     // Retry may run after the user started typing. Keep those tabs, too.
     auto *focus = current();
-    const bool blank = rowCount() == 1 && !modified() && focus->fileUrl().isEmpty();
+    const bool blank = blankTab();
     for (const auto &[id, bytes] : records.asKeyValueRange()) {
         nextId_ = id + 1;
         auto *doc = new TextDocument(this);
-        if (rowCount() >= DraftStore::maxDrafts || !doc->restoreDraft(bytes)) {
+        if (fileCount() >= DraftStore::maxDrafts || !doc->restoreDraft(bytes)) {
             delete doc;
             ++retained_;
             restoreWarning_ = tr("Some drafts could not be restored. Their local copies were kept.");
@@ -88,14 +89,15 @@ void EditorTabs::scheduleRecovery(TextDocument *doc)
 
 bool EditorTabs::flushRecovery()
 {
+    const bool padSaved = !pad_ || !pad_->pending() || pad_->flush();
     idle_.stop();
     deadline_.stop();
     if (!started_)
-        return true;
+        return padSaved;
     if (!openStore())
         return false;
     if (!recoveryEnabled_ || pending_.isEmpty())
-        return reportRecovery();
+        return reportRecovery() && padSaved;
 
     DraftStore::Records changes;
     auto ids = stored_;
@@ -131,7 +133,7 @@ bool EditorTabs::flushRecovery()
         return reportRecovery(tr("Recovery is full. Save a tab to a file and retry."));
     if (!pending_.isEmpty())
         return reportRecovery(tr("A draft exceeds 4 MiB or contains unsupported text. Its latest changes are not backed up."));
-    return reportRecovery();
+    return reportRecovery() && padSaved;
 }
 
 bool EditorTabs::forgetDraft(TextDocument *doc)
@@ -150,6 +152,8 @@ bool EditorTabs::forgetDraft(TextDocument *doc)
 
 bool EditorTabs::discardRecovery()
 {
+    if (!flushScratchPad())
+        return false;
     DraftStore::Records removed;
     for (auto id : stored_)
         removed.insert(id, {});
@@ -217,7 +221,7 @@ void EditorTabs::setCurrentIndex(int index)
 
 bool EditorTabs::modified() const
 {
-    return nextModified(0) >= 0;
+    return (pad_ && pad_->pending()) || nextModified(0) >= 0;
 }
 
 int EditorTabs::nextModified(int start) const
@@ -268,7 +272,54 @@ void EditorTabs::clearError()
 
 bool EditorTabs::hasRoom()
 {
-    return documents_.size() < DraftStore::maxDrafts || fail(tr("Close a tab before opening another document."));
+    return fileCount() < DraftStore::maxDrafts || fail(tr("Close a file tab before opening another document."));
+}
+
+int EditorTabs::fileCount() const
+{
+    return rowCount() - (pad_ ? 1 : 0);
+}
+
+bool EditorTabs::blankTab() const
+{
+    return !pad_ && rowCount() == 1 && !modified() && current()->fileUrl().isEmpty();
+}
+
+void EditorTabs::openScratchPad()
+{
+    clearError();
+    if (pad_) {
+        pad_->refresh();
+        for (int i = 0; i < rowCount(); ++i) {
+            if (documents_.at(i)->pad() == pad_) {
+                setCurrentIndex(i);
+                break;
+            }
+        }
+        return;
+    }
+    const bool replaceBlank = blankTab();
+    pad_ = new ScratchPad(this);
+    connect(pad_, &ScratchPad::pendingChanged, this, &EditorTabs::modifiedChanged);
+    append(new TextDocument(pad_, this));
+    if (replaceBlank)
+        closeTab(0);
+}
+
+bool EditorTabs::flushScratchPad()
+{
+    if (!pad_ || !pad_->pending() || pad_->flush())
+        return true;
+    openScratchPad();
+    return false;
+}
+
+void EditorTabs::releasePad()
+{
+    pad_->disconnect(this);
+    pad_->deleteLater();
+    pad_ = nullptr;
+    emit modifiedChanged();
 }
 
 void EditorTabs::append(TextDocument *note)
@@ -323,7 +374,7 @@ bool EditorTabs::openFile(const QUrl &url)
         delete note;
         return fail(message);
     }
-    const bool replaceBlank = rowCount() == 1 && !modified() && current()->fileUrl().isEmpty();
+    const bool replaceBlank = blankTab();
     append(note);
     if (replaceBlank)
         closeTab(0);
@@ -335,21 +386,46 @@ bool EditorTabs::exists(const QUrl &url) const
     return url.isLocalFile() && QFileInfo::exists(url.toLocalFile());
 }
 
-bool EditorTabs::saveAs(const QUrl &url, bool overwrite)
+bool EditorTabs::saveAs(const QUrl &url, bool overwrite, const QString &padRevision)
 {
     clearError();
     const int other = indexOf(url);
     if (other >= 0 && other != index_)
         return fail(tr("That file is open in another tab. Choose a different name."));
-    return current()->saveAs(url, overwrite);
+    if (!current()->pad())
+        return current()->saveAs(url, overwrite);
+    if (fileCount() >= DraftStore::maxDrafts)
+        return fail(tr("Close a file tab before saving Scratch Pad as a document."));
+
+    // The widget on another monitor can change the note while a file dialog
+    // or replacement confirmation is open. Never save a different version.
+    if (!padRevision.isEmpty()) {
+        pad_->refresh();
+        if (pad_->pending() || pad_->revision() != padRevision)
+            return fail(tr("Scratch Pad changed. Review the latest note and choose Save As again."));
+    }
+    if (!current()->saveAs(url, overwrite))
+        return false;
+
+    // Saving an uncommitted edit during a conflict rescues the local text
+    // to a file without touching the shared copy.
+    if (padRevision.isEmpty()) {
+        pad_->reload();
+    } else if (!pad_->clear(padRevision)) {
+        fail(tr("The file was saved. Scratch Pad could not be cleared. Reopen it to review the note."));
+    }
+    releasePad();
+    return true;
 }
 
-void EditorTabs::closeTab(int index)
+bool EditorTabs::closeTab(int index)
 {
     if (index < 0 || index >= rowCount() || rowCount() == 1)
-        return;
+        return false;
+    if (documents_.at(index)->pad() && !flushScratchPad())
+        return false;
     if (!forgetDraft(documents_.at(index)))
-        return;
+        return false;
     beginRemoveRows({}, index, index);
     auto *doc = documents_.takeAt(index);
     if (index < index_ || index_ == rowCount())
@@ -357,9 +433,12 @@ void EditorTabs::closeTab(int index)
     endRemoveRows();
     doc->disconnect(this);
     doc->deleteLater();
+    if (doc->pad())
+        releasePad();
     emit countChanged();
     emit currentChanged();
     emit modifiedChanged();
+    return true;
 }
 
 } // namespace HyprShelld

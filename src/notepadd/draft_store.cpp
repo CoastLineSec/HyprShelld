@@ -3,11 +3,11 @@
 #include "files/local_filesystem.h"
 #include "files/secret_paths.h"
 #include "text_document.h"
+#include "state_directory.h"
 
 #include <QCryptographicHash>
 #include <QDir>
 #include <QScopeGuard>
-#include <QStandardPaths>
 
 #include <fcntl.h>
 #include <linux/openat2.h>
@@ -69,8 +69,7 @@ void DraftStore::close()
 
 QString DraftStore::directoryPath()
 {
-    const auto base = QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation);
-    return base.startsWith('/') ? QDir::cleanPath(base + "/hyprshelld/notepadd") : QString{};
+    return notepaddStateDirectory();
 }
 
 bool DraftStore::open(Records &records, bool &enabled, qint64 &selected)

@@ -18,7 +18,7 @@ hyprshelld-notepadd -- "Field notes.txt"
 Select **+** to start a blank document or **Open** to choose a file.
 Opening a file again selects its existing tab, keeping edits and undo
 history. A dot marks each tab with unsaved changes. Hover over a named tab
-to see its location. You can have up to 24 tabs open.
+to see its location. You can have up to 24 document tabs plus the Scratch Pad.
 
 **Wrap** fits long lines to the window without inserting newlines. The status
 bar shows the cursor position, encoding and line endings. **Find** searches
@@ -28,6 +28,7 @@ for exact, case-sensitive text within the current document and wraps around.
 | --- | --- |
 | New tab | Ctrl+N or Ctrl+T |
 | Open a file | Ctrl+O |
+| Open Scratch Pad | Ctrl+Shift+P |
 | Save / Save As | Ctrl+S / Ctrl+Shift+S |
 | Undo / redo | Ctrl+Z / Ctrl+Shift+Z |
 | Find | Ctrl+F |
@@ -36,6 +37,27 @@ for exact, case-sensitive text within the current document and wraps around.
 | Preferences | Ctrl+, |
 | Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab |
 | Close tab / quit | Ctrl+W / Ctrl+Q |
+
+## Keep a quick note
+
+Choose **Scratch Pad** or press **Ctrl+Shift+P** to open your shared note.
+The optional [bar widget](bar.md#jot-down-a-note) and Notepadd show the
+same text on every display. You can close the tab or restart the computer
+and come back to the note later.
+
+- **Save As…** or **Ctrl+S** turns the note into a file. The tab stays
+  open on the saved file and the pad empties. Canceling the picker keeps
+  the note. If all 24 document tabs are in use, close one before saving.
+- **Clear** asks for confirmation before emptying the pad everywhere.
+- If another view changes the note during a save or clear, check the latest
+  text before trying again. If you see a conflict, copy any edits you want
+  to keep into a separate document before choosing **Reload**.
+
+The pad saves up to 2 MiB of UTF-8 text in the `scratch-pad` subfolder of
+Notepadd’s [local storage](#control-local-storage). It stays local and
+unencrypted, even when **Recover unsaved drafts** is off. Wait for **Saved
+locally** before shutting down. If saving fails, keep a copy of the text,
+check free space and permissions, then choose **Retry**.
 
 ## Save and close
 

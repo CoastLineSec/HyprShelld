@@ -11,9 +11,13 @@ FocusScope {
 
     required property var tabs
     readonly property var note: tabs.current
+    readonly property var pad: note.pad
+    property string saveRevision: ""
+    property bool pendingPadSave: false
     readonly property var page: pages.count > tabs.currentIndex ? pages.itemAt(tabs.currentIndex) : null
     readonly property var editor: page?.editor ?? null
-    readonly property bool dialogOpen: ask.visible || replace.visible || openDialog.visible || saveDialog.visible || preferences.visible
+    readonly property bool dialogOpen: ask.visible || replace.visible || openDialog.visible || saveDialog.visible
+        || preferences.visible || confirmPad.visible || padUnsaved.visible
     readonly property bool ready: enabled && !dialogOpen
     readonly property string message: tabs.error || note.error
     property bool wordWrap: true
@@ -37,6 +41,29 @@ FocusScope {
         return result;
     }
 
+    function openScratchPad(saveAs: bool): bool {
+        if (!ready)
+            return false;
+        tabs.openScratchPad();
+        pendingPadSave = saveAs && pad.hasText;
+        if (pendingPadSave)
+            Qt.callLater(showPadPicker);
+        else
+            Qt.callLater(focusEditor);
+        return true;
+    }
+
+    // A bar launch can arrive before the editor has a focused Wayland
+    // surface. Let it become the parent before presenting a modal picker.
+    Window.onActiveChanged: if (pendingPadSave) Qt.callLater(showPadPicker)
+    function showPadPicker() {
+        if (!pendingPadSave || !Window.active)
+            return;
+        pendingPadSave = false;
+        if (ready && pad?.hasText)
+            save(true);
+    }
+
     function selectTab(i) {
         tabs.currentIndex = i;
         Qt.callLater(focusEditor);
@@ -45,6 +72,10 @@ FocusScope {
     function requestClose(): bool {
         if (dialogOpen)
             return false;
+        if (!tabs.flushScratchPad()) {
+            padUnsaved.open();
+            return false;
+        }
         if (!tabs.modified)
             return tabs.discardRecovery();
         closeMode = EditorView.Window;
@@ -62,8 +93,8 @@ FocusScope {
             selectTab(index);
             closeMode = EditorView.Tab;
             ask.open();
-        } else {
-            tabs.closeTab(index);
+        } else if (!tabs.closeTab(index) && pad?.pending) {
+            padUnsaved.open();
         }
     }
 
@@ -100,7 +131,10 @@ FocusScope {
 
     function save(copy) {
         tabs.clearError();
+        if (pad && !pad.hasText && !pad.pending)
+            return;
         if (copy || note.originalChanged || !note.fileUrl.toString()) {
+            saveRevision = pad && pad.flush() ? pad.revision : "";
             saveDialog.selectedFile = note.originalChanged ? "" : note.fileUrl;
             saveDialog.open();
         } else {
@@ -113,7 +147,7 @@ FocusScope {
         if (tabs.exists(url) && url.toString() !== note.fileUrl.toString())
             replace.open();
         else
-            finishSave(tabs.saveAs(url, false));
+            finishSave(tabs.saveAs(url, false, saveRevision));
     }
 
     function showFind() {
@@ -150,6 +184,7 @@ FocusScope {
 
     Shortcut { sequences: [StandardKey.New]; enabled: root.ready; onActivated: root.tabs.newTab() }
     Shortcut { sequence: "Ctrl+T"; enabled: root.ready; onActivated: root.tabs.newTab() }
+    Shortcut { sequence: "Ctrl+Shift+P"; enabled: root.ready; onActivated: root.openScratchPad(false) }
     Shortcut { sequences: [StandardKey.Open]; enabled: root.ready; onActivated: openDialog.open() }
     Shortcut { sequences: [StandardKey.Save]; enabled: root.ready; onActivated: root.save(false) }
     Shortcut { sequences: [StandardKey.SaveAs]; enabled: root.ready; onActivated: root.save(true) }
@@ -186,6 +221,79 @@ FocusScope {
     }
 
     ShellAppDialog {
+        id: confirmPad
+        objectName: "padConfirmation"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(412, root.width - 24)
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape
+        property bool reload: false
+        property string revision: ""
+        title: reload ? qsTr("Reload Scratch Pad?") : qsTr("Clear Scratch Pad?")
+        onClosed: Qt.callLater(root.focusEditor)
+        contentItem: ColumnLayout {
+            spacing: 18
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                color: ShellTheme.onSurfaceMuted
+                text: confirmPad.reload
+                    ? qsTr("Discard edits in this window and load the latest note from the bar.")
+                    : qsTr("This removes the note from Notepadd and every monitor. This cannot be undone.")
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                ShellButton { objectName: "cancelPadAction"; text: qsTr("Cancel"); onClicked: confirmPad.reject() }
+                ShellButton {
+                    objectName: "confirmPadAction"
+                    text: confirmPad.reload ? qsTr("Reload") : qsTr("Clear")
+                    onClicked: {
+                        if (confirmPad.reload)
+                            root.pad.reload();
+                        else
+                            root.pad.clear(confirmPad.revision);
+                        confirmPad.close();
+                    }
+                }
+            }
+        }
+    }
+
+    ShellAppDialog {
+        id: padUnsaved
+        objectName: "padUnsaved"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(412, root.width - 24)
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape
+        title: qsTr("Scratch Pad could not save")
+        onClosed: Qt.callLater(root.focusEditor)
+        contentItem: ColumnLayout {
+            spacing: 18
+            Label {
+                Layout.fillWidth: true
+                color: ShellTheme.onSurfaceMuted
+                wrapMode: Text.Wrap
+                text: qsTr("Keep the tab open to resolve the problem or save this version to a separate file.")
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                ShellButton { objectName: "keepPad"; text: qsTr("Keep Open"); onClicked: padUnsaved.reject() }
+                ShellButton {
+                    objectName: "rescuePad"
+                    text: qsTr("Save As…")
+                    highlighted: true
+                    onClicked: { padUnsaved.close(); root.save(true); }
+                }
+            }
+        }
+    }
+
+    ShellAppDialog {
         id: preferences
         objectName: "preferencesDialog"
         parent: Overlay.overlay
@@ -214,10 +322,10 @@ FocusScope {
             Label {
                 Layout.fillWidth: true
                 text: recovery.checked
-                    ? qsTr("Keep a local copy of unsaved edits and reopen them after an interruption. Your files change only when you save.")
+                    ? qsTr("Reopen unsaved edits after an interruption. Scratch Pad always saves separately.")
                     : preferences.changed
-                        ? qsTr("Turning off recovery deletes local draft copies. Open edits stay in the editor until you save or discard them.")
-                        : qsTr("Unsaved edits are kept in memory and will be lost if Notepadd closes unexpectedly.")
+                        ? qsTr("Turning off recovery deletes local draft copies. Open edits and Scratch Pad remain available.")
+                        : qsTr("Unsaved edits will be lost if Notepadd closes unexpectedly. Scratch Pad still saves locally.")
                 color: ShellTheme.onSurfaceMuted
                 wrapMode: Text.Wrap
             }
@@ -301,6 +409,7 @@ FocusScope {
         closePolicy: Popup.CloseOnEscape
         title: qsTr("Replace the existing file?")
         onRejected: root.cancelClose()
+        onClosed: Qt.callLater(root.focusEditor)
         contentItem: ColumnLayout {
             spacing: 16
             Label {
@@ -317,7 +426,7 @@ FocusScope {
                     objectName: "confirmReplace"
                     text: qsTr("Replace")
                     highlighted: true
-                    onClicked: { replace.close(); root.finishSave(root.tabs.saveAs(root.destination, true)); }
+                    onClicked: { replace.close(); root.finishSave(root.tabs.saveAs(root.destination, true, root.saveRevision)); }
                 }
             }
         }
@@ -344,13 +453,29 @@ FocusScope {
             Tool { objectName: "open"; text: qsTr("Open"); hint: qsTr("Open file (Ctrl+O)"); onClicked: openDialog.open() }
             ShellButton {
                 objectName: "save"
-                text: qsTr("Save")
+                text: root.pad ? qsTr("Save As…") : qsTr("Save")
                 highlighted: true
-                Layout.preferredWidth: 76
-                Accessible.name: qsTr("Save (Ctrl+S)")
+                Layout.preferredWidth: root.pad ? 96 : 76
+                enabled: !root.pad || root.pad.hasText || root.pad.pending
+                Accessible.name: root.pad ? qsTr("Save Scratch Pad as a file (Ctrl+S)") : qsTr("Save (Ctrl+S)")
                 onClicked: root.save(false)
             }
-            Tool { objectName: "saveAs"; text: qsTr("Save As…"); hint: qsTr("Save As (Ctrl+Shift+S)"); onClicked: root.save(true) }
+            Tool { visible: !root.pad; objectName: "saveAs"; text: qsTr("Save As…"); hint: qsTr("Save As (Ctrl+Shift+S)"); onClicked: root.save(true) }
+            Tool {
+                objectName: "clearPad"
+                visible: !!root.pad
+                enabled: !!root.pad?.hasText && !root.pad?.conflict
+                text: qsTr("Clear")
+                hint: qsTr("Clear Scratch Pad on all monitors")
+                onClicked: {
+                    root.tabs.clearError();
+                    if (root.pad.flush()) {
+                        confirmPad.revision = root.pad.revision;
+                        confirmPad.reload = false;
+                        confirmPad.open();
+                    }
+                }
+            }
             Item { Layout.fillWidth: true }
             Tool {
                 visible: root.width >= 540
@@ -454,6 +579,13 @@ FocusScope {
                     }
                 }
             }
+            Tool {
+                objectName: "openScratchPad"
+                text: qsTr("Scratch Pad")
+                checked: !!root.pad
+                hint: qsTr("Open Scratch Pad (Ctrl+Shift+P)")
+                onClicked: root.openScratchPad(false)
+            }
             Tool { objectName: "newTab"; text: "+"; font.pixelSize: 22; hint: qsTr("New tab (Ctrl+N)"); onClicked: root.tabs.newTab() }
         }
 
@@ -475,23 +607,34 @@ FocusScope {
 
         RowLayout {
             id: feedback
-            readonly property bool recoveryFailed: !root.message && root.tabs.recoveryError.length > 0
+            readonly property string storageError: root.pad ? root.pad.error : root.tabs.recoveryError
+            readonly property bool recoveryFailed: !root.message && storageError.length > 0
             visible: root.message.length > 0 || recoveryFailed || root.note.originalChanged
             Label {
                 objectName: "documentMessage"
                 Layout.fillWidth: true
-                text: root.message || root.tabs.recoveryError || qsTr("The original changed, is unavailable or has another draft. Choose Save As to keep this version.")
+                text: root.message || feedback.storageError || qsTr("The original changed, is unavailable or has another draft. Choose Save As to keep this version.")
                 textFormat: Text.PlainText
-                color: root.message || root.tabs.recoveryError ? ShellTheme.error : ShellTheme.accentText
+                color: root.message || feedback.storageError ? ShellTheme.error : ShellTheme.accentText
                 wrapMode: Text.Wrap
             }
             Tool { visible: root.message.length > 0; text: "×"; hint: qsTr("Dismiss"); onClicked: root.tabs.clearError() }
             Tool {
                 objectName: "retryRecovery"
                 visible: feedback.recoveryFailed
-                text: qsTr("Retry")
-                hint: qsTr("Retry draft recovery")
-                onClicked: { root.tabs.flushRecovery(); root.focusEditor(); }
+                text: root.pad?.conflict ? qsTr("Reload") : qsTr("Retry")
+                hint: root.pad?.conflict ? qsTr("Reload Scratch Pad") : qsTr("Retry saving locally")
+                onClicked: {
+                    if (root.pad?.conflict) {
+                        confirmPad.reload = true;
+                        confirmPad.open();
+                    } else if (root.pad) {
+                        root.pad.flush();
+                    } else {
+                        root.tabs.flushRecovery();
+                    }
+                    root.focusEditor();
+                }
             }
         }
 
@@ -525,6 +668,13 @@ FocusScope {
             Status { text: root.page?.location ?? "" }
             Status { visible: root.width > 560; text: root.note.text.length === 1 ? qsTr("1 character") : qsTr("%1 characters").arg(root.note.text.length) }
             Item { Layout.fillWidth: true }
+            Status {
+                objectName: "padStatus"
+                visible: !!root.pad
+                color: ShellTheme.accentText
+                text: root.pad?.error ? qsTr("Check storage")
+                    : root.pad?.pending ? qsTr("Saving…") : qsTr("Saved locally")
+            }
             Status {
                 objectName: "draftStatus"
                 visible: root.note.modified

@@ -23,7 +23,8 @@ A **!** badge means a shell component needs attention.
 
 Use **Settings → Components → Bar Widgets** to enable or disable the Launcher
 button, Workspace Switcher, [Active Window](#show-the-active-window),
-[Keyboard Layout](#switch-keyboard-layouts), [System Monitor](#monitor-cpu-and-memory), Media Player, Date & Time, System Tray, Network,
+[Keyboard Layout](#switch-keyboard-layouts), [Scratch Pad](#jot-down-a-note),
+[System Monitor](#monitor-cpu-and-memory), Media Player, Date & Time, System Tray, Network,
 Bluetooth, Audio, Microphone, Notifications or Power. Disabling one keeps its saved preferences and
 placement. The bar itself does not take keyboard focus: use the pointer or
 your configured [Hyprland shortcuts](keyboard-shortcuts.md) for desktop actions.
@@ -106,6 +107,22 @@ either entry to bring them back together at that position.
 To enable a disabled component, open **Settings → Components → Bar Widgets**.
 A missing or changed package makes its saved bar layout read-only until the
 component is restored or reviewed.
+
+## Jot down a note
+
+Under **Settings → Components → Bar Widgets**, choose **Add to Bar** for
+**Scratch Pad**. Click the pencil and start typing. The note saves locally
+with Notepadd closed. Press **Esc** or click another window to dismiss the
+panel. You can pick up the same note on another monitor or after a restart.
+
+Choose **Open in Notepadd** to edit in a full window. **Save As…** opens
+Notepadd’s file picker. **Clear** asks before removing the note from all
+displays. See [Keep a quick note](notepadd.md#keep-a-quick-note) for saving,
+storage and handling simultaneous edits.
+
+The pencil shows a dot when the note contains text. To hide the dot, open
+**Settings → Bar → Widget order**, choose **Configure…** beside Scratch Pad
+and turn off **Show note indicator**.
 
 ## Show the active window
 

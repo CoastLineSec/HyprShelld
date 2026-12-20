@@ -217,6 +217,29 @@ private slots:
         QVERIFY(!Components::isValidNightLightWidgetSettings(extra));
     }
 
+    void scratchPadSettingsContainOnlyTheIndicatorPreference()
+    {
+        const auto id = QString::fromLatin1(Components::scratchPadComponentId);
+        const auto schema = catalog().entries.value(id).settingsSchema;
+        constexpr auto scope = Components::SettingScope::Instance;
+        const auto defaults = Components::normalizeSettings(schema, scope, {});
+        QVERIFY(defaults);
+        QCOMPARE(*defaults.value, Components::scratchPadWidgetDefaults());
+        QCOMPARE(*defaults.value, Components::statusWidgetDefaults(id));
+        const auto key = QStringLiteral("showIndicator");
+        QCOMPARE(defaults.value->value(key), QJsonValue(true));
+        QVERIFY(!Components::normalizeSettings(schema, Components::SettingScope::Component, *defaults.value));
+        for (const auto &value : QJsonArray{true, false, "true", 1, QJsonValue::Null}) {
+            const QJsonObject settings{{key, value}};
+            QCOMPARE(bool(Components::normalizeSettings(schema, scope, settings)), value.isBool());
+            QCOMPARE(Components::isValidStatusWidgetSettings(id, settings), value.isBool());
+        }
+        auto extra = *defaults.value;
+        extra.insert(QStringLiteral("text"), QStringLiteral("private note"));
+        QVERIFY(!Components::normalizeSettings(schema, scope, extra));
+        QVERIFY(!Components::isValidScratchPadWidgetSettings(extra));
+    }
+
     void keyboardLayoutSchemaMatchesProtectedPlanSettings()
     {
         const auto id = QString::fromLatin1(Components::keyboardLayoutComponentId);
@@ -766,6 +789,7 @@ private slots:
         QVERIFY(preconfigured.removeOne(QString::fromLatin1(Components::keyboardLayoutComponentId)));
         QVERIFY(preconfigured.removeOne(QString::fromLatin1(Components::keepAwakeComponentId)));
         QVERIFY(preconfigured.removeOne(QString::fromLatin1(Components::nightLightComponentId)));
+        QVERIFY(preconfigured.removeOne(QString::fromLatin1(Components::scratchPadComponentId)));
         QVERIFY(preconfigured.removeOne(QString::fromLatin1(Components::systemMonitorComponentId)));
         QCOMPARE(defaults.keys(), preconfigured);
         for (const auto &id : defaults.keys()) {

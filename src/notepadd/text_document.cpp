@@ -1,6 +1,7 @@
 #include "text_document.h"
 
 #include "draft_store.h"
+#include "scratch_pad.h"
 #include "files/local_filesystem.h"
 #include "files/secret_paths.h"
 
@@ -126,10 +127,29 @@ private:
 };
 } // namespace
 
+TextDocument::TextDocument(ScratchPad *pad, QObject *parent)
+    : QObject(parent), text_(pad->text()), pad_(pad)
+{
+    connect(pad_, &ScratchPad::textChanged, this, [this] {
+        text_ = pad_->text();
+        emit textChanged();
+    });
+}
+
+QObject *TextDocument::pad() const
+{
+    return pad_;
+}
+
 void TextDocument::setText(const QString &text)
 {
     if (text_ == text)
         return;
+    // The shared pad has its own durable copy. It never enters file recovery.
+    if (pad_) {
+        pad_->edit(text);
+        return;
+    }
     text_ = text;
     const bool previous = modified_;
     modified_ = originalChanged_ || text_ != savedText_;
@@ -162,6 +182,10 @@ bool TextDocument::fail(const QString &reason)
 void TextDocument::accept(const QUrl &url, const QString &text, const QList<quint64> &version,
                           bool bom, bool crlf, const TextDocument *original)
 {
+    if (pad_) {
+        pad_->disconnect(this);
+        pad_ = nullptr;
+    }
     const bool contentChanged = text != text_;
     const bool pathChanged = fileUrl_ != url;
     const bool wasModified = modified_;

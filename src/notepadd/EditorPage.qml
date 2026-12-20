@@ -16,6 +16,21 @@ ScrollView {
 
     function focusEditor() { field.forceActiveFocus(); }
 
+    // Assign the whole text on a remote edit, so Undo cannot resurrect
+    // content cleared in another view. Never echo it back as a new edit.
+    Connections {
+        target: page.note
+        function onTextChanged() {
+            if (!page.note.pad || !field.loaded)
+                return;
+            const cursor = field.cursorPosition;
+            field.loaded = false;
+            field.text = page.note.text;
+            field.cursorPosition = Math.min(cursor, field.length);
+            field.loaded = true;
+        }
+    }
+
     Timer {
         id: positionTimer
         interval: 45
@@ -53,7 +68,9 @@ ScrollView {
         }
         onTextChanged: {
             if (loaded) {
+                loaded = false;
                 page.tabs.updateText(page.index, textDocument);
+                loaded = true;
                 positionTimer.restart();
             }
         }

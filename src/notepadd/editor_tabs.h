@@ -40,9 +40,11 @@ public:
     Q_INVOKABLE bool discardRecovery();
 
     Q_INVOKABLE void newTab();
+    Q_INVOKABLE void openScratchPad();
+    Q_INVOKABLE bool flushScratchPad();
     Q_INVOKABLE bool openFile(const QUrl &url);
-    Q_INVOKABLE void closeTab(int index);
-    Q_INVOKABLE bool saveAs(const QUrl &url, bool overwrite);
+    Q_INVOKABLE bool closeTab(int index);
+    Q_INVOKABLE bool saveAs(const QUrl &url, bool overwrite, const QString &padRevision = {});
     Q_INVOKABLE bool exists(const QUrl &url) const;
     Q_INVOKABLE void clearError();
     Q_INVOKABLE void updateText(int index, QObject *source);
@@ -58,6 +60,9 @@ signals:
 
 private:
     bool hasRoom();
+    bool blankTab() const;
+    int fileCount() const;
+    void releasePad();
     int indexOf(const QUrl &url) const;
     void append(TextDocument *note);
     bool fail(const QString &message);
@@ -66,6 +71,7 @@ private:
     bool reportRecovery(const QString &error = {});
     bool openStore();
     QList<TextDocument *> documents_;
+    ScratchPad *pad_ = nullptr;
     int index_ = -1;
     QString error_;
     DraftStore store_;

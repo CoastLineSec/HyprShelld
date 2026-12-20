@@ -62,7 +62,7 @@ public:
             ++activations;
             return reply({});
         }
-        if (call.path() == notepaddPath && call.member() == "OpenFile") {
+        if (call.path() == notepaddPath && (call.member() == "OpenFile" || call.member() == "OpenScratchPad")) {
             ++opens;
             return reply({true});
         }
@@ -133,15 +133,22 @@ private slots:
         launch({"--", sample, sample}, 2);
         launch({"--", "smb://example.invalid/Private.txt"}, 2);
         launch({"--run-service", sample}, 2);
+        launch({"--scratch-pad", sample}, 2);
+        launch({"--save-scratch-pad", sample}, 2);
         QCOMPARE(desktop.activations, 0);
         desktop.enabled = false;
         launch({"--", sample}, 1);
+        launch({"--scratch-pad"}, 1);
+        launch({"--save-scratch-pad"}, 1);
         QCOMPARE(desktop.activations, 0);
         desktop.enabled = true;
         launch({"--"}, 0);
         QCOMPARE(desktop.activations, 1);
         launch({"--", sample}, 1);
         QCOMPARE(desktop.activations, 2);
+        launch({"--scratch-pad"}, 1);
+        launch({"--save-scratch-pad"}, 1);
+        QCOMPARE(desktop.activations, 4);
         QCOMPARE(desktop.opens, 0);
         QVERIFY(bus.unregisterService(notepaddBus));
         bus.unregisterObject(notepaddPath);
@@ -170,6 +177,10 @@ private slots:
         const QDBusReply<bool> reply = outsider.call(open, QDBus::Block, 2000);
         QVERIFY2(reply.isValid(), qPrintable(reply.error().message()));
         QVERIFY(!reply.value());
+        auto scratch = QDBusMessage::createMethodCall(notepaddBus, notepaddPath, notepaddBus, "OpenScratchPad");
+        scratch << true;
+        const QDBusReply<bool> padReply = outsider.call(scratch, QDBus::Block, 2000);
+        QVERIFY(padReply.isValid() && !padReply.value());
         const QDBusReply<bool> unauthorized = outsider.call(prepare, QDBus::Block, 1000);
         QVERIFY(unauthorized.isValid() && !unauthorized.value());
         QDBusConnection::disconnectFromBus("outside");
