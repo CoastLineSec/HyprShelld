@@ -9,22 +9,21 @@ pkgdesc='Hyprland desktop shell (development snapshot)'
 arch=('x86_64')
 url='https://github.com/CoastLineSec/HyprShelld'
 depends=(
-  'gcc-libs' 'glibc' 'qt6-base>=6.8' 'qt6-declarative>=6.8' 'qt6-wayland' 'qt6-webengine' 'wayland' 'libxml2>=2.14'
-  'quickshell=0.3.1' 'dbus' 'systemd' 'systemd-libs>=257' 'bubblewrap' 'libseccomp'
+  'gcc-libs' 'glibc' 'qt6-base>=6.8' 'qt6-declarative>=6.8' 'qt6-wayland>=6.8' 'qt6-webengine' 'wayland' 'libxml2>=2.14'
+  'quickshell=0.3.2' 'dbus' 'systemd' 'systemd-libs>=257' 'bubblewrap' 'libseccomp'
   'double-conversion' 'libzip' 'sqlite' 'enchant>=2' 'poppler>=26.08' 'exiv2>=0.28'
   'taglib>=2.0' 'attr>=2.5' 'libxkbcommon' 'xkeyboard-config' 're2' 'glib2>=2.80' 'libnl'
-  'hyprland=0.56.2' 'hyprland-guiutils>=0.2.2' 'hyprsunset=0.4.0' 'procps-ng'
+  'hyprland=0.57.2' 'hyprland-guiutils>=0.2.2' 'hyprsunset=0.4.0' 'procps-ng'
   'hyprpaper>=0.8.4' 'hyprwire>=0.3.1' 'hyprpicker>=0.4.7' 'hyprlock>=0.9.6' 'fontconfig' 'pango'
   'hypridle>=0.1.8' 'hyprshutdown>=0.1.2' 'hyprpolkitagent>=0.2.0' 'hyprtoolkit>=0.8.0' 'hyprgraphics>=0.8.0'
   'xdg-desktop-portal' 'xdg-desktop-portal-hyprland' 'xdg-desktop-portal-gtk'
   'pipewire' 'pipewire-session-manager' 'grim' 'slurp'
   'cryptsetup>=2.6' 'tpm2-tss' 'libsecret>=0.21' 'openssl>=3.0' 'tzdata' 'polkit' 'libpulse'
   'evolution-data-server>=3.50' 'libical>=4.0'
+  'cairo' 'libdrm' 'libglvnd' 'mesa' 'pam' 'hyprlang>=0.6.0' 'hyprutils>=0.11.0' 'sdbus-cpp>=2.0.0'
 )
 makedepends=('cmake>=3.27' 'ninja' 'gcc' 'pkgconf' 'qt6-shadertools>=6.8'
-  'patch' 'wayland-protocols>=1.35' 'hyprwayland-scanner' 'hyprlang>=0.6.0'
-  'cairo' 'libdrm' 'mesa' 'hyprutils>=0.11.0' 'sdbus-c++>=2.0.0'
-  'pam')
+  'patch' 'wayland-protocols>=1.35' 'hyprwayland-scanner>=0.4.4' 'nlohmann-json>=3.11' 'gtest')
 checkdepends=('hunspell' 'python-gobject' 'dbus-python' 'python-jsonschema' 'nodejs' 'lua' 'desktop-file-utils' 'libnotify'
   'pipewire-pulse' 'wireplumber')
 optdepends=('geoclue: automatic time zones and solar schedules with location permission'
@@ -70,6 +69,8 @@ sha256sums=('@SHA256@'
   '47a865ea4c3980505bde4ac52e441ed534198ee56ce17b386c4c773b9b9b2cdc')
 
 prepare() {
+  cmp "$srcdir/hyprlock-0.9.6/LICENSE" "$srcdir/hyprshelld-source/packaging/native/hyprlock.LICENSE"
+  cmp "$srcdir/hyprlogin-13d62762dc3be409e935fcb038ba9135b4a2daba/LICENSE" "$srcdir/hyprshelld-source/packaging/native/hyprlogin.LICENSE"
   patch --directory "$srcdir/hyprlock-0.9.6" --strip=1 --forward --batch \
     --input "$srcdir/hyprshelld-source/packaging/native/hyprlock-controls-v1.patch"
   patch --directory "$srcdir/hyprlogin-13d62762dc3be409e935fcb038ba9135b4a2daba" --strip=1 --forward --batch \
@@ -80,13 +81,13 @@ prepare() {
 
 build() {
   cmake -S "$srcdir/hyprlock-0.9.6" -B "$srcdir/native-lock-build" -G Ninja \
-    -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_TESTING=ON \
     -DHYPRLOCK_COMMIT=v0.9.6 -DHYPRLOCK_VERSION_COMMIT=v0.9.6 \
     "-DHSD_CONTROL_SOURCE=$srcdir/hyprshelld-source/src/lock_login/native" \
     -DHSD_CONTROL_HELPER=/usr/lib/hyprshelld/hyprshelld-lock-control
   cmake --build "$srcdir/native-lock-build"
   cmake -S "$srcdir/hyprlogin-13d62762dc3be409e935fcb038ba9135b4a2daba" -B "$srcdir/native-login-build" -G Ninja \
-    -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_TESTING=ON \
     -DHYPRLOGIN_COMMIT=13d62762dc3be409e935fcb038ba9135b4a2daba \
     -DHYPRLOGIN_VERSION_COMMIT=13d62762dc3be409e935fcb038ba9135b4a2daba \
     "-DHSD_CONTROL_SOURCE=$srcdir/hyprshelld-source/src/lock_login/native" \
@@ -110,24 +111,22 @@ build() {
 check() {
   # Non-interactive package checks; no live desktop, compositor takeover, or
   # user service enablement. This is not the full release-qualification suite.
-  ctest --test-dir "$srcdir/native-lock-build" --output-on-failure
-  ctest --test-dir "$srcdir/native-login-build" --output-on-failure
+  ctest --test-dir "$srcdir/native-lock-build" --output-on-failure --no-tests=error
+  ctest --test-dir "$srcdir/native-login-build" --output-on-failure --no-tests=error
   QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
-    ctest --test-dir "$srcdir/build" --output-on-failure \
-    -R '^(account-store|accounts-provider|accounts-service|accounts-client|accounts-handoff|accounts-dbus|accounts-eds-module|credential-vault|google-crypto|google-callback|google-provider|microsoft-crypto|microsoft-provider|fastmail-provider|dropbox-provider|caldav-provider|mail-probe|webdav-provider|proton-bridge-companion|proton-drive-companion|icloud-drive-adapter|email-credential-lease|email-consumer-bridge-activation|email-consumer-bridge-activation-failure|emaild-component|files-view|files-model|files-opener|files-actions|transfer-engine|transfer-queue|contact-store|email-spelling|emaild-storage|emaild-search-performance|emaild-sync-conditions|emaild-background-sync|emaild-notifications|emaild-authorization|emaild-imap-sync|emaild-api-mail|emaild-smtp|emaild-smtp-send|emaild-html|email-renderer|email-message-import|email-mailto-link|email-drafts|email-draft-message|emaild-outbound-message|emaild-delivery|email-attachment-export|email-attachment-pdf|email-attachment-calendar|email-reply-message|emaild-mailbox-service|emaild-sync-coordinator|email-client|emaild-disable-lifecycle|qml-online-accounts-basic|qml-email-basic|qml-email-recipients-basic|qml-email-attachment-reminder-basic|calendar-event|config-store|config-client|configd-dbus|geoclue-client|area-catalog|temperature-conversion|plugin-permissions|portal-area-provider|time-zone-resolver|system-time-zone|backlight|bluetooth-client|bluetooth-agent|system-monitor|network-metrics|keep-awake|keep-awake|qml-keep-awake-widget-basic|qml-night-light-widget-basic|qml-keyboard-layout-widget-basic|qml-system-monitor-widget-basic|qml-active-window-widget-basic|qml-active-window-panel-basic|qml-media-widget-basic|qml-binding-semantics-basic|qml-bluetooth-widget-basic|qml-power-widget-basic|qml-power-settings-basic|clock-sync|manual-clock|system-time-locale|time-clock|time-formatter|appearance-schedule|hyprsunset-controller|wallpaper-rotation|lock-prepare|session-auth-agent|authentication-readiness|qml-authentication-basic|hyprtoolkit-sync|qml-hyprtoolkit-card-basic|screen-portal|qml-screen-sharing-basic|session-lock-state|lock-presentation|lock-controls|lock-process|lock-request|idle-lock|login-.*|color-core|color-config|color-picker|color-service|color-client|colord-dbus|notification-dbus|audio-dbus|audio-client|qml-notification-center-basic|qml-audio-osd-basic|qml-audio-widget-basic|qml-audio-settings-basic|qml-playback-mixer-basic|qml-microphone-widget-basic|network-client|networkd-links|nm-wifi|iwd-wifi|qml-network-ip-page-basic|network-ip-client|networkd-profile|nm-ip-fields|qml-network-widget-basic|firewall-client|qml-firewall-settings-basic|tray-dbus|tray-client|qml-system-tray-basic|colord-wallpaper|colors-cli|searchd-core|searchd-extraction-process|dbus-contract|session-start|quickshell-hyprland-source|quickshell-launcher-ipc|systemd-unit-contract|systemd-unit-syntax|hyprland-contract-schema|hyprland-settings-coverage|online-accounts-coverage|arch-package-contract|manual-install|staged-install)$'
+    ctest --test-dir "$srcdir/build" --output-on-failure --no-tests=error \
+    -R '^(account-store|accounts-provider|accounts-service|accounts-client|accounts-handoff|accounts-dbus|accounts-eds-module|credential-vault|google-crypto|google-callback|google-provider|microsoft-crypto|microsoft-provider|fastmail-provider|dropbox-provider|caldav-provider|mail-probe|webdav-provider|proton-bridge-companion|proton-drive-companion|icloud-drive-adapter|email-credential-lease|email-consumer-bridge-activation|email-consumer-bridge-activation-failure|emaild-component|files-view|files-model|files-opener|files-actions|transfer-engine|transfer-queue|contact-store|email-spelling|emaild-storage|emaild-search-performance|emaild-sync-conditions|emaild-background-sync|emaild-notifications|emaild-authorization|emaild-imap-sync|emaild-api-mail|emaild-smtp|emaild-smtp-send|emaild-html|email-renderer|email-message-import|email-mailto-link|email-drafts|email-draft-message|emaild-outbound-message|emaild-delivery|email-attachment-export|email-attachment-pdf|email-attachment-calendar|email-reply-message|emaild-mailbox-service|emaild-sync-coordinator|email-client|emaild-disable-lifecycle|qml-online-accounts-basic|qml-email-basic|qml-email-recipients-basic|qml-email-attachment-reminder-basic|calendar-event|config-store|config-client|configd-dbus|geoclue-client|area-catalog|temperature-conversion|plugin-permissions|portal-area-provider|time-zone-resolver|system-time-zone|backlight|bluetooth-client|bluetooth-agent|system-monitor|network-metrics|keep-awake|qml-keep-awake-widget-basic|qml-night-light-widget-basic|qml-keyboard-layout-widget-basic|qml-system-monitor-widget-basic|qml-active-window-widget-basic|qml-active-window-panel-basic|qml-media-widget-basic|qml-binding-semantics-basic|qml-bluetooth-widget-basic|qml-power-widget-basic|qml-power-settings-basic|clock-sync|manual-clock|system-time-locale|time-clock|time-formatter|appearance-schedule|hyprsunset-controller|wallpaper-rotation|lock-prepare|session-auth-agent|authentication-readiness|qml-authentication-basic|hyprtoolkit-sync|qml-hyprtoolkit-card-basic|screen-portal|qml-screen-sharing-basic|session-lock-state|lock-presentation|lock-controls|lock-process|lock-request|idle-lock|login-.*|color-core|color-config|color-picker|color-service|color-client|colord-dbus|notification-dbus|audio-dbus|audio-client|qml-notification-center-basic|qml-audio-osd-basic|qml-audio-widget-basic|qml-audio-settings-basic|qml-playback-mixer-basic|qml-microphone-widget-basic|network-client|networkd-links|nm-wifi|iwd-wifi|qml-network-ip-page-basic|network-ip-client|networkd-profile|nm-ip-fields|qml-network-widget-basic|firewall-client|qml-firewall-settings-basic|tray-dbus|tray-client|qml-system-tray-basic|colord-wallpaper|colors-cli|searchd-core|searchd-extraction-process|dbus-contract|session-start|quickshell-version|quickshell-qt-compatibility|quickshell-hyprland-source|quickshell-launcher-ipc|systemd-unit-contract|systemd-unit-syntax|hyprland-configuration|compositor-service|hyprland-ipc-runtime|keyboard-shortcut-reference|hyprland-contract-schema|hyprland-settings-coverage|online-accounts-coverage|arch-package-contract|manual-install|staged-install)$'
 }
 
 package_hyprshelld() {
   DESTDIR="$pkgdir" cmake --install "$srcdir/build"
-  install -Dm644 "$srcdir/hyprlock-0.9.6/LICENSE" \
-    "$pkgdir/usr/share/licenses/$pkgname/hyprlock.LICENSE"
 }
 
 package_hyprshelld-login() {
   pkgdesc='HyprShelld Login — based on Hyprlogin, using greetd (optional)'
   depends=("hyprshelld=$pkgver-$pkgrel" 'greetd=0.10.3' 'pam' 'pango' 'cairo'
     'libdrm' 'mesa' 'hyprlang>=0.6.0' 'hyprutils>=0.11.0' 'hyprgraphics>=0.1.6'
-    'sdbus-c++>=2.0.0' 'polkit')
+    'sdbus-cpp>=2.0.0' 'polkit')
   optdepends=()
   # Component installation is inert. Enable/restore are separately authorized;
   # the pre-transaction removal hook restores only an unchanged owned alias.

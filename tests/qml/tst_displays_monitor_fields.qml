@@ -117,6 +117,29 @@ TestCase {
         return page;
     }
 
+    property list<var> detectedDisplays
+
+    function test_readOnlyInventoryAcceptsQtSequencesAndRefreshes() {
+        const window = createTemporaryObject(displaysComponent, this);
+        verify(window !== null);
+        const page = window.page;
+        page.serviceAvailable = true;
+        page.writable = false;
+        page.connectedDisplays = Qt.binding(() => detectedDisplays);
+        const second = connectedDisplay();
+        second.selector = "DP-2";
+        detectedDisplays = [connectedDisplay(), second];
+        tryCompare(page.draftOutputs, "length", 2);
+        compare(page.selectedObservedOutput.selector, "DP-1");
+        compare(page.observedFor("DP-2").modes[0].managedMode, "1920x1080@60");
+        verify(!page.adoptionAvailable);
+        verify(!page.controlsEnabled);
+        detectedDisplays = [second];
+        tryCompare(page.draftOutputs, "length", 1);
+        compare(page.selectedObservedOutput.selector, "DP-2");
+        verify(!page.previewEnabled);
+    }
+
     function test_allPinnedMonitorFieldsHaveTypedControls() {
         const page = configuredPage();
         compare(page.draftValidationMessage, "");

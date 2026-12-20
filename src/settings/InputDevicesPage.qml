@@ -459,12 +459,14 @@ Page {
             return qsTr("Per-device Input settings are unavailable. The compositor settings service may be restarting.%1").arg(sharedDetail);
         if (root.displayTestActive)
             return qsTr("A display test is active. Device changes stay locked until that test is kept or reverted.");
-        if (root.managementState === "unmanaged")
-            return qsTr("HyprShelld is not managing the Hyprland entrypoint yet. Review takeover from Displays before changing device records.");
         if (root.managementState === "conflict")
             return qsTr("The managed compositor entrypoint changed unexpectedly. Device changes are locked to preserve it.%1").arg(sharedDetail);
+        if (root.loadState === "unsupported")
+            return qsTr("The compositor settings use a newer format. They were preserved and remain read-only.");
         if (!root.writable)
-            return qsTr("This compositor configuration is read-only and has been preserved.");
+            return qsTr("Device profiles are read-only. HyprShelld cannot change your Hyprland configuration in this session.");
+        if (root.managementState === "unmanaged")
+            return qsTr("HyprShelld is not managing the Hyprland entrypoint yet. Review takeover from Displays before changing device records.");
         if (!root.catalogAvailable)
             return qsTr("The trusted Hyprland 0.56.2 catalog is unavailable or does not match the compositor authority. Device changes are disabled.%1").arg(detail);
         if (root.busy) {
@@ -512,8 +514,6 @@ Page {
             return qsTr("Compositor settings were restored from the last known good desired-state copy. Review the device records before changing them.");
         if (root.loadState === "defaulted")
             return qsTr("Compositor settings could not be recovered, so the safe empty device defaults are in use.");
-        if (root.loadState === "unsupported")
-            return qsTr("The compositor settings use a newer format. They were preserved and remain read-only.");
         if (root.inputDevicesErrorMessage.length > 0)
             return qsTr("The per-device Input operation failed. Your draft was preserved.%1").arg(detail);
         if (root.sharedErrorMessage.length > 0)
@@ -1137,7 +1137,9 @@ Page {
 
                         Label {
                             Layout.fillWidth: true
-                            text: qsTr("Choose a keyboard or add a device manually. Changes take effect at your next sign-in.")
+                            text: root.writable
+                                ? qsTr("Choose a keyboard or add a device manually. Changes take effect at your next sign-in.")
+                                : qsTr("View saved profiles and keyboard connection status.")
                             color: root.palette.placeholderText
                             font.pixelSize: 13
                             wrapMode: Text.Wrap
@@ -1202,12 +1204,15 @@ Page {
                                     implicitBackgroundHeight,
                                     implicitContentHeight + topPadding + bottomPadding
                                 )
-                                visible: root.serviceAvailable
+                                visible: root.serviceAvailable && root.writable
                                     && root.managementState === "unmanaged"
                                 text: qsTr("Review takeover in Displays")
-                                enabled: !root.busy
+                                enabled: visible && !root.busy
 
-                                onClicked: root.openDisplaysRequested()
+                                onClicked: {
+                                    if (enabled)
+                                        root.openDisplaysRequested();
+                                }
                             }
 
                             ShellButton {
@@ -1234,15 +1239,18 @@ Page {
                                     implicitBackgroundHeight,
                                     implicitContentHeight + topPadding + bottomPadding
                                 )
-                                visible: root.retryApplyAvailable
+                                visible: root.writable && root.retryApplyAvailable
                                 text: root.busyOperation === "compositor-apply"
                                     || root.busyOperation === "input-devices-apply"
                                     ? qsTr("Retrying apply…") : qsTr("Retry apply")
-                                enabled: root.retryApplyAvailable && !root.busy
+                                enabled: root.writable && root.retryApplyAvailable && !root.busy
                                     && !root.sharedMutationBusy
                                     && root.sharedApplySafe
 
-                                onClicked: root.retryApplyRequested()
+                                onClicked: {
+                                    if (enabled)
+                                        root.retryApplyRequested();
+                                }
                             }
 
                             ShellButton {
@@ -1252,12 +1260,15 @@ Page {
                                     implicitBackgroundHeight,
                                     implicitContentHeight + topPadding + bottomPadding
                                 )
-                                visible: root.recoveryAvailable
+                                visible: root.writable && root.recoveryAvailable
                                 text: qsTr("Restore last working configuration")
-                                enabled: root.recoveryAvailable && !root.busy
+                                enabled: root.writable && root.recoveryAvailable && !root.busy
                                     && !root.sharedMutationBusy
 
-                                onClicked: inputDevicesRecoveryDialog.open()
+                                onClicked: {
+                                    if (enabled)
+                                        inputDevicesRecoveryDialog.open();
+                                }
                             }
                         }
                     }
@@ -1820,7 +1831,7 @@ Page {
         id: inputDevicesRecoveryDialog
 
         objectName: "inputDevicesRecoveryDialog"
-        recoveryAvailable: root.recoveryAvailable
+        recoveryAvailable: root.writable && root.recoveryAvailable
         operationBusy: root.busy || root.sharedMutationBusy
         busyOperation: root.busyOperation
         settingsAreaName: qsTr("Input devices")

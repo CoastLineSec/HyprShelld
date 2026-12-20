@@ -858,13 +858,15 @@ struct ServiceHarness final {
         const ManagementStatus &management = managedStatus(),
         const QString &managementWatchPath = {},
         CompositorService::DisplayDeadlineRemaining deadlineRemaining = {},
-        CompositorService::DisplayOwnerPresent ownerPresent = {}
+        CompositorService::DisplayOwnerPresent ownerPresent = {},
+        SessionConfigurationObservation session = {}
     )
     {
         auto ownedBackend = std::make_unique<FakeActivationBackend>();
         backend = ownedBackend.get();
         backend->startupTrace = &startupTrace;
         backend->statusValue = management;
+        backend->sessionResult = std::move(session);
         backend->managementWatchPathValue = managementWatchPath;
         auto ownedSharedBorderSource =
             std::make_unique<FakeSharedBorderSource>();
@@ -3634,6 +3636,38 @@ private slots:
         QCOMPARE(harness.authority->prepareApplyCalls, 0);
         QCOMPARE(harness.backend->activateCalls, 0);
         QCOMPARE(harness.authority->commitCalls, 0);
+    }
+
+    void unsupportedRuntimeKeepsConfigurationReadOnly()
+    {
+        auto initial = dirtySnapshot();
+        initial.appliedRevision = 0;
+        initial.appliedDesiredState.clear();
+        initial.generationDigest.clear();
+        ServiceHarness harness(initial,
+            {.state = ManagementState::Unmanaged, .entrypointKind = EntrypointKind::Absent},
+            {}, {}, {}, {.errorCode = QStringLiteral("UnsupportedVersion")});
+        QVERIFY(harness.service->available());
+        QVERIFY(!harness.service->writable());
+        harness.sharedBorderSource->setProjection({
+            .syncWindowBorders = true, .syncWindowSpacing = true, .revision = 42,
+        });
+        QTRY_COMPARE(harness.service->sharedBorderSourceRevision(), qulonglong(42));
+        QCOMPARE(harness.service->sharedBorderSyncState(), QStringLiteral("unavailable"));
+        QCOMPARE(harness.service->sharedSpacingSyncState(), QStringLiteral("unavailable"));
+        QCOMPARE(harness.authority->replaceCalls, 0);
+        setSharedBorderOverride(harness, 43);
+        QTRY_COMPARE(harness.service->sharedBorderSyncState(), QStringLiteral("override"));
+        QCOMPARE(harness.service->sharedSpacingSyncState(), QStringLiteral("override"));
+        QString generation;
+        QString entrypoint;
+        QCOMPARE(harness.service->AdoptManagedConfiguration(
+                     initial.revision, initial.catalogDigest,
+                     initial.actionCatalogDigest, {}, generation, entrypoint),
+                 qulonglong(0));
+        QCOMPARE(harness.authority->prepareApplyCalls, 0);
+        QCOMPARE(harness.backend->adoptCalls, 0);
+        QVERIFY(harness.backend->capabilityChecks.isEmpty());
     }
 
     void restartRequiredAdoptionStopsBeforePreparationOrPublication()

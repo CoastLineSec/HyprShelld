@@ -25,9 +25,25 @@ Use Arch Linux x86-64 and the dependency versions in the
 
 | Dependency | Version |
 | --- | --- |
-| Hyprland, with Lua configuration | 0.56.2 |
-| Quickshell | 0.3.1 |
+| Hyprland, with Lua configuration | 0.57.2 |
+| Quickshell | 0.3.2 |
 | hyprsunset | 0.4.0 |
+
+Keep your existing Hyprland Lua file on this stack. Display and input discovery
+are available on stock 0.57.2. The [managed editor](hyprland.md) requires the
+earlier configuration contract and cannot take over this session.
+
+Check that Quickshell was built against the installed Qt patch release before
+starting the shell, especially after a Qt update.
+
+```sh
+quickshell --version
+quickshell --private-check-compat
+```
+
+The second command exits successfully without output on a match. If it warns
+about different Qt versions, use a matching Quickshell build before testing.
+The package checks run this same comparison.
 
 The recipe also requires Qt 6.8 or newer with Wayland support, systemd libraries
 257 or newer, hyprpaper 0.8.4 or newer, Hyprwire 0.3.1 or newer, and hyprpicker

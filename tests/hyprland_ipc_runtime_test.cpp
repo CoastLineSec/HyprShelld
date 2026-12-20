@@ -422,6 +422,9 @@ void appendCommand(const QString &path, const QByteArrayView command)
     return 0;
 }
 
+constexpr char stockVersion[] =
+    R"({"version":"0.57.2","tag":"v0.57.2","dirty":false,"commit":"11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947"})";
+
 struct FakeOptions final {
     QByteArray version = R"({"version":"0.56.1"})";
     QByteArray baselineErrors = "[]";
@@ -986,6 +989,17 @@ private slots:
             << QByteArrayLiteral(R"({"version":"0.55.99"})") << false;
         QTest::newRow("newer-minor")
             << QByteArrayLiteral(R"({"version":"0.57.0"})") << false;
+        QTest::newRow("stock-0572") << QByteArray(stockVersion) << true;
+        QTest::newRow("unidentified-0572")
+            << QByteArrayLiteral(R"({"version":"0.57.2"})") << false;
+        QTest::newRow("modified-0572")
+            << QByteArray(stockVersion).replace("false", "true") << false;
+        QTest::newRow("wrong-commit-0572")
+            << QByteArray(stockVersion).replace("11cbc6", "000000") << false;
+        QTest::newRow("wrong-tag-0572")
+            << QByteArray(stockVersion).replace("v0.57.2", "v0.57.1") << false;
+        QTest::newRow("future-patch")
+            << QByteArray(stockVersion).replace("0.57.2", "0.57.3") << false;
         QTest::newRow("different-major")
             << QByteArrayLiteral(R"({"version":"1.56.0"})") << false;
         QTest::newRow("duplicate-version")
@@ -1021,6 +1035,51 @@ private slots:
             QVERIFY(!connected.inventory.has_value());
             QCOMPARE(peer.commands(), QStringList({QStringLiteral("j/version")}));
         }
+    }
+
+    void stockDiscoveryDoesNotAuthorizeManagedConfiguration()
+    {
+        FakeOptions options;
+        options.version = stockVersion;
+        {
+            FakePeer peer;
+            QVERIFY2(peer.start(options), qPrintable(peer.error));
+            auto runtime = peer.runtime();
+            configureInputDiscoveryPolicy(*runtime);
+            const auto displays = runtime->connectedDisplays();
+            QVERIFY2(displays.success, qPrintable(displays.errorMessage));
+            QCOMPARE(peer.commands(), QStringList({QStringLiteral("j/version"), QStringLiteral("j/monitors all")}));
+        }
+        {
+            FakePeer peer;
+            QVERIFY2(peer.start(options), qPrintable(peer.error));
+            auto runtime = peer.runtime();
+            configureInputDiscoveryPolicy(*runtime);
+            const auto session = runtime->sessionConfiguration(1000);
+            QVERIFY(!session.success);
+            QCOMPARE(session.errorCode, QStringLiteral("UnsupportedVersion"));
+            QCOMPARE(peer.commands(), QStringList({QStringLiteral("j/version")}));
+        }
+        for (const auto mode : {RuntimeActivationMode::ManagedReload,
+                                RuntimeActivationMode::AdoptionFullReset}) {
+            FakePeer peer;
+            QVERIFY2(peer.start(options), qPrintable(peer.error));
+            auto runtime = peer.runtime();
+            configureInputDiscoveryPolicy(*runtime);
+            const auto attempt = runtime->prepare(ActivationRequirement::Reload, mode);
+            QVERIFY(!attempt.success);
+            QCOMPARE(attempt.errorCode, QStringLiteral("UnsupportedVersion"));
+            QCOMPARE(peer.commands(), QStringList({QStringLiteral("j/version")}));
+        }
+        // A narrower explicit policy must still win for inventory queries.
+        FakePeer peer;
+        QVERIFY2(peer.start(options), qPrintable(peer.error));
+        auto runtime = peer.runtime();
+        runtime->setVersionPolicy({.major = 0, .minor = 56,
+                                   .minimumPatch = 2, .maximumPatch = 2});
+        QCOMPARE(runtime->connectedDisplays().errorCode,
+                 QStringLiteral("UnsupportedVersion"));
+        QCOMPARE(peer.commands(), QStringList({QStringLiteral("j/version")}));
     }
 
     void connectedInputDevicesMapsReplyFailures_data()

@@ -9767,6 +9767,21 @@ TestCase {
         tryCompare(dialog, "visible", false);
     }
 
+    function test_disabledDockIsNotCountedAsStopped() {
+        const testWindow = createTemporaryObject(healthWarningComponent, this);
+        verify(testWindow !== null);
+        const warning = testWindow.warning;
+        const dock = "hyprshelld-dockd.service";
+        warning.coordinatorComponentStates = ({ [dock]: "inactive" });
+        warning.dockEnabled = false;
+        compare(warning.stoppedServiceCount, 0);
+        warning.dockEnabled = true;
+        compare(warning.stoppedServiceCount, 1);
+        warning.dockEnabled = false;
+        warning.coordinatorComponentStates = ({ [dock]: "inactive", "hyprshelld-bard.service": "inactive" });
+        compare(warning.stoppedServiceCount, 1);
+    }
+
     function test_audioServiceIsControllableEvenWhenInactiveAndHasFallbackHealth() {
         const testWindow = createTemporaryObject(healthWarningComponent, this);
         verify(testWindow !== null);

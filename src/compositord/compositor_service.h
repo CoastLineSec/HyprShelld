@@ -324,6 +324,7 @@ private:
     std::unique_ptr<SharedVisualSource> sharedVisualSource_;
     QDBusConnection connection_;
     AuthoritySnapshot snapshot_;
+    bool unsupportedRuntime_ = false;
     ManagementStatus management_;
     QFileSystemWatcher managementWatcher_;
     QTimer managementPollTimer_;

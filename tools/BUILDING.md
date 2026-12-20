@@ -11,13 +11,19 @@ your Hyprland configuration. For an inspectable local Arch package, use the
 
 Use Arch Linux with the dependency versions declared in the
 [Arch recipe](../packaging/arch/PKGBUILD.in). Its exact integration pins are
-Hyprland 0.56.2, Quickshell 0.3.1, and hyprsunset 0.4.0; do not remove them to
-bypass compatibility review. No redistribution license is selected for this
+Hyprland 0.57.2, Quickshell 0.3.2, and hyprsunset 0.4.0.
+The shell runtime and [managed Lua configuration](../docs/hyprland.md#compositor-compatibility)
+have separate compatibility checks. Keep the existing catalog and generation
+provenance when updating shell dependencies. No redistribution license is selected for this
 source tree. A local snapshot is not a supported desktop release.
 
 The build and checks require:
 
 - CMake 3.24 or newer, Ninja, a C++23 compiler, and pkg-config (`pkgconf` on Arch).
+- The Arch package also builds private Hyprlock and Hyprlogin binaries. For
+  these builds use CMake 3.27 or newer, `hyprwayland-scanner` 0.4.4 or newer,
+  `nlohmann-json` 3.11 or newer, `gtest`, and `sdbus-cpp` 2.0 or newer.
+  Arch's `sdbus-cpp` supplies the `sdbus-c++` pkg-config module.
 - The static C library from `glibc` and the development files from `libseccomp`
   for the temperature converter. Running a conversion also requires bubblewrap,
   unprivileged user namespaces and delegated cgroup v2 CPU, memory and PID
@@ -32,8 +38,10 @@ The build and checks require:
   packages, use `-DCMAKE_DISABLE_FIND_PACKAGE_Qt6WebEngineQuick=ON` in a
   separate build with the renderer requirement off. Keep the WebEngine
   sandbox enabled when testing the renderer.
-- Quickshell 0.3.1, systemd 257 or newer with the libsystemd and libudev
+- Quickshell 0.3.2, systemd 257 or newer with the libsystemd and libudev
   development files, `busctl`, `systemd-analyze`, and `dbus-run-session` from `dbus`.
+  Run `quickshell --private-check-compat` to verify that the Qt patch versions
+  match. The package tests check both the Quickshell release and Qt match.
 - libnl with its generic netlink development files (`libnl-genl-3.0`) for hotspot client isolation.
 - double-conversion, libzip, and SQLite with FTS5/trigram support (`sqlite`).
 - Evolution Data Server 3.50 or newer (`evolution-data-server`) with
@@ -62,7 +70,7 @@ The build and checks require:
   `xkeyboard-config` for the system keyboard layout registry and previews.
 - RE2 11.0 or newer and GLib/GIO 2.80 or newer (`re2` and `glib2`).
   GIO includes `gio-2.0` and `gio-unix-2.0`.
-- Hyprland 0.56.2 and its `hyprctl` command, `hyprland-dialog` from
+- Hyprland 0.57.2 and its `hyprctl` command, `hyprland-dialog` from
   `hyprland-guiutils` 0.2.2 or newer, hyprsunset 0.4.0, `pgrep` from
   `procps-ng`, hyprpaper 0.8.4 or newer, Hyprwire 0.3.1 or newer with
   `hyprwire-scanner`, hyprpicker 0.4.7 or newer, hyprlock 0.9.6 or newer,

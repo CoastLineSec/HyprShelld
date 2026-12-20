@@ -46,6 +46,31 @@ TestCase {
             { actionType: "hyprshelld", action: "hyprshelld.display.brightness" + direction }));
     }
 
+    function test_readOnlyShortcutsDistinguishSavedBindingsFromLiveKeys() {
+        const window = createTemporaryObject(fixture, this);
+        const page = window.page;
+        configure(page, [binding(page, "saved", "F1")], [], [binding(page, "default", "F2")]);
+        page.managementState = "unmanaged";
+        const status = findChild(page, "bindingsStatusMessage");
+        verify(status.text.includes("takeover"));
+        page.writable = false;
+        page.retryApplyAvailable = true;
+        page.recoveryAvailable = true;
+        verify(status.visible && status.text.includes("read-only"));
+        verify(status.text.includes("active Hyprland shortcuts"));
+        verify(!status.text.includes("takeover"));
+        compare(page.visibleBindings.length, 2);
+        page.bindingSearchText = "F1";
+        compare(page.visibleBindings.length, 1);
+        compare(page.visibleBindings[0].id, "saved");
+        verify(!findChild(page, "addBindingButton").enabled);
+        verify(!findChild(page, "retryApplyBindingsButton").visible);
+        verify(!findChild(page, "recoverBindingsButton").visible);
+        verify(!findChild(page, "saveBindingsButton").enabled);
+        verify(findChild(page, "refreshBindingsButton").enabled);
+        compare(window.saveSpy.count, 0);
+    }
+
     function test_addBrightnessKeysEditsTheDraftOnce() {
         const window = createTemporaryObject(fixture, this);
         const page = window.page;

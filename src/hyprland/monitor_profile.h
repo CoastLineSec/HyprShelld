@@ -98,7 +98,7 @@ struct DisplayCandidate final {
 );
 [[nodiscard]] QByteArray serializeDisplayProfile(const DisplayProfile &profile);
 
-// Converts the pinned Hyprland 0.56.x `j/monitors all` reply into the bounded
+// Converts a reviewed Hyprland `j/monitors all` reply into the bounded
 // compositor-owned topology contract. Dynamic geometry is exported for the
 // UI, while topologyDigest covers only connection identity and advertised
 // modes so a display preview does not invalidate its own observation.

@@ -232,7 +232,13 @@ set_tests_properties(
     quickshell-version
     PROPERTIES
         PASS_REGULAR_EXPRESSION
-            "^Quickshell 0\\.3\\.1 \\(revision .*, distributed by Arch Linux\\)"
+            "^Quickshell 0\\.3\\.2 \\(revision .*, distributed by [^)]+\\)"
+)
+
+# Check the Qt patch level even for local rebuilds of the Arch package.
+add_test(
+    NAME quickshell-qt-compatibility
+    COMMAND "${QUICKSHELL_EXECUTABLE}" --private-check-compat
 )
 
 set(

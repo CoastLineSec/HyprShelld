@@ -11,8 +11,8 @@ You need an existing Arch Linux x86-64 desktop with a working Hyprland session,
 a systemd user manager, and a user D-Bus session. HyprShelld does not install or
 configure a display manager or create a separate login session for you.
 
-The current source targets **Hyprland 0.56.2** with Lua configuration,
-**Quickshell 0.3.1**, and **hyprsunset 0.4.0**. Other dependencies and their
+The current source targets **Hyprland 0.57.2** with Lua configuration,
+**Quickshell 0.3.2**, and **hyprsunset 0.4.0**. Other dependencies and their
 minimum versions are declared by the [Arch recipe](../packaging/arch/PKGBUILD.in).
 Read [Installation](installation.md) before building: the available workflow is
 a local source snapshot, not a supported desktop release.
@@ -83,7 +83,13 @@ and which keep a draft.
 
 ## Before managing Hyprland
 
-**Take control** in Displays is a separate, explicit action. It replaces
+**On stock Hyprland 0.57.2**, leave your existing Lua configuration in place.
+Settings can discover displays and input devices. It keeps compositor changes
+and shortcut editing read-only. Shell preferences remain available. Existing
+bindings that run another shell still call that shell.
+
+On releases supported by the managed configuration editor, **Take control**
+in Displays is a separate, explicit action. It replaces
 `~/.config/hypr/hyprland.lua` with HyprShelld's managed loader. It does
 **not** import the previous file's settings.
 

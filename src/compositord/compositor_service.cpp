@@ -218,9 +218,13 @@ bool CompositorService::initializeAuthority(
     conflict.state = ManagementState::Conflict;
     acceptState(unavailable, conflict);
   } else {
-    if (initialized.snapshot.stagedRevision != 0
-        && startup.status.state == ManagementState::Managed)
-      authority_->observeSessionConfiguration(activationBackend_->sessionConfiguration());
+    const bool staged = initialized.snapshot.stagedRevision != 0
+                        && startup.status.state == ManagementState::Managed;
+    const auto observed = activationBackend_->sessionConfiguration(staged ? 1000 : 250);
+    // An inventory-compatible compositor can still lack support for our Lua
+    // catalog. Keep Settings from offering takeover or saving unusable drafts.
+    unsupportedRuntime_ = observed.errorCode == QStringLiteral("UnsupportedVersion");
+    if (staged) authority_->observeSessionConfiguration(observed);
     acceptState(authority_->snapshot(), startup.status);
   }
   configureManagementMonitoring();
@@ -2067,6 +2071,19 @@ void CompositorService::reconcileSharedVisual() {
   const auto spacingWasCurrent =
       sharedSpacingSyncState_ == QStringLiteral("current");
 
+  if (unsupportedRuntime_) {
+    const auto reason = QStringLiteral(
+        "Window settings are read-only on this Hyprland version");
+    const auto unavailable = QStringLiteral("unavailable");
+    const auto manual = QStringLiteral("override");
+    setSharedBorderStatus(projection.syncWindowBorders ? unavailable : manual,
+                          projection.revision,
+                          projection.syncWindowBorders ? reason : QString());
+    setSharedSpacingStatus(projection.syncWindowSpacing ? unavailable : manual,
+                           projection.revision,
+                           projection.syncWindowSpacing ? reason : QString());
+    return;
+  }
   if (!authority_ || !snapshot_.available) {
     setSharedBorderStatus(
         projection.syncWindowBorders
@@ -2801,7 +2818,7 @@ void CompositorService::acceptState(const AuthoritySnapshot &next,
   const auto currentWritable = writable();
   const auto currentRevision = revision();
   const auto nextAvailable = next.available;
-  const auto nextWritable = next.available && next.writable;
+  const auto nextWritable = next.available && next.writable && !unsupportedRuntime_;
   const auto nextRevision = next.available ? next.revision : 0;
 
   if (nextAvailable != currentAvailable) {
@@ -2862,6 +2879,7 @@ void CompositorService::acceptState(const AuthoritySnapshot &next,
     pendingSharedSpacingApply_ = false;
   }
   snapshot_ = next;
+  if (unsupportedRuntime_) snapshot_.writable = false;
   management_ = boundManagement;
   publishProperties(changed);
   scheduleSharedVisualReconcile();

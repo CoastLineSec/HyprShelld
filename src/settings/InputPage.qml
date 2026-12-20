@@ -362,7 +362,7 @@ Page {
             return qsTr("Input settings are unavailable. The compositor settings service may be restarting.%1").arg(sharedDetail);
         if (root.displayTestActive)
             return qsTr("A display test is active. Input changes stay locked until that test is kept or reverted.");
-        if (root.managementState === "unmanaged")
+        if (root.writable && root.managementState === "unmanaged")
             return qsTr("HyprShelld is not managing the Hyprland entrypoint yet. Review takeover from Displays before changing input settings.");
         if (root.managementState === "conflict")
             return qsTr("The managed compositor entrypoint or its ownership state changed unexpectedly. Input changes are locked to preserve it.%1").arg(sharedDetail);
@@ -1653,7 +1653,7 @@ Page {
                                 implicitContentHeight + topPadding + bottomPadding
                             )
                             visible: root.serviceAvailable
-                                && root.managementState === "unmanaged"
+                                && root.writable && root.managementState === "unmanaged"
                             text: qsTr("Review takeover in Displays")
                             enabled: !root.busy
                             Accessible.name: qsTr("Open Displays to review compositor takeover")

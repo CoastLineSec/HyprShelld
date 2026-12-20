@@ -73,6 +73,8 @@ Frame {
         })).filter(row => row.unit !== "hyprshelld-trayd.service"
             || ["active", "activating", "deactivating", "reloading", "failed"].includes(row.state));
     }
+    readonly property int stoppedServiceCount: serviceDetails.filter(row =>
+        row.startAllowed && row.state === "inactive").length
     readonly property bool targetQuiescing: fallbackAvailable
         && (targetState === "inactive" || targetState === "deactivating")
 

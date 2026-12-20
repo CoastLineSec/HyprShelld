@@ -295,7 +295,7 @@ keep Night Light off across shell starts, turn it off in Settings. See [Managing
 
 ## Required software
 
-The current package targets `hyprsunset` 0.4.0 with Hyprland 0.56.2. It requires
+The current package targets `hyprsunset` 0.4.0 with Hyprland 0.57.2. It requires
 `hyprsunset`, `hyprctl` from the `hyprland` package, and `pgrep` from `procps-ng`
 to check for an existing owner. An incompatible or unavailable executable can
 still produce a runtime error even if Settings opens.

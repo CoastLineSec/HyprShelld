@@ -67,7 +67,7 @@ struct ConnectedInputDeviceInventory final {
 [[nodiscard]] ValidationResult<ConnectedInputDeviceInventory>
 parseConnectedInputDeviceInventoryDocument(QByteArrayView document);
 
-// Converts the pinned Hyprland 0.56.x `j/devices` reply into the bounded
+// Converts a reviewed Hyprland `j/devices` reply into the bounded
 // public inventory. The authenticated runtime identity, raw addresses, and
 // service-owned epoch are used only for the opaque private fingerprint.
 [[nodiscard]] ValidationResult<ConnectedInputDeviceInventory>

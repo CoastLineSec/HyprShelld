@@ -219,6 +219,8 @@ private slots:
             + QStringLiteral("/hyprshelld-files");
         QCOMPARE(unit.words("Service", "ExecStart"),
                  (QStringList{executable, QStringLiteral("--run-service")}));
+        QCOMPARE(unit.words("Service", "ExecStopPost"),
+                 (QStringList{executable, QStringLiteral("--lock-secret")}));
         const IniFile worker(unitRoot + QStringLiteral("hyprshelld-filesd.service"));
         QVERIFY2(worker.error().isEmpty(), qPrintable(worker.error()));
         QVERIFY(!worker.hasSection("Install"));

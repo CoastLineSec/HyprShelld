@@ -795,13 +795,12 @@ Page {
             return qsTr("Shortcut settings are unavailable.%1").arg(detail);
         if (root.displayTestActive)
             return qsTr("A display test is active. Shortcut changes are locked.");
-        if (root.managementState === "unmanaged") {
-            return qsTr("HyprShelld is not managing the Hyprland entrypoint yet. Review takeover from Displays before editing shortcuts.");
-        }
         if (root.managementState === "conflict")
             return qsTr("The managed compositor entrypoint changed unexpectedly.%1").arg(detail);
         if (!root.writable)
-            return qsTr("The current shortcut state is read-only.");
+            return qsTr("Shortcuts are read-only. Your active Hyprland shortcuts may differ from the HyprShelld defaults and saved shortcuts shown here.");
+        if (root.managementState === "unmanaged")
+            return qsTr("HyprShelld is not managing the Hyprland entrypoint yet. Review takeover from Displays before editing shortcuts.");
         if (!root.catalogAvailable || !root.actionCatalogAvailable)
             return qsTr("The reviewed option or action catalog is unavailable.%1").arg(detail);
         if (!root.bindingsProjectionAvailable || !root.bindingsAvailable)
@@ -880,7 +879,7 @@ Page {
 
                 Label {
                     Layout.fillWidth: true
-                    visible: !root.compactPage
+                    visible: !root.compactPage && root.writable
                     text: qsTr("Edit ordered keybindings and modal submaps. Changes are staged for the next sign-in after apply succeeds.")
                     color: root.palette.placeholderText
                     font.pixelSize: 13
@@ -966,8 +965,9 @@ Page {
                 spacing: 10
 
                 Label {
+                    objectName: "bindingsStatusMessage"
                     Layout.fillWidth: true
-                    text: root.draftIssue.length > 0 && root.projectionInitialized ? root.draftIssue : root.statusMessage()
+                    text: root.writable && root.draftIssue.length > 0 && root.projectionInitialized ? root.draftIssue : root.statusMessage()
                     color: root.externalChangeWhileEditing || root.draftIssue.length > 0 ? ShellTheme.errorContainerForeground : ShellTheme.warningContainerForeground
                     font.pixelSize: 12
                     wrapMode: Text.Wrap
@@ -1009,7 +1009,7 @@ Page {
                     ShellButton {
                         objectName: "retryApplyBindingsButton"
                         implicitHeight: 44
-                        visible: root.retryApplyAvailable
+                        visible: root.writable && root.retryApplyAvailable
                         enabled: root.retryEnabled
                         text: qsTr("Retry apply")
                         Accessible.name: qsTr("Retry applying the exact saved compositor revision")
@@ -1022,7 +1022,7 @@ Page {
                     ShellButton {
                         objectName: "recoverBindingsButton"
                         implicitHeight: 44
-                        visible: root.recoveryAvailable
+                        visible: root.writable && root.recoveryAvailable
                         enabled: root.recoveryEnabled
                         text: root.compactPage ? qsTr("Restore…") : qsTr("Restore last working configuration")
                         ToolTip.visible: hovered

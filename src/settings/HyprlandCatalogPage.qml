@@ -251,7 +251,7 @@ Page {
     function statusText() {
         if (!root.serviceAvailable)
             return qsTr("The compositor Settings service is unavailable.");
-        if (root.managementState === "unmanaged") {
+        if (root.writable && root.managementState === "unmanaged") {
             return qsTr("HyprShelld is not managing the Hyprland Lua entrypoint yet. Review takeover from Displays before editing.");
         }
         if (root.managementState === "conflict") {

@@ -7,10 +7,17 @@ your Hyprland Lua configuration. The guided pages explain common choices;
 the **Hyprland** hub provides categorized options and additional editors.
 They edit the same saved configuration, not two separate sets of preferences.
 
-This guide applies to the Hyprland **0.56.2** configuration supported by this
-build. The upstream wiki also describes newer versions. Versioned 0.56.0
-references elsewhere in this manual explain the 0.56 series; they are not a
-substitute for the controls and restrictions in your installed HyprShelld version.
+## Compositor compatibility
+
+On stock **Hyprland 0.57.2**, the shell runs with your existing Lua file.
+Settings can show displays and input devices on the unmodified release build.
+It keeps compositor editing, takeover, and window border and spacing sync
+unavailable. Continue managing keybindings and window settings in Hyprland.
+You can still change your shell preferences in Settings.
+
+The managed configuration instructions below cover the **0.56** series.
+Its versioned configuration catalog is separate from the shell runtime.
+The linked 0.56.0 wiki pages describe that earlier series.
 
 ## Before managing your configuration
 

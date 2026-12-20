@@ -135,7 +135,7 @@ ApplicationWindow {
                 const services = shellHealthWarning.serviceDetails;
                 if (services.some(row => row.state === "activating" || row.state === "deactivating"))
                     return qsTr("Updating desktop services…");
-                const stopped = services.filter(row => row.state === "inactive").length;
+                const stopped = shellHealthWarning.stoppedServiceCount;
                 if (stopped > 0)
                     return stopped === 1 ? qsTr("1 desktop service stopped")
                         : qsTr("%1 desktop services stopped").arg(stopped);
@@ -159,7 +159,7 @@ ApplicationWindow {
             return root.palette.placeholderText;
         if (failedComponentCount > 0)
             return ShellTheme.error;
-        if (shellHealthWarning.serviceDetails.some(row => row.state === "inactive"))
+        if (shellHealthWarning.stoppedServiceCount > 0)
             return root.palette.placeholderText;
         if (CoordinatorClient.available && CoordinatorClient.healthy)
             return ShellTheme.success;

@@ -35,6 +35,11 @@ class ArchPackageContract(unittest.TestCase):
                     self.assertNotIn("build", parts)
                     self.assertNotIn("__pycache__", parts)
                 for name in (
+                    "examples/components/unit-converter/manifest.json",
+                    "examples/components/unit-converter/payload/widget.json",
+                    "packaging/native/hyprlock-controls-v1.patch",
+                    "packaging/native/hyprlogin-controls-v1.patch",
+                    "packaging/native/hyprlogin-companion-v1.patch",
                     "src/settings/Main.qml",
                     "src/settings/TimeZoneMap.qml",
                     "src/settings/ClockSyncCard.qml",
@@ -161,9 +166,9 @@ class ArchPackageContract(unittest.TestCase):
 
     def test_dependencies_and_no_live_hooks(self):
         recipe = (ROOT / "packaging/arch/PKGBUILD.in").read_text()
-        for dependency in ("hyprland=0.56.2", "hyprland-guiutils>=0.2.2", "hyprsunset=0.4.0", "quickshell=0.3.1",
+        for dependency in ("hyprland=0.57.2", "hyprland-guiutils>=0.2.2", "hyprsunset=0.4.0", "quickshell=0.3.2",
                            "procps-ng", "hyprlock>=0.9.6", "hypridle>=0.1.8", "hyprshutdown>=0.1.2", "hyprpaper>=0.8.4", "hyprwire>=0.3.1", "hyprpicker>=0.4.7", "poppler>=26.08", "exiv2>=0.28", "taglib>=2.0",
-                           "attr>=2.5", "glib2>=2.80", "qt6-wayland", "wayland", "qt6-shadertools>=6.8", "python-jsonschema"):
+                           "attr>=2.5", "glib2>=2.80", "qt6-wayland>=6.8", "wayland", "qt6-shadertools>=6.8", "python-jsonschema"):
             self.assertIn(f"'{dependency}'", recipe)
         self.assertIn("'pango'", recipe.split("depends=(", 1)[1].split(")", 1)[0])
         self.assertIn("optdepends=('geoclue:", recipe)
@@ -197,6 +202,22 @@ class ArchPackageContract(unittest.TestCase):
         self.assertNotIn("hyprctl ", recipe)
         self.assertNotIn("install=", recipe)
 
+    def test_private_native_build_requirements(self):
+        recipe = (ROOT / "packaging/arch/PKGBUILD.in").read_text()
+        runtime = recipe.split("depends=(", 1)[1].split(")", 1)[0]
+        build = recipe.split("makedepends=(", 1)[1].split(")", 1)[0]
+        login = recipe.split("package_hyprshelld-login() {", 1)[1]
+        # The pkg-config module sdbus-c++ comes from Arch's sdbus-cpp package.
+        for dependencies in (runtime, login):
+            self.assertIn("'sdbus-cpp>=2.0.0'", dependencies)
+        self.assertIn("'hyprwayland-scanner>=0.4.4'", build)
+        self.assertIn("'nlohmann-json>=3.11'", build)
+        self.assertIn("'gtest'", build)
+        self.assertIn("hyprlock-v0.9.6.tar.gz::", recipe)
+        self.assertIn("47a865ea4c3980505bde4ac52e441ed534198ee56ce17b386c4c773b9b9b2cdc", recipe)
+        for target in ("native-lock-build", "native-login-build"):
+            self.assertIn(f'ctest --test-dir "$srcdir/{target}" --output-on-failure --no-tests=error', recipe)
+
     def test_package_runs_shell_protocol_regressions(self):
         recipe = (ROOT / "packaging/arch/PKGBUILD.in").read_text()
         for check in ("geoclue-client", "time-zone-resolver", "system-time-zone", "clock-sync", "manual-clock",
@@ -207,7 +228,10 @@ class ArchPackageContract(unittest.TestCase):
             self.assertIn(f"|{check}|", recipe)
         for check in ("files-view", "files-model", "files-opener"):
             self.assertIn(f"|{check}|", recipe)
-        self.assertIn("|quickshell-launcher-ipc|", recipe)
+        for check in ("quickshell-version", "quickshell-qt-compatibility", "quickshell-launcher-ipc",
+                      "hyprland-configuration", "compositor-service",
+                      "hyprland-ipc-runtime", "keyboard-shortcut-reference"):
+            self.assertIn(f"|{check}|", recipe)
         self.assertIn("|session-lock-state|", recipe)
         for check in ("session-auth-agent", "authentication-readiness", "qml-authentication-basic", "hyprtoolkit-sync", "qml-hyprtoolkit-card-basic"):
             self.assertIn(f"|{check}|", recipe)

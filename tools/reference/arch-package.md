@@ -27,7 +27,9 @@ The staging script includes current uncommitted product files, excludes build
 output and Git state, and creates a checksum-pinned local source archive. The
 development version includes its content hash; it is not a release number or
 an assertion that the snapshot is committed. Existing output directories must
-be empty to prevent accidental replacement. No network source is fetched.
+be empty to prevent accidental replacement. The staging script works offline.
+`makepkg --verifysource` also needs the pinned Hyprlock and Hyprlogin source
+archives. It can fetch missing archives from the URLs in the recipe.
 
 Review the generated `PKGBUILD` before building. Install missing build/check
 dependencies separately with your usual package workflow; these commands do

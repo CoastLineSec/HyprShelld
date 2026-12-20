@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Templates as T
 import QtQuick.Layouts
 import HyprShelld.UI
 
@@ -9,8 +10,8 @@ EmailButton {
     id: root
 
     required property var engine
-    required property TextField subject
-    required property TextArea body
+    required property T.TextField subject
+    required property T.TextArea body
     required property bool locked
     readonly property bool busy: dialog.visible || menu.visible
     readonly property bool composing: subject.inputMethodComposing || body.inputMethodComposing

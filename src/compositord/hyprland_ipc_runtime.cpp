@@ -900,7 +900,8 @@ struct SignatureLookup final {
 [[nodiscard]] bool parseAndCheckVersion(
     const QByteArrayView reply,
     const HyprlandVersionPolicy &policy,
-    QString &error
+    QString &error,
+    const QByteArrayView query = {}
 )
 {
     const auto parsed = Hyprland::JsonSupport::parseStrictObject(
@@ -916,6 +917,19 @@ struct SignatureLookup final {
         return false;
     }
     const auto versionString = versionValue.toString();
+    // Stock inventory replies were checked independently of the Lua catalog.
+    // They grant no authority to publish, reload or confirm a configuration.
+    if ((query == "j/monitors all" || query == "j/devices")
+        && policy.major == 0 && policy.minor == 56
+        && policy.minimumPatch == 0 && !policy.maximumPatch
+        && versionString == QStringLiteral("0.57.2")
+        && parsed.value->value(QStringLiteral("tag")) == QStringLiteral("v0.57.2")
+        && parsed.value->value(QStringLiteral("commit"))
+               == QStringLiteral("11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947")
+        && parsed.value->value(QStringLiteral("dirty")) == QJsonValue(false)) {
+        return true;
+    }
+
     const auto parts = QStringView(versionString).split(u'.');
     if (parts.size() != 3) {
         error = QStringLiteral("Hyprland returned an unsupported version format.");
@@ -1643,7 +1657,7 @@ struct HyprlandIpcRuntime::Impl final {
             return result;
         }
         if (!parseAndCheckVersion(
-                reply, configuredVersionPolicy, error
+                reply, configuredVersionPolicy, error, command
             )) {
             result.errorCode = QStringLiteral("UnsupportedVersion");
             result.errorMessage = std::move(error);

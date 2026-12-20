@@ -247,6 +247,34 @@ TestCase {
         return dialog;
     }
 
+    function test_readOnlyProfilesKeepInventoryWithoutOfferingTakeover() {
+        const window = createTemporaryObject(pageComponent, this);
+        const page = window.page;
+        configureKeyboardPicker(page);
+        page.managementState = "unmanaged";
+        const status = findChild(page, "inputDevicesStatusMessage");
+        const takeover = findChild(page, "inputDevicesOpenDisplaysButton");
+        verify(takeover.visible && takeover.enabled);
+        verify(status.text.includes("takeover"));
+        page.writable = false;
+        page.retryApplyAvailable = true;
+        page.recoveryAvailable = true;
+        verify(status.visible && status.text.includes("read-only"));
+        verify(!status.text.includes("takeover"));
+        verify(!takeover.visible && !takeover.enabled);
+        verify(!findChild(page, "retryApplyInputDevicesButton").visible);
+        verify(!findChild(page, "recoverInputDevicesButton").visible);
+        verify(!findChild(page, "addInputDeviceButton").enabled);
+        verify(!findChild(page, "saveInputDevicesButton").enabled);
+        verify(findChild(page, "refreshInputDevicesButton").enabled);
+        compare(page.connectedKeyboards.length, 2);
+        compare(findChild(page, "keyboardConnectionStatus0").text, "Connected");
+        compare(findChild(page, "keyboardConnectionStatus1").text, "Offline");
+        page.writable = true;
+        verify(takeover.visible && takeover.enabled);
+        compare(window.saveSpy.count, 0);
+    }
+
     function test_keyboardPickerOpensMatchedAndOfflineProfilesWithoutChanges() {
         const window = createTemporaryObject(pageComponent, this);
         const page = window.page;

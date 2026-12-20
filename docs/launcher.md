@@ -425,11 +425,19 @@ that opening an indexed document in another application is safe.
 
 ## Managed shortcut
 
-The shipped **Super+Space** binding opens the default interface. It works only
-when that managed binding is part of your active Hyprland configuration: merely
-installing or starting the shell does not attach it to another shell's keymap.
-See [Shortcuts and submaps](keyboard-shortcuts.md) to change, disable, or reset
-it. Managed shortcut changes may require the next normal sign-in to take effect.
+The shipped **Super+Space** binding opens the default interface. Starting the
+shell leaves your active keymap in place. On stock Hyprland 0.57.2, check
+`hyprctl binds` for conflicts and `hyprctl globalshortcuts` for
+`hyprshelld:launcher`. If the chord is free and you maintain your own Lua
+configuration, you can bind it in `hyprland.lua`.
+
+```lua
+hl.bind("SUPER + space", hl.dsp.global("hyprshelld:launcher"))
+```
+
+For configurations managed by HyprShelld, see
+[Shortcuts and submaps](keyboard-shortcuts.md) to change, disable, or reset
+the binding. Managed shortcut changes may require the next normal sign-in.
 
 Under **Settings → Searchd → Experience**, **Open Full launcher** and **Open Search bar**
 work with either a Lua or a Hyprlang configuration. You can also open either

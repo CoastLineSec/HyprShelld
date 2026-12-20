@@ -2,12 +2,13 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Templates as T
 import "EmailSignatures.js" as Signatures
 
 EmailButton {
     id: root
 
-    required property TextArea editor
+    required property T.TextArea editor
     required property var settings
     required property bool locked
     property bool automatic: false

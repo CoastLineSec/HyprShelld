@@ -179,7 +179,8 @@ file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-emaild.service.d/verify.conf"
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-contacts.service.d/verify.conf"
     "[Service]\nExecStart=\nExecStart=${contacts} --run-service\n")
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-files.service.d/verify.conf"
-    "[Service]\nExecStart=\nExecStart=${files} --run-service\n")
+    "[Service]\nExecStart=\nExecStart=${files} --run-service\n"
+    "ExecStopPost=\nExecStopPost=${files} --lock-secret\n")
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-filesd.service.d/verify.conf"
     "[Service]\nExecStart=\nExecStart=${filesd}\n")
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-contactsd.service.d/verify.conf"

@@ -94,5 +94,5 @@ source assigns the same name.
 
 For variable meanings and UWSM-specific setup, consult the
 [Hyprland 0.56 environment reference](https://wiki.hypr.land/0.56.0/Configuring/Advanced-and-Cool/Environment-variables/).
-HyprShelld's supported compositor is 0.56.2; the reference snapshot is 0.56.0,
-not an assertion that every upstream example belongs in this editor.
+This editor follows the managed 0.56 catalog. Check
+[compositor compatibility](hyprland.md#compositor-compatibility) for newer sessions.

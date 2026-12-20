@@ -15,6 +15,9 @@ Page {
     property bool sharedApplySafe: false
     property var snapshot: ({})
     property var connectedDisplays: []
+    // Qt exposes QVariantList as a sequence, including each output's modes.
+    // Make a plain JS snapshot before the array checks and draft selection.
+    readonly property var displayInventory: root.clone(root.connectedDisplays) || []
     property string topologyDigest: ""
     property double observedAtMs: 0
     property double revision: 0
@@ -58,7 +61,7 @@ Page {
     readonly property bool confirmationActive: root.confirmationState !== "idle" || (root.serviceAvailable && root.managementState === "preview")
     readonly property bool adoptionAvailable: root.serviceAvailable && root.writable && root.managementState === "unmanaged"
     readonly property bool adoptionEligible: root.adoptionAvailable && !root.busy && !root.sharedMutationBusy && root.sharedApplySafe && !root.confirmationActive
-    readonly property bool controlsEnabled: root.serviceAvailable && root.writable && !root.busy && !root.sharedMutationBusy && root.sharedApplySafe && root.baselineCurrent && !root.confirmationActive && root.connectedDisplays.length > 0
+    readonly property bool controlsEnabled: root.serviceAvailable && root.writable && !root.busy && !root.sharedMutationBusy && root.sharedApplySafe && root.baselineCurrent && !root.confirmationActive && root.displayInventory.length > 0
     readonly property bool anyDraftEnabled: {
         if (!Array.isArray(root.draftOutputs))
             return false;
@@ -69,7 +72,7 @@ Page {
         return false;
     }
     readonly property string draftValidationMessage: root.validateDraftGraph()
-    readonly property bool previewEnabled: root.controlsEnabled && root.draftDirty && root.draftValidationMessage.length === 0 && root.draftOutputs.length === root.connectedDisplays.length && /^[0-9a-f]{64}$/.test(root.topologyDigest)
+    readonly property bool previewEnabled: root.controlsEnabled && root.draftDirty && root.draftValidationMessage.length === 0 && root.draftOutputs.length === root.displayInventory.length && /^[0-9a-f]{64}$/.test(root.topologyDigest)
     readonly property int confirmationSecondsRemaining: Math.max(0, Math.ceil((root.confirmationDeadlineMs - root.countdownNowMs) / 1000))
     readonly property var selectedOutput: root.outputById(root.selectedOutputId)
     readonly property var selectedObservedOutput: root.observedFor(root.selectedOutput ? root.selectedOutput.selector : "")
@@ -93,9 +96,9 @@ Page {
     }
 
     function observedFor(selector) {
-        if (!Array.isArray(root.connectedDisplays))
+        if (!Array.isArray(root.displayInventory))
             return null;
-        for (const output of root.connectedDisplays) {
+        for (const output of root.displayInventory) {
             if (output && output.selector === selector)
                 return output;
         }
@@ -325,7 +328,7 @@ Page {
 
     function synchronizeDraft(markInventoryChange) {
         const desired = root.snapshot && Array.isArray(root.snapshot.monitors) ? root.snapshot.monitors : [];
-        const observed = Array.isArray(root.connectedDisplays) ? root.connectedDisplays : [];
+        const observed = Array.isArray(root.displayInventory) ? root.displayInventory : [];
         const previouslyDirty = root.draftDirty;
         const priorSelection = root.selectedOutputId;
         const ids = {};
@@ -428,7 +431,7 @@ Page {
     }
 
     onSnapshotChanged: root.reviewSnapshot()
-    onConnectedDisplaysChanged: root.synchronizeDraft(true)
+    onDisplayInventoryChanged: root.synchronizeDraft(true)
     onTopologyDigestChanged: {
         if (root.topologyDigest !== root.synchronizedTopologyDigest)
             root.synchronizeDraft(true);
@@ -484,7 +487,8 @@ Page {
 
                     Label {
                         Layout.fillWidth: true
-                        text: qsTr("Arrange connected outputs and test changes before keeping them.")
+                        text: root.writable ? qsTr("Arrange connected outputs and test changes before keeping them.")
+                                            : qsTr("Inspect the displays connected to this session.")
                         color: root.palette.placeholderText
                         font.pixelSize: 13
                         wrapMode: Text.Wrap
@@ -615,7 +619,7 @@ Page {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 310
                     outputs: root.draftOutputs
-                    topology: root.connectedDisplays
+                    topology: root.displayInventory
                     selectedId: root.selectedOutputId
                     interactive: root.controlsEnabled
 
@@ -663,6 +667,7 @@ Page {
 
             Frame {
                 Layout.fillWidth: true
+                visible: root.writable
                 padding: SettingsMetrics.sectionPadding
 
                 background: SettingsSectionBackground { emphasis: root.previewEnabled ? ShellTheme.primary : "transparent" }
