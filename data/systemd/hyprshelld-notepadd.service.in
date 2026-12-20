@@ -1,0 +1,13 @@
+[Unit]
+Description=HyprShelld text editor
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=org.hyprshelld.Notepadd1
+ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/hyprshelld-notepadd --run-service
+Slice=app.slice
+Restart=no
+TimeoutStopSec=15s
+UMask=0077

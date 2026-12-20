@@ -3419,6 +3419,7 @@ add_test(
         "-DEMAILD_EXECUTABLE=$<TARGET_FILE:hyprshelld-emaild>"
         "-DCONTACTS_EXECUTABLE=$<TARGET_FILE:hyprshelld-contacts>"
         "-DFILES_EXECUTABLE=$<TARGET_FILE:hyprshelld-files>"
+        "-DNOTEPADD_EXECUTABLE=$<TARGET_FILE:hyprshelld-notepadd>"
         "-DFILESD_EXECUTABLE=$<TARGET_FILE:hyprshelld-filesd>"
         "-DCONTACTSD_EXECUTABLE=$<TARGET_FILE:hyprshelld-contactsd>"
         "-DWALLPAPER_IMAGE_EXECUTABLE=$<TARGET_FILE:hyprshelld-wallpaper-image>"
@@ -4639,3 +4640,31 @@ foreach(part IN ITEMS engine queue)
     add_test(NAME transfer-${part} COMMAND hyprshelld-transfer-${part}-test)
     set_tests_properties(transfer-${part} PROPERTIES TIMEOUT 75)
 endforeach()
+
+qt_add_executable(hyprshelld-notepadd-document-test notepadd_document_test.cpp)
+target_link_libraries(hyprshelld-notepadd-document-test PRIVATE hyprshelld-notepadd-core Qt6::Test)
+add_test(NAME notepadd-document COMMAND hyprshelld-notepadd-document-test)
+
+qt_add_executable(hyprshelld-notepadd-launch-test notepadd_launch_test.cpp)
+target_link_libraries(hyprshelld-notepadd-launch-test PRIVATE hyprshelld-application-gate Qt6::Test Qt6::DBus)
+target_compile_definitions(hyprshelld-notepadd-launch-test PRIVATE
+    HYPRSHELLD_COMPONENT_DEFAULTS_FILE="${HYPRSHELLD_COMPONENT_DEFAULTS_FILE}")
+add_dependencies(hyprshelld-notepadd-launch-test hyprshelld-notepadd)
+add_test(NAME notepadd-launch COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- "${CMAKE_COMMAND}" -E env "NOTEPADD_TEST_SERVICE=$<TARGET_FILE:hyprshelld-notepadd>"
+    "$<TARGET_FILE:hyprshelld-notepadd-launch-test>")
+set_tests_properties(notepadd-launch PROPERTIES TIMEOUT 45)
+
+qt_add_executable(hyprshelld-notepadd-view-test notepadd_view_test.cpp)
+target_link_libraries(hyprshelld-notepadd-view-test PRIVATE
+    hyprshelld-notepadd-core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Test)
+target_compile_definitions(hyprshelld-notepadd-view-test PRIVATE
+    NOTEPADD_QML_PATH="${QT_QML_OUTPUT_DIRECTORY}"
+    NOTEPADD_WINDOW_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/visual/NotepaddWindowFixture.qml")
+add_dependencies(hyprshelld-notepadd-view-test hyprshelld-notepadd)
+add_test(NAME notepadd-view COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- "$<TARGET_FILE:hyprshelld-notepadd-view-test>")
+set_tests_properties(notepadd-view PROPERTIES TIMEOUT 75 ENVIRONMENT
+    "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=generic;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=Basic;QT_FATAL_WARNINGS=1;QTEST_DISABLE_STACK_DUMP=1")

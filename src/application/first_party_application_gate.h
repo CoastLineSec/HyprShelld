@@ -24,11 +24,16 @@ inline constexpr auto filesEnginePath = "/org/hyprshelld/Files1";
 inline constexpr auto filesBus = "org.hyprshelld.FilesApp1";
 inline constexpr auto filesPath = "/org/hyprshelld/FilesApp1";
 
+inline constexpr auto notepaddId = "io.github.coastlinesec.hyprshelld.notepadd";
+inline constexpr auto notepaddBus = "org.hyprshelld.Notepadd1";
+inline constexpr auto notepaddPath = "/org/hyprshelld/Notepadd1";
+
 enum class FirstPartyApplication {
     Calendard,
     Emaild,
     Contactsd,
     Files,
+    Notepadd,
 };
 
 enum class FirstPartyDisableProtocol {

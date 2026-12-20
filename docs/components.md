@@ -52,6 +52,11 @@ Applications**, turn **Files** on or off without changing the default file
 manager or your documents. Finish or cancel active transfers before disabling
 Files. Closing the window lets accepted transfers continue in the background.
 
+[Notepadd](notepadd.md) opens text documents on demand. Save or discard
+changes and close any open dialogs before disabling it. Your files and
+preferred text editor stay unchanged. Other applications may still list
+Notepadd in their **Open With** menus while it is disabled.
+
 **Calendard** appears under **Shell Applications**. Enabled means available to
 launch, not started automatically. Its preferences live inside the
 [Calendard application](calendard.md). Save or discard an open draft before

@@ -105,7 +105,8 @@ private slots:
                          QString::fromLatin1(HyprShelld::Components::contactsdComponentId),
                          QString::fromLatin1(HyprShelld::Components::emaildComponentId),
                          QString::fromLatin1(HyprShelld::Components::filesComponentId),
-                         keepAwakeId, keyboardLayoutId, launcherId, mediaId, microphoneId, networkId, nightLightId, notificationsId,
+                         keepAwakeId, keyboardLayoutId, launcherId, mediaId, microphoneId, networkId, nightLightId,
+                         QString::fromLatin1(HyprShelld::Components::notepaddComponentId), notificationsId,
                          QString::fromLatin1(HyprShelld::Components::powerComponentId),
                          systemMonitorId, trayId, timeId, workspaceId})
         );
@@ -316,6 +317,21 @@ private slots:
         const auto loaded = HyprShelld::Components::SystemCatalog::load(root.path());
         QVERIFY(!loaded.ok());
         QVERIFY(loaded.error.contains(QStringLiteral("missing Files")));
+    }
+
+    void missingProtectedNotepaddIsRejected()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        QString error;
+        QVERIFY2(HyprShelld::Tests::createValidCatalog(
+            root.path(), sourceComponentDirectory, error
+        ), qPrintable(error));
+        QDir directory(HyprShelld::Tests::notepaddComponentDirectory(root.path()));
+        QVERIFY(directory.removeRecursively());
+        const auto loaded = HyprShelld::Components::SystemCatalog::load(root.path());
+        QVERIFY(!loaded.ok());
+        QVERIFY(loaded.error.contains(QStringLiteral("missing Notepadd")));
     }
 
     void missingProtectedEmaildIsRejected()

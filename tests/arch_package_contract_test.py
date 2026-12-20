@@ -81,6 +81,13 @@ class ArchPackageContract(unittest.TestCase):
                     "data/components/io.github.coastlinesec.hyprshelld.files/manifest.json",
                     "data/components/io.github.coastlinesec.hyprshelld.files/settings.schema.json",
                     "data/systemd/hyprshelld-files.service.in",
+                    "src/notepadd/main.cpp",
+                    "src/notepadd/Main.qml",
+                    "data/applications/hyprshelld-notepadd.desktop.in",
+                    "data/components/io.github.coastlinesec.hyprshelld.notepadd/manifest.json",
+                    "data/components/io.github.coastlinesec.hyprshelld.notepadd/settings.schema.json",
+                    "data/systemd/hyprshelld-notepadd.service.in",
+                    "interfaces/dbus/org.hyprshelld.Notepadd1.xml",
                     "data/systemd/hyprshelld-filesd.service.in",
                     "interfaces/dbus/org.hyprshelld.Files1.xml",
                     "interfaces/dbus/org.hyprshelld.FilesApp1.xml",
@@ -226,7 +233,8 @@ class ArchPackageContract(unittest.TestCase):
                       "wallpaper-rotation", "lock-prepare", "audio-dbus", "audio-client",
                       "qml-notification-center-basic", "qml-audio-osd-basic", "qml-audio-widget-basic", "qml-audio-settings-basic", "qml-playback-mixer-basic", "qml-microphone-widget-basic", "network-client", "networkd-links", "nm-wifi", "iwd-wifi", "qml-network-ip-page-basic", "network-ip-client", "networkd-profile", "nm-ip-fields", "qml-network-widget-basic", "firewall-client", "qml-firewall-settings-basic", "tray-dbus", "tray-client", "qml-system-tray-basic"):
             self.assertIn(f"|{check}|", recipe)
-        for check in ("files-view", "files-model", "files-opener"):
+        for check in ("files-view", "files-model", "files-opener",
+                      "notepadd-document", "notepadd-view", "notepadd-launch"):
             self.assertIn(f"|{check}|", recipe)
         for check in ("quickshell-version", "quickshell-qt-compatibility", "quickshell-launcher-ipc",
                       "hyprland-configuration", "compositor-service",

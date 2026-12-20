@@ -30,6 +30,7 @@ constexpr std::array protectedApplications{
     FirstPartyApplication::Emaild,
     FirstPartyApplication::Contactsd,
     FirstPartyApplication::Files,
+    FirstPartyApplication::Notepadd,
 };
 constexpr std::array descriptors{
     FirstPartyApplicationDescriptor{
@@ -72,6 +73,16 @@ constexpr std::array descriptors{
         filesPath,
         "io.github.CoastLineSec.HyprShelld.Files.desktop",
     },
+    FirstPartyApplicationDescriptor{
+        FirstPartyApplication::Notepadd,
+        notepaddId,
+        "Notepadd",
+        Components::notepaddComponentEntrypoint,
+        "hyprshelld-notepadd.service",
+        notepaddBus,
+        notepaddPath,
+        "io.github.CoastLineSec.HyprShelld.Notepadd.desktop",
+    },
 };
 constexpr std::array calendardDisableEndpoints{
     FirstPartyApplicationEndpoint{
@@ -111,6 +122,15 @@ constexpr std::array contactsdDisableEndpoints{
         "/org/hyprshelld/Contacts1",
         "org.hyprshelld.Contacts1",
         "Contactsd engine",
+        FirstPartyDisableProtocol::ApplicationBooleanV1,
+    },
+};
+constexpr std::array notepaddDisableEndpoints{
+    FirstPartyApplicationEndpoint{
+        notepaddBus,
+        notepaddPath,
+        notepaddBus,
+        "Notepadd",
         FirstPartyDisableProtocol::ApplicationBooleanV1,
     },
 };
@@ -234,6 +254,8 @@ const FirstPartyApplicationDescriptor &firstPartyApplicationDescriptor(
         return descriptors[2];
     case FirstPartyApplication::Files:
         return descriptors[3];
+    case FirstPartyApplication::Notepadd:
+        return descriptors[4];
     }
     Q_UNREACHABLE_RETURN(descriptors[0]);
 }
@@ -255,6 +277,8 @@ std::span<const FirstPartyApplicationEndpoint> firstPartyApplicationDisableEndpo
         return contactsdDisableEndpoints;
     case FirstPartyApplication::Files:
         return filesDisableEndpoints;
+    case FirstPartyApplication::Notepadd:
+        return notepaddDisableEndpoints;
     }
     Q_UNREACHABLE_RETURN(std::span<const FirstPartyApplicationEndpoint>{});
 }

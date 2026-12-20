@@ -1,0 +1,347 @@
+#include "notepadd/editor_tabs.h"
+
+#include <QGuiApplication>
+#include <QQmlApplicationEngine>
+#include <QQuickItem>
+#include <QQuickStyle>
+#include <QQuickWindow>
+#include <QTemporaryDir>
+#include <QtTest>
+
+using namespace HyprShelld;
+
+namespace {
+QQuickItem *visibleItem(QQuickItem *root, const QString &name)
+{
+    if (!root || !root->isVisible())
+        return nullptr;
+    if (root->objectName() == name)
+        return root;
+    for (auto *child : root->childItems())
+        if (auto *result = visibleItem(child, name))
+            return result;
+    return nullptr;
+}
+}
+
+class NotepaddViewTest final : public QObject {
+    Q_OBJECT
+    QTemporaryDir folder;
+    std::unique_ptr<EditorTabs> tabs;
+    std::unique_ptr<QQmlApplicationEngine> engine;
+    QQuickWindow *window = nullptr;
+    QObject *view = nullptr;
+
+    QQuickItem *item(const QString &name) const { return visibleItem(window->contentItem(), name); }
+
+    void click(const QString &name)
+    {
+        QTRY_VERIFY2_WITH_TIMEOUT(item(name) && item(name)->isEnabled(), qPrintable(name), 1500);
+        QTest::qWait(40);
+        auto *target = item(name);
+        QVERIFY(target);
+        const auto pos = target->mapToScene(target->boundingRect().center()).toPoint();
+        QVERIFY2(QRect({}, window->size()).contains(pos), qPrintable(name));
+        QTest::mouseClick(window, Qt::LeftButton, {}, pos);
+    }
+
+    void open(const QUrl &path, bool expected = true)
+    {
+        bool result = false;
+        QVERIFY(QMetaObject::invokeMethod(view, "openFile", Q_RETURN_ARG(bool, result), Q_ARG(QUrl, path)));
+        QCOMPARE(result, expected);
+    }
+
+    void type(const QString &text)
+    {
+        QTRY_VERIFY_WITH_TIMEOUT(window->activeFocusItem() && window->activeFocusItem()->objectName().startsWith("editor"), 1200);
+        for (QChar letter : text)
+            QTest::keyClick(window, letter.toLatin1());
+    }
+
+    QUrl file(const QString &name, const QByteArray &content)
+    {
+        QFile f(folder.filePath(name));
+        if (!f.open(QIODevice::WriteOnly) || f.write(content) != content.size())
+            return {};
+        return QUrl::fromLocalFile(f.fileName());
+    }
+
+    QByteArray read(const QUrl &url)
+    {
+        QFile f(url.toLocalFile());
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray{};
+    }
+
+private slots:
+    void init()
+    {
+        QVERIFY(folder.isValid());
+        QVERIFY(QDir::setCurrent(folder.path()));
+        tabs = std::make_unique<EditorTabs>();
+        engine = std::make_unique<QQmlApplicationEngine>();
+        engine->addImportPath(NOTEPADD_QML_PATH);
+        engine->setInitialProperties({{"tabs", QVariant::fromValue(tabs.get())}});
+        engine->load(QUrl::fromLocalFile(NOTEPADD_WINDOW_FIXTURE));
+        QVERIFY(!engine->rootObjects().isEmpty());
+        window = qobject_cast<QQuickWindow *>(engine->rootObjects().first());
+        QVERIFY(window);
+        view = window->findChild<QObject *>("view");
+        QVERIFY(view);
+        QVERIFY(QTest::qWaitForWindowActive(window));
+    }
+
+    void cleanup()
+    {
+        engine.reset();
+        QVERIFY(QDir::setCurrent(QDir::homePath()));
+        tabs.reset();
+    }
+
+    void editSaveUndoAndReopen()
+    {
+        const QByteArray original = QByteArray::fromHex("efbbbf") + "<b>literal</b>\xc2\xa0title\r\nsecond\r\n\r\n";
+        const auto path = file("space #100%.txt", original);
+        open(path);
+        QCOMPARE(tabs->rowCount(), 1);
+        QVERIFY(!tabs->modified());
+        type("x");
+        QVERIFY(tabs->modified());
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+        QTRY_VERIFY(!tabs->modified());
+        type("y");
+        QTest::keyClick(window, Qt::Key_S, Qt::ControlModifier);
+        QTRY_VERIFY(!tabs->modified());
+        QCOMPARE(read(path), original.left(3) + "y" + original.mid(3));
+        click("newTab");
+        QCOMPARE(tabs->rowCount(), 2);
+        tabs->closeTab(0);
+        open(path);
+        QCOMPARE(tabs->current()->text(), QString::fromUtf8("y<b>literal</b>\xc2\xa0title\nsecond\n\n"));
+        QCOMPARE(tabs->current()->lineEnding(), "CRLF");
+    }
+
+    void handlesTabsAndFailedOpen()
+    {
+        const auto a = file("a.txt", "document");
+        const auto b = file("b.txt", "second");
+        open(a);
+        type("x");
+        open(b);
+        open(a);
+        QCOMPARE(tabs->rowCount(), 2);
+        QCOMPARE(tabs->currentIndex(), 0);
+        QCOMPARE(tabs->current()->text(), "xdocument");
+        open(file("binary.txt", QByteArray("abc\0d", 5)), false);
+        QCOMPARE(tabs->rowCount(), 2);
+        QCOMPARE(tabs->current()->text(), "xdocument");
+        QVERIFY(!tabs->error().isEmpty());
+        QVERIFY(!tabs->saveAs(b, true));
+        QCOMPARE(read(b), "second");
+        click("closeTab0");
+        click("cancelClose");
+        QCOMPARE(tabs->current()->text(), "xdocument");
+        click("closeTab0");
+        click("discardChanges");
+        QTRY_COMPARE(tabs->rowCount(), 1);
+        QCOMPARE(tabs->current()->text(), "second");
+        QVERIFY(!tabs->modified());
+        type("z");
+        QCOMPARE(tabs->current()->text(), "zsecond");
+    }
+
+    void windowCloseReviewCanBeCancelled()
+    {
+        type("alpha");
+        QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
+        QTRY_COMPARE(tabs->rowCount(), 2);
+        type("beta");
+        QVERIFY(!window->close());
+        click("discardChanges");
+        click("cancelClose");
+        QCOMPARE(tabs->rowCount(), 2);
+        QCOMPARE(tabs->nextModified(0), 0);
+        QCOMPARE(tabs->nextModified(1), 1);
+        QVERIFY(!window->close());
+        click("discardChanges");
+        click("discardChanges");
+        QTRY_VERIFY(window->property("finished").toBool());
+    }
+
+    void cancelledSaveAsKeepsChanges()
+    {
+        type("draft");
+        QVERIFY(!window->close());
+        click("saveChanges");
+        auto *dialog = window->findChild<QObject *>("saveDialog");
+        QVERIFY(dialog);
+        QTRY_VERIFY(dialog->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(dialog, "reject"));
+        QTRY_VERIFY(!view->property("dialogOpen").toBool());
+        QVERIFY(!window->property("finished").toBool());
+        QVERIFY(tabs->modified());
+        QCOMPARE(tabs->current()->text(), "draft");
+    }
+
+    void saveOnCloseKeepsConflict()
+    {
+        const auto path = file("new.txt", "original");
+        open(path);
+        type("my");
+        file("new.txt", "external");
+        QVERIFY(!window->close());
+        click("saveChanges");
+        QVERIFY(!tabs->current()->error().isEmpty());
+        QVERIFY(!window->property("finished").toBool());
+        QCOMPARE(read(path), "external");
+        QCOMPARE(tabs->current()->text(), "myoriginal");
+        const auto copy = QUrl::fromLocalFile(folder.filePath("copy.txt"));
+        QVERIFY(QMetaObject::invokeMethod(view, "chooseDestination", Q_ARG(QUrl, copy)));
+        QCOMPARE(read(copy), "myoriginal");
+        type("a");
+        QVERIFY(!window->close());
+        click("saveChanges");
+        QTRY_VERIFY(window->property("finished").toBool());
+        QCOMPARE(read(copy), "myaoriginal");
+    }
+
+    void saveNewDocumentAndReopenThroughDialogs()
+    {
+        const auto path = QUrl::fromLocalFile(folder.filePath("first save.txt"));
+        type("notepadd");
+        const auto dir = QUrl::fromLocalFile(folder.path());
+        auto *save = window->findChild<QObject *>("saveDialog");
+        QVERIFY(save);
+        QVERIFY(save->setProperty("currentFolder", dir));
+        click("save");
+        QTRY_VERIFY(save->property("visible").toBool());
+        // Quick dialogs can use a separate popup window. Drive the visible
+        // field so the dialog itself commits the selection on acceptance.
+        const auto field = []() -> QQuickItem * {
+            for (auto *w : QGuiApplication::allWindows()) {
+                if (auto *quick = qobject_cast<QQuickWindow *>(w))
+                    if (auto *input = visibleItem(quick->contentItem(), "fileNameTextField"))
+                        return input;
+            }
+            return nullptr;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(field(), 1800);
+        auto *input = field();
+        auto *dialogWindow = input->window();
+        input->forceActiveFocus();
+        QTest::keyClick(dialogWindow, Qt::Key_A, Qt::ControlModifier);
+        for (auto ch : path.fileName())
+            QTest::keyClick(dialogWindow, ch.toLatin1());
+        QTest::keyClick(dialogWindow, Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(!save->property("visible").toBool(), 1800);
+        QCOMPARE(save->property("selectedFile").toUrl(), path);
+        QCOMPARE(read(path), QByteArray("notepadd"));
+        QVERIFY(!tabs->modified());
+        click("newTab");
+        tabs->closeTab(0);
+        auto *choose = window->findChild<QObject *>("openDialog");
+        QVERIFY(choose);
+        QVERIFY(choose->setProperty("currentFolder", dir));
+        QVERIFY(choose->setProperty("selectedFile", path));
+        click("open");
+        QTRY_VERIFY(choose->property("visible").toBool());
+        QTRY_COMPARE(choose->property("selectedFile").toUrl(), path);
+        QVERIFY(QMetaObject::invokeMethod(choose, "accept"));
+        QTRY_COMPARE(tabs->current()->fileUrl(), path);
+        QCOMPARE(tabs->current()->text(), "notepadd");
+        QCOMPARE(tabs->rowCount(), 1);
+    }
+
+    void tabLimitKeepsDraftsAndAllowsReselection()
+    {
+        const auto path = file("kept.txt", " text");
+        open(path);
+        type("new");
+        for (int i = 1; i < 24; ++i)
+            tabs->newTab();
+        QCOMPARE(tabs->rowCount(), 24);
+        tabs->newTab();
+        QCOMPARE(tabs->rowCount(), 24);
+        QVERIFY(!tabs->error().isEmpty());
+        open(path);
+        QCOMPARE(tabs->currentIndex(), 0);
+        QCOMPARE(tabs->current()->text(), "new text");
+        QVERIFY(tabs->modified());
+    }
+
+    void overwriteNeedsConfirmation()
+    {
+        const auto path = file("replace.txt", "old");
+        type("new");
+        QVERIFY(QMetaObject::invokeMethod(view, "chooseDestination", Q_ARG(QUrl, path)));
+        click("cancelReplace");
+        QCOMPARE(read(path), "old");
+        QVERIFY(tabs->modified());
+        QVERIFY(QMetaObject::invokeMethod(view, "chooseDestination", Q_ARG(QUrl, path)));
+        click("confirmReplace");
+        QCOMPARE(read(path), "new");
+        QVERIFY(!tabs->modified());
+    }
+
+    void stylesAndFind()
+    {
+        open(file("Field notes.txt", "Saturday, 20 December\n\nThe first snow settled on the ridge overnight.\n"
+             "Take the north trail past the lookout and follow the creek.\n\n"
+             "Before leaving\n\n  Pack the field recorder\n  Bring the spare batteries\n  Mark the trail on the map\n"));
+        open(file("Packing list.txt", "Water, camera, recorder"));
+        type("a");
+        click("tab0");
+        QTRY_COMPARE(tabs->currentIndex(), 0);
+        click("find");
+        QTRY_VERIFY(item("searchField"));
+        item("searchField")->setProperty("text", "trail");
+        QVERIFY(QMetaObject::invokeMethod(view, "find", Q_ARG(QVariant, false)));
+        auto *editor = item("editor0");
+        QVERIFY(editor);
+        QTRY_COMPARE(editor->property("selectedText").toString(), "trail");
+        const auto position = editor->property("selectionStart").toInt();
+        QTest::keyClick(window, Qt::Key_F3);
+        QTRY_VERIFY(editor->property("selectionStart").toInt() > position);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!view->property("finding").toBool());
+        click("wrap");
+        QCOMPARE(view->property("wordWrap").toBool(), false);
+        const QString dir = qEnvironmentVariable("NOTEPADD_CAPTURES");
+        for (const QString style : {"fluid", "structured", "precise", "simple"}) {
+            window->setProperty("style", style);
+            window->setProperty("mode", style == "structured" || style == "simple" ? "light" : "dark");
+            QTest::qWait(70);
+            const auto image = window->grabWindow();
+            QVERIFY(!image.isNull());
+            if (!dir.isEmpty())
+                QVERIFY(image.save(QDir(dir).filePath(style + ".png")));
+            window->resize(420, 350);
+            QTest::qWait(30);
+            for (const auto *name : {"save", "saveAs", "open", "find", "wrap", "newTab"}) {
+                auto *button = item(name);
+                QVERIFY2(button, name);
+                const auto rect = button->mapRectToScene(button->boundingRect());
+                QVERIFY2(QRectF({}, window->size()).contains(rect), name);
+            }
+            window->resize(890, 536);
+        }
+    }
+};
+
+int main(int argc, char **argv)
+{
+    QTemporaryDir temp;
+    if (!temp.isValid())
+        return 1;
+    const auto home = temp.path().toUtf8();
+    qputenv("HOME", home);
+    qputenv("XDG_CONFIG_HOME", home + "/config");
+    qputenv("XDG_CACHE_HOME", home + "/cache");
+    qputenv("XDG_DATA_HOME", home + "/data");
+    QGuiApplication app(argc, argv);
+    QQuickStyle::setStyle("Basic");
+    NotepaddViewTest test;
+    return QTest::qExec(&test, argc, argv);
+}
+
+#include "notepadd_view_test.moc"

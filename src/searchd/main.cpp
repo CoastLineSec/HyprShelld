@@ -175,28 +175,19 @@ int main(int argc, char *argv[]) {
   static_cast<void>(service.applyCatalogState(
       initialState.status, initialState.generation, initialState.errorCode));
 
-  HyprShelld::ApplicationAvailabilityObserver calendardAvailability(
-      HyprShelld::FirstPartyApplication::Calendard, connection);
-  HyprShelld::ApplicationAvailabilityObserver emaildAvailability(
-      HyprShelld::FirstPartyApplication::Emaild, connection);
-  HyprShelld::ApplicationAvailabilityObserver contactsdAvailability(
-      HyprShelld::FirstPartyApplication::Contactsd, connection);
-  HyprShelld::ApplicationAvailabilityObserver filesAvailability(
-      HyprShelld::FirstPartyApplication::Files, connection);
-  const auto observeAvailability = [&](HyprShelld::ApplicationAvailabilityObserver &observer) {
-    QObject::connect(&observer, &HyprShelld::ApplicationAvailabilityObserver::changed,
-      &application, [&, observerPointer = &observer] {
-        const auto &state = observerPointer->state();
-        catalog.setProtectedApplicationEnabled(
-            observerPointer->application(), state.available && state.enabled);
-        static_cast<void>(monitor.requestRefresh());
-      });
-    observer.start();
-  };
-  observeAvailability(calendardAvailability);
-  observeAvailability(emaildAvailability);
-  observeAvailability(contactsdAvailability);
-  observeAvailability(filesAvailability);
+  QObject availabilityObservers;
+  for (const auto app : HyprShelld::firstPartyApplications()) {
+    auto *observer = new HyprShelld::ApplicationAvailabilityObserver(
+        app, connection, &availabilityObservers);
+    QObject::connect(observer, &HyprShelld::ApplicationAvailabilityObserver::changed,
+                     observer, [&catalog, &monitor, observer] {
+      const auto &state = observer->state();
+      catalog.setProtectedApplicationEnabled(
+          observer->application(), state.available && state.enabled);
+      static_cast<void>(monitor.requestRefresh());
+    });
+    observer->start();
+  }
 
   return application.exec();
 }

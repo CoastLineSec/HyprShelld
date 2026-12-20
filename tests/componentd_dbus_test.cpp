@@ -341,6 +341,7 @@ private slots:
                          QString::fromLatin1(HyprShelld::Components::microphoneComponentId),
                          QString::fromLatin1(HyprShelld::Components::networkComponentId),
                          QString::fromLatin1(HyprShelld::Components::nightLightComponentId),
+                         QString::fromLatin1(HyprShelld::Components::notepaddComponentId),
                          QString::fromLatin1(HyprShelld::Components::notificationsComponentId),
                          QString::fromLatin1(HyprShelld::Components::powerComponentId),
                          QString::fromLatin1(HyprShelld::Components::systemMonitorComponentId),

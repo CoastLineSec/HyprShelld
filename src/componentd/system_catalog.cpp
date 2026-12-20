@@ -430,6 +430,12 @@ CatalogLoadResult SystemCatalog::load(const QString &rootPath)
             QStringLiteral("System component catalog is missing Files"),
         };
     }
+    if (!catalog.entries_.contains(QString::fromLatin1(notepaddComponentId))) {
+        return {
+            std::nullopt,
+            QStringLiteral("System component catalog is missing Notepadd"),
+        };
+    }
 
     catalog.catalogDigest_ = deriveCatalogDigest(catalog.entries_);
     return {std::move(catalog), QString()};

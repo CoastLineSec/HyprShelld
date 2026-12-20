@@ -33,6 +33,7 @@ Protected first-party shell applications use `process-v1`:
 | `io.github.coastlinesec.hyprshelld.emaild` | `hyprshelld-email` | `--run-service` |
 | `io.github.coastlinesec.hyprshelld.contactsd` | `hyprshelld-contacts` | `--run-service` |
 | `io.github.coastlinesec.hyprshelld.files` | `hyprshelld-files` | `--run-service` |
+| `io.github.coastlinesec.hyprshelld.notepadd` | `hyprshelld-notepadd` | `--run-service` |
 
 Enabling an application makes it available to launch on demand. Each has
 a dedicated lifecycle and can open independently of the full shell target.

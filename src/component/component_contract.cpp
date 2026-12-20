@@ -389,6 +389,8 @@ void validateOptionalUrl(
         return contactsdComponentEntrypoint;
     if (manifest.id == QLatin1StringView(filesComponentId))
         return filesComponentEntrypoint;
+    if (manifest.id == QLatin1StringView(notepaddComponentId))
+        return notepaddComponentEntrypoint;
     return nullptr;
 }
 
@@ -1203,7 +1205,7 @@ ValidationErrors validateCurrentHostSupport(const ComponentManifest &manifest)
             errors,
             QStringLiteral("$"),
             QStringLiteral("component.unsupported-by-host"),
-            QStringLiteral("The current host supports its protected Launcher, Notifications, System Tray, Power, Network, Audio, Microphone, Time, workspace switcher, Calendard, Emaild, Contactsd and Files, plus data-only declarative user bar widgets.")
+            QStringLiteral("This host supports its protected built-in widgets and applications, plus data-only declarative user bar widgets.")
         );
     }
     if (!manifest.dependencies.isEmpty()) {

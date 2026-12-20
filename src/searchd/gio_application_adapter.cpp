@@ -22,7 +22,6 @@
 #include <unistd.h>
 
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <limits>
 #include <mutex>
@@ -264,25 +263,6 @@ namespace HyprShelld::Searchd {
 
 namespace {
 
-constexpr std::size_t protectedApplicationCount = 4;
-constexpr std::size_t protectedProjectionCount =
-    std::size_t{1} << protectedApplicationCount;
-
-[[nodiscard]] constexpr std::size_t protectedApplicationIndex(
-    const FirstPartyApplication application) {
-  switch (application) {
-  case FirstPartyApplication::Calendard:
-    return 0;
-  case FirstPartyApplication::Emaild:
-    return 1;
-  case FirstPartyApplication::Contactsd:
-    return 2;
-  case FirstPartyApplication::Files:
-    return 3;
-  }
-  Q_UNREACHABLE_RETURN(0);
-}
-
 [[nodiscard]] std::optional<FirstPartyApplication> protectedApplicationFor(
     const QStringView desktopId) {
   for (const auto application : firstPartyApplications()) {
@@ -296,7 +276,7 @@ constexpr std::size_t protectedProjectionCount =
 
 [[nodiscard]] constexpr unsigned protectedApplicationBit(
     const FirstPartyApplication application) {
-  return 1U << protectedApplicationIndex(application);
+  return 1U << static_cast<unsigned>(application);
 }
 
 } // namespace
@@ -505,10 +485,37 @@ GioDesktopApplicationLoader::load() {
 struct GioApplicationCatalog::Impl final {
   struct PublishedCatalog final {
     std::shared_ptr<const ApplicationCatalogSnapshot> snapshot;
-    std::array<std::shared_ptr<const ApplicationCatalogSnapshot>,
-               protectedProjectionCount>
-        projections;
     QHash<QString, GioApplicationEntry> entries;
+
+    // Keep only the current view per generation. The number of possible
+    // visibility combinations doubles with each additional application.
+    mutable std::mutex viewMutex;
+    mutable unsigned visibleMask = 0;
+    mutable std::shared_ptr<const ApplicationCatalogSnapshot> visible;
+
+    std::shared_ptr<const ApplicationCatalogSnapshot> view(unsigned mask) const {
+      const std::lock_guard lock(viewMutex);
+      if (visible && visibleMask == mask)
+        return visible;
+      QVector<ApplicationRecord> filtered;
+      filtered.reserve(snapshot->applications().size());
+      for (const auto &record : snapshot->applications()) {
+        const auto application = protectedApplicationFor(record.desktopId());
+        if (!application || (mask & protectedApplicationBit(*application)))
+          filtered.append(record);
+      }
+      if (filtered.size() == snapshot->applications().size()) {
+        visible = snapshot;
+      } else {
+        auto projection = ApplicationCatalogSnapshot::create(
+            snapshot->generation(), std::move(filtered));
+        if (!projection)
+          return nullptr;
+        visible = std::make_shared<ApplicationCatalogSnapshot>(std::move(*projection));
+      }
+      visibleMask = mask;
+      return visible;
+    }
   };
 
   explicit Impl(std::unique_ptr<GioApplicationCatalogLoader> loader)
@@ -538,9 +545,7 @@ GioApplicationCatalog::snapshot() const {
   const auto catalog = impl_->published.load(std::memory_order_acquire);
   if (!catalog)
     return nullptr;
-  const auto enabled = impl_->enabledApplications.load(std::memory_order_acquire)
-                       & (protectedProjectionCount - 1U);
-  return catalog->projections[enabled];
+  return catalog->view(impl_->enabledApplications.load(std::memory_order_acquire));
 }
 
 void GioApplicationCatalog::setProtectedApplicationEnabled(
@@ -590,24 +595,8 @@ GioApplicationCatalogRefreshStatus GioApplicationCatalog::refresh() {
   auto published = std::make_shared<Impl::PublishedCatalog>();
   published->snapshot =
       std::make_shared<ApplicationCatalogSnapshot>(std::move(*snapshot));
-  for (std::size_t mask = 0; mask < protectedProjectionCount; ++mask) {
-    QVector<ApplicationRecord> filtered;
-    filtered.reserve(published->snapshot->applications().size());
-    for (const auto &record : published->snapshot->applications()) {
-      const auto application = protectedApplicationFor(record.desktopId());
-      if (!application
-          || (mask & protectedApplicationBit(*application)) != 0) {
-        filtered.append(record);
-      }
-    }
-    auto projection = ApplicationCatalogSnapshot::create(
-        generation, std::move(filtered));
-    if (!projection) {
-      return GioApplicationCatalogRefreshStatus::InvalidCatalog;
-    }
-    published->projections[mask] =
-        std::make_shared<ApplicationCatalogSnapshot>(std::move(*projection));
-  }
+  if (!published->view(impl_->enabledApplications.load(std::memory_order_acquire)))
+    return GioApplicationCatalogRefreshStatus::InvalidCatalog;
   published->entries.reserve(loaded->size());
   for (const auto &entry : *loaded) {
     published->entries.insert(entry.record().desktopId(), entry);

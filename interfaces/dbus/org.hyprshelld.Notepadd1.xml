@@ -1,0 +1,13 @@
+<node>
+  <interface name="org.hyprshelld.Notepadd1">
+    <method name="Activate"/>
+    <method name="OpenFile">
+      <arg type="s" name="path" direction="in"/>
+      <arg type="b" name="queued" direction="out"/>
+    </method>
+    <method name="PrepareDisable">
+      <arg type="b" name="ready" direction="out"/>
+    </method>
+    <method name="CancelDisable"/>
+  </interface>
+</node>

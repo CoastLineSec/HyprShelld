@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Notepadd
+GenericName=Text Editor
+Comment=Create and edit plain text documents
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/hyprshelld-notepadd -- %f
+MimeType=text/plain;
+Icon=accessories-text-editor
+Terminal=false
+Categories=Utility;TextEditor;
+Keywords=notes;write;text;editor;
+StartupNotify=true

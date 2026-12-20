@@ -1,0 +1,17 @@
+qt_add_library(hyprshelld-notepadd-core STATIC
+    text_document.cpp text_document.h editor_tabs.cpp editor_tabs.h)
+target_include_directories(hyprshelld-notepadd-core PUBLIC "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(hyprshelld-notepadd-core PUBLIC Qt6::Core PRIVATE Qt6::Quick)
+
+qt_add_executable(hyprshelld-notepadd main.cpp)
+qt_add_qml_module(hyprshelld-notepadd
+    URI HyprShelld.Notepadd
+    QML_FILES Main.qml EditorView.qml EditorPage.qml)
+target_compile_definitions(hyprshelld-notepadd PRIVATE
+    HYPRSHELLD_NOTEPADD_INSTALL_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-notepadd")
+target_link_libraries(hyprshelld-notepadd PRIVATE
+    Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2
+    hyprshelld-notepadd-core hyprshelld-application-lifecycle hyprshelld-client hyprshelld-ui)
+file(RELATIVE_PATH notepadd_library_path "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_FULL_LIBDIR}")
+set_target_properties(hyprshelld-notepadd PROPERTIES INSTALL_RPATH "\$ORIGIN/${notepadd_library_path}")
+install(TARGETS hyprshelld-notepadd RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")

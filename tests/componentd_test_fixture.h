@@ -51,6 +51,12 @@ inline QString filesComponentDirectory(const QString &catalogRoot)
         + QString::fromLatin1(Components::filesComponentId);
 }
 
+inline QString notepaddComponentDirectory(const QString &catalogRoot)
+{
+    return catalogRoot + QLatin1Char('/')
+        + QString::fromLatin1(Components::notepaddComponentId);
+}
+
 inline bool copyFile(
     const QString &source,
     const QString &destination,
@@ -117,6 +123,7 @@ inline bool createValidCatalog(
     const auto emaildDestination = emaildComponentDirectory(catalogRoot);
     const auto contactsdDestination = contactsdComponentDirectory(catalogRoot);
     const auto filesDestination = filesComponentDirectory(catalogRoot);
+    const auto notepaddDestination = notepaddComponentDirectory(catalogRoot);
     if (!QDir().mkpath(workspaceDestination)
         || !QDir().mkpath(launcherDestination)
         || !QDir().mkpath(notificationsDestination)
@@ -136,7 +143,8 @@ inline bool createValidCatalog(
         || !QDir().mkpath(calendardDestination)
         || !QDir().mkpath(emaildDestination)
         || !QDir().mkpath(contactsdDestination)
-        || !QDir().mkpath(filesDestination)) {
+        || !QDir().mkpath(filesDestination)
+        || !QDir().mkpath(notepaddDestination)) {
         error = QStringLiteral("Cannot create fixture directory: %1")
                     .arg(catalogRoot);
         return false;
@@ -157,6 +165,8 @@ inline bool createValidCatalog(
         + QLatin1Char('/') + QString::fromLatin1(Components::contactsdComponentId);
     const auto sourceFilesDirectory = sourceCatalogDirectory
         + QLatin1Char('/') + QString::fromLatin1(Components::filesComponentId);
+    const auto sourceNotepaddDirectory = sourceCatalogDirectory
+        + QLatin1Char('/') + QString::fromLatin1(Components::notepaddComponentId);
     const auto sourceEmaildDirectory = sourceCatalogDirectory
         + QLatin1Char('/') + QString::fromLatin1(Components::emaildComponentId);
 
@@ -320,6 +330,16 @@ inline bool createValidCatalog(
         && copyFile(
                sourceFilesDirectory + QStringLiteral("/settings.schema.json"),
                filesDestination + QStringLiteral("/settings.schema.json"),
+               error
+           )
+        && copyFile(
+               sourceNotepaddDirectory + QStringLiteral("/manifest.json"),
+               notepaddDestination + QStringLiteral("/manifest.json"),
+               error
+           )
+        && copyFile(
+               sourceNotepaddDirectory + QStringLiteral("/settings.schema.json"),
+               notepaddDestination + QStringLiteral("/settings.schema.json"),
                error
            );
 }

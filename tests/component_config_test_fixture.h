@@ -68,7 +68,8 @@ inline Components::ConfigurationCatalog configurationCatalog(
     Components::ConfigurationCatalog catalog;
     catalog.digest = QString(64, QLatin1Char('a'));
     for (const auto *application : {Components::calendardComponentId, Components::emaildComponentId,
-                                    Components::contactsdComponentId, Components::filesComponentId}) {
+                                    Components::contactsdComponentId, Components::filesComponentId,
+                                    Components::notepaddComponentId}) {
         const auto id = QString::fromLatin1(application);
         const auto path = QDir(QFileInfo(schemaFile).absolutePath())
             .filePath(QStringLiteral("../%1/settings.schema.json").arg(id));

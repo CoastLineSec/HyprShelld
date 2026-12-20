@@ -41,6 +41,7 @@ set(
     hyprshelld-contacts.service.in
     hyprshelld-contactsd.service.in
     hyprshelld-files.service.in
+    hyprshelld-notepadd.service.in
     hyprshelld-filesd.timer
     hyprshelld-filesd.service.in
     hyprshelld-notificationd.service.in
@@ -229,6 +230,7 @@ install(
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Contacts1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.ContactsApp1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.FilesApp1.xml"
+        "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Notepadd1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Files1.xml"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/dbus"
 )
@@ -375,6 +377,15 @@ install(FILES
     components/io.github.coastlinesec.hyprshelld.files/manifest.json
     components/io.github.coastlinesec.hyprshelld.files/settings.schema.json
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.files")
+
+configure_file(applications/hyprshelld-notepadd.desktop.in
+    "${CMAKE_CURRENT_BINARY_DIR}/io.github.CoastLineSec.HyprShelld.Notepadd.desktop" @ONLY)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/io.github.CoastLineSec.HyprShelld.Notepadd.desktop"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
+install(FILES
+    components/io.github.coastlinesec.hyprshelld.notepadd/manifest.json
+    components/io.github.coastlinesec.hyprshelld.notepadd/settings.schema.json
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.notepadd")
 
 install(
     FILES "${CMAKE_CURRENT_SOURCE_DIR}/mime/org.hyprshelld.component.xml"

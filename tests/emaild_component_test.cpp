@@ -20,6 +20,10 @@ const QString filesComponentId =
     QString::fromLatin1(Components::filesComponentId);
 const QString filesDesktopId =
     QString::fromLatin1(Searchd::filesDesktopId);
+const QString notepaddComponentId =
+    QString::fromLatin1(Components::notepaddComponentId);
+const QString notepaddDesktopId =
+    QString::fromLatin1(Searchd::notepaddDesktopId);
 const QString calendarDesktopId =
     QString::fromLatin1(Searchd::calendardDesktopId);
 const QString emailDesktopId =
@@ -121,6 +125,10 @@ public:
                 .name = QStringLiteral("Files"),
             })),
             Searchd::GioApplicationEntry(Searchd::ApplicationRecord({
+                .desktopId = notepaddDesktopId,
+                .name = QStringLiteral("Notepadd"),
+            })),
+            Searchd::GioApplicationEntry(Searchd::ApplicationRecord({
                 .desktopId = calendarDesktopId,
                 .name = QStringLiteral("Calendard"),
             })),
@@ -160,7 +168,7 @@ class EmaildComponentTest final : public QObject {
 private slots:
     void protectedCatalogIsClosedAndExact()
     {
-        QCOMPARE(firstPartyApplications().size(), std::size_t{4});
+        QCOMPARE(firstPartyApplications().size(), std::size_t{5});
         const auto &descriptor = firstPartyApplicationDescriptor(
             FirstPartyApplication::Emaild
         );
@@ -240,6 +248,35 @@ private slots:
         const auto *entry = loaded.catalog->find(filesComponentId);
         QVERIFY(entry);
         QCOMPARE(entry->packageDigest, defaultState().components.value(filesComponentId).packageDigest);
+        auto nearby = entry->manifest;
+        QVERIFY(Components::validateCurrentHostSupport(nearby).isEmpty());
+        nearby.origin = Components::ComponentOrigin::User;
+        QVERIFY(!Components::validateCurrentHostSupport(nearby).isEmpty());
+        nearby.origin = Components::ComponentOrigin::System;
+        nearby.id = contactsComponentId;
+        QVERIFY(!Components::validateCurrentHostSupport(nearby).isEmpty());
+    }
+
+    void notepaddHasOnlyItsProtectedApplicationEndpoint()
+    {
+        constexpr auto app = FirstPartyApplication::Notepadd;
+        const auto &descriptor = firstPartyApplicationDescriptor(app);
+        QCOMPARE(descriptor.componentId, Components::notepaddComponentId);
+        QCOMPARE(descriptor.entrypoint, Components::notepaddComponentEntrypoint);
+        QCOMPARE(descriptor.systemdUnit, "hyprshelld-notepadd.service");
+        QCOMPARE(descriptor.desktopId, Searchd::notepaddDesktopId);
+        const auto endpoints = firstPartyApplicationDisableEndpoints(app);
+        QCOMPARE(endpoints.size(), std::size_t{1});
+        QCOMPARE(endpoints[0].bus, "org.hyprshelld.Notepadd1");
+        QCOMPARE(endpoints[0].path, "/org/hyprshelld/Notepadd1");
+        QCOMPARE(endpoints[0].disableProtocol, FirstPartyDisableProtocol::ApplicationBooleanV1);
+
+        const auto loaded = Components::SystemCatalog::load(
+            QFileInfo(componentDirectory()).absolutePath());
+        QVERIFY2(loaded.ok(), qPrintable(loaded.error));
+        const auto *entry = loaded.catalog->find(notepaddComponentId);
+        QVERIFY(entry);
+        QCOMPARE(entry->packageDigest, defaultState().components.value(notepaddComponentId).packageDigest);
         auto nearby = entry->manifest;
         QVERIFY(Components::validateCurrentHostSupport(nearby).isEmpty());
         nearby.origin = Components::ComponentOrigin::User;
@@ -383,15 +420,15 @@ private slots:
 
     void separateApplicationsDoNotInheritMailAuthority_data()
     {
-        QTest::addColumn<bool>("files");
-        QTest::newRow("Contactsd") << false;
-        QTest::newRow("Files") << true;
+        QTest::addColumn<FirstPartyApplication>("app");
+        QTest::newRow("Contactsd") << FirstPartyApplication::Contactsd;
+        QTest::newRow("Files") << FirstPartyApplication::Files;
+        QTest::newRow("Notepadd") << FirstPartyApplication::Notepadd;
     }
 
     void separateApplicationsDoNotInheritMailAuthority()
     {
-        QFETCH(bool, files);
-        const auto app = files ? FirstPartyApplication::Files : FirstPartyApplication::Contactsd;
+        QFETCH(FirstPartyApplication, app);
         const auto &descriptor = firstPartyApplicationDescriptor(app);
         const auto state = defaultState();
         const QVariantMap properties{
@@ -457,6 +494,7 @@ private slots:
         QTest::addColumn<QString>("id");
         QTest::newRow("Contactsd") << contactsComponentId;
         QTest::newRow("Files") << filesComponentId;
+        QTest::newRow("Notepadd") << notepaddComponentId;
     }
 
     void legacyStateAddsApplicationAndPreservesExistingChoices()
@@ -486,6 +524,28 @@ private slots:
         QCOMPARE(ComponentStore(paths).load(catalog()).state, expected);
     }
 
+    void allProtectedApplicationCombinationsPreservePriorSnapshots()
+    {
+        CatalogLoader loader;
+        Searchd::GioApplicationCatalog source(loader);
+        QCOMPARE(source.refresh(), Searchd::GioApplicationCatalogRefreshStatus::Published);
+        const auto initial = source.snapshot();
+        const auto apps = firstPartyApplications();
+        for (unsigned mask = 0; mask < (1U << apps.size()); ++mask) {
+            for (std::size_t i = 0; i < apps.size(); ++i)
+                source.setProtectedApplicationEnabled(apps[i], mask & (1U << i));
+            const auto view = source.snapshot();
+            QVERIFY(view);
+            QCOMPARE(view, source.snapshot());
+            QCOMPARE(view->generation(), initial->generation());
+            for (std::size_t i = 0; i < apps.size(); ++i) {
+                const auto id = QString::fromLatin1(firstPartyApplicationDescriptor(apps[i]).desktopId);
+                QCOMPARE(view->application(id) != nullptr, bool(mask & (1U << i)));
+            }
+            QCOMPARE(initial->applications().size(), 1);
+        }
+    }
+
     void searchProjectionAndFreshActivationAuthorityAreIndependent()
     {
         CatalogLoader loader;
@@ -495,6 +555,7 @@ private slots:
         bool emailAuthorized = false;
         bool contactsAuthorized = false;
         bool filesAuthorized = false;
+        bool notepaddAuthorized = false;
         int checks = 0;
         Searchd::GioApplicationActivationBackend backend(
             source,
@@ -503,6 +564,7 @@ private slots:
                 ++checks;
                 if (application == FirstPartyApplication::Contactsd) return contactsAuthorized;
                 if (application == FirstPartyApplication::Files) return filesAuthorized;
+                if (application == FirstPartyApplication::Notepadd) return notepaddAuthorized;
                 return application == FirstPartyApplication::Calendard
                     ? calendarAuthorized
                     : emailAuthorized;
@@ -584,6 +646,21 @@ private slots:
         QCOMPARE(backend.activate(filesRequest).status(),
                  Searchd::ApplicationActivationStatus::EntryUnavailable);
         QCOMPARE(executor.calls, 4);
+
+        QVERIFY(!source.snapshot()->application(notepaddDesktopId));
+        source.setProtectedApplicationEnabled(FirstPartyApplication::Notepadd, true);
+        QVERIFY(source.snapshot()->application(notepaddDesktopId));
+        const Searchd::ApplicationActivationRequest notepaddRequest(generation, notepaddDesktopId);
+        QCOMPARE(backend.activate(notepaddRequest).status(),
+                 Searchd::ApplicationActivationStatus::EntryUnavailable);
+        notepaddAuthorized = true;
+        QCOMPARE(backend.activate(notepaddRequest).status(),
+                 Searchd::ApplicationActivationStatus::Accepted);
+        source.setProtectedApplicationEnabled(FirstPartyApplication::Notepadd, false);
+        QVERIFY(!source.snapshot()->application(notepaddDesktopId));
+        QCOMPARE(backend.activate(notepaddRequest).status(),
+                 Searchd::ApplicationActivationStatus::EntryUnavailable);
+        QCOMPARE(executor.calls, 5);
     }
 };
 

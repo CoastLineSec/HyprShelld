@@ -62,6 +62,9 @@ inline constexpr auto contactsdComponentEntrypoint = "hyprshelld-contacts";
 inline constexpr auto filesComponentId =
     "io.github.coastlinesec.hyprshelld.files";
 inline constexpr auto filesComponentEntrypoint = "hyprshelld-files";
+inline constexpr auto notepaddComponentId =
+    "io.github.coastlinesec.hyprshelld.notepadd";
+inline constexpr auto notepaddComponentEntrypoint = "hyprshelld-notepadd";
 inline constexpr auto emaildComponentId =
     "io.github.coastlinesec.hyprshelld.emaild";
 inline constexpr auto emaildComponentEntrypoint = "hyprshelld-email";

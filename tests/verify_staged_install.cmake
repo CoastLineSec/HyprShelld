@@ -155,6 +155,7 @@ set(required_files
     "${bin_root}/hyprshelld-email"
     "${bin_root}/hyprshelld-contacts"
     "${bin_root}/hyprshelld-files"
+    "${bin_root}/hyprshelld-notepadd"
     "${bin_root}/hyprshelld-filesd"
     "${bin_root}/hyprshelld-emaild"
     "${bin_root}/hyprshelld-contactsd"
@@ -268,6 +269,7 @@ set(required_files
     "${systemd_root}/hyprshelld-email.service"
     "${systemd_root}/hyprshelld-contacts.service"
     "${systemd_root}/hyprshelld-files.service"
+    "${systemd_root}/hyprshelld-notepadd.service"
     "${systemd_root}/hyprshelld-filesd.timer"
     "${systemd_root}/hyprshelld-filesd.service"
     "${systemd_root}/hyprshelld-emaild.service"
@@ -289,14 +291,17 @@ set(required_files
     "${data_root}/applications/io.github.CoastLineSec.HyprShelld.Email.desktop"
     "${data_root}/applications/io.github.CoastLineSec.HyprShelld.Contacts.desktop"
     "${data_root}/applications/io.github.CoastLineSec.HyprShelld.Files.desktop"
+    "${data_root}/applications/io.github.CoastLineSec.HyprShelld.Notepadd.desktop"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.calendard/manifest.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.calendard/settings.schema.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.emaild/manifest.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.contactsd/manifest.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.files/manifest.json"
+    "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.notepadd/manifest.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.emaild/settings.schema.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.contactsd/settings.schema.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.files/settings.schema.json"
+    "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.notepadd/settings.schema.json"
     "${data_root}/mime/packages/org.hyprshelld.component.xml"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.launcher/manifest.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.notifications/manifest.json"
@@ -345,6 +350,7 @@ set(required_files
     "${data_root}/hyprshelld/dbus/org.hyprshelld.Contacts1.xml"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.ContactsApp1.xml"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.FilesApp1.xml"
+    "${data_root}/hyprshelld/dbus/org.hyprshelld.Notepadd1.xml"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.Files1.xml"
     "${data_root}/hyprshelld/hyprland/action-catalog-v1.json"
     "${data_root}/hyprshelld/hyprland/action-catalog-v2.json"
@@ -726,6 +732,41 @@ execute_process(
 )
 if(NOT result EQUAL 0 OR NOT output MATCHES "Usage: hyprshelld-contacts")
     message(FATAL_ERROR "The staged Contacts help command failed\n${output}\n${error}")
+endif()
+
+set(notepadd_desktop_file
+    "${data_root}/applications/io.github.CoastLineSec.HyprShelld.Notepadd.desktop")
+execute_process(
+    COMMAND "${DESKTOP_FILE_VALIDATE}" "${notepadd_desktop_file}"
+    RESULT_VARIABLE result
+    OUTPUT_VARIABLE output
+    ERROR_VARIABLE error
+    TIMEOUT 10
+)
+if(NOT result EQUAL 0)
+    message(FATAL_ERROR "The staged Notepadd desktop entry is invalid\n${output}\n${error}")
+endif()
+
+execute_process(
+    COMMAND "${bin_root}/hyprshelld-notepadd" --help
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT 10
+)
+if(NOT result EQUAL 0 OR NOT output MATCHES "Usage: hyprshelld-notepadd")
+    message(FATAL_ERROR "The staged Notepadd help command failed\n${output}\n${error}")
+endif()
+
+file(READ "${notepadd_desktop_file}" notepadd_desktop_contents)
+if(NOT notepadd_desktop_contents MATCHES "/hyprshelld-notepadd -- %f\n"
+   OR NOT notepadd_desktop_contents MATCHES "MimeType=text/plain;")
+    message(FATAL_ERROR "Notepadd must be an available plain text handler")
+endif()
+file(GET_RUNTIME_DEPENDENCIES
+    EXECUTABLES "${bin_root}/hyprshelld-notepadd"
+    RESOLVED_DEPENDENCIES_VAR notepadd_resolved_dependencies
+    UNRESOLVED_DEPENDENCIES_VAR notepadd_unresolved_dependencies)
+if(notepadd_unresolved_dependencies)
+    message(FATAL_ERROR
+        "The staged Notepadd application has unresolved dependencies: ${notepadd_unresolved_dependencies}")
 endif()
 
 set(files_desktop_file
