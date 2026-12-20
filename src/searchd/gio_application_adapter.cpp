@@ -1,4 +1,5 @@
 #include "gio_application_adapter.h"
+#include "application_scope.h"
 #include "application/first_party_application_gate.h"
 
 #ifdef signals
@@ -74,6 +75,8 @@ void hypr_shelld_launch_context_init(HyprShelldLaunchContext *) {}
   auto *context = reinterpret_cast<HyprShelldLaunchContext *>(
       g_object_new(hypr_shelld_launch_context_get_type(), nullptr));
   auto *appContext = G_APP_LAUNCH_CONTEXT(context);
+
+  HyprShelld::Searchd::watchApplicationLaunches(appContext);
 
   // Never let a long-lived service leak an inherited token or startup ID
   // into a later launch that supplied no context.

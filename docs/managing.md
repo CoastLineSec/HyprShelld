@@ -58,6 +58,12 @@ bar and search backend running. **Desktop overlays** (`hyprshelld-surfaced.servi
 handles the color picker, wallpaper transitions, lock shortcut and on-screen
 volume display. A screen that is already locked has its own service.
 
+Settings windows opened from the bar or a search result stay open when you
+restart the bar or Search. Search also asks the user service manager to give
+each newly launched application its own scope when the desktop reports a
+process that still belongs to Search. A short-lived launcher can exit before
+this happens. Applications already managed by another service stay there.
+
 **Audio** (`hyprshelld-audiod.service`) follows volume and mute on the
 default output and gain and mute on the default microphone. The
 [Audio](bar.md#adjust-volume-and-choose-an-output) and

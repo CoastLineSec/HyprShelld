@@ -1,4 +1,5 @@
 #include "qprocess_search_settings_opener.h"
+#include "application_scope.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -27,11 +28,11 @@ QProcessSearchSettingsOpener::open(const QString &routeId,
     arguments.append({QStringLiteral("--anchor"), anchorId});
 
   qint64 processId = 0;
-  return QProcess::startDetached(executable.absoluteFilePath(), arguments, {},
-                                 &processId) &&
-                 processId > 0
-             ? SearchSettingsOpenStatus::Accepted
-             : SearchSettingsOpenStatus::Rejected;
+  if (!QProcess::startDetached(executable.absoluteFilePath(), arguments, {},
+                               &processId) || processId <= 0)
+    return SearchSettingsOpenStatus::Rejected;
+  separateLaunchedApplication(static_cast<pid_t>(processId));
+  return SearchSettingsOpenStatus::Accepted;
 }
 
 } // namespace HyprShelld::Searchd

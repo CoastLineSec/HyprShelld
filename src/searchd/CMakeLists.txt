@@ -109,6 +109,8 @@ pkg_check_modules(
 qt_add_library(
     hyprshelld-searchd-gio
     STATIC
+        application_scope.cpp
+        application_scope.h
         gio_application_adapter.cpp
         gio_application_adapter.h
         gio_application_monitor.cpp
@@ -138,6 +140,7 @@ target_link_libraries(
     PRIVATE
         hyprshelld-application-gate
         PkgConfig::Gio
+        PkgConfig::Systemd
 )
 
 qt_add_library(

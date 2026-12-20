@@ -1,4 +1,5 @@
 #include "gio_search_uri_opener.h"
+#include "application_scope.h"
 
 // Qt's signal access-specifier macro conflicts with GDBusSignalInfo::signals.
 #ifdef signals
@@ -30,8 +31,10 @@ SearchUriOpenStatus GioSearchUriOpener::open(const QUrl &uri) {
     return SearchUriOpenStatus::Rejected;
   const auto encoded = uri.toEncoded(QUrl::FullyEncoded);
   GError *error = nullptr;
+  g_autoptr(GAppLaunchContext) context = g_app_launch_context_new();
+  watchApplicationLaunches(context);
   const auto accepted =
-      g_app_info_launch_default_for_uri(encoded.constData(), nullptr, &error);
+      g_app_info_launch_default_for_uri(encoded.constData(), context, &error);
   const auto result =
       accepted ? SearchUriOpenStatus::Accepted : statusForError(error);
   g_clear_error(&error);

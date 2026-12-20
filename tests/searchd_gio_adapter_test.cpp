@@ -1,4 +1,5 @@
 #include "searchd/gio_application_adapter.h"
+#include "searchd/qprocess_search_settings_opener.h"
 
 #include <QtTest>
 
@@ -989,6 +990,30 @@ private slots:
     QCOMPARE(catalog.snapshot(), prior);
     QCOMPARE(prior->generation(), quint64{1});
     QVERIFY(prior->application(QStringLiteral("org.example.Good.desktop")));
+  }
+
+  void preservesSettingsArgumentsWhenNoUserManagerIsAvailable() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto path = directory.filePath(QStringLiteral("settings"));
+    const auto record = directory.filePath(QStringLiteral("args"));
+    QProcessSearchSettingsOpener opener(path);
+    QCOMPARE(opener.open("settings.network.firewall", "firewall"),
+             SearchSettingsOpenStatus::HandlerUnavailable);
+
+    QVERIFY(writeFile(directory.path(), "settings",
+                      "#!/bin/sh\n"
+                      "printf '%s\\n' \"$@\" > \"$0.tmp\"\n"
+                      "/usr/bin/mv \"$0.tmp\" \"${0%/*}/args\"\n"));
+    QVERIFY(QFile::setPermissions(path, QFileDevice::ReadOwner |
+                                           QFileDevice::ExeOwner));
+    QCOMPARE(opener.open("settings.network.firewall", "firewall"),
+             SearchSettingsOpenStatus::Accepted);
+    QTRY_VERIFY(QFile::exists(record));
+    QFile result(record);
+    QVERIFY(result.open(QIODevice::ReadOnly));
+    QCOMPARE(result.readAll(),
+             QByteArray("--route\nsettings.network.firewall\n--anchor\nfirewall\n"));
   }
 
   void launchesOrdinaryEntriesThroughGioWithFieldCodesAndPath() {
