@@ -69,7 +69,8 @@ void addError(
     const QJsonValue &value,
     QString &result,
     const qsizetype minimum,
-    const qsizetype maximum
+    const qsizetype maximum,
+    bool *unusableSelector = nullptr
 )
 {
     if (!value.isString()) return false;
@@ -82,7 +83,8 @@ void addError(
         const auto category = QChar::category(static_cast<char32_t>(codePoint));
         if (category == QChar::Other_Control
             || category == QChar::Other_Format) {
-            return false;
+            if (!unusableSelector) return false;
+            *unusableSelector = true;
         }
     }
     return true;
@@ -677,6 +679,7 @@ parseConnectedInputDeviceInventory(
         QString selector;
         QString activeKeymap;
         QString ignored;
+        bool unusableSelector = false;
         bool valid = exactShape(object, keyboardFields)
             && registerTopLevelAddress(
                 object.value(QStringLiteral("address")), address, addresses,
@@ -684,7 +687,7 @@ parseConnectedInputDeviceInventory(
             )
             && boundedCleanString(
                 object.value(QStringLiteral("name")), selector, 1,
-                maximumSelectorCodeUnits
+                maximumSelectorCodeUnits, &unusableSelector
             );
         for (const auto &field : {
                  QStringLiteral("rules"), QStringLiteral("model"),
@@ -714,6 +717,16 @@ parseConnectedInputDeviceInventory(
                          QStringLiteral("input-devices.invalid-keyboard"),
                          QStringLiteral("Hyprland returned an invalid keyboard record."));
             }
+            continue;
+        }
+        // Some HID keyboard names contain control characters. Keep the
+        // device in the private fingerprint, but never invent or publish
+        // a selector that could match a different keyboard.
+        if (unusableSelector) {
+            privateUnaddressable.append({
+                .address = std::move(address),
+                .kind = QStringLiteral("keyboard"),
+            });
             continue;
         }
         appendAddressable(

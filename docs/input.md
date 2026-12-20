@@ -53,6 +53,10 @@ other Input-category options.
 
 ## Session device diagnostics
 
+A keyboard whose name contains control or formatting characters is omitted
+from device selection. HyprShelld cannot safely use that name as a profile
+selector. The other keyboards remain available.
+
 Open **Input → Devices** to inspect the latest checked query of the current
 Hyprland session. The observation is a snapshot rather than a live
 connection monitor. This tab uses **Observed** and **Not observed when last

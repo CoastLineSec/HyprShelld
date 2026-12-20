@@ -479,6 +479,29 @@ private slots:
         QVERIFY(hasCode(duplicate.errors, u"json.duplicate-key"));
     }
 
+    void unusableKeyboardNameDoesNotHideOtherDevices()
+    {
+        auto root = emptyRoot();
+        root.insert(QStringLiteral("keyboards"), QJsonArray{keyboardRecord()});
+        const auto baseline = parse(compact(root));
+        QVERIFY(baseline);
+        auto unsafe = keyboardRecord(
+            QStringLiteral("0x11"), QStringLiteral("hid\x1c-keyboard"));
+        root.insert(QStringLiteral("keyboards"), QJsonArray{keyboardRecord(), unsafe});
+        const auto result = parse(compact(root));
+        QVERIFY2(result, qPrintable(describeErrors(result.errors)));
+        QCOMPARE(result.value->records.size(), 1);
+        QCOMPARE(result.value->records.first().sessionSelector, QStringLiteral("keyboard-main"));
+        QVERIFY(!result.value->document.contains("hid"));
+        QVERIFY(!result.value->document.contains("0x11"));
+        QVERIFY(result.value->inventoryDigest != baseline.value->inventoryDigest);
+
+        unsafe.insert(QStringLiteral("main"), 1);
+        root.insert(QStringLiteral("keyboards"), QJsonArray{keyboardRecord(), unsafe});
+        const auto malformed = parse(compact(root));
+        QVERIFY(hasCode(malformed.errors, u"input-devices.invalid-keyboard"));
+    }
+
     void rejectsPrivateAddressSelectorAndUnicodeViolations()
     {
         const auto reject = [](const QJsonObject &root, const QStringView code) {
