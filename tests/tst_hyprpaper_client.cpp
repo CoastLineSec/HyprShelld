@@ -342,6 +342,23 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(client.isReady(), 2000);
     }
 
+    void connectsWhenOwnedRendererPublishesSocketLate() {
+        FakeServer server;
+        QVERIFY(server.socket);
+        const auto delayed = server.directory.filePath(QStringLiteral("delayed.sock"));
+        HyprpaperClient client(nullptr, QStringLiteral(WALLPAPER_IPC_WORKER));
+        QSignalSpy failed(&client, &HyprpaperClient::connectionFailed);
+        client.connectToServer(delayed, ::getpid());
+        QTest::qWait(150);
+        QVERIFY(!client.isReady());
+        QVERIFY(QFile::rename(server.path(), delayed));
+        QTRY_VERIFY_WITH_TIMEOUT(client.isReady(), 2000);
+        QCOMPARE(client.peerPid(), qint64(::getpid()));
+        QCOMPARE(failed.size(), 0);
+        QCOMPARE(server.binds, 1);
+        QVERIFY(server.applied.isEmpty());
+    }
+
     void missingSocketAndInvalidPathNeverApply() {
         QTemporaryDir directory(QStringLiteral("/tmp/hsd-paper-none-XXXXXX"));
         HyprpaperClient client(nullptr, QStringLiteral(WALLPAPER_IPC_WORKER));

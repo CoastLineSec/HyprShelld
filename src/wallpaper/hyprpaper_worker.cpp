@@ -11,6 +11,7 @@
 #include <cerrno>
 #include <csignal>
 #include <cstring>
+#include <iterator>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -52,13 +53,23 @@ QJsonObject execute(const QJsonObject &request) {
                     && fit != QStringLiteral("tile")))))
         return result(false, QStringLiteral("invalid-request"));
 
-    const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (fd < 0)
-        return result(false, QStringLiteral("connection-failed"));
     std::memcpy(address.sun_path, encodedPath.constData(), encodedPath.size());
-    if (::connect(fd, reinterpret_cast<sockaddr *>(&address), sizeof(address)) != 0) {
+    // Type=simple can report the renderer running before its socket listens.
+    // Wait only during discovery, within the worker's four-second deadline.
+    int fd = -1;
+    constexpr int startupDelaysMs[]{25, 50, 100, 200, 400, 500};
+    for (size_t attempt = 0; ; ++attempt) {
+        fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        if (fd < 0)
+            return result(false, QStringLiteral("connection-failed"));
+        if (::connect(fd, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0)
+            break;
+        const int failure = errno;
         ::close(fd);
-        return result(false, QStringLiteral("connection-failed"));
+        if (kind != QStringLiteral("status") || attempt >= std::size(startupDelaysMs)
+            || (failure != ENOENT && failure != ECONNREFUSED))
+            return result(false, QStringLiteral("connection-failed"));
+        ::usleep(startupDelaysMs[attempt] * 1000);
     }
     ucred credentials{};
     socklen_t length = sizeof(credentials);
