@@ -198,7 +198,7 @@ file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-surfaced.service.d/verify.conf"
     "[Service]\nExecStart=\nExecStart=${quickshell} --path ${surfaced}\n"
 )
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-hyprpaper.service.d/verify.conf"
-    "[Service]\nExecStartPre=\nExecStartPre=${wallpaper_image} --check-start\nExecStart=\nExecStart=${hyprpaper}\n"
+    "[Service]\nExecStartPre=\nExecStartPre=${wallpaper_image} --check-start\nExecStart=\nExecStart=${hyprpaper}\nExecStartPost=\nExecStartPost=${wallpaper_image} --pin-socket\nExecStopPost=\nExecStopPost=${wallpaper_image} --release-socket\n"
 )
 
 quoted_systemd_argument(usage "${USAGE_EXECUTABLE}")

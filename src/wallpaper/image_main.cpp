@@ -23,6 +23,9 @@
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <cstring>
 #include <unistd.h>
 
 namespace {
@@ -39,6 +42,78 @@ bool validLocalPath(const QString &path) {
         if (character.isNull() || character.category() == QChar::Other_Control) return false;
     return true;
 }
+// hyprpaper leaves its Unix socket behind on exit. A hard link keeps the
+// authenticated inode alive through shutdown, even if the name is reused.
+bool ownedSocket(const QByteArray &path, struct stat &info) {
+    if (::lstat(path.constData(), &info) != 0) return false;
+    if (S_ISSOCK(info.st_mode) && info.st_uid == ::geteuid()) return true;
+    errno = EINVAL;
+    return false;
+}
+
+bool sameSocket(const QByteArray &path, const struct stat &expected) {
+    struct stat info{};
+    return ownedSocket(path, info) && info.st_dev == expected.st_dev
+        && info.st_ino == expected.st_ino;
+}
+
+bool rendererSocket(const QByteArray &path, bool pin) {
+    const auto id = qEnvironmentVariable("INVOCATION_ID");
+    if (!QRegularExpression("^[0-9a-f]{32}$").match(id).hasMatch())
+        return false;
+    const auto marker = path + "." + id.toLatin1();
+    sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    if (path.size() >= qsizetype(sizeof(address.sun_path))) return false;
+    std::memcpy(address.sun_path, path.constData(), path.size());
+    struct stat saved{};
+    if (!pin) {
+        if (!ownedSocket(marker, saved)) return errno == ENOENT;
+        if (sameSocket(path, saved)) {
+            const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+            if (fd < 0) return false;
+            const bool closed = ::connect(fd, reinterpret_cast<sockaddr *>(&address),
+                                          sizeof(address)) != 0 && errno == ECONNREFUSED;
+            ::close(fd);
+            if (closed && sameSocket(path, saved) && ::unlink(path.constData()) != 0)
+                return false;
+        }
+        return sameSocket(marker, saved) && ::unlink(marker.constData()) == 0;
+    }
+
+    const auto pid = qEnvironmentVariableIntValue("MAINPID");
+    if (pid <= 0) return false;
+    for (int attempt = 0; attempt < 40; ++attempt) {
+        if (!ownedSocket(path, saved)) {
+            if (errno != ENOENT) return false;
+        } else {
+            const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+            if (fd < 0) return false;
+            if (::connect(fd, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0) {
+                ucred peer{};
+                socklen_t length = sizeof(peer);
+                const bool trusted = ::getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &length) == 0
+                    && length == sizeof(peer) && peer.uid == ::geteuid() && peer.pid == pid;
+                ::close(fd);
+                if (!trusted || !sameSocket(path, saved)) return false;
+                const auto provisional = marker + ".pending";
+                if (::link(path.constData(), provisional.constData()) != 0) return false;
+                if (sameSocket(provisional, saved)
+                    && ::renameat2(AT_FDCWD, provisional.constData(), AT_FDCWD,
+                                   marker.constData(), RENAME_NOREPLACE) == 0)
+                    return true;
+                ::unlink(provisional.constData());
+                return false;
+            }
+            const auto failure = errno;
+            ::close(fd);
+            if (failure != ENOENT && failure != ECONNREFUSED) return false;
+        }
+        ::usleep(50000);
+    }
+    return false;
+}
+
 bool imageFileName(const QString &name) {
     return name.endsWith(".png", Qt::CaseInsensitive) || name.endsWith(".jpg", Qt::CaseInsensitive)
         || name.endsWith(".jpeg", Qt::CaseInsensitive);
@@ -174,13 +249,16 @@ int main(int argc, char **argv) {
     ::signal(SIGPIPE, SIG_IGN);
     ::alarm(6);
     const auto args = app.arguments();
-    if (args.size() == 2 && args[1] == "--check-start") {
+    if (args.size() == 2 && (args[1] == "--check-start" || args[1] == "--pin-socket"
+                             || args[1] == "--release-socket")) {
         const auto runtime = qEnvironmentVariable("XDG_RUNTIME_DIR");
         const auto instance = qEnvironmentVariable("HYPRLAND_INSTANCE_SIGNATURE");
         if (!runtime.startsWith('/') || !QRegularExpression("^[A-Za-z0-9_-]{1,128}$").match(instance).hasMatch())
             return result(false, QStringLiteral("No valid Hyprland session."));
         struct stat info{};
         const auto socket = QFile::encodeName(runtime + "/hypr/" + instance + "/.hyprpaper.sock");
+        if (args[1] != "--check-start")
+            return rendererSocket(socket, args[1] == "--pin-socket") ? 0 : 1;
         // Upstream removes this shared socket on startup. Never authorize that
         // removal, including a stale/foreign inode; manual resolution is explicit.
         if (lstat(socket.constData(), &info) == 0 || errno != ENOENT)

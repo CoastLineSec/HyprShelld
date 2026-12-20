@@ -1,3 +1,7 @@
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+#include <cstring>
 #include <QBuffer>
 #include <QColorSpace>
 #include <QFile>
@@ -454,6 +458,50 @@ private slots:
         const auto path = directory.filePath("truncated.png"); QVERIFY(image.save(path));
         QFile file(path); QVERIFY(file.open(QIODevice::ReadWrite)); QVERIFY(file.resize(40)); file.close();
         QVERIFY(!validate(path).value("valid").toBool());
+    }
+    void releaseOnlyStoppedOwnedSocket() {
+        QTemporaryDir directory(QStringLiteral("/tmp/hsd-paper-pin-XXXXXX"));
+        QVERIFY(directory.isValid());
+        QVERIFY(QDir(directory.path()).mkpath("hypr/test-instance"));
+        const auto path = directory.filePath("hypr/test-instance/.hyprpaper.sock");
+        sockaddr_un address{};
+        address.sun_family = AF_UNIX;
+        const auto encoded = QFile::encodeName(path);
+        QVERIFY(encoded.size() < qsizetype(sizeof(address.sun_path)));
+        std::memcpy(address.sun_path, encoded.constData(), encoded.size());
+        const auto run = [&](const QString &op, int pid) {
+            QProcess helper;
+            auto env = QProcessEnvironment::systemEnvironment();
+            env.insert("XDG_RUNTIME_DIR", directory.path());
+            env.insert("HYPRLAND_INSTANCE_SIGNATURE", "test-instance");
+            env.insert("MAINPID", QString::number(pid));
+            env.insert("INVOCATION_ID", QString(32, QLatin1Char('b')));
+            helper.setProcessEnvironment(env);
+            helper.start(QStringLiteral(WALLPAPER_IMAGE_HELPER), {op});
+            return helper.waitForFinished(3000) ? helper.exitCode() : -1;
+        };
+        const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        QVERIFY(fd >= 0);
+        QCOMPARE(::bind(fd, reinterpret_cast<sockaddr *>(&address), sizeof(address)), 0);
+        QCOMPARE(::listen(fd, 8), 0);
+        QCOMPARE(run("--pin-socket", ::getpid() + 1), 1);
+        QCOMPARE(run("--release-socket", 0), 0);
+        QVERIFY(QFile::exists(path));
+        QCOMPARE(run("--pin-socket", ::getpid()), 0);
+        QCOMPARE(run("--release-socket", 0), 0);
+        QVERIFY(QFile::exists(path));
+        QCOMPARE(run("--pin-socket", ::getpid()), 0);
+        QVERIFY(QFile::rename(path, path + ".previous"));
+        QFile replacement(path);
+        QVERIFY(replacement.open(QIODevice::WriteOnly));
+        replacement.close();
+        QCOMPARE(run("--release-socket", 0), 0);
+        QVERIFY(QFile::remove(path));
+        QVERIFY(QFile::rename(path + ".previous", path));
+        QCOMPARE(run("--pin-socket", ::getpid()), 0);
+        ::close(fd);
+        QCOMPARE(run("--release-socket", 0), 0);
+        QVERIFY(!QFile::exists(path));
     }
     void startupGuardNeverReplacesExistingEntry() {
         QTemporaryDir directory; QVERIFY(directory.isValid());

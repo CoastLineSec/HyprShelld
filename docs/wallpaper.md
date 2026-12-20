@@ -338,8 +338,10 @@ transition choices are retained. This does not restore another wallpaper
 application or guarantee that the last image remains visible.
 
 HyprShelld does not edit personal `hyprpaper.conf`, enable upstream
-`hyprpaper.service`, or add compositor startup commands. An existing hyprpaper
-socket, including a stale one, blocks startup rather than being replaced.
+`hyprpaper.service`, or add compositor startup commands. The shell records the socket belonging
+to its renderer at startup. When that service stops, it removes the same socket
+only if it has stopped accepting connections. An existing socket from a
+different instance or an unverified earlier run still blocks startup.
 Other wallpaper renderers cannot all be detected automatically; avoid running
 two desktop wallpaper features together. See [Managing HyprShelld](managing.md)
 for shell-wide start/stop instructions.

@@ -437,6 +437,8 @@ private slots:
         const auto guard = paper.words("Service", "ExecStartPre");
         QCOMPARE(guard, (QStringList{QFileInfo(QStringLiteral(HYPRSHELLD_INSTALL_COORDINATOR)).absolutePath()
             + "/hyprshelld-wallpaper-image", "--check-start"}));
+        QCOMPARE(paper.words("Service", "ExecStartPost"), (QStringList{guard[0], "--pin-socket"}));
+        QCOMPARE(paper.words("Service", "ExecStopPost"), (QStringList{guard[0], "--release-socket"}));
         QCOMPARE(paper.values("Service", "Restart"), QStringList{"on-failure"});
         const auto command = paper.words("Service", "ExecStart");
         QCOMPARE(command.size(), 3);
