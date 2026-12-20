@@ -11,6 +11,7 @@ set(dock_qml_files
     "${PROJECT_SOURCE_DIR}/src/bard/HyprlandEventStream.qml"
     "${PROJECT_SOURCE_DIR}/src/bard/HyprlandSocketRequest.qml"
     "${PROJECT_SOURCE_DIR}/src/bard/HyprlandWorkspaceProtocol.js"
+    "${PROJECT_SOURCE_DIR}/src/bard/WorkspaceProjection.js"
 )
 configure_file(qmldir.in "${dock_module_dir}/qmldir" COPYONLY)
 foreach(file IN LISTS dock_qml_files)

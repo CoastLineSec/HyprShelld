@@ -404,6 +404,7 @@ set(required_files
     "${qml_root}/HyprShelld/Dock/HyprlandEventStream.qml"
     "${qml_root}/HyprShelld/Dock/BarRevealInput.qml"
     "${qml_root}/HyprShelld/Dock/HyprlandWorkspaceProtocol.js"
+    "${qml_root}/HyprShelld/Dock/WorkspaceProjection.js"
     "${qml_root}/HyprShelld/Dock/DockApplicationModel.js"
     "${qml_root}/HyprShelld/Client/qmldir"
     "${qml_root}/HyprShelld/Client/hyprshelld-client.qmltypes"
@@ -500,6 +501,19 @@ endforeach()
 if(EXISTS "${bin_root}/hyprshelld-area-fixture-coordinator")
     message(FATAL_ERROR "The test location provider must stay out of the installation")
 endif()
+
+# Quickshell isolates the dock from the bar's import root. Each imported
+# script must be available next to the installed QML that loads it.
+file(GLOB dock_sources "${qml_root}/HyprShelld/Dock/*.qml")
+foreach(source IN LISTS dock_sources)
+    file(STRINGS "${source}" scripts REGEX [=[^ *import "[^"]+[.]js"]=])
+    foreach(script IN LISTS scripts)
+        string(REGEX REPLACE [=[^ *import "([^"]+[.]js)".*]=] "\\1" filename "${script}")
+        if(NOT EXISTS "${qml_root}/HyprShelld/Dock/${filename}")
+            message(FATAL_ERROR "Missing dock script ${filename} imported by ${source}")
+        endif()
+    endforeach()
+endforeach()
 
 foreach(shell IN ITEMS bard dockd launcherd surfaced)
     file(STRINGS "${data_root}/hyprshelld/${shell}/shell.qml" shell_id REGEX "^//@ pragma ShellId ")
