@@ -10180,7 +10180,10 @@ private slots:
                 QStringLiteral("display-preview")
             );
             QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
+            // Invalid replies trigger a refresh. The display inventory can
+            // arrive after the general compositor snapshot.
             QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+            QTRY_VERIFY_WITH_TIMEOUT(client.displayDiscoveryAvailable(), 3000);
             QCOMPARE(client.displayConfirmationOwned(), false);
         }
 
@@ -10219,6 +10222,7 @@ private slots:
 
         QVERIFY(service_.releaseNextSnapshot({}, true));
         QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(client.displayDiscoveryAvailable(), 3000);
         QCOMPARE(client.revision(), baselineRevision);
 
         service_.setHoldSnapshots(false);
