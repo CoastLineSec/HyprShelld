@@ -15,7 +15,6 @@ namespace HyprShelld::SecretDocuments {
 namespace {
 constexpr int maxItems = 4096;
 constexpr qint64 minImage = 64LL << 20;
-constexpr qint64 maxBytes = 64LL << 30;
 
 QString unavailable() { return QObject::tr("Choose an accessible local file or folder without links."); }
 QString changed() { return QObject::tr("The file or folder changed. Refresh and try again."); }
@@ -91,7 +90,7 @@ bool regular(int dir, const QByteArray &name, struct stat &info)
 {
     return dir >= 0 && !::fstatat(dir, name.constData(), &info, AT_SYMLINK_NOFOLLOW)
         && S_ISREG(info.st_mode) && info.st_nlink == 1 && info.st_uid == ::geteuid()
-        && info.st_size >= 0 && info.st_size <= maxBytes;
+        && info.st_size >= 0;
 }
 
 QString revision(const struct stat &st)
@@ -121,7 +120,54 @@ int readFile(int dir, const QByteArray &name, struct stat &info)
 
 enum class Operation { Import, Export, Backup, Restore };
 
-QString copy(const QString &source, const QString &target, Operation action)
+QString copyContent(int input, int output, const struct stat &original, bool image)
+{
+    QByteArray bytes(256 * 1024, Qt::Uninitialized);
+    const auto wipe = qScopeGuard([&] { ::explicit_bzero(bytes.data(), bytes.size()); });
+    const auto size = original.st_size;
+    for (off_t offset = 0; offset < size;) {
+        auto end = size;
+        if (image) {
+            // Only copy allocated data. A trailing hole still contributes to the
+            // logical disk size, so preserve EOF separately after the last extent.
+            const auto data = ::lseek(input, offset, SEEK_DATA);
+            if (data < 0 && errno == ENXIO && offset > 0)
+                break;
+            if (data < 0)
+                return QObject::tr("Cannot locate data in the encrypted image on this filesystem.");
+            if (data < offset || data >= size || (!offset && data))
+                return changed();
+            end = ::lseek(input, data, SEEK_HOLE);
+            // Some filesystems return EOF for every hole lookup. Refuse to
+            // materialize a large sparse image when this mapping is unreliable.
+            if (end < 0 || (!data && end == size && original.st_blocks < (size - minImage) / 512))
+                return QObject::tr("This filesystem cannot identify unused space in the encrypted image.");
+            if (end <= data || end > size)
+                return changed();
+            offset = data;
+        }
+        while (offset < end) {
+            const auto n = ::pread(input, bytes.data(), qMin<qint64>(bytes.size(), end - offset), offset);
+            if (n < 0 && errno == EINTR)
+                continue;
+            if (n <= 0)
+                return changed();
+            for (ssize_t done = 0; done < n;) {
+                const auto written = ::pwrite(output, bytes.constData() + done, n - done, offset + done);
+                if (written < 0 && errno == EINTR)
+                    continue;
+                if (written <= 0)
+                    return writeError();
+                done += written;
+            }
+            offset += n;
+        }
+    }
+    return image && ::ftruncate(output, size) ? writeError() : QString{};
+}
+
+QString copy(const QString &source, const QString &target, Operation action,
+             const std::function<QString(qint64)> &ensureSpace = {})
 {
     if (!validPath(source) || !validPath(target))
         return unavailable();
@@ -145,7 +191,7 @@ QString copy(const QString &source, const QString &target, Operation action)
         char header[8];
         if (original.st_size < minImage || ::pread(input.fd, header, sizeof header, 0) != sizeof header
             || std::memcmp(header, "LUKS\xba\xbe\0\2", sizeof header))
-            return QObject::tr("Choose a LUKS2 backup between 64 MiB and 64 GiB.");
+            return QObject::tr("Choose a LUKS2 backup of at least 64 MiB.");
     }
     if (!::fstatat(outputDir.fd, outputName.constData(), &existing, AT_SYMLINK_NOFOLLOW))
         return occupied();
@@ -162,24 +208,13 @@ QString copy(const QString &source, const QString &target, Operation action)
     }
     if (::fchmod(output.fd, 0600) || ::fstat(output.fd, &existing) || (existing.st_mode & 0777) != 0600)
         return writeError();
-    QByteArray bytes(256 * 1024, Qt::Uninitialized);
-    const auto wipe = qScopeGuard([&] { ::explicit_bzero(bytes.data(), bytes.size()); });
-    for (qint64 left = original.st_size; left > 0;) {
-        const auto n = ::read(input.fd, bytes.data(), qMin<qint64>(bytes.size(), left));
-        if (n < 0 && errno == EINTR)
-            continue;
-        if (n <= 0)
-            return changed();
-        for (ssize_t done = 0; done < n;) {
-            const auto written = ::write(output.fd, bytes.constData() + done, n - done);
-            if (written < 0 && errno == EINTR)
-                continue;
-            if (written <= 0)
-                return writeError();
-            done += written;
-        }
-        left -= n;
+    if (action == Operation::Import && ensureSpace) {
+        const auto error = ensureSpace(original.st_size);
+        if (!error.isEmpty())
+            return error;
     }
+    if (const auto error = copyContent(input.fd, output.fd, original, image); !error.isEmpty())
+        return error;
     if (::fsync(output.fd) || ::fstat(output.fd, &existing) || existing.st_size != original.st_size)
         return writeError();
     if (!regular(inputDir.fd, inputName, existing) || !unchanged(original, existing)
@@ -230,7 +265,7 @@ Result list(const QString &mount)
     return result;
 }
 
-QString importFile(const QString &mount, const QUrl &source)
+QString importFile(const QString &mount, const QUrl &source, const std::function<QString(qint64)> &ensureSpace)
 {
     const auto path = external(source);
     if (path.isEmpty() || !validPath(mount))
@@ -240,7 +275,7 @@ QString importFile(const QString &mount, const QUrl &source)
         return contents.error;
     if (contents.items.size() >= maxItems)
         return full();
-    return copy(path, QDir(mount).filePath(QFileInfo(path).fileName()), Operation::Import);
+    return copy(path, QDir(mount).filePath(QFileInfo(path).fileName()), Operation::Import, ensureSpace);
 }
 
 QString exportFile(const QString &mount, const QString &name, const QUrl &destination)

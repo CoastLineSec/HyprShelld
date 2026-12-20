@@ -8,10 +8,15 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QScopeGuard>
 #include <QThread>
 #include <QUuid>
 
 #include <fcntl.h>
+#include <limits>
+#include <linux/magic.h>
+#include <sys/resource.h>
+#include <sys/vfs.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
@@ -29,10 +34,19 @@ const QString encrypted = service + ".Encrypted";
 const QString block = service + ".Block";
 const QString filesystem = service + ".Filesystem";
 const QString label = QStringLiteral("HyprSecret");
+constexpr qint64 MiB = 1024 * 1024;
+constexpr qint64 increment = 64 * MiB;
 
-Result pending()
+bool published(const QString &path)
 {
-    return {"pending", {}, QObject::tr("Lock pending. Close open documents and check the storage service.")};
+    return path.endsWith("/hyprshelld/secret-folder/documents.luks");
+}
+
+qint64 byteCount(quint64 blocks, quint64 unit)
+{
+    if (!unit || blocks > quint64(std::numeric_limits<qint64>::max()) / unit)
+        return 0;
+    return qint64(blocks * unit);
 }
 
 bool privateImage(const QString &name, QFile &image, bool write)
@@ -53,11 +67,67 @@ bool privateImage(const QString &name, QFile &image, bool write)
         && (info.st_mode & 0777) == 0600 && info.st_nlink == 1;
 }
 
+// The loop and LUKS mappings take their size at unlock. Give them a sparse
+// address range while detached so later imports need no cached credential.
+// The filesystem itself is always bounded by physically reserved space.
+void allowGrowth(int fd, qint64 original)
+{
+    struct statfs type{};
+    struct statvfs space{};
+    struct rlimit limit{};
+    if (::fstatfs(fd, &type) || ::fstatvfs(fd, &space) || ::getrlimit(RLIMIT_FSIZE, &limit))
+        return;
+    switch (type.f_type) {
+    case EXT4_SUPER_MAGIC:
+    case BTRFS_SUPER_MAGIC:
+    case XFS_SUPER_MAGIC:
+    case TMPFS_MAGIC:
+    case OVERLAYFS_SUPER_MAGIC:
+    case 0x2fc12fc1: // ZFS
+        break;
+    default:
+        return;
+    }
+    auto size = byteCount(space.f_blocks, space.f_frsize);
+    if (limit.rlim_cur < quint64(size))
+        size = qint64(limit.rlim_cur);
+    // An individual file may be smaller than its host volume.
+    for (size -= size % MiB; size > original; size = (size / 2 / MiB) * MiB) {
+        if (!::ftruncate(fd, size) || errno != EFBIG)
+            break;
+    }
+}
+
+// Only discard a proven empty tail after detachment. Never shorten a
+// filesystem or infer its length from the last nonzero block.
+void trimTail(const QFile &held, const QString &path, qint64 boundary)
+{
+    if (boundary < 64 * MiB || boundary % 512 || boundary >= held.size())
+        return;
+    QFile writer;
+    struct stat a{}, b{};
+    if (!privateImage(path, writer, true) || ::fstat(held.handle(), &a) || ::fstat(writer.handle(), &b)
+        || a.st_dev != b.st_dev || a.st_ino != b.st_ino || a.st_size != b.st_size || boundary >= b.st_size)
+        return;
+    if (::lseek(writer.handle(), boundary, SEEK_DATA) < 0 && errno == ENXIO
+        && !::ftruncate(writer.handle(), boundary))
+        ::fsync(writer.handle());
+}
+
+Result pending()
+{
+    return {"pending", {}, QObject::tr("Lock pending. Close open documents and check the storage service.")};
+}
+
 struct Mapping {
     QString backing;
     QString clear;
     QString mount;
     dev_t device = 0;
+    qint64 capacity = 0;
+#ifdef HYPRSHELLD_SECRET_DISK_TEST
+    qint64 available = 0;
+#endif
     bool blank = false;
 };
 
@@ -233,6 +303,10 @@ public:
         const auto object = all.value(Path(mapping.clear));
         const auto info = object.value(block);
         mapping.device = info.value("DeviceNumber").toULongLong();
+        mapping.capacity = info.value("Size").toLongLong();
+#ifdef HYPRSHELLD_SECRET_DISK_TEST
+        mapping.available = object.value(filesystem).value("TestAvailable").toLongLong();
+#endif
         if (!mapping.device || info.value("CryptoBackingDevice").value<Path>().path() != mapping.backing)
             return false;
         mapping.blank = info.value("IdUsage") == "" && info.value("IdType") == ""
@@ -264,7 +338,18 @@ public:
         return false;
     }
 
-    Result shutdown(const QString &expected = {}) const
+    qint64 filesystemSize(const Mapping &state) const
+    {
+        if (state.clear.isEmpty() || state.blank || state.capacity <= 0 || state.capacity >= image.size())
+            return 0;
+        // UDisks reads this property on demand from the ext4 superblock.
+        const QDBusReply<QDBusVariant> reply = call(state.clear, "org.freedesktop.DBus.Properties",
+                                                    "Get", {filesystem, QStringLiteral("Size")});
+        const auto size = reply.value().variant().toLongLong();
+        return size > 0 && size <= state.capacity && !(size % 1024) ? size : 0;
+    }
+
+    Result shutdown(const QString &expected = {}, qint64 original = 0) const
     {
         Mapping state;
         if (!read(state) || (!expected.isEmpty() && !state.backing.isEmpty() && expected != state.backing))
@@ -277,6 +362,12 @@ public:
                 || !waitFor(state, [&] { return state.mount.isEmpty() && state.backing == device && state.clear == clear; }))
                 return pending();
         }
+        // Query after unmount, while the decrypted device still exists.
+        // The difference between loop and clear sizes includes the LUKS header.
+        if (published(path) && !state.clear.isEmpty()) {
+            const auto size = filesystemSize(state);
+            original = size ? image.size() - state.capacity + size : 0;
+        }
         if (!state.clear.isEmpty()) {
             if (call(device, encrypted, "Lock", {options}).type() != QDBusMessage::ReplyMessage
                 || !waitFor(state, [&] { return state.clear.isEmpty() && state.backing == device; }))
@@ -287,6 +378,8 @@ public:
                 || !waitFor(state, [&] { return state.backing.isEmpty(); }))
                 return pending();
         }
+        if (original && published(path))
+            trimTail(image, path, original);
         return {"locked", {}, {}};
     }
 };
@@ -318,6 +411,82 @@ Result close(const QString &image)
     return storage.bind(image, false, true) ? storage.shutdown() : pending();
 }
 
+QString ensureSpace(const QString &image, const QString &mount, qint64 bytes)
+{
+    const auto invalid = QObject::tr("Cannot verify Secret Folder storage. Refresh and try again.");
+    const auto full = QObject::tr("Not enough space to grow Secret Folder. Free disk space and try again.");
+    const auto denied = QObject::tr("Could not expand Secret Folder. Check storage permissions and ext4 support, then retry.");
+    Storage storage;
+    Mapping state;
+    if (bytes < 0 || !published(image) || !storage.bind(image, true) || !storage.read(state)
+        || mount != state.mount || !privateMount(state))
+        return invalid;
+    const auto initial = state;
+    const auto fd = ::open(QFile::encodeName(mount).constData(), O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_RDONLY);
+    if (fd < 0)
+        return invalid;
+    const auto guard = qScopeGuard([fd] { ::close(fd); });
+    const auto sameMount = [&] {
+        return state.mount == mount && state.device == initial.device && state.capacity == initial.capacity
+            && state.backing == initial.backing && state.clear == initial.clear && privateMount(state);
+    };
+    // A second pass can be needed across ext4 block group boundaries.
+    for (int attempt = 0; attempt <= 2; ++attempt) {
+        struct stat st{};
+        struct statvfs fs{};
+        if (::fstat(fd, &st) || st.st_dev != state.device || ::fstatvfs(fd, &fs) || !fs.f_frsize)
+            return invalid;
+#ifdef HYPRSHELLD_SECRET_DISK_TEST
+        const auto available = state.available;
+#else
+        const auto available = byteCount(fs.f_bavail, fs.f_frsize);
+#endif
+        if (available >= bytes && available - bytes >= MiB)
+            return {};
+        if (attempt == 2 || bytes > state.capacity || available < 0)
+            return full;
+        const auto current = storage.filesystemSize(state);
+        if (!current || !storage.read(state) || !sameMount())
+            return invalid;
+
+        // Leave room for metadata and root-reserved blocks. Only reserve the
+        // increment, then verify usable space after the online resize.
+        const auto missing = qMax<qint64>(0, bytes - available);
+        const auto room = state.capacity - current;
+        struct statvfs host{};
+        const auto backing = storage.image.handle();
+        if (::fstatvfs(backing, &host))
+            return invalid;
+        const auto free = byteCount(host.f_bavail, host.f_frsize);
+        const auto budget = qMin(room, free - increment);
+        if (budget <= missing || budget - missing < MiB)
+            return available >= bytes ? QString{} : full;
+        const auto extra = qMin(budget - missing, missing / 8 + 8 * MiB);
+        const auto requested = missing + extra;
+        const auto aligned = requested + qMin(budget - requested, (increment - requested % increment) % increment);
+        const auto growth = aligned - aligned % 4096;
+        if (growth < missing || !growth)
+            return full;
+        // Never truncate on error. A timeout can mean the daemon is still
+        // finishing. On retry read the actual filesystem boundary again.
+        const auto offset = storage.image.size() - state.capacity;
+        if (offset <= 0)
+            return invalid;
+        if (::fallocate(backing, 0, offset + current, growth) || ::fsync(backing))
+            return errno == ENOSPC || errno == EDQUOT ? full : denied;
+        if (!storage.read(state) || !sameMount() || storage.filesystemSize(state) != current)
+            return invalid;
+        const auto target = current + growth;
+        const auto reply = storage.call(state.clear, filesystem, "Resize",
+                                        {qulonglong(target), QVariantMap{}}, true);
+        if (reply.type() != QDBusMessage::ReplyMessage)
+            return denied;
+        if (!storage.waitFor(state, [&] { return sameMount() && storage.filesystemSize(state) == target; }))
+            return invalid;
+    }
+    return full;
+}
+
 Result open(const QString &image, const QByteArray &passphrase, bool initialize)
 {
     Storage storage;
@@ -327,17 +496,24 @@ Result open(const QString &image, const QByteArray &passphrase, bool initialize)
     if (initialize && !image.endsWith("/hyprshelld/secret-folder/setup.luks"))
         return {"locked", {}, QObject::tr("Only a new Secret Folder can be initialized.")};
 
+    const auto original = storage.image.size();
+    const bool dynamic = !initialize && published(image);
+    if (dynamic)
+        allowGrowth(storage.image.handle(), original);
     const QVariantMap loopOptions{{"no-part-scan", true}};
     const QDBusReply<Path> attached = storage.call(root + "/Manager", manager, "LoopSetup",
         {QVariant::fromValue(QDBusUnixFileDescriptor(storage.image.handle())), loopOptions}, true);
     const auto device = attached.value().path();
     if (!attached.isValid() || device.isEmpty() || device == "/") {
-        if (storage.read(state) && state.backing.isEmpty())
+        if (storage.read(state) && state.backing.isEmpty()) {
+            if (dynamic)
+                trimTail(storage.image, image, original);
             return {"locked", {}, QObject::tr("Could not attach the Secret Folder image. Check storage permissions.")};
+        }
         return pending();
     }
     const auto abort = [&] {
-        auto result = storage.shutdown(device);
+        auto result = storage.shutdown(device, dynamic ? original : 0);
         if (result.state == "locked")
             result.error = QObject::tr("Could not open Secret Folder. Check the password and storage permissions.");
         return result;
@@ -360,6 +536,20 @@ Result open(const QString &image, const QByteArray &passphrase, bool initialize)
     }
     if (state.blank || !state.mount.isEmpty())
         return abort();
+    if (dynamic) {
+        const auto size = storage.filesystemSize(state);
+        const auto offset = storage.image.size() - state.capacity;
+        // Backups may contain holes where ext4 had unwritten blocks. Restore
+        // the reservation before allowing any writes to the filesystem.
+        if (!size || offset <= 0 || size > original - offset
+            || ::fallocate(storage.image.handle(), 0, 0, offset + size)
+            || ::fsync(storage.image.handle())) {
+            auto result = abort();
+            if (result.state == "locked")
+                result.error = QObject::tr("Could not verify or reserve space for Secret Folder. Check storage and free space.");
+            return result;
+        }
+    }
     const QVariantMap options{{"fstype", "ext4"}, {"options", "nodev,nosuid,noexec"}};
     const QDBusReply<QString> mounted = storage.call(clear, filesystem, "Mount", {options}, true);
     if (!mounted.isValid() || mounted.value().isEmpty()

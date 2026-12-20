@@ -8,6 +8,7 @@
 #include <QDBusMetaType>
 #include <QDBusUnixFileDescriptor>
 #include <QDBusVirtualObject>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QUuid>
@@ -22,6 +23,8 @@
 namespace Disk = HyprShelld::SecretDisk;
 
 namespace {
+constexpr qint64 MiB = 1024 * 1024;
+constexpr qint64 headerBytes = 16 * MiB;
 using Path = QDBusObjectPath;
 using Interfaces = QMap<QString, QVariantMap>;
 using Objects = QMap<Path, Interfaces>;
@@ -46,6 +49,9 @@ public:
     QByteArray key = QUuid::createUuid().toRfc4122() + '\0' + QUuid::createUuid().toRfc4122();
     bool attached = false, unlocked = false, formatted = false, mounted = false;
     bool busy = false, hold = false, mismatch = false;
+    qint64 fsBytes = 48 * MiB;
+    qint64 used = 0;
+    bool denied = false, uncertain = false, unknown = false;
     QStringList changes;
     bool unexpected = false, readHeader = false;
 
@@ -64,6 +70,7 @@ public:
             struct stat st{};
             ::stat(QFile::encodeName(mount).constData(), &st);
             all[clear][service + ".Block"] = {
+                {"Size", qulonglong(QFileInfo(image).size() - headerBytes)},
                 {"DeviceNumber", qulonglong(st.st_dev)}, {"CryptoBackingDevice", QVariant::fromValue(mismatch ? Path("/") : loop)},
                 {"IdUsage", formatted ? "filesystem" : ""}, {"IdType", formatted ? "ext4" : ""},
                 {"IdUUID", formatted ? "fixture" : ""}, {"IdLabel", formatted ? "HyprSecret" : ""}};
@@ -71,7 +78,8 @@ public:
                 QByteArrayList paths;
                 if (mounted)
                     paths.append(QFile::encodeName(mount) + '\0');
-                all[clear][service + ".Filesystem"] = {{"MountPoints", QVariant::fromValue(paths)}};
+                all[clear][service + ".Filesystem"] = {
+                    {"MountPoints", QVariant::fromValue(paths)}, {"TestAvailable", fsBytes - used}};
             }
         }
         return all;
@@ -86,6 +94,10 @@ public:
         const auto fail = [&] { return bus.send(msg.createErrorReply(QDBusError::Failed, "PRIVATE_ERROR")); };
         if (method == "GetManagedObjects")
             return reply({QVariant::fromValue(objects())});
+        if (method == "Get" && msg.interface() == "org.freedesktop.DBus.Properties" && msg.path() == clear.path()
+            && unlocked && formatted && args == QVariantList({service + ".Filesystem", "Size"})) {
+            return reply({QVariant::fromValue(QDBusVariant(qulonglong(unknown ? 0 : fsBytes)))});
+        }
         changes.append(method);
         const auto options = qdbus_cast<QVariantMap>(args.last());
         if (method == "LoopSetup" && msg.path() == manager.path() && !attached) {
@@ -112,6 +124,7 @@ public:
         }
         if (method == "Format" && msg.path() == clear.path() && unlocked && !formatted) {
             unexpected |= args[0] != "ext4" || !options.value("take-ownership").toBool() || options.value("label") != "HyprSecret";
+            fsBytes = QFileInfo(image).size() - headerBytes;
             formatted = true;
             return reply();
         }
@@ -119,6 +132,19 @@ public:
             unexpected |= options.value("options") != "nodev,nosuid,noexec";
             mounted = true;
             return reply({mount});
+        }
+        if (method == "Resize" && msg.path() == clear.path() && msg.interface() == service + ".Filesystem"
+            && unlocked && mounted && formatted) {
+            const auto size = args.first().toLongLong();
+            struct stat st{};
+            unexpected |= args.first().typeId() != QMetaType::ULongLong || !options.isEmpty()
+                || !msg.isInteractiveAuthorizationAllowed() || size <= fsBytes
+                || ::stat(QFile::encodeName(image).constData(), &st) || size > st.st_size - headerBytes
+                || st.st_blocks * 512 < size + headerBytes;
+            if (denied)
+                return fail();
+            fsBytes = size;
+            return uncertain ? fail() : reply();
         }
         unexpected |= options.contains("force") || options.contains("lazy") || msg.isInteractiveAuthorizationAllowed();
         if (method == "Unmount" && msg.path() == clear.path() && mounted) {
@@ -179,6 +205,9 @@ private slots:
 
     void init()
     {
+        disks.fsBytes = 48 * MiB;
+        disks.used = 0;
+        disks.unknown = disks.denied = disks.uncertain = false;
         disks.changes.clear();
         disks.attached = disks.unlocked = disks.formatted = disks.mounted = false;
         disks.unexpected = disks.busy = disks.hold = disks.mismatch = false;
@@ -280,6 +309,61 @@ private slots:
         QVERIFY(disks.changes.isEmpty());
     }
 
+    void growth()
+    {
+        const auto original = disks.image;
+        const auto restore = qScopeGuard([&] { disks.image = original; });
+        disks.image = directory.filePath("hyprshelld/secret-folder/documents.luks");
+        QVERIFY(QFile::copy(original, disks.image));
+        QVERIFY(QFile::resize(disks.image, 64 * MiB));
+        disks.formatted = true;
+        QCOMPARE(unlock().state, "open");
+        QVERIFY(QFileInfo(disks.image).size() >= 512 * MiB);
+        const auto reserve = [&](qint64 bytes) {
+            return run([&] { return Disk::ensureSpace(disks.image, disks.mount, bytes); });
+        };
+        QVERIFY(reserve(MiB).isEmpty());
+        QVERIFY(!disks.changes.contains("Resize"));
+        QVERIFY(!reserve(std::numeric_limits<qint64>::max()).isEmpty());
+        disks.mismatch = true;
+        QVERIFY(!reserve(50 * MiB).isEmpty());
+        disks.mismatch = false;
+        disks.unknown = true;
+        QVERIFY(!reserve(50 * MiB).isEmpty());
+        disks.unknown = false;
+        QVERIFY(!disks.changes.contains("Resize"));
+        disks.denied = true;
+        QVERIFY(!reserve(50 * MiB).isEmpty());
+        QCOMPARE(disks.fsBytes, 48 * MiB);
+        disks.denied = false;
+        disks.uncertain = true;
+        QVERIFY(!reserve(50 * MiB).isEmpty());
+        QVERIFY(disks.fsBytes >= 50 * MiB);
+        disks.uncertain = false;
+        QVERIFY(reserve(50 * MiB).isEmpty());
+        QCOMPARE(disks.changes.count("Resize"), 2);
+        disks.used = disks.fsBytes - 2 * MiB;
+        QVERIFY(reserve(5 * MiB).isEmpty());
+        QCOMPARE(disks.changes.count("Resize"), 3);
+        const auto grown = disks.fsBytes + headerBytes;
+        QVERIFY(grown > 64 * MiB);
+        QCOMPARE(lock().state, "locked");
+        QCOMPARE(QFileInfo(disks.image).size(), grown);
+        QCOMPARE(unlock().state, "open");
+        QVERIFY(reserve(5 * MiB).isEmpty());
+        QCOMPARE(disks.changes.count("Resize"), 3);
+        // Refuse to shorten the detached file when unexpected data exists
+        // beyond the verified filesystem boundary.
+        QFile file(disks.image);
+        QVERIFY(file.open(QIODevice::ReadWrite));
+        QVERIFY(file.seek(grown + MiB));
+        QCOMPARE(file.write("keep"), 4);
+        file.close();
+        QCOMPARE(lock().state, "locked");
+        QVERIFY(QFileInfo(disks.image).size() > grown + MiB);
+        QVERIFY(!disks.changes.contains("Format"));
+    }
+
     void controller()
     {
         using namespace HyprShelld;
@@ -300,12 +384,13 @@ private slots:
         QVERIFY(vault.available());
         const auto recovery = vault.generateRecovery();
         QVERIFY(!recovery.isEmpty());
-        vault.create(64, password, {}, false);
+        vault.create(password, {}, false);
         QVERIFY(!vault.busy() && !vault.error().isEmpty());
-        vault.create(64, password, recovery, false);
+        vault.create(password, recovery, false);
         QTRY_VERIFY_WITH_TIMEOUT(!vault.busy(), 60000);
         QCOMPARE(vault.state(), "locked");
         QVERIFY(!disks.attached);
+        QCOMPARE(disks.fsBytes + headerBytes, 512 * MiB);
         vault.unlock(password, false);
         QTRY_VERIFY_WITH_TIMEOUT(!vault.busy(), 30000);
         QCOMPARE(vault.state(), "open");
@@ -317,6 +402,27 @@ private slots:
         QTRY_VERIFY(!vault.busy());
         QCOMPARE(vault.items().size(), 1);
         QVERIFY(outside.exists());
+        QVERIFY(!disks.changes.contains("Resize"));
+        disks.used = disks.fsBytes - 1024;
+        QFile large(directory.filePath("large.txt"));
+        QVERIFY(large.open(QIODevice::WriteOnly));
+        QVERIFY(large.resize(3 * MiB));
+        large.close();
+        disks.denied = true;
+        vault.importFile(QUrl::fromLocalFile(large.fileName()));
+        QTRY_VERIFY(!vault.busy());
+        QVERIFY(!vault.error().isEmpty());
+        QCOMPARE(vault.items().size(), 1);
+        QVERIFY(!QFileInfo::exists(disks.mount + "/large.txt"));
+        disks.denied = false;
+        vault.importFile(QUrl::fromLocalFile(large.fileName()));
+        QTRY_VERIFY(!vault.busy());
+        QVERIFY(vault.error().isEmpty());
+        QCOMPARE(vault.items().size(), 2);
+        QCOMPARE(disks.changes.count("Resize"), 2);
+        QCOMPARE(disks.changes.count("Unlock"), 2);
+        QVERIFY(disks.fsBytes + headerBytes > 512 * MiB);
+        const auto grown = disks.fsBytes + headerBytes;
         disks.busy = true;
         vault.setDesktopVisible(false);
         QCOMPARE(vault.state(), "pending");
@@ -339,6 +445,7 @@ private slots:
         vault.backup(copy);
         QTRY_VERIFY_WITH_TIMEOUT(!vault.busy(), 10000);
         QVERIFY(vault.error().isEmpty());
+        QCOMPARE(QFileInfo(copy.toLocalFile()).size(), grown);
         vault.removeVault(password, false, {});
         QVERIFY(!vault.busy() && !vault.error().isEmpty());
         vault.removeVault(password, false, "DELETE");
@@ -356,6 +463,7 @@ private slots:
         QTRY_COMPARE(vault.state(), "locked");
         QVERIFY(!disks.attached);
         QCOMPARE(disks.changes.count("Format"), 1);
+        QCOMPARE(QFileInfo(disks.image).size(), grown);
     }
 };
 

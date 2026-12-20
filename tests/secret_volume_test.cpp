@@ -19,13 +19,16 @@ private slots:
         const auto recovery = SecretVolume::recoveryKey().toUtf8();
         const auto next = SecretVolume::recoveryKey().toUtf8();
         QVERIFY(!pass.isEmpty() && pass != recovery && next != pass);
-        QVERIFY(!SecretVolume::create(path, 64, "short", recovery, false).ok());
+        QVERIFY(!SecretVolume::create(path, "short", recovery, false).ok());
         QVERIFY(!QFile::exists(path));
-        const auto created = SecretVolume::create(path, 64, pass, recovery, false);
+        const auto created = SecretVolume::create(path, pass, recovery, false);
         QVERIFY2(created.ok(), qPrintable(created.error));
-        QCOMPARE(QFileInfo(path).size(), 64LL * 1024 * 1024);
+        QCOMPARE(QFileInfo(path).size(), 512LL * 1024 * 1024);
+        // An interrupted session may leave a sparse tail beyond the former
+        // setup limit. Recovery and password changes must still work.
+        QVERIFY(QFile::resize(path, 67LL << 30));
         QVERIFY(!created.hardware);
-        QVERIFY(!SecretVolume::create(path, 64, next, recovery, false).ok());
+        QVERIFY(!SecretVolume::create(path, next, recovery, false).ok());
         QVERIFY(SecretVolume::inspect(path).ok());
         QVERIFY(!SecretVolume::unlock(path, next, false).ok());
         QVERIFY(!SecretVolume::unlock(path, recovery, false).ok());

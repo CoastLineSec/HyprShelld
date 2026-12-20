@@ -15,7 +15,7 @@ struct Result {
 
 QString recoveryKey();
 bool validPassword(const QString &text);
-Result create(const QString &path, int sizeMiB, const QByteArray &password, const QByteArray &recovery, bool hardware);
+Result create(const QString &path, const QByteArray &password, const QByteArray &recovery, bool hardware);
 Result inspect(const QString &path);
 Result unlock(const QString &path, const QByteArray &password, bool recovery);
 Result changePassword(const QString &path, const QByteArray &current, const QByteArray &replacement, bool recovery);

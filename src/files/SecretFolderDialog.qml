@@ -79,7 +79,7 @@ ShellAppDialog {
         if (!submitButton.enabled || !submitButton.visible)
             return;
         if (confirming)
-            vault.create(capacity.value, newPassword.text, password.text, hardware.checked);
+            vault.create(newPassword.text, password.text, hardware.checked);
         else if (changing)
             vault.changePassword(password.text, newPassword.text, usingKey);
         else if (page === "restore")
@@ -216,19 +216,9 @@ ShellAppDialog {
                     Line {
                         text: qsTr("Store private documents in a local LUKS2 container. Files keeps them out of search, recent files and previews.")
                     }
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Line { text: qsTr("Reserved space (MiB)") }
-                        ShellSpinBox {
-                            id: capacity
-                            objectName: "secretCapacity"
-                            from: 64
-                            to: 65536
-                            stepSize: 64
-                            value: 512
-                            editable: true
-                            Accessible.name: qsTr("Reserved space in MiB")
-                        }
+                    Line {
+                        objectName: "secretGrowth"
+                        text: qsTr("Secret Folder grows automatically as you import files.")
                     }
                     ShellCheckBox {
                         id: hardware

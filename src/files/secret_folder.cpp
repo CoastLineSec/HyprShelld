@@ -185,14 +185,14 @@ QString SecretFolder::generateRecovery()
 
 void SecretFolder::forgetRecovery() { wipe(recovery_); }
 
-void SecretFolder::create(int sizeMiB, const QString &password, const QString &recovery, bool hardware)
+void SecretFolder::create(const QString &password, const QString &recovery, bool hardware)
 {
     if (recovery_.isEmpty() || recovery.toUtf8() != recovery_ || !SecretVolume::validPassword(password)) {
         fail(tr("Check your recovery key and enter a password of at least 12 characters."));
         return;
     }
     auto verified = std::exchange(recovery_, {});
-    start({"create", password.toUtf8(), std::move(verified), hardware, sizeMiB});
+    start({"create", password.toUtf8(), std::move(verified), hardware});
 }
 
 void SecretFolder::unlock(const QString &password, bool recovery) { start({"unlock", password.toUtf8(), {}, recovery}); }
@@ -210,21 +210,21 @@ void SecretFolder::removeVault(const QString &password, bool recovery, const QSt
     start({"remove", password.toUtf8(), {}, recovery});
 }
 
-void SecretFolder::backup(const QUrl &destination) { start({"backup", {}, {}, false, 0, destination}); }
+void SecretFolder::backup(const QUrl &destination) { start({"backup", {}, {}, false, destination}); }
 void SecretFolder::restoreBackup(const QUrl &source, const QString &recovery)
 {
-    start({"restore", recovery.toUtf8(), {}, false, 0, source});
+    start({"restore", recovery.toUtf8(), {}, false, source});
 }
-void SecretFolder::importFile(const QUrl &source) { start({"import", {}, {}, false, 0, source}); }
+void SecretFolder::importFile(const QUrl &source) { start({"import", {}, {}, false, source}); }
 void SecretFolder::exportFile(const QString &name, const QUrl &destination)
 {
-    start({"export", {}, {}, false, 0, destination, name});
+    start({"export", {}, {}, false, destination, name});
 }
 void SecretFolder::removeFile(const QString &name, const QString &version)
 {
-    start({"delete", {}, {}, false, 0, {}, name, version});
+    start({"delete", {}, {}, false, {}, name, version});
 }
-void SecretFolder::openFile(const QString &name) { start({"open", {}, {}, false, 0, {}, name}); }
+void SecretFolder::openFile(const QString &name) { start({"open", {}, {}, false, {}, name}); }
 
 void SecretFolder::start(Request request)
 {
@@ -345,7 +345,7 @@ SecretFolder::View SecretFolder::run(View view, Request request)
         if (QFileInfo::exists(stage) || QFileInfo(stage).isSymLink())
             return fail(tr("An unfinished setup exists. Refresh before trying again."));
         if (create) {
-            auto prepared = SecretVolume::create(stage, request.size, request.password, request.other, request.option);
+            auto prepared = SecretVolume::create(stage, request.password, request.other, request.option);
             if (!prepared.ok()) {
                 QFile::remove(stage);
                 return fail(prepared.error);
@@ -417,9 +417,16 @@ SecretFolder::View SecretFolder::run(View view, Request request)
         return pending();
     }
 
-    if (op == "import")
-        view.error = SecretDocuments::importFile(view.mount, request.url);
-    else if (op == "export")
+    if (op == "import") {
+        view.error = SecretDocuments::importFile(view.mount, request.url, [&](qint64 bytes) {
+            return SecretDisk::ensureSpace(image, view.mount, bytes);
+        });
+        if (!view.error.isEmpty()) {
+            const auto check = SecretDisk::inspect(image);
+            if (check.state != "open" || check.mount != view.mount || SecretPaths::activeMount() != view.mount)
+                return pending();
+        }
+    } else if (op == "export")
         view.error = SecretDocuments::exportFile(view.mount, request.name, request.url);
     else if (op == "delete")
         view.error = SecretDocuments::remove(view.mount, request.name, request.version);

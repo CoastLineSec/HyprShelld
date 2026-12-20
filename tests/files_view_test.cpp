@@ -176,8 +176,9 @@ private slots:
         auto *vault = window->findChild<QObject *>("testVault");
         QVERIFY(dialog && vault);
         QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
-        QTRY_VERIFY(item("secretCapacity"));
-        QCOMPARE(item("secretCapacity")->property("value").toInt(), 512);
+        QTRY_VERIFY(item("secretHardware"));
+        QVERIFY(item("secretGrowth"));
+        QVERIFY(!item("secretCapacity"));
         QVERIFY(!item("secretHardware")->property("checked").toBool());
         capture("secret-setup");
         click("secretSubmit");

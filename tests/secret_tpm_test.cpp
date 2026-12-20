@@ -88,7 +88,7 @@ private slots:
         const auto image = home.filePath("folder.luks");
         const auto password = SecretVolume::recoveryKey().toUtf8();
         const auto recovery = SecretVolume::recoveryKey().toUtf8();
-        const auto created = SecretVolume::create(image, 64, password, recovery, true);
+        const auto created = SecretVolume::create(image, password, recovery, true);
         QVERIFY2(created.ok(), qPrintable(created.error));
         QVERIFY(created.hardware && SecretVolume::inspect(image).hardware);
         QVERIFY(SecretVolume::unlock(image, password, false).ok());

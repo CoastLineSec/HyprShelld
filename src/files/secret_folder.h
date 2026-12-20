@@ -36,7 +36,7 @@ public:
     Q_INVOKABLE void setDesktopVisible(bool visible);
     Q_INVOKABLE QString generateRecovery();
     Q_INVOKABLE void forgetRecovery();
-    Q_INVOKABLE void create(int sizeMiB, const QString &password, const QString &recovery, bool hardware);
+    Q_INVOKABLE void create(const QString &password, const QString &recovery, bool hardware);
     Q_INVOKABLE void unlock(const QString &password, bool recovery);
     Q_INVOKABLE void changePassword(const QString &password, const QString &replacement, bool recovery);
     Q_INVOKABLE void removeVault(const QString &password, bool recovery, const QString &confirmation);
@@ -70,7 +70,6 @@ private:
         QByteArray password{};
         QByteArray other{};
         bool option = false;
-        int size = 0;
         QUrl url{};
         QString name{};
         QString version{};

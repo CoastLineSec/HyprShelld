@@ -17,5 +17,6 @@ bool available();
 Result inspect(const QString &image);
 Result open(const QString &image, const QByteArray &passphrase, bool initialize);
 Result close(const QString &image);
+QString ensureSpace(const QString &image, const QString &mount, qint64 bytes);
 
 } // namespace HyprShelld::SecretDisk

@@ -18,6 +18,7 @@
 namespace HyprShelld::SecretVolume {
 namespace {
 constexpr qint64 MiB = 1024 * 1024;
+constexpr qint64 initialBytes = 512 * MiB;
 constexpr int Recovery = 1;
 constexpr auto Type = "hyprshelld-secret-folder";
 Result failed(const char *message) { return {QObject::tr(message), {}, false}; }
@@ -54,7 +55,7 @@ struct Image {
         struct stat st{};
         if (fd < 0 || ::fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 || st.st_uid != ::geteuid()
             || (st.st_mode & 0777) != 0600 || !localFilesystem(fd)
-            || (!create && (st.st_size < 64 * MiB || st.st_size > 65536 * MiB)))
+            || (!create && (st.st_size < 64 * MiB || st.st_size % 512)))
             return false;
         const auto file = QByteArray("/proc/self/fd/") + QByteArray::number(fd);
         if (crypt_init(&device, file.constData()) < 0)
@@ -133,10 +134,10 @@ QString recoveryKey()
     return groups.join('-');
 }
 
-Result create(const QString &path, int sizeMiB, const QByteArray &password, const QByteArray &recovery, bool hardware)
+Result create(const QString &path, const QByteArray &password, const QByteArray &recovery, bool hardware)
 {
-    if (sizeMiB < 64 || sizeMiB > 65536 || !valid(password) || recovery.size() != 71 || password == recovery)
-        return failed("Check the size, password and recovery key.");
+    if (!valid(password) || recovery.size() != 71 || password == recovery)
+        return failed("Check the password and recovery key.");
     Image image;
     if (hardware) {
         auto secret = randomBytes();
@@ -153,8 +154,8 @@ Result create(const QString &path, int sizeMiB, const QByteArray &password, cons
         return unavailable();
     if (!image.open(path, true))
         return invalid();
-    // Reserve the full space so an ordinary write cannot exhaust a sparse backing file.
-    if (::posix_fallocate(image.fd, 0, qint64(sizeMiB) * MiB))
+    // Format only the initial allocation. Later imports can extend the filesystem online.
+    if (::posix_fallocate(image.fd, 0, initialBytes))
         return failed("Cannot reserve space for the encrypted folder. Check available storage.");
     crypt_params_luks2 params{};
     params.label = "HyprSecret";

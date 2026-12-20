@@ -91,6 +91,39 @@ private slots:
         QCOMPARE(SecretDocuments::list(f.mount).items.first().toMap()["name"], "東京 été.txt");
     }
 
+    void reserveOnlyValidatedImports()
+    {
+        Fixture f;
+        QVERIFY(f.init());
+        const QByteArray data(533111, 'a');
+        QVERIFY(writeFile(f.original, data));
+        const auto source = QUrl::fromLocalFile(f.original);
+        const auto link = f.home.filePath("link.txt");
+        QVERIFY(QFile::link(f.original, link));
+        QList<qint64> requests;
+        QString error = QStringLiteral("Insufficient space");
+        const auto reserve = [&](qint64 size) {
+            requests.append(size);
+            return error;
+        };
+        QVERIFY(!SecretDocuments::importFile(f.mount, QUrl::fromLocalFile(link), reserve).isEmpty());
+        QVERIFY(!SecretDocuments::importFile(f.mount, QUrl::fromLocalFile(f.home.path()), reserve).isEmpty());
+        QVERIFY(requests.isEmpty());
+        QCOMPARE(SecretDocuments::importFile(f.mount, source, reserve), error);
+        QCOMPARE(requests, QList<qint64>{data.size()});
+        QVERIFY(!QFileInfo::exists(f.document));
+        QCOMPARE(readFile(f.original), data);
+
+        requests.clear();
+        error.clear();
+        QVERIFY(SecretDocuments::importFile(f.mount, source, reserve).isEmpty());
+        QCOMPARE(requests, QList<qint64>{data.size()});
+        QVERIFY(!SecretDocuments::importFile(f.mount, source, reserve).isEmpty());
+        QCOMPARE(requests.size(), 1);
+        QCOMPARE(readFile(f.document), data);
+        QCOMPARE(readFile(f.original), data);
+    }
+
     void refuseLinksAndNonFiles()
     {
         Fixture f;
@@ -209,6 +242,42 @@ private slots:
         QVERIFY(SecretDocuments::remove(f.mount, "0", entries.items.first().toMap()["version"].toString()).isEmpty());
         QVERIFY(SecretDocuments::importFile(f.mount, QUrl::fromLocalFile(f.original)).isEmpty());
         QCOMPARE(readFile(f.document), "preserved");
+    }
+
+    void sparseEncryptedBackup()
+    {
+        Fixture f;
+        QVERIFY(f.init());
+        const auto image = f.storage + "/documents.luks";
+        const auto restored = f.storage + "/restore.luks";
+        const auto saved = QUrl::fromLocalFile(f.copy);
+        constexpr qint64 size = 67LL << 30;
+        constexpr qint64 offset = (65LL << 30) + 77;
+        const QByteArray header("LUKS\xba\xbe\0\2", 8);
+        const QByteArray payload(300123, 'x');
+        QFile input(image);
+        QVERIFY(input.open(QIODevice::WriteOnly | QIODevice::NewOnly));
+        QCOMPARE(input.write(header), header.size());
+        QVERIFY(input.seek(offset));
+        QCOMPARE(input.write(payload), payload.size());
+        QVERIFY(input.resize(size));
+        input.close();
+        QVERIFY(SecretDocuments::backup(image, saved).isEmpty());
+        QVERIFY(SecretDocuments::stageBackup(saved, restored).isEmpty());
+        for (const auto &path : {f.copy, restored}) {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            struct stat st{};
+            QVERIFY(!::fstat(file.handle(), &st));
+            QCOMPARE(st.st_size, size);
+            QVERIFY(st.st_blocks * 512 < (8LL << 20));
+            QCOMPARE(file.read(header.size()), header);
+            QVERIFY(file.seek(offset - 1));
+            QCOMPARE(file.read(1), QByteArray(1, '\0'));
+            QCOMPARE(file.read(payload.size()), payload);
+            QVERIFY(file.seek(size - 1));
+            QCOMPARE(file.read(1), QByteArray(1, '\0'));
+        }
     }
 
     void encryptedBackups()

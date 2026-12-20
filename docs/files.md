@@ -36,15 +36,12 @@ Secret Folder is off by default. Go to **Files settings → Privacy · Secret
 Folder**, turn on **Enable Secret Folder** and choose **Set up or open
 Secret Folder…**. You need local storage, UDisks2 and ext4 support.
 
-1. Reserve space for one encrypted container. The default is 512 MiB.
-   Choose between 64 MiB and 64 GiB. Encryption and filesystem data use
-   part of that space.
-2. Use the default password protection, or select **Require this TPM 2.0
+1. Use the default password protection, or select **Require this TPM 2.0
    as well as a password** if available. This binds normal unlock to this
    machine. A TPM reset or replacement requires your recovery key.
-3. Select **Next**. Write down the recovery key offline and keep it separate
+2. Select **Next**. Write down the recovery key offline and keep it separate
    from your computer and backups. Anyone with this key can unlock the folder.
-4. Enter the full key again, including dashes. Set and confirm a separate
+3. Enter the full key again, including dashes. Set and confirm a separate
    password of at least 12 characters. Choose **Create**, then **Unlock**.
    Test recovery with a disposable document before relying on the folder.
 
@@ -52,6 +49,25 @@ Open the folder again through **More actions → Unlock Secret Folder…**.
 The sidebar shortcut appears while unlocked. To keep it visible while
 locked, turn on **Show shortcut when locked**. Hiding it leaves the
 container’s existence and size visible to other tools.
+
+### How storage grows
+
+Creating Secret Folder reserves 512 MiB. Files automatically adds space
+when an import needs it, including in folders created with an earlier
+version. There is no capacity to select. Files reuses space freed by
+deletions inside the folder. Deleting a document does not shrink the
+encrypted filesystem.
+
+While unlocked, the container is a sparse file. Other tools may show a
+large **apparent size**. Check **size on disk** for actual usage.
+Growth requires a local filesystem that supports sparse files and space
+reservation. Files reserves space before expanding ext4 and keeps a
+margin of free space on the host drive. If growth fails, the original
+stays in place. Check free space and storage permissions, then retry.
+
+Automatic growth runs during **Import…**. External editors writing
+directly to the open folder can only use the space already available
+inside it.
 
 ### Work with private documents
 
