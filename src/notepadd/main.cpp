@@ -10,8 +10,13 @@
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
+#include <QSocketNotifier>
 #include <QTextStream>
 #include <QTimer>
+
+#include <csignal>
+#include <sys/signalfd.h>
+#include <unistd.h>
 
 namespace HyprShelld {
 namespace {
@@ -152,7 +157,19 @@ int main(int argc, char **argv)
     if (argc != 2 || QByteArrayView(argv[1]) != "--run-service")
         return command(argc, argv);
 
+    // Have the GUI thread flush pending edits on a normal session stop.
+    // Mask the signal before Qt starts its worker threads.
+    sigset_t stopSignals;
+    sigemptyset(&stopSignals);
+    sigaddset(&stopSignals, SIGTERM);
+    if (::sigprocmask(SIG_BLOCK, &stopSignals, nullptr))
+        return 1;
+    const int stopFd = ::signalfd(-1, &stopSignals, SFD_CLOEXEC | SFD_NONBLOCK);
+    if (stopFd < 0)
+        return 1;
     QGuiApplication application(argc, argv);
+    QSocketNotifier stop(stopFd, QSocketNotifier::Read);
+    QObject::connect(&stop, &QSocketNotifier::activated, &application, [&] { application.exit(); });
     application.setApplicationName("io.github.CoastLineSec.HyprShelld.Notepadd");
     application.setDesktopFileName(application.applicationName());
     application.setApplicationDisplayName("Notepadd");
@@ -166,6 +183,11 @@ int main(int argc, char **argv)
         return 1;
 
     EditorTabs tabs;
+    QObject::connect(&application, &QCoreApplication::aboutToQuit, &tabs, &EditorTabs::flushRecovery);
+    QObject::connect(&application, &QGuiApplication::applicationStateChanged, &tabs, [&](Qt::ApplicationState state) {
+        if (state != Qt::ApplicationActive && tabs.recoveryPending())
+            tabs.flushRecovery();
+    });
     QQmlApplicationEngine engine;
     QObject::connect(&authority, &ApplicationAvailabilityObserver::changed, &application, [&] {
         if (!engine.rootObjects().isEmpty() || !authority.state().available)
@@ -174,6 +196,7 @@ int main(int argc, char **argv)
             application.exit(1);
             return;
         }
+        tabs.startRecovery();
         engine.setInitialProperties({{"tabs", QVariant::fromValue(&tabs)}});
         engine.loadFromModule("HyprShelld.Notepadd", "Main");
         if (engine.rootObjects().isEmpty())
@@ -186,7 +209,10 @@ int main(int argc, char **argv)
             application.exit(1);
     });
     authority.start();
-    return application.exec();
+    const auto result = application.exec();
+    stop.setEnabled(false);
+    ::close(stopFd);
+    return result;
 }
 
 #include "main.moc"

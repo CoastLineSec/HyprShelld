@@ -1,0 +1,34 @@
+#pragma once
+
+#include <QByteArray>
+#include <QMap>
+#include <QString>
+
+struct sqlite3;
+
+namespace HyprShelld {
+
+// One writer per local user, even if two graphical sessions are running.
+class DraftStore final {
+public:
+    using Records = QMap<qint64, QByteArray>;
+    static constexpr int maxDrafts = 24;
+
+    DraftStore() = default;
+    ~DraftStore();
+    Q_DISABLE_COPY_MOVE(DraftStore)
+
+    static QString directoryPath();
+    bool open(Records &records, bool &enabled, qint64 &selected);
+    bool isOpen() const { return db_ != nullptr; }
+    // Empty values retire individual drafts. Disabling removes all copies
+    // in the same transaction as the preference change.
+    bool commit(const Records &changes, bool enabled, qint64 selected);
+
+private:
+    void close();
+    sqlite3 *db_ = nullptr;
+    int directory_ = -1;
+};
+
+} // namespace HyprShelld

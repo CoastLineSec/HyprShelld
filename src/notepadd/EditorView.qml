@@ -13,7 +13,7 @@ FocusScope {
     readonly property var note: tabs.current
     readonly property var page: pages.count > tabs.currentIndex ? pages.itemAt(tabs.currentIndex) : null
     readonly property var editor: page?.editor ?? null
-    readonly property bool dialogOpen: ask.visible || replace.visible || openDialog.visible || saveDialog.visible
+    readonly property bool dialogOpen: ask.visible || replace.visible || openDialog.visible || saveDialog.visible || preferences.visible
     readonly property bool ready: enabled && !dialogOpen
     readonly property string message: tabs.error || note.error
     property bool wordWrap: true
@@ -46,7 +46,7 @@ FocusScope {
         if (dialogOpen)
             return false;
         if (!tabs.modified)
-            return true;
+            return tabs.discardRecovery();
         closeMode = EditorView.Window;
         reviewNext(0);
         return false;
@@ -73,7 +73,10 @@ FocusScope {
         const i = tabs.nextModified(start);
         if (i === -1) {
             closeMode = EditorView.None;
-            closeRequested();
+            if (tabs.discardRecovery())
+                closeRequested();
+            else
+                Qt.callLater(focusEditor);
         } else {
             selectTab(i);
             ask.open();
@@ -97,8 +100,8 @@ FocusScope {
 
     function save(copy) {
         tabs.clearError();
-        if (copy || !note.fileUrl.toString()) {
-            saveDialog.selectedFile = note.fileUrl;
+        if (copy || note.originalChanged || !note.fileUrl.toString()) {
+            saveDialog.selectedFile = note.originalChanged ? "" : note.fileUrl;
             saveDialog.open();
         } else {
             finishSave(note.save());
@@ -155,6 +158,7 @@ FocusScope {
     Shortcut { sequence: "Ctrl+Tab"; enabled: root.ready; onActivated: root.selectTab((root.tabs.currentIndex + 1) % root.tabs.count) }
     Shortcut { sequence: "Ctrl+Shift+Tab"; enabled: root.ready; onActivated: root.selectTab((root.tabs.currentIndex + root.tabs.count - 1) % root.tabs.count) }
     Shortcut { sequences: [StandardKey.Find]; enabled: root.ready; onActivated: root.showFind() }
+    Shortcut { sequence: "Ctrl+,"; enabled: root.ready; onActivated: preferences.open() }
     Shortcut { sequence: "F3"; enabled: root.ready && root.finding; onActivated: root.find(false) }
     Shortcut { sequence: "Shift+F3"; enabled: root.ready && root.finding; onActivated: root.find(true) }
     Shortcut { sequence: "Escape"; enabled: root.ready && root.finding; onActivated: { root.finding = false; root.focusEditor(); } }
@@ -179,6 +183,72 @@ FocusScope {
         options: FileDialog.DontConfirmOverwrite
         onAccepted: root.chooseDestination(selectedFile)
         onRejected: root.cancelClose()
+    }
+
+    ShellAppDialog {
+        id: preferences
+        objectName: "preferencesDialog"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(416, root.width - 24)
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape
+        title: qsTr("Preferences")
+        readonly property bool changed: recovery.checked !== root.tabs.recoveryEnabled
+        property bool failed: false
+        onAboutToShow: {
+            failed = false;
+            recovery.checked = root.tabs.recoveryEnabled;
+        }
+        onClosed: Qt.callLater(root.focusEditor)
+        contentItem: ColumnLayout {
+            spacing: 12
+            ShellSwitch {
+                id: recovery
+                objectName: "recoverDrafts"
+                Layout.fillWidth: true
+                text: qsTr("Recover unsaved drafts")
+                onToggled: preferences.failed = false
+            }
+            Label {
+                Layout.fillWidth: true
+                text: recovery.checked
+                    ? qsTr("Keep a local copy of unsaved edits and reopen them after an interruption. Your files change only when you save.")
+                    : preferences.changed
+                        ? qsTr("Turning off recovery deletes local draft copies. Open edits stay in the editor until you save or discard them.")
+                        : qsTr("Unsaved edits are kept in memory and will be lost if Notepadd closes unexpectedly.")
+                color: ShellTheme.onSurfaceMuted
+                wrapMode: Text.Wrap
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: preferences.failed
+                text: root.tabs.recoveryError || qsTr("Could not change draft recovery. Try again.")
+                color: ShellTheme.error
+                wrapMode: Text.Wrap
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                ShellButton {
+                    objectName: "cancelPreferences"
+                    visible: preferences.changed
+                    text: qsTr("Cancel")
+                    onClicked: preferences.reject()
+                }
+                ShellButton {
+                    objectName: "applyPreferences"
+                    text: !preferences.changed ? qsTr("Done") : recovery.checked ? qsTr("Turn On") : qsTr("Turn Off")
+                    highlighted: true
+                    onClicked: {
+                        if (!preferences.changed || root.tabs.setRecoveryEnabled(recovery.checked))
+                            preferences.close();
+                        else
+                            preferences.failed = true;
+                    }
+                }
+            }
+        }
     }
 
     ShellAppDialog {
@@ -260,7 +330,7 @@ FocusScope {
         ToolTip.visible: hovered
         ToolTip.delay: 500
         font.pixelSize: 14
-        horizontalPadding: 10
+        horizontalPadding: root.width < 480 ? 6 : 10
     }
 
     ColumnLayout {
@@ -312,6 +382,13 @@ FocusScope {
                 checked: root.finding
                 onClicked: { if (root.finding) { root.finding = false; root.focusEditor(); } else root.showFind(); }
             }
+            Tool {
+                objectName: "preferences"
+                text: "⚙"
+                font.pixelSize: 19
+                hint: qsTr("Preferences (Ctrl+,)")
+                onClicked: preferences.open()
+            }
         }
 
         RowLayout {
@@ -347,8 +424,8 @@ FocusScope {
                             Item { Layout.preferredWidth: 4 }
                             Rectangle {
                                 visible: tab.note.modified
-                                width: 8
-                                height: 8
+                                implicitWidth: 8
+                                implicitHeight: 8
                                 radius: 4
                                 color: ShellTheme.primary
                                 Accessible.name: qsTr("Unsaved changes")
@@ -397,15 +474,25 @@ FocusScope {
         }
 
         RowLayout {
-            visible: root.message.length > 0
+            id: feedback
+            readonly property bool recoveryFailed: !root.message && root.tabs.recoveryError.length > 0
+            visible: root.message.length > 0 || recoveryFailed || root.note.originalChanged
             Label {
+                objectName: "documentMessage"
                 Layout.fillWidth: true
-                text: root.message
+                text: root.message || root.tabs.recoveryError || qsTr("The original changed, is unavailable or has another draft. Choose Save As to keep this version.")
                 textFormat: Text.PlainText
-                color: ShellTheme.error
+                color: root.message || root.tabs.recoveryError ? ShellTheme.error : ShellTheme.accentText
                 wrapMode: Text.Wrap
             }
-            Tool { text: "×"; hint: qsTr("Dismiss"); onClicked: root.tabs.clearError() }
+            Tool { visible: root.message.length > 0; text: "×"; hint: qsTr("Dismiss"); onClicked: root.tabs.clearError() }
+            Tool {
+                objectName: "retryRecovery"
+                visible: feedback.recoveryFailed
+                text: qsTr("Retry")
+                hint: qsTr("Retry draft recovery")
+                onClicked: { root.tabs.flushRecovery(); root.focusEditor(); }
+            }
         }
 
         Rectangle {
@@ -433,12 +520,23 @@ FocusScope {
         RowLayout {
             Layout.leftMargin: 8
             Layout.rightMargin: 8
-            spacing: 15
+            spacing: root.width < 540 ? 8 : 15
             component Status: Label { color: ShellTheme.onSurfaceMuted; font.pixelSize: 12 }
             Status { text: root.page?.location ?? "" }
             Status { visible: root.width > 560; text: root.note.text.length === 1 ? qsTr("1 character") : qsTr("%1 characters").arg(root.note.text.length) }
             Item { Layout.fillWidth: true }
-            Status { visible: root.note.modified; color: ShellTheme.accentText; text: qsTr("Unsaved") }
+            Status {
+                objectName: "draftStatus"
+                visible: root.note.modified
+                color: ShellTheme.accentText
+                text: {
+                    if (!root.tabs.recoveryEnabled || root.tabs.recoveryError)
+                        return qsTr("Unsaved");
+                    if (root.tabs.recoveryPending)
+                        return qsTr("Saving draft…");
+                    return root.note.recovered ? qsTr("Recovered draft") : qsTr("Draft saved locally");
+                }
+            }
             Status { text: "UTF-8" }
             Status { text: root.note.lineEnding }
         }

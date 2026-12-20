@@ -1,9 +1,12 @@
 #pragma once
 
 #include "text_document.h"
+#include "draft_store.h"
 
 #include <QAbstractListModel>
 #include <QPoint>
+#include <QSet>
+#include <QTimer>
 
 namespace HyprShelld {
 
@@ -14,6 +17,9 @@ class EditorTabs final : public QAbstractListModel {
     Q_PROPERTY(QObject *current READ current NOTIFY currentChanged)
     Q_PROPERTY(bool modified READ modified NOTIFY modifiedChanged)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
+    Q_PROPERTY(bool recoveryEnabled READ recoveryEnabled NOTIFY recoveryChanged)
+    Q_PROPERTY(bool recoveryPending READ recoveryPending NOTIFY recoveryChanged)
+    Q_PROPERTY(QString recoveryError READ recoveryError NOTIFY recoveryChanged)
 
 public:
     explicit EditorTabs(QObject *parent = nullptr);
@@ -25,6 +31,13 @@ public:
     TextDocument *current() const { return documents_.value(index_); }
     bool modified() const;
     QString error() const { return error_; }
+    void startRecovery();
+    bool recoveryEnabled() const { return recoveryEnabled_; }
+    bool recoveryPending() const { return !pending_.isEmpty(); }
+    QString recoveryError() const { return recoveryError_; }
+    Q_INVOKABLE bool setRecoveryEnabled(bool enabled);
+    Q_INVOKABLE bool flushRecovery();
+    Q_INVOKABLE bool discardRecovery();
 
     Q_INVOKABLE void newTab();
     Q_INVOKABLE bool openFile(const QUrl &url);
@@ -41,15 +54,30 @@ signals:
     void currentChanged();
     void modifiedChanged();
     void errorChanged();
+    void recoveryChanged();
 
 private:
     bool hasRoom();
     int indexOf(const QUrl &url) const;
     void append(TextDocument *note);
     bool fail(const QString &message);
+    void scheduleRecovery(TextDocument *doc);
+    bool forgetDraft(TextDocument *doc);
+    bool reportRecovery(const QString &error = {});
+    bool openStore();
     QList<TextDocument *> documents_;
     int index_ = -1;
     QString error_;
+    DraftStore store_;
+    QTimer idle_, deadline_;
+    bool started_ = false;
+    bool recoveryEnabled_ = true;
+    QString recoveryError_;
+    QString restoreWarning_;
+    int retained_ = 0;
+    qint64 nextId_ = 1;
+    QHash<TextDocument *, qint64> stored_;
+    QSet<TextDocument *> pending_;
 };
 
 } // namespace HyprShelld

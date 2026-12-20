@@ -73,12 +73,21 @@ class NotepaddViewTest final : public QObject {
         return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray{};
     }
 
-private slots:
-    void init()
+    void capture(const QString &filename)
     {
-        QVERIFY(folder.isValid());
-        QVERIFY(QDir::setCurrent(folder.path()));
+        const QString dir = qEnvironmentVariable("NOTEPADD_CAPTURES");
+        if (!dir.isEmpty()) {
+            QTest::qWait(70);
+            QVERIFY(window->grabWindow().save(QDir(dir).filePath(filename)));
+        }
+    }
+
+    void restartEditor()
+    {
+        engine.reset();
+        tabs.reset();
         tabs = std::make_unique<EditorTabs>();
+        tabs->startRecovery();
         engine = std::make_unique<QQmlApplicationEngine>();
         engine->addImportPath(NOTEPADD_QML_PATH);
         engine->setInitialProperties({{"tabs", QVariant::fromValue(tabs.get())}});
@@ -89,6 +98,16 @@ private slots:
         view = window->findChild<QObject *>("view");
         QVERIFY(view);
         QVERIFY(QTest::qWaitForWindowActive(window));
+    }
+
+private slots:
+    void init()
+    {
+        QVERIFY(folder.isValid());
+        QVERIFY(QDir::setCurrent(folder.path()));
+        const auto state = folder.filePath(QString::fromLatin1(QTest::currentTestFunction()));
+        QVERIFY(qputenv("XDG_STATE_HOME", state.toUtf8()));
+        restartEditor();
     }
 
     void cleanup()
@@ -156,16 +175,122 @@ private slots:
         QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
         QTRY_COMPARE(tabs->rowCount(), 2);
         type("beta");
+        QVERIFY(tabs->flushRecovery());
         QVERIFY(!window->close());
         click("discardChanges");
         click("cancelClose");
         QCOMPARE(tabs->rowCount(), 2);
         QCOMPARE(tabs->nextModified(0), 0);
         QCOMPARE(tabs->nextModified(1), 1);
+        restartEditor();
+        QCOMPARE(tabs->rowCount(), 2);
+        tabs->setCurrentIndex(0);
+        QCOMPARE(tabs->current()->text(), "alpha");
+        tabs->setCurrentIndex(1);
+        QCOMPARE(tabs->current()->text(), "beta");
         QVERIFY(!window->close());
         click("discardChanges");
         click("discardChanges");
         QTRY_VERIFY(window->property("finished").toBool());
+        restartEditor();
+        QCOMPARE(tabs->rowCount(), 1);
+        QVERIFY(!tabs->modified());
+        QVERIFY(tabs->current()->text().isEmpty());
+    }
+
+    void recoveryPreferenceRequiresConfirmation()
+    {
+        type("draft");
+        QVERIFY(tabs->recoveryEnabled());
+        QTRY_VERIFY(item("draftStatus"));
+        QTRY_COMPARE(item("draftStatus")->property("text").toString(), "Draft saved locally");
+        window->resize(420, 340);
+        click("preferences");
+        click("recoverDrafts");
+        QVERIFY(tabs->recoveryEnabled());
+        QVERIFY(!window->close());
+        click("cancelPreferences");
+        QVERIFY(tabs->recoveryEnabled());
+        restartEditor();
+        QCOMPARE(tabs->current()->text(), "draft");
+        QTest::keyClick(window, Qt::Key_Comma, Qt::ControlModifier);
+        QTRY_VERIFY(item("recoverDrafts"));
+        capture("preferences.png");
+        click("recoverDrafts");
+        click("applyPreferences");
+        QVERIFY(!tabs->recoveryEnabled());
+        QCOMPARE(tabs->current()->text(), "draft");
+        QVERIFY(tabs->modified());
+        QTRY_VERIFY(item("draftStatus"));
+        QCOMPARE(item("draftStatus")->property("text").toString(), "Unsaved");
+        restartEditor();
+        QVERIFY(!tabs->recoveryEnabled());
+        QVERIFY(tabs->current()->text().isEmpty());
+        type("new");
+        click("preferences");
+        click("recoverDrafts");
+        click("applyPreferences");
+        QVERIFY(tabs->recoveryEnabled());
+        QTRY_COMPARE(item("draftStatus")->property("text").toString(), "Draft saved locally");
+        restartEditor();
+        QVERIFY(tabs->recoveryEnabled());
+        QCOMPARE(tabs->current()->text(), "new");
+    }
+
+    void retryAfterStorageBecomesAvailable()
+    {
+        const auto blocked = file("blocked", "placeholder").toLocalFile();
+        QVERIFY(!blocked.isEmpty());
+        QVERIFY(qputenv("XDG_STATE_HOME", blocked.toUtf8()));
+        restartEditor();
+        window->resize(420, 340);
+        type("temporary");
+        QTRY_VERIFY(item("retryRecovery") && item("documentMessage") && item("draftStatus"));
+        QCOMPARE(item("draftStatus")->property("text").toString(), "Unsaved");
+        QVERIFY(QFile::rename(blocked, blocked + ".old"));
+        click("retryRecovery");
+        QTRY_VERIFY(!item("retryRecovery"));
+        QTRY_COMPARE(item("draftStatus")->property("text").toString(), "Draft saved locally");
+        restartEditor();
+        QCOMPARE(tabs->current()->text(), "temporary");
+        QVERIFY(tabs->current()->recovered());
+    }
+
+    void recoveredDraftWithChangedOriginalUsesSaveAs()
+    {
+        const auto path = file("Trail notes.txt", "Field notes\n");
+        open(path);
+        const QString draft = "Saturday, 20 December\n\nThe first snow settled on the ridge overnight.\n"
+                              "Take the north trail past the lookout and follow the creek.\n\n"
+                              "Before leaving\n\n  Pack the field recorder\n  Bring the spare batteries\n";
+        QTRY_VERIFY(item("editor0"));
+        QVERIFY(item("editor0")->setProperty("text", draft));
+        QCOMPARE(tabs->current()->text(), draft);
+        QTRY_VERIFY(!tabs->recoveryPending());
+        QCOMPARE(read(path), "Field notes\n");
+        file("Trail notes.txt", "Other edits\n");
+        restartEditor();
+        QVERIFY(tabs->current()->originalChanged());
+        QTRY_VERIFY(item("editor0") && item("documentMessage") && item("draftStatus"));
+        QCOMPARE(item("editor0")->property("text").toString(), draft);
+        QCOMPARE(item("draftStatus")->property("text").toString(), "Recovered draft");
+        QVERIFY(item("documentMessage")->property("text").toString().contains("Save As"));
+        capture("recovered.png");
+        click("save");
+        auto *dialog = window->findChild<QObject *>("saveDialog");
+        QVERIFY(dialog);
+        QTRY_VERIFY(dialog->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(dialog, "reject"));
+        QTRY_VERIFY(!view->property("dialogOpen").toBool());
+        restartEditor();
+        QCOMPARE(tabs->current()->text(), draft);
+        const auto copy = QUrl::fromLocalFile(folder.filePath("recovered.txt"));
+        QVERIFY(QMetaObject::invokeMethod(view, "chooseDestination", Q_ARG(QUrl, copy)));
+        QCOMPARE(read(copy), draft.toUtf8());
+        QCOMPARE(read(path), "Other edits\n");
+        QVERIFY(!item("documentMessage"));
+        restartEditor();
+        QVERIFY(!tabs->modified());
     }
 
     void cancelledSaveAsKeepsChanges()
@@ -315,9 +440,9 @@ private slots:
             QVERIFY(!image.isNull());
             if (!dir.isEmpty())
                 QVERIFY(image.save(QDir(dir).filePath(style + ".png")));
-            window->resize(420, 350);
+            window->resize(420, 340);
             QTest::qWait(30);
-            for (const auto *name : {"save", "saveAs", "open", "find", "wrap", "newTab"}) {
+            for (const auto *name : {"save", "saveAs", "open", "find", "wrap", "newTab", "preferences"}) {
                 auto *button = item(name);
                 QVERIFY2(button, name);
                 const auto rect = button->mapRectToScene(button->boundingRect());

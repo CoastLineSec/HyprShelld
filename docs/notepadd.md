@@ -33,6 +33,7 @@ for exact, case-sensitive text within the current document and wraps around.
 | Find | Ctrl+F |
 | Next / previous match | F3 / Shift+F3 |
 | Close Find | Esc |
+| Preferences | Ctrl+, |
 | Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab |
 | Close tab / quit | Ctrl+W / Ctrl+Q |
 
@@ -49,7 +50,42 @@ and reopen the original to inspect the other version.
 
 When quitting, review each modified tab. **Cancel** leaves all tabs open,
 including those marked for discard. Files already saved remain saved.
-Unsaved text lives in memory. Save before logging out or restarting.
+Saving, discarding, or undoing back to the original text removes that tab’s
+recovery copy.
+
+## Recover unsaved edits
+
+**Recover unsaved drafts** is on by default. Notepadd keeps a private local
+copy of changed tabs, including untitled ones. A draft is separate from the
+file you opened. Only **Save** or **Save As…** changes a file.
+
+Notepadd backs up edits after about half a second of inactivity, every
+three seconds while you keep typing, and when you switch away from the app.
+**Draft saved locally** means the copy is up to date. The tab’s dot stays
+until you save the file or undo your changes. A sudden interruption can lose
+edits made since the last completed backup.
+
+Open Notepadd after an interruption to resume the tabs marked **Recovered
+draft**. If the original changed, disappeared or has another draft, choose
+**Save As…** and give the recovered version a different name. The original
+stays intact.
+
+If a backup fails, keep the editor open. Check available space and permissions,
+close another running session of Notepadd if needed, then choose **Retry**.
+You can also save a separate file. Recovery accepts up to 4 MiB of UTF-8 text
+per tab so you can trim a large paste before saving to the normal 2 MiB limit.
+
+### Control local storage
+
+Open **Preferences** with the gear or **Ctrl+,**. Clear **Recover unsaved
+drafts** and confirm **Turn Off** to remove stored recovery copies. Open
+edits stay in memory. To resume automatic backups, select the option and
+choose **Turn On**.
+
+Draft text and original paths stay in `$XDG_STATE_HOME/hyprshelld/notepadd/`
+(usually `~/.local/state/hyprshelld/notepadd/`). Only your user account has
+ordinary file access. Notepadd does not encrypt these copies or upload them.
+For sensitive work, turn off recovery before typing.
 
 ## Supported files
 

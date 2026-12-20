@@ -4645,6 +4645,11 @@ qt_add_executable(hyprshelld-notepadd-document-test notepadd_document_test.cpp)
 target_link_libraries(hyprshelld-notepadd-document-test PRIVATE hyprshelld-notepadd-core Qt6::Test)
 add_test(NAME notepadd-document COMMAND hyprshelld-notepadd-document-test)
 
+qt_add_executable(hyprshelld-notepadd-recovery-test notepadd_recovery_test.cpp)
+target_link_libraries(hyprshelld-notepadd-recovery-test PRIVATE hyprshelld-notepadd-core Qt6::Test SQLite3::SQLite3)
+add_test(NAME notepadd-recovery COMMAND hyprshelld-notepadd-recovery-test)
+set_tests_properties(notepadd-recovery PROPERTIES TIMEOUT 40)
+
 qt_add_executable(hyprshelld-notepadd-launch-test notepadd_launch_test.cpp)
 target_link_libraries(hyprshelld-notepadd-launch-test PRIVATE hyprshelld-application-gate Qt6::Test Qt6::DBus)
 target_compile_definitions(hyprshelld-notepadd-launch-test PRIVATE

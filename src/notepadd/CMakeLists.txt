@@ -1,7 +1,8 @@
 qt_add_library(hyprshelld-notepadd-core STATIC
-    text_document.cpp text_document.h editor_tabs.cpp editor_tabs.h)
+    text_document.cpp text_document.h editor_tabs.cpp editor_tabs.h
+    draft_store.cpp draft_store.h)
 target_include_directories(hyprshelld-notepadd-core PUBLIC "${PROJECT_SOURCE_DIR}/src")
-target_link_libraries(hyprshelld-notepadd-core PUBLIC Qt6::Core PRIVATE Qt6::Quick)
+target_link_libraries(hyprshelld-notepadd-core PUBLIC Qt6::Core PRIVATE Qt6::Quick SQLite3::SQLite3)
 
 qt_add_executable(hyprshelld-notepadd main.cpp)
 qt_add_qml_module(hyprshelld-notepadd

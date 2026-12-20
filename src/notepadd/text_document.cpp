@@ -1,16 +1,20 @@
 #include "text_document.h"
 
+#include "draft_store.h"
 #include "files/local_filesystem.h"
 #include "files/secret_paths.h"
 
+#include <QDataStream>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QStringDecoder>
 #include <QTemporaryFile>
 
 #include <cerrno>
 #include <cstdio>
 #include <fcntl.h>
+#include <limits.h>
 #include <linux/openat2.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -19,6 +23,9 @@
 namespace HyprShelld {
 namespace {
 constexpr qsizetype maxBytes = 2 * 1024 * 1024;
+constexpr qsizetype maxDraftText = 4 * 1024 * 1024;
+constexpr quint8 draftVersion = 1;
+enum DraftFlag : quint8 { Signature = 1, CrLf = 2, Conflict = 4 };
 constexpr auto bom = "\xef\xbb\xbf";
 
 QString changed()
@@ -33,7 +40,7 @@ QString tooLarge()
 
 QString unsupported()
 {
-    return TextDocument::tr("Choose a local text file outside the Secret Folder, without symbolic links.");
+    return TextDocument::tr("Choose a local file outside the Secret Folder and recovery folder, without symbolic links.");
 }
 
 bool plainText(const QString &text)
@@ -60,6 +67,12 @@ bool sameFile(const struct stat &left, const struct stat &right)
     return left.st_dev == right.st_dev && left.st_ino == right.st_ino;
 }
 
+bool validPath(const QString &path)
+{
+    return path.startsWith('/') && !path.contains(QChar::Null) && path == QDir::cleanPath(path)
+        && QFile::decodeName(QFile::encodeName(path)) == path;
+}
+
 // Keep the parent directory pinned while reading, staging and replacing a file.
 class Target {
 public:
@@ -68,9 +81,9 @@ public:
         if (!url.isValid() || !url.isLocalFile() || !url.authority().isEmpty() || url.hasQuery() || url.hasFragment())
             return;
         path = url.toLocalFile();
-        if (!path.startsWith('/') || path.contains(QChar::Null) || path != QDir::cleanPath(path)
-            || QFile::decodeName(QFile::encodeName(path)) != path || QUrl::fromLocalFile(path) != url
-            || SecretPaths::protectedPath(path))
+        const auto recovery = DraftStore::directoryPath();
+        if (!validPath(path) || QUrl::fromLocalFile(path) != url || SecretPaths::protectedPath(path)
+            || (!recovery.isEmpty() && (path == recovery || path.startsWith(recovery + '/'))))
             return;
 
         const QFileInfo info(path);
@@ -119,7 +132,11 @@ void TextDocument::setText(const QString &text)
         return;
     text_ = text;
     const bool previous = modified_;
-    modified_ = text_ != savedText_;
+    modified_ = originalChanged_ || text_ != savedText_;
+    if (recovered_ && !modified_) {
+        recovered_ = false;
+        emit recoveryChanged();
+    }
     emit textChanged();
     if (previous != modified_)
         emit modifiedChanged();
@@ -142,15 +159,23 @@ bool TextDocument::fail(const QString &reason)
     return false;
 }
 
-void TextDocument::accept(const QUrl &url, const QString &text, const QList<quint64> &version, bool bom, bool crlf)
+void TextDocument::accept(const QUrl &url, const QString &text, const QList<quint64> &version,
+                          bool bom, bool crlf, const TextDocument *original)
 {
     const bool contentChanged = text != text_;
     const bool pathChanged = fileUrl_ != url;
     const bool wasModified = modified_;
+    const bool wasRecovered = recovered_;
+    const bool wasChanged = originalChanged_;
     const bool endingChanged = crlf_ != crlf;
     fileUrl_ = url;
-    text_ = savedText_ = text;
-    modified_ = false;
+    originalChanged_ = original && original->version_ != version;
+    text_ = text;
+    savedText_ = original ? original->text_ : text;
+    if (originalChanged_)
+        savedText_.clear();
+    modified_ = originalChanged_ || text_ != savedText_;
+    recovered_ = modified_;
     version_ = version;
     bom_ = bom;
     crlf_ = crlf;
@@ -161,10 +186,87 @@ void TextDocument::accept(const QUrl &url, const QString &text, const QList<quin
     }
     if (contentChanged)
         emit textChanged();
-    if (wasModified)
+    if (wasModified != modified_)
         emit modifiedChanged();
+    if (wasRecovered != recovered_ || wasChanged != originalChanged_)
+        emit recoveryChanged();
     if (endingChanged)
         emit lineEndingChanged();
+}
+
+QByteArray TextDocument::draft() const
+{
+    // Allow recovery of an oversized paste so the user can trim it before saving.
+    if (!modified_ || text_.size() > maxDraftText || !plainText(text_))
+        return {};
+    const auto path = fileUrl_.toLocalFile().toUtf8();
+    const auto value = text_.toUtf8();
+    if (path.size() > PATH_MAX + NAME_MAX || value.size() > maxDraftText)
+        return {};
+
+    const quint8 flags = (bom_ ? Signature : 0) | (crlf_ ? CrLf : 0) | (originalChanged_ ? Conflict : 0);
+    QByteArray bytes;
+    QDataStream stream(&bytes, QIODevice::WriteOnly);
+    stream << draftVersion << flags << quint16(path.size()) << quint32(value.size());
+    for (auto part : version_)
+        stream << part;
+    stream.writeRawData(path.constData(), path.size());
+    stream.writeRawData(value.constData(), value.size());
+    return stream.status() == QDataStream::Ok ? bytes : QByteArray{};
+}
+
+void TextDocument::requireSaveAs()
+{
+    if (recovered_ && !originalChanged_) {
+        originalChanged_ = true;
+        savedText_.clear();
+        emit recoveryChanged();
+    }
+}
+
+bool TextDocument::restoreDraft(const QByteArray &bytes)
+{
+    if (bytes.size() > maxDraftBytes)
+        return false;
+    QDataStream stream(bytes);
+    quint8 schema{}, flags{};
+    quint16 pathSize{};
+    quint32 textSize{};
+    stream >> schema >> flags >> pathSize >> textSize;
+    if (stream.status() != QDataStream::Ok || schema != draftVersion || flags & ~(Signature | CrLf | Conflict)
+        || pathSize > PATH_MAX + NAME_MAX || textSize > maxDraftText || (!pathSize && (flags || !textSize)))
+        return false;
+
+    // Read fixed-width fields only. Never allocate from a length in a damaged file.
+    QList<quint64> version;
+    if (pathSize) {
+        version.resize(7);
+        for (auto &part : version)
+            stream >> part;
+        if (stream.status() != QDataStream::Ok || version[2] > maxBytes
+            || version[4] >= 1000000000 || version[6] >= 1000000000)
+            return false;
+    }
+    if (stream.device()->bytesAvailable() != pathSize + textSize)
+        return false;
+    const auto body = QByteArrayView(bytes).sliced(stream.device()->pos());
+    const auto path = body.first(pathSize);
+    const auto url = pathSize ? QUrl::fromLocalFile(QString::fromUtf8(path)) : QUrl{};
+    if (pathSize && (!validPath(url.toLocalFile()) || url.toLocalFile().toUtf8() != path))
+        return false;
+    QStringDecoder decoder(QStringDecoder::Utf8,
+                           QStringConverter::Flag::Stateless | QStringConverter::Flag::ConvertInitialBom);
+    const QString text = decoder.decode(body.sliced(pathSize));
+    if (decoder.hasError() || !plainText(text))
+        return false;
+
+    // Reuse normal file checks. A missing or unsafe source leaves an empty
+    // version, which cannot match a named draft's saved revision.
+    TextDocument original;
+    if (pathSize && !(flags & Conflict))
+        original.open(url);
+    accept(url, text, version, flags & Signature, flags & CrLf, &original);
+    return true;
 }
 
 void TextDocument::newDocument()
@@ -232,7 +334,7 @@ bool TextDocument::saveAs(const QUrl &url, bool overwrite)
     const bool ownFile = !fileUrl_.isEmpty() && (url == fileUrl_
         || (target.exists && !::lstat(QFile::encodeName(fileUrl_.toLocalFile()), &current)
             && sameFile(target.initial, current)));
-    if (ownFile && (!target.exists || version_ != versionOf(target.initial)))
+    if (ownFile && (originalChanged_ || !target.exists || version_ != versionOf(target.initial)))
         return fail(changed());
     if (target.exists && !ownFile && !overwrite)
         return fail(tr("A file already exists here. Confirm replacement or choose another name."));

@@ -123,6 +123,160 @@ private slots:
         QCOMPARE(QFileInfo(dir.filePath("blank")).size(), 0);
     }
 
+    void untitledDraft()
+    {
+        TextDocument doc;
+        QVERIFY(doc.draft().isNull());
+        const auto text = QStringLiteral("\ufeffField notes\u00a0— 🦋\n\n\tFriday\n");
+        doc.setText(text);
+        TextDocument restored;
+        QSignalSpy recovery(&restored, &TextDocument::recoveryChanged);
+        QVERIFY(restored.restoreDraft(doc.draft()));
+        QVERIFY(restored.recovered());
+        QVERIFY(restored.modified());
+        QVERIFY(!restored.originalChanged());
+        QVERIFY(restored.fileUrl().isEmpty());
+        QCOMPARE(restored.text(), text);
+        QCOMPARE(recovery.size(), 1);
+        restored.setText({});
+        QVERIFY(!restored.recovered());
+        QVERIFY(!restored.modified());
+        QVERIFY(restored.draft().isNull());
+        QCOMPARE(recovery.size(), 2);
+    }
+
+    void namedDraft_data() { retainsFormat_data(); }
+
+    void namedDraft()
+    {
+        QFETCH(QByteArray, signature);
+        QFETCH(QByteArray, separator);
+        QFETCH(bool, trailing);
+        QTemporaryDir dir;
+        const auto path = dir.filePath("R&D #1 – 猫.txt");
+        const auto url = QUrl::fromLocalFile(path);
+        const auto original = signature + "first" + separator + "second" + (trailing ? separator : QByteArray{});
+        QVERIFY(put(path, original));
+        TextDocument doc;
+        QVERIFY(doc.open(url));
+        const auto saved = doc.text();
+        doc.setText("new " + saved);
+        const auto bytes = doc.draft();
+        TextDocument restored;
+        QVERIFY(restored.restoreDraft(bytes));
+        QCOMPARE(restored.fileUrl(), url);
+        QCOMPARE(restored.lineEnding(), doc.lineEnding());
+        QCOMPARE(restored.text(), doc.text());
+        QVERIFY(restored.modified());
+        QVERIFY(restored.recovered());
+        QVERIFY(!restored.originalChanged());
+        QCOMPARE(readFile(path), original);
+        restored.setText(saved);
+        QVERIFY(!restored.modified());
+        QVERIFY(!restored.recovered());
+        QVERIFY(restored.restoreDraft(bytes));
+        QVERIFY(restored.save());
+        QVERIFY(!restored.modified());
+        QVERIFY(!restored.recovered());
+        QVERIFY(restored.draft().isNull());
+        QCOMPARE(readFile(path), QByteArray(original).insert(signature.size(), "new "));
+
+        // A crash after a successful save can leave the old recovery copy.
+        TextDocument stale;
+        QVERIFY(stale.restoreDraft(bytes));
+        QVERIFY(stale.originalChanged());
+        QVERIFY(!stale.save());
+    }
+
+    void changedOriginal_data()
+    {
+        QTest::addColumn<QString>("change");
+        QTest::newRow("replacement") << QStringLiteral("replace");
+        QTest::newRow("removed") << QStringLiteral("remove");
+        QTest::newRow("symlink") << QStringLiteral("link");
+    }
+
+    void changedOriginal()
+    {
+        QFETCH(QString, change);
+        QTemporaryDir dir;
+        const auto path = dir.filePath("note");
+        const auto other = dir.filePath("other");
+        const auto url = QUrl::fromLocalFile(path);
+        QVERIFY(put(path, "\xef\xbb\xbf" "one\r\ntwo"));
+        QVERIFY(put(other, "external"));
+        TextDocument doc;
+        QVERIFY(doc.open(url));
+        doc.setText({});
+        QVERIFY(QFile::remove(path));
+        if (change == "replace")
+            QVERIFY(QFile::rename(other, path));
+        else if (change == "link")
+            QVERIFY(QFile::link(other, path));
+        TextDocument restored;
+        QVERIFY(restored.restoreDraft(doc.draft()));
+        QCOMPARE(restored.fileUrl(), url);
+        QVERIFY(restored.text().isEmpty());
+        QVERIFY(restored.modified());
+        QVERIFY(restored.recovered());
+        QVERIFY(restored.originalChanged());
+        QVERIFY(!restored.save());
+        restored.setText("external");
+        QVERIFY(restored.modified());
+        restored.setText("rescue\n");
+        TextDocument again;
+        QVERIFY(again.restoreDraft(restored.draft()));
+        QVERIFY(again.originalChanged());
+        QVERIFY(!again.saveAs(url, true));
+        if (change == "remove")
+            QVERIFY(!QFileInfo::exists(path));
+        else
+            QCOMPARE(readFile(path), "external");
+        const auto copy = dir.filePath("copy");
+        QVERIFY(again.saveAs(QUrl::fromLocalFile(copy)));
+        QCOMPARE(readFile(copy), "\xef\xbb\xbf" "rescue\r\n");
+        QVERIFY(!again.modified());
+        QVERIFY(!again.recovered());
+        QVERIFY(!again.originalChanged());
+    }
+
+    void damagedDraftIsRejected()
+    {
+        QTemporaryDir dir;
+        const auto path = dir.filePath("note");
+        QVERIFY(put(path, "original"));
+        TextDocument doc;
+        QVERIFY(doc.open(QUrl::fromLocalFile(path)));
+        doc.setText("unsaved");
+        const auto bytes = doc.draft();
+        TextDocument other;
+        other.setText("keep");
+        for (qsizetype length = 0; length < bytes.size(); ++length)
+            QVERIFY(!other.restoreDraft(bytes.first(length)));
+        QVERIFY(!other.restoreDraft(bytes + "extra"));
+        QVERIFY(!other.restoreDraft(QByteArray(bytes).replace(0, 1, "\xff")));
+        QVERIFY(!other.restoreDraft(QByteArray(bytes).replace(bytes.size() - 1, 1, "\xff")));
+        QVERIFY(!other.restoreDraft(QByteArray(TextDocument::maxDraftBytes + 1, 'x')));
+        QVERIFY(other.fileUrl().isEmpty());
+        QVERIFY(!other.recovered());
+        QVERIFY(other.modified());
+        QCOMPARE(other.text(), "keep");
+        QCOMPARE(readFile(path), "original");
+    }
+
+    void draftSizeLimit()
+    {
+        TextDocument doc;
+        doc.setText(QString(2 * 1024 * 1024, u'Ω'));
+        TextDocument recovered;
+        QVERIFY(recovered.restoreDraft(doc.draft()));
+        QCOMPARE(recovered.text(), doc.text());
+        doc.setText(doc.text() + "x");
+        QVERIFY(doc.draft().isNull());
+        doc.setText(QString(1, QChar(0xd800)));
+        QVERIFY(doc.draft().isNull());
+    }
+
     void rejectsUnsafeReads_data()
     {
         QTest::addColumn<QByteArray>("data");
@@ -234,6 +388,31 @@ private slots:
         QCOMPARE(readFile(path), QByteArray("original"));
         QVERIFY(doc.saveAs(QUrl::fromLocalFile(dir.filePath("copy"))));
         QCOMPARE(readFile(dir.filePath("copy")), QByteArray("unsaved"));
+    }
+
+    void excludesRecoveryStorage()
+    {
+        QTemporaryDir dir;
+        const auto previous = qgetenv("XDG_STATE_HOME");
+        const auto restore = qScopeGuard([&] {
+            if (previous.isNull())
+                qunsetenv("XDG_STATE_HOME");
+            else
+                qputenv("XDG_STATE_HOME", previous);
+        });
+        QVERIFY(dir.isValid());
+        QVERIFY(qputenv("XDG_STATE_HOME", QFile::encodeName(dir.path())));
+        const auto recovery = dir.filePath("hyprshelld/notepadd");
+        QVERIFY(QDir().mkpath(recovery));
+        const auto path = recovery + "/drafts.sqlite3";
+        QVERIFY(put(path, "private"));
+        TextDocument doc;
+        doc.setText("unsaved");
+        QVERIFY(!doc.open(QUrl::fromLocalFile(path)));
+        QVERIFY(!doc.saveAs(QUrl::fromLocalFile(path), true));
+        QVERIFY(!doc.saveAs(QUrl::fromLocalFile(path + "-journal")));
+        QCOMPARE(readFile(path), "private");
+        QVERIFY(doc.saveAs(QUrl::fromLocalFile(recovery + "-notes")));
     }
 
     void excludesPrivateMount()

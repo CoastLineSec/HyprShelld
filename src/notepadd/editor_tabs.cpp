@@ -9,7 +9,185 @@ namespace HyprShelld {
 
 EditorTabs::EditorTabs(QObject *parent) : QAbstractListModel(parent)
 {
+    idle_.setInterval(500);
+    deadline_.setInterval(3000);
+    for (auto *timer : {&idle_, &deadline_}) {
+        timer->setSingleShot(true);
+        connect(timer, &QTimer::timeout, this, &EditorTabs::flushRecovery);
+    }
     newTab();
+}
+
+bool EditorTabs::reportRecovery(const QString &error)
+{
+    recoveryError_ = error.isEmpty() ? restoreWarning_ : error;
+    emit recoveryChanged();
+    return error.isEmpty();
+}
+
+void EditorTabs::startRecovery()
+{
+    if (started_)
+        return;
+    started_ = true;
+    openStore();
+}
+
+bool EditorTabs::openStore()
+{
+    if (store_.isOpen())
+        return true;
+    DraftStore::Records records;
+    qint64 selected = 0;
+    if (!store_.open(records, recoveryEnabled_, selected))
+        return reportRecovery(tr("Cannot open private draft storage. Check permissions or close another session, then retry."));
+    if (!recoveryEnabled_)
+        pending_.clear();
+
+    // Retry may run after the user started typing. Keep those tabs, too.
+    auto *focus = current();
+    const bool blank = rowCount() == 1 && !modified() && focus->fileUrl().isEmpty();
+    for (const auto &[id, bytes] : records.asKeyValueRange()) {
+        nextId_ = id + 1;
+        auto *doc = new TextDocument(this);
+        if (rowCount() >= DraftStore::maxDrafts || !doc->restoreDraft(bytes)) {
+            delete doc;
+            ++retained_;
+            restoreWarning_ = tr("Some drafts could not be restored. Their local copies were kept.");
+            continue;
+        }
+        // An existing tab may have independent edits if storage became
+        // available after startup. Show both versions, without two writers.
+        if (indexOf(doc->fileUrl()) >= 0)
+            doc->requireSaveAs();
+        stored_.insert(doc, id);
+        append(doc);
+        if (blank && stored_.size() == 1) {
+            closeTab(0);
+            focus = doc;
+        }
+        if (blank && id == selected)
+            focus = doc;
+    }
+    setCurrentIndex(documents_.indexOf(focus));
+    return reportRecovery();
+}
+
+void EditorTabs::scheduleRecovery(TextDocument *doc)
+{
+    if (!started_ || !recoveryEnabled_ || !doc->modified())
+        return;
+    const bool first = pending_.isEmpty();
+    pending_.insert(doc);
+    idle_.start();
+    if (!deadline_.isActive())
+        deadline_.start();
+    if (first)
+        emit recoveryChanged();
+}
+
+bool EditorTabs::flushRecovery()
+{
+    idle_.stop();
+    deadline_.stop();
+    if (!started_)
+        return true;
+    if (!openStore())
+        return false;
+    if (!recoveryEnabled_ || pending_.isEmpty())
+        return reportRecovery();
+
+    DraftStore::Records changes;
+    auto ids = stored_;
+    bool full = false;
+    for (auto *doc : documents_) {
+        if (!pending_.contains(doc))
+            continue;
+        if (!doc->modified()) {
+            if (ids.contains(doc))
+                changes.insert(ids.take(doc), {});
+            continue;
+        }
+        const auto bytes = doc->draft();
+        if (bytes.isEmpty())
+            continue;
+        if (!ids.contains(doc)) {
+            if (ids.size() + retained_ >= DraftStore::maxDrafts) {
+                full = true;
+                continue;
+            }
+            ids.insert(doc, nextId_++);
+        }
+        changes.insert(ids.value(doc), bytes);
+    }
+    if (!changes.isEmpty() && !store_.commit(changes, true, ids.value(current())))
+        return reportRecovery(tr("Could not update local drafts. Check available space and retry."));
+    stored_ = ids;
+    // An oversized paste in one tab must not stop recovery in the others.
+    for (auto *doc : documents_)
+        if (!doc->modified() || changes.contains(stored_.value(doc)))
+            pending_.remove(doc);
+    if (full)
+        return reportRecovery(tr("Recovery is full. Save a tab to a file and retry."));
+    if (!pending_.isEmpty())
+        return reportRecovery(tr("A draft exceeds 4 MiB or contains unsupported text. Its latest changes are not backed up."));
+    return reportRecovery();
+}
+
+bool EditorTabs::forgetDraft(TextDocument *doc)
+{
+    if (stored_.contains(doc) && !store_.commit({{stored_.value(doc), {}}}, true, stored_.value(current()))) {
+        if (!doc->modified())
+            pending_.insert(doc);
+        return reportRecovery(tr("Could not remove a local draft. Check storage and retry."));
+    }
+    stored_.remove(doc);
+    pending_.remove(doc);
+    if (pending_.isEmpty() && store_.isOpen())
+        reportRecovery();
+    return true;
+}
+
+bool EditorTabs::discardRecovery()
+{
+    DraftStore::Records removed;
+    for (auto id : stored_)
+        removed.insert(id, {});
+    if (!removed.isEmpty() && !store_.commit(removed, true, 0))
+        return reportRecovery(tr("Could not remove local drafts. Check storage and retry."));
+    stored_.clear();
+    pending_.clear();
+    return reportRecovery();
+}
+
+bool EditorTabs::setRecoveryEnabled(bool enabled)
+{
+    if (!openStore())
+        return false;
+    if (enabled == recoveryEnabled_)
+        return true;
+    // Make enabling and the first set of snapshots one atomic operation.
+    DraftStore::Records changes;
+    QHash<TextDocument *, qint64> ids;
+    if (enabled) {
+        for (auto *doc : documents_) {
+            if (!doc->modified())
+                continue;
+            const auto bytes = doc->draft();
+            if (bytes.isEmpty())
+                return reportRecovery(tr("Resolve drafts over 4 MiB or with unsupported text before turning recovery on."));
+            ids.insert(doc, nextId_);
+            changes.insert(nextId_++, bytes);
+        }
+    }
+    if (!store_.commit(changes, enabled, ids.value(current())))
+        return reportRecovery(tr("Could not change draft recovery. Check storage and retry."));
+    recoveryEnabled_ = enabled;
+    stored_ = std::move(ids);
+    pending_.clear();
+    restoreWarning_.clear();
+    retained_ = 0;
+    return reportRecovery();
 }
 
 int EditorTabs::rowCount(const QModelIndex &parent) const
@@ -90,12 +268,17 @@ void EditorTabs::clearError()
 
 bool EditorTabs::hasRoom()
 {
-    return documents_.size() < 24 || fail(tr("Close a tab before opening another document."));
+    return documents_.size() < DraftStore::maxDrafts || fail(tr("Close a tab before opening another document."));
 }
 
 void EditorTabs::append(TextDocument *note)
 {
     connect(note, &TextDocument::modifiedChanged, this, &EditorTabs::modifiedChanged);
+    connect(note, &TextDocument::textChanged, this, [this, note] { scheduleRecovery(note); });
+    connect(note, &TextDocument::modifiedChanged, this, [this, note] {
+        if (!note->modified())
+            forgetDraft(note);
+    });
     const int index = rowCount();
     beginInsertRows({}, index, index);
     documents_.append(note);
@@ -165,11 +348,14 @@ void EditorTabs::closeTab(int index)
 {
     if (index < 0 || index >= rowCount() || rowCount() == 1)
         return;
+    if (!forgetDraft(documents_.at(index)))
+        return;
     beginRemoveRows({}, index, index);
     auto *doc = documents_.takeAt(index);
     if (index < index_ || index_ == rowCount())
         --index_;
     endRemoveRows();
+    doc->disconnect(this);
     doc->deleteLater();
     emit countChanged();
     emit currentChanged();
