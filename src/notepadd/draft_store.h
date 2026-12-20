@@ -8,6 +8,13 @@ struct sqlite3;
 
 namespace HyprShelld {
 
+struct CodePreferences {
+    int width = 4;
+    bool spaces = true;
+    bool autoIndent = true;
+    bool operator==(const CodePreferences &) const = default;
+};
+
 // One writer per local user, even if two graphical sessions are running.
 class DraftStore final {
 public:
@@ -21,6 +28,8 @@ public:
     static QString directoryPath();
     bool open(Records &records, bool &enabled, qint64 &selected);
     bool isOpen() const { return db_ != nullptr; }
+    CodePreferences codePreferences() const;
+    bool setCodePreferences(CodePreferences prefs);
     // Empty values retire individual drafts. Disabling removes all copies
     // in the same transaction as the preference change.
     bool commit(const Records &changes, bool enabled, qint64 selected);

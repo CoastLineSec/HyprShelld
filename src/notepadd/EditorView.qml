@@ -16,8 +16,9 @@ FocusScope {
     property bool pendingPadSave: false
     readonly property var page: pages.count > tabs.currentIndex ? pages.itemAt(tabs.currentIndex) : null
     readonly property var editor: page?.editor ?? null
+    readonly property bool coding: page?.codeMode ?? false
     readonly property bool dialogOpen: ask.visible || replace.visible || openDialog.visible || saveDialog.visible
-        || preferences.visible || confirmPad.visible || padUnsaved.visible
+        || preferences.visible || confirmPad.visible || padUnsaved.visible || jump.visible || options.visible
     readonly property bool ready: enabled && !dialogOpen
     readonly property string message: tabs.error || note.error
     property bool wordWrap: true
@@ -67,6 +68,13 @@ FocusScope {
     function selectTab(i) {
         tabs.currentIndex = i;
         Qt.callLater(focusEditor);
+    }
+
+    function toggleCode() {
+        if (!ready || !page)
+            return;
+        page.codeMode = !coding;
+        focusEditor();
     }
 
     function requestClose(): bool {
@@ -194,6 +202,8 @@ FocusScope {
     Shortcut { sequence: "Ctrl+Shift+Tab"; enabled: root.ready; onActivated: root.selectTab((root.tabs.currentIndex + root.tabs.count - 1) % root.tabs.count) }
     Shortcut { sequences: [StandardKey.Find]; enabled: root.ready; onActivated: root.showFind() }
     Shortcut { sequence: "Ctrl+,"; enabled: root.ready; onActivated: preferences.open() }
+    Shortcut { sequence: "F9"; enabled: root.ready; autoRepeat: false; onActivated: root.toggleCode() }
+    Shortcut { sequence: "Ctrl+G"; enabled: root.ready && root.coding; onActivated: jump.open() }
     Shortcut { sequence: "F3"; enabled: root.ready && root.finding; onActivated: root.find(false) }
     Shortcut { sequence: "Shift+F3"; enabled: root.ready && root.finding; onActivated: root.find(true) }
     Shortcut { sequence: "Escape"; enabled: root.ready && root.finding; onActivated: { root.finding = false; root.focusEditor(); } }
@@ -293,6 +303,65 @@ FocusScope {
         }
     }
 
+    CodeOptions {
+        id: options
+        tabs: root.tabs
+        page: root.page
+        onClosed: Qt.callLater(root.focusEditor)
+    }
+
+    ShellAppDialog {
+        id: jump
+        objectName: "goToLine"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(352, root.width - 24)
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape
+        title: qsTr("Go to Line")
+        onOpened: {
+            lineInput.text = String(root.page.line);
+            lineInput.forceActiveFocus();
+            lineInput.selectAll();
+        }
+        onClosed: Qt.callLater(root.focusEditor)
+
+        function submit() {
+            if (lineInput.acceptableInput && root.page.goTo(Number(lineInput.text)))
+                accept();
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 12
+            Label {
+                text: qsTr("Line number (1–%1)").arg(root.page?.total ?? 1)
+                color: ShellTheme.onSurfaceMuted
+            }
+            ShellTextField {
+                id: lineInput
+                objectName: "lineInput"
+                Layout.fillWidth: true
+                Accessible.name: qsTr("Line number")
+                inputMethodHints: Qt.ImhDigitsOnly
+                validator: RegularExpressionValidator { regularExpression: /[0-9]{1,8}/ }
+                onAccepted: jump.submit()
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                ShellButton { text: qsTr("Cancel"); onClicked: jump.reject() }
+                ShellButton {
+                    objectName: "jumpToLine"
+                    text: qsTr("Go")
+                    highlighted: true
+                    enabled: lineInput.acceptableInput && Number(lineInput.text) >= 1
+                        && Number(lineInput.text) <= (root.page?.total ?? 1)
+                    onClicked: jump.submit()
+                }
+            }
+        }
+    }
+
     ShellAppDialog {
         id: preferences
         objectName: "preferencesDialog"
@@ -337,7 +406,13 @@ FocusScope {
                 wrapMode: Text.Wrap
             }
             RowLayout {
-                Layout.alignment: Qt.AlignRight
+                ShellToolButton {
+                    objectName: "codePreferences"
+                    visible: !preferences.changed
+                    text: qsTr("Code Mode…")
+                    onClicked: { preferences.close(); options.open(); }
+                }
+                Item { Layout.fillWidth: true }
                 ShellButton {
                     objectName: "cancelPreferences"
                     visible: preferences.changed
@@ -497,8 +572,14 @@ FocusScope {
                 objectName: "wrap"
                 text: qsTr("Wrap")
                 hint: qsTr("Wrap long lines")
-                checked: root.wordWrap
-                onClicked: { root.wordWrap = !root.wordWrap; root.focusEditor(); }
+                checked: root.coding ? root.page.codeWrap : root.wordWrap
+                onClicked: {
+                    if (root.coding)
+                        root.page.codeWrap = !root.page.codeWrap;
+                    else
+                        root.wordWrap = !root.wordWrap;
+                    root.focusEditor();
+                }
             }
             Tool {
                 objectName: "find"
@@ -578,6 +659,13 @@ FocusScope {
                         onClicked: root.requestTabClose(tab.index)
                     }
                 }
+            }
+            Tool {
+                objectName: "toggleCode"
+                text: root.width < 580 ? "</>" : qsTr("Code Mode")
+                checked: root.coding
+                hint: qsTr("Toggle Code Mode (F9)")
+                onClicked: root.toggleCode()
             }
             Tool {
                 objectName: "openScratchPad"
@@ -663,10 +751,28 @@ FocusScope {
         RowLayout {
             Layout.leftMargin: 8
             Layout.rightMargin: 8
-            spacing: root.width < 540 ? 8 : 15
+            spacing: root.width < 620 ? 6 : 12
             component Status: Label { color: ShellTheme.onSurfaceMuted; font.pixelSize: 12 }
-            Status { text: root.page?.location ?? "" }
-            Status { visible: root.width > 560; text: root.note.text.length === 1 ? qsTr("1 character") : qsTr("%1 characters").arg(root.note.text.length) }
+            Status { visible: !root.coding; text: root.page?.location ?? "" }
+            Tool {
+                objectName: "linePosition"
+                visible: root.coding
+                text: root.page?.location ?? ""
+                hint: qsTr("Go to Line (Ctrl+G)")
+                font.pixelSize: 12
+                Layout.preferredHeight: 30
+                onClicked: jump.open()
+            }
+            Status {
+                visible: root.coding && root.width >= 640
+                text: root.page?.total === 1 ? qsTr("1 line") : qsTr("%1 lines").arg(root.page?.total ?? 1)
+            }
+            Status {
+                visible: root.width > (root.coding ? 810 : 560)
+                text: root.editor && root.editor.selectionEnd !== root.editor.selectionStart
+                    ? qsTr("%1 selected").arg(root.editor.selectionEnd - root.editor.selectionStart)
+                    : root.note.text.length === 1 ? qsTr("1 character") : qsTr("%1 characters").arg(root.note.text.length)
+            }
             Item { Layout.fillWidth: true }
             Status {
                 objectName: "padStatus"
@@ -687,8 +793,19 @@ FocusScope {
                     return root.note.recovered ? qsTr("Recovered draft") : qsTr("Draft saved locally");
                 }
             }
-            Status { text: "UTF-8" }
-            Status { text: root.note.lineEnding }
+            Tool {
+                objectName: "codeSettings"
+                visible: root.coding
+                Layout.preferredHeight: 30
+                Layout.maximumWidth: Math.max(95, root.width * 0.3)
+                font.pixelSize: 12
+                text: (root.page?.language ?? "") + (root.width >= 690
+                    ? (root.tabs.indentSpaces ? qsTr("  ·  Spaces %1") : qsTr("  ·  Tabs %1")).arg(root.tabs.tabWidth) : "") + "  ⌄"
+                hint: qsTr("Language and indentation")
+                onClicked: options.open()
+            }
+            Status { visible: !root.coding || root.width > 570; text: "UTF-8" }
+            Status { visible: !root.coding || root.width > 570; text: root.note.lineEnding }
         }
     }
 }

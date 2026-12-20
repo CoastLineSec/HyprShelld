@@ -582,6 +582,214 @@ private slots:
         QVERIFY(!tabs->modified());
     }
 
+    void toggleCodePreservesDocument()
+    {
+        const QByteArray bytes = QByteArray::fromHex("efbbbf") + "def hello(name):\r\n    return 'hi ' + name\r\n";
+        const auto path = file("hello.py", bytes);
+        open(path);
+        type("x");
+        auto *field = item("editor0");
+        QVERIFY(field);
+        const auto before = tabs->current()->text();
+        field->setProperty("cursorPosition", 10);
+        for (int n = 0; n < 5; ++n)
+            QTest::keyClick(window, Qt::Key_Left, Qt::ShiftModifier);
+        const auto selected = field->property("selectedText").toString();
+        QCOMPARE(selected, "hello");
+        for (int i = 0; i < 6; ++i) {
+            QTest::keyClick(window, Qt::Key_F9);
+            QCOMPARE(view->property("coding").toBool(), i % 2 == 0);
+            QCOMPARE(field, item("editor0"));
+            QCOMPARE(field->property("selectedText").toString(), selected);
+            QCOMPARE(field->property("cursorPosition").toInt(), 5);
+            QVERIFY(field->property("canUndo").toBool());
+            QCOMPARE(tabs->current()->text(), before);
+            QCOMPARE(read(path), bytes);
+        }
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+        QTRY_VERIFY(!tabs->modified());
+        click("toggleCode");
+        QVERIFY(item("codeSettings")->property("text").toString().contains("Python"));
+        QVERIFY(field->property("canRedo").toBool());
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(tabs->current()->text(), before);
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+        QTRY_VERIFY(!tabs->modified());
+        click("openScratchPad");
+        QVERIFY(!view->property("coding").toBool());
+        QTest::keyClick(window, Qt::Key_F9);
+        QVERIFY(item("codeSettings")->property("text").toString().contains("Plain Text"));
+        type("a");
+        QTest::keyClick(window, Qt::Key_Tab);
+        QTRY_COMPARE(tabs->current()->text(), "a   ");
+        QTest::keyClick(window, Qt::Key_F9);
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(tabs->current()->text(), "a");
+        QTest::keyClick(window, Qt::Key_Tab, Qt::ControlModifier);
+        QVERIFY(view->property("coding").toBool());
+        QVERIFY(!tabs->current()->modified());
+        QCOMPARE(read(path), bytes);
+    }
+
+    void codeNavigationAndEditing()
+    {
+        const auto path = file("routes.py", "def plan():\n    return [1, 2]\n\n# notes\n");
+        open(path);
+        click("toggleCode");
+        auto *field = item("editor0");
+        QVERIFY(field);
+        QTRY_VERIFY(item("lineNumber5"));
+        QVERIFY(item("currentLine"));
+        QTest::keyClick(window, Qt::Key_End);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(tabs->current()->text().startsWith("def plan():\n    \n"));
+        QCOMPARE(field->property("cursorPosition").toInt(), 16);
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+        QTRY_VERIFY(!tabs->current()->modified());
+        QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_Tab);
+        QTRY_COMPARE(tabs->current()->text(), "    def plan():\n        return [1, 2]\n    \n    # notes\n");
+        QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier);
+        QTRY_VERIFY(!tabs->current()->modified());
+        QTest::keyClick(window, Qt::Key_G, Qt::ControlModifier);
+        QTRY_VERIFY(item("lineInput") && item("lineInput")->hasActiveFocus());
+        item("lineInput")->setProperty("text", "6");
+        QVERIFY(!item("jumpToLine")->isEnabled());
+        QTest::keyClick(window, Qt::Key_Return);
+        QVERIFY(view->property("dialogOpen").toBool());
+        item("lineInput")->setProperty("text", "5");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(field->property("cursorPosition").toInt(), tabs->current()->text().size());
+        QVERIFY(!tabs->modified());
+        click("linePosition");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!view->property("dialogOpen").toBool());
+    }
+
+    void codeScrollAndWrap()
+    {
+        const auto data = QByteArray("item = 123\n").repeated(4000)
+            + QByteArray(180, 'a') + "\nlast = True\n";
+        open(file("repeated.py", data));
+        click("toggleCode");
+        auto *field = item("editor0");
+        QVERIFY(field);
+        QTest::keyClick(window, Qt::Key_G, Qt::ControlModifier);
+        QTRY_VERIFY(item("lineInput") && item("lineInput")->hasActiveFocus());
+        for (char key : QByteArray("4002"))
+            QTest::keyClick(window, key);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(field->property("cursorPosition").toInt(), data.indexOf("last"));
+        QTRY_VERIFY(item("lineNumber4002"));
+        QVERIFY(!item("lineNumber1"));
+        const auto aligned = [&] {
+            auto *number = item("lineNumber4002");
+            auto *current = item("currentLine");
+            if (!current || !number)
+                return false;
+            const auto y = number->mapToScene(QPointF()).y();
+            return y > 0 && y < window->height() - 30 && qAbs(y - current->mapToScene(QPointF()).y()) < 2;
+        };
+        QTRY_VERIFY(aligned());
+        click("wrap");
+        QTRY_VERIFY(aligned());
+        QTRY_VERIFY(item("lineNumber4001"));
+        QTRY_VERIFY_WITH_TIMEOUT(item("lineNumber4002") && item("lineNumber4001")
+            && item("lineNumber4002")->y() - item("lineNumber4001")->y() > 32, 1500);
+        capture("wrapped.png");
+        click("wrap");
+        QTRY_VERIFY_WITH_TIMEOUT(item("lineNumber4002") && item("lineNumber4001")
+            && item("lineNumber4002")->y() - item("lineNumber4001")->y() < 32, 1500);
+        QTest::keyClick(window, Qt::Key_End, Qt::ControlModifier);
+        QTRY_VERIFY(item("lineNumber4003"));
+        QTest::keyClick(window, Qt::Key_Home, Qt::ControlModifier);
+        QTRY_VERIFY(item("lineNumber1"));
+        QVERIFY(!tabs->modified());
+        QCOMPARE(tabs->current()->text().toUtf8(), data);
+    }
+
+    void codePadFollowsExternalEditsAndNewFilename()
+    {
+        ScratchPad widget;
+        widget.edit("first");
+        QVERIFY(widget.flush());
+        click("openScratchPad");
+        click("toggleCode");
+        widget.edit("def test():\n    return 'hello'\n");
+        QVERIFY(widget.flush());
+        QTRY_VERIFY(item("lineNumber3"));
+        QVERIFY(!item("editor0")->property("canUndo").toBool());
+        QCOMPARE(tabs->current()->text(), widget.text());
+        const auto path = QUrl::fromLocalFile(folder.filePath("from-pad.py"));
+        QVERIFY(tabs->saveAs(path, false, widget.revision()));
+        QTRY_VERIFY(item("codeSettings")->property("text").toString().contains("Python"));
+        QTRY_VERIFY(widget.text().isEmpty());
+        QCOMPARE(read(path), QByteArray("def test():\n    return 'hello'\n"));
+        QVERIFY(!tabs->modified());
+    }
+
+    void codeOptionsAndStyles()
+    {
+        open(file("weekend.py", "# A walk through the hills\nfrom math import ceil\n\n"
+                  "def hiking_time(miles, pace=2.5):\n    minutes = ceil(miles / pace * 60)\n"
+                  "    return f'{minutes} min'\n\ntrails = {'Cedar Ridge': 4.2, 'Old Mill': 2.5}\n"
+                  "for trail, length in trails.items():\n    print(trail, hiking_time(length))\n"));
+        click("toggleCode");
+        auto *field = item("editor0");
+        QVERIFY(field);
+        field->setProperty("cursorPosition", tabs->current()->text().indexOf('('));
+        for (const QString style : {"fluid", "structured", "precise", "simple"}) {
+            window->setProperty("style", style);
+            window->setProperty("mode", style == "structured" || style == "simple" ? "light" : "dark");
+            QTest::qWait(130);
+            capture("code-" + style + ".png");
+            window->resize(420, 340);
+            QTest::qWait(50);
+            for (const auto *name : {"toggleCode", "linePosition", "codeSettings", "openScratchPad"}) {
+                auto *button = item(name);
+                QVERIFY2(button, name);
+                QVERIFY2(QRectF({}, window->size()).contains(button->mapRectToScene(button->boundingRect())), name);
+            }
+            if (style == "fluid") {
+                click("codeSettings");
+                QTRY_VERIFY(item("codeLanguage"));
+                capture("code-compact.png");
+                click("applyCodeOptions");
+            }
+            window->resize(890, 536);
+        }
+        click("codeSettings");
+        QTRY_VERIFY(item("codeLanguage"));
+        capture("code-options.png");
+        auto *choice = item("codeLanguage");
+        QVERIFY(choice->property("count").toInt() > 10);
+        choice->setProperty("currentIndex", 1);
+        click("indentSpaces");
+        click("autoIndent");
+        item("tabWidth")->setProperty("value", 3);
+        click("applyCodeOptions");
+        QTRY_VERIFY(item("codeSettings")->property("text").toString().contains("Plain Text"));
+        QVERIFY(!tabs->modified());
+        QVERIFY(!tabs->setCodePreferences(0, true, true));
+        QVERIFY(!tabs->setCodePreferences(9, true, true));
+        restartEditor();
+        QCOMPARE(tabs->tabWidth(), 3);
+        QVERIFY(!tabs->indentSpaces());
+        QVERIFY(!tabs->autoIndent());
+        QVERIFY(!view->property("coding").toBool());
+        click("toggleCode");
+        QTest::keyClick(window, Qt::Key_Tab);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(tabs->current()->text(), "\t\n");
+        click("preferences");
+        click("codePreferences");
+        click("codeDefaults");
+        click("applyCodeOptions");
+        QCOMPARE(tabs->tabWidth(), 4);
+        QVERIFY(tabs->indentSpaces() && tabs->autoIndent());
+        QCOMPARE(tabs->current()->text(), "\t\n");
+    }
+
     void stylesAndFind()
     {
         open(file("Field notes.txt", "Saturday, 20 December\n\nThe first snow settled on the ridge overnight.\n"

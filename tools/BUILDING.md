@@ -31,6 +31,8 @@ The build and checks require:
 - Qt 6.8 or newer: Core, DBus, Gui, Network, Qml, Quick, QuickControls2, Test,
   and ShaderTools. Arch provides these through `qt6-base`, `qt6-declarative`,
   and `qt6-shadertools`; `qt6-wayland` supplies native Wayland runtime support.
+- Notepadd uses KDE Frameworks 6 Syntax Highlighting (`syntax-highlighting`)
+  for language detection and highlighting in Code Mode.
 - Emaild uses libxml2 2.14 or newer to filter HTML. Install a matching
   `qt6-webengine` for formatted mail. The Arch recipe sets
   `-DHYPRSHELLD_REQUIRE_MAIL_RENDERER=ON` to require it. A source build without

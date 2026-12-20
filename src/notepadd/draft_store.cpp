@@ -130,6 +130,33 @@ bool DraftStore::open(Records &records, bool &enabled, qint64 &selected)
     return true;
 }
 
+CodePreferences DraftStore::codePreferences() const
+{
+    Statement row;
+    if (!db_ || !row.prepare(db_, "SELECT width, spaces, autoindent FROM code WHERE id=1")
+        || sqlite3_step(row.sql) != SQLITE_ROW)
+        return {};
+    const int width = sqlite3_column_int(row.sql, 0);
+    if (width < 1 || width > 8)
+        return {};
+    return {width, sqlite3_column_int(row.sql, 1) != 0, sqlite3_column_int(row.sql, 2) != 0};
+}
+
+bool DraftStore::setCodePreferences(CodePreferences prefs)
+{
+    // Keep preferences independent of draft retention and older databases.
+    Statement row;
+    return db_ && prefs.width >= 1 && prefs.width <= 8
+        && sqlite3_exec(db_, "CREATE TABLE IF NOT EXISTS code (id INTEGER PRIMARY KEY CHECK(id=1),"
+                             "width INTEGER NOT NULL, spaces INTEGER NOT NULL, autoindent INTEGER NOT NULL)",
+                        nullptr, nullptr, nullptr) == SQLITE_OK
+        && row.prepare(db_, "INSERT OR REPLACE INTO code VALUES(1,?,?,?)")
+        && sqlite3_bind_int(row.sql, 1, prefs.width) == SQLITE_OK
+        && sqlite3_bind_int(row.sql, 2, prefs.spaces) == SQLITE_OK
+        && sqlite3_bind_int(row.sql, 3, prefs.autoIndent) == SQLITE_OK
+        && sqlite3_step(row.sql) == SQLITE_DONE;
+}
+
 bool DraftStore::commit(const Records &changes, bool enabled, qint64 selected)
 {
     if (!db_ || sqlite3_exec(db_, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) != SQLITE_OK)

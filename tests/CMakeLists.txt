@@ -4647,6 +4647,14 @@ qt_add_executable(hyprshelld-notepadd-document-test notepadd_document_test.cpp)
 target_link_libraries(hyprshelld-notepadd-document-test PRIVATE hyprshelld-notepadd-core Qt6::Test)
 add_test(NAME notepadd-document COMMAND hyprshelld-notepadd-document-test)
 
+foreach(feature IN ITEMS indent highlighter)
+    qt_add_executable(hyprshelld-notepadd-${feature}-test notepadd_${feature}_test.cpp)
+    target_link_libraries(hyprshelld-notepadd-${feature}-test PRIVATE hyprshelld-notepadd-core Qt6::Gui Qt6::Test)
+    add_test(NAME notepadd-${feature} COMMAND hyprshelld-notepadd-${feature}-test)
+    set_tests_properties(notepadd-${feature} PROPERTIES TIMEOUT 30
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=generic;QT_FATAL_WARNINGS=1")
+endforeach()
+
 qt_add_executable(hyprshelld-scratch-pad-test scratch_pad_test.cpp)
 target_link_libraries(hyprshelld-scratch-pad-test PRIVATE hyprshelld-scratch-pad Qt6::Test)
 add_test(NAME notepadd-scratch-pad COMMAND hyprshelld-scratch-pad-test)

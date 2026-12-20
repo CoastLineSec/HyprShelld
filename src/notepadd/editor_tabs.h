@@ -20,6 +20,9 @@ class EditorTabs final : public QAbstractListModel {
     Q_PROPERTY(bool recoveryEnabled READ recoveryEnabled NOTIFY recoveryChanged)
     Q_PROPERTY(bool recoveryPending READ recoveryPending NOTIFY recoveryChanged)
     Q_PROPERTY(QString recoveryError READ recoveryError NOTIFY recoveryChanged)
+    Q_PROPERTY(int tabWidth READ tabWidth NOTIFY codePreferencesChanged)
+    Q_PROPERTY(bool indentSpaces READ indentSpaces NOTIFY codePreferencesChanged)
+    Q_PROPERTY(bool autoIndent READ autoIndent NOTIFY codePreferencesChanged)
 
 public:
     explicit EditorTabs(QObject *parent = nullptr);
@@ -39,6 +42,17 @@ public:
     Q_INVOKABLE bool flushRecovery();
     Q_INVOKABLE bool discardRecovery();
 
+    int tabWidth() const { return code_.width; }
+    bool indentSpaces() const { return code_.spaces; }
+    bool autoIndent() const { return code_.autoIndent; }
+    Q_INVOKABLE bool setCodePreferences(int width, bool spaces, bool automatic);
+    Q_INVOKABLE QStringList codeLanguages() const;
+    Q_INVOKABLE QString setSyntax(QObject *source, bool enabled, const QUrl &url, const QString &choice, bool dark);
+    Q_INVOKABLE void matchBrackets(QObject *source, int position);
+    Q_INVOKABLE int lineCount(QObject *source) const;
+    Q_INVOKABLE int lineStart(QObject *source, int number) const;
+    Q_INVOKABLE QPoint indent(QObject *source, int anchor, int position, int key, bool python);
+
     Q_INVOKABLE void newTab();
     Q_INVOKABLE void openScratchPad();
     Q_INVOKABLE bool flushScratchPad();
@@ -57,6 +71,7 @@ signals:
     void modifiedChanged();
     void errorChanged();
     void recoveryChanged();
+    void codePreferencesChanged();
 
 private:
     bool hasRoom();
@@ -75,6 +90,7 @@ private:
     int index_ = -1;
     QString error_;
     DraftStore store_;
+    CodePreferences code_;
     QTimer idle_, deadline_;
     bool started_ = false;
     bool recoveryEnabled_ = true;

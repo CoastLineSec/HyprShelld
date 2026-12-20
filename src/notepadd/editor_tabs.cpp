@@ -1,4 +1,6 @@
 #include "editor_tabs.h"
+#include "code_highlighter.h"
+#include "code_indent.h"
 #include "scratch_pad.h"
 
 #include <QFileInfo>
@@ -7,6 +9,13 @@
 #include <QTextBlock>
 
 namespace HyprShelld {
+namespace {
+QTextDocument *document(QObject *source)
+{
+    auto *quick = qobject_cast<QQuickTextDocument *>(source);
+    return quick ? quick->textDocument() : nullptr;
+}
+}
 
 EditorTabs::EditorTabs(QObject *parent) : QAbstractListModel(parent)
 {
@@ -42,6 +51,8 @@ bool EditorTabs::openStore()
     qint64 selected = 0;
     if (!store_.open(records, recoveryEnabled_, selected))
         return reportRecovery(tr("Cannot open private draft storage. Check permissions or close another session, then retry."));
+    code_ = store_.codePreferences();
+    emit codePreferencesChanged();
     if (!recoveryEnabled_)
         pending_.clear();
 
@@ -234,23 +245,91 @@ int EditorTabs::nextModified(int start) const
 
 void EditorTabs::updateText(int index, QObject *source)
 {
-    auto *quick = qobject_cast<QQuickTextDocument *>(source);
+    auto *doc = document(source);
     auto *note = documents_.value(index);
-    if (!note || !quick || !quick->textDocument())
+    if (!note || !doc)
         return;
     // Qt's plain text conversion also replaces nonbreaking spaces. Only
     // convert the paragraph delimiters that the editor uses for newlines.
-    auto text = quick->textDocument()->toRawText();
+    auto text = doc->toRawText();
     note->setText(text.replace(QChar::ParagraphSeparator, u'\n'));
 }
 
 QPoint EditorTabs::cursorLocation(QObject *source, int position) const
 {
-    auto *quick = qobject_cast<QQuickTextDocument *>(source);
-    if (!quick || !quick->textDocument())
+    auto *doc = document(source);
+    if (!doc || position < 0 || position >= doc->characterCount())
         return {1, 1};
-    const auto line = quick->textDocument()->findBlock(position);
+    const auto line = doc->findBlock(position);
     return {position - line.position() + 1, line.blockNumber() + 1};
+}
+
+int EditorTabs::lineCount(QObject *source) const
+{
+    auto *doc = document(source);
+    return doc ? doc->blockCount() : 1;
+}
+
+int EditorTabs::lineStart(QObject *source, int number) const
+{
+    auto *doc = document(source);
+    if (!doc || number < 1 || number > doc->blockCount())
+        return -1;
+    return doc->findBlockByNumber(number - 1).position();
+}
+
+bool EditorTabs::setCodePreferences(int width, bool spaces, bool automatic)
+{
+    const CodePreferences prefs{width, spaces, automatic};
+    if (code_ == prefs)
+        return true;
+    if (!openStore() || !store_.setCodePreferences(prefs))
+        return false;
+    code_ = prefs;
+    emit codePreferencesChanged();
+    return true;
+}
+
+QStringList EditorTabs::codeLanguages() const
+{
+    return CodeHighlighter::languages();
+}
+
+QString EditorTabs::setSyntax(QObject *source, bool enabled, const QUrl &url, const QString &choice, bool dark)
+{
+    auto *doc = document(source);
+    if (!doc)
+        return {};
+    auto *syntax = doc->findChild<CodeHighlighter *>(Qt::FindDirectChildrenOnly);
+    if (!enabled) {
+        delete syntax;
+        return {};
+    }
+    if (!syntax)
+        syntax = new CodeHighlighter(doc);
+    return syntax->configure(url, choice, dark);
+}
+
+void EditorTabs::matchBrackets(QObject *source, int position)
+{
+    if (auto *doc = document(source))
+        if (auto *syntax = doc->findChild<CodeHighlighter *>(Qt::FindDirectChildrenOnly))
+            syntax->setCursorPosition(position);
+}
+
+QPoint EditorTabs::indent(QObject *source, int anchor, int position, int key, bool python)
+{
+    auto *doc = document(source);
+    if (!doc || qMin(anchor, position) < 0 || qMax(anchor, position) >= doc->characterCount())
+        return {anchor, position};
+    QTextCursor cursor(doc);
+    cursor.setPosition(anchor);
+    cursor.setPosition(position, QTextCursor::KeepAnchor);
+    using CodeIndent::Action;
+    const auto action = key == Qt::Key_Tab ? Action::Indent
+        : key == Qt::Key_Backtab ? Action::Unindent : Action::Newline;
+    cursor = CodeIndent::apply(cursor, action, code_.width, code_.spaces, python);
+    return {cursor.anchor(), cursor.position()};
 }
 
 bool EditorTabs::fail(const QString &message)

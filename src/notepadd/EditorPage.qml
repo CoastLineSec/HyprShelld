@@ -4,22 +4,63 @@ import QtQuick
 import QtQuick.Controls
 import HyprShelld.UI
 
-ScrollView {
+Item {
     id: page
     required property var tabs
     required property var note
     required property int index
     required property bool wrap
     property alias editor: field
+    property bool codeMode: false
+    property bool codeWrap: false
+    property string choice: ""
+    property string language: ""
+    property int total: 1
+    property int line: 1
     property string location: qsTr("Ln 1, Col 1")
+    readonly property bool dark: !ShellTheme.isLight
     clip: true
 
     function focusEditor() { field.forceActiveFocus(); }
 
-    // Assign the whole text on a remote edit, so Undo cannot resurrect
-    // content cleared in another view. Never echo it back as a new edit.
+    function configure() {
+        if (!field.loaded)
+            return;
+        language = tabs.setSyntax(field.textDocument, codeMode, note.fileUrl, choice, dark);
+        updatePosition();
+    }
+
+    function updatePosition() {
+        const point = tabs.cursorLocation(field.textDocument, field.cursorPosition);
+        location = qsTr("Ln %1, Col %2").arg(point.y).arg(point.x);
+        line = point.y;
+        if (codeMode) {
+            tabs.matchBrackets(field.textDocument, field.cursorPosition);
+            Qt.callLater(gutter.refresh);
+        }
+    }
+
+    function goTo(number: int): bool {
+        const offset = tabs.lineStart(field.textDocument, number);
+        if (offset < 0)
+            return false;
+        field.cursorPosition = offset;
+        focusEditor();
+        return true;
+    }
+
+    onCodeModeChanged: configure()
+    onChoiceChanged: if (codeMode) configure()
+    onDarkChanged: if (codeMode) configure()
+    onVisibleChanged: if (visible && codeMode) Qt.callLater(gutter.refresh)
+
     Connections {
         target: page.note
+        function onFileUrlChanged() {
+            if (page.codeMode && !page.choice)
+                page.configure();
+        }
+        // Remote edits replace the baseline so Undo cannot restore a cleared pad.
         function onTextChanged() {
             if (!page.note.pad || !field.loaded)
                 return;
@@ -28,52 +69,166 @@ ScrollView {
             field.text = page.note.text;
             field.cursorPosition = Math.min(cursor, field.length);
             field.loaded = true;
+            field.contentUpdated();
         }
     }
 
     Timer {
         id: positionTimer
-        interval: 45
-        onTriggered: {
-            const point = page.tabs.cursorLocation(field.textDocument, field.cursorPosition);
-            page.location = qsTr("Ln %1, Col %2").arg(point.y).arg(point.x);
+        interval: 35
+        onTriggered: page.updatePosition()
+    }
+
+    FontMetrics {
+        id: metrics
+        font: field.font
+    }
+
+    // The gutter stays fixed during horizontal scrolling. Measure just the
+    // visible logical lines in the editor, including wrapped and empty lines.
+    Item {
+        id: gutter
+        objectName: "lineNumbers"
+        visible: page.codeMode
+        width: visible ? Math.ceil(metrics.advanceWidth("0") * Math.max(2, String(page.total).length)) + 28 : 0
+        height: parent.height
+        property int first: 1
+        property var offsets: []
+
+        function refresh() {
+            if (!visible || !field.loaded || height <= 0)
+                return;
+            const top = field.mapFromItem(gutter, 0, 0).y;
+            const at = Math.max(0, field.positionAt(field.leftPadding, Math.max(field.topPadding, top)));
+            first = page.tabs.cursorLocation(field.textDocument, at).y;
+            const positions = [];
+            for (let i = first; i <= page.total; ++i) {
+                const start = page.tabs.lineStart(field.textDocument, i);
+                if (start < 0)
+                    break;
+                const rect = field.positionToRectangle(start);
+                if (rect.y - top > height)
+                    break;
+                positions.push(rect.y - top);
+            }
+            offsets = positions;
+        }
+
+        onHeightChanged: if (visible) Qt.callLater(refresh)
+        Rectangle {
+            anchors.right: parent.right
+            width: 1
+            height: parent.height
+            color: ShellTheme.outline
+            opacity: 0.6
+        }
+        Repeater {
+            model: gutter.offsets.length
+            Text {
+                required property int index
+                readonly property int number: gutter.first + index
+                objectName: "lineNumber" + number
+                y: gutter.offsets[index] ?? 0
+                width: gutter.width - 13
+                horizontalAlignment: Text.AlignRight
+                text: number
+                font: field.font
+                color: page.line === number ? ShellTheme.accentText : ShellTheme.onSurfaceMuted
+                opacity: page.line === number ? 1 : 0.7
+                Accessible.ignored: true
+            }
         }
     }
 
-    TextArea {
-        id: field
-        objectName: "editor" + page.index
-        property bool loaded: false
-        textFormat: TextEdit.PlainText
-        wrapMode: page.wrap ? TextEdit.Wrap : TextEdit.NoWrap
-        selectByMouse: true
-        persistentSelection: true
-        color: ShellTheme.onSurface
-        selectedTextColor: ShellTheme.primaryForeground
-        selectionColor: ShellTheme.primary
-        placeholderText: qsTr("Start typing…")
-        placeholderTextColor: ShellTheme.onSurfaceMuted
-        font.family: "monospace"
-        font.pixelSize: 16
-        topPadding: 22
-        bottomPadding: 24
-        leftPadding: page.width > 600 ? 30 : 16
-        rightPadding: leftPadding
-        background: null
-        Accessible.name: page.note.title
-        Component.onCompleted: {
-            text = page.note.text;
-            cursorPosition = 0;
-            loaded = true;
+    Rectangle {
+        objectName: "currentLine"
+        visible: page.codeMode
+        color: Qt.alpha(ShellTheme.primary, ShellTheme.isLight ? 0.10 : 0.09)
+        width: parent.width
+        y: field.cursorRectangle.y - ((scroll.contentItem as Flickable)?.contentY ?? 0)
+        height: field.cursorRectangle.height
+    }
+
+    ScrollView {
+        id: scroll
+        objectName: "editorScroll"
+        anchors.left: gutter.right
+        anchors.right: parent.right
+        height: parent.height
+        clip: true
+        onWidthChanged: if (page.codeMode) Qt.callLater(gutter.refresh)
+        Connections {
+            target: scroll.contentItem
+            function onContentYChanged() { if (page.codeMode) Qt.callLater(gutter.refresh); }
         }
-        onTextChanged: {
-            if (loaded) {
-                loaded = false;
-                page.tabs.updateText(page.index, textDocument);
+        TextArea {
+            id: field
+            objectName: "editor" + page.index
+            property bool loaded: false
+            textFormat: TextEdit.PlainText
+            wrapMode: (page.codeMode ? page.codeWrap : page.wrap) ? TextEdit.Wrap : TextEdit.NoWrap
+            selectByMouse: true
+            persistentSelection: true
+            color: ShellTheme.onSurface
+            selectedTextColor: ShellTheme.primaryForeground
+            selectionColor: ShellTheme.primary
+            placeholderText: qsTr("Start typing…")
+            placeholderTextColor: ShellTheme.onSurfaceMuted
+            font.family: "monospace"
+            font.pixelSize: 16
+            topPadding: 22
+            bottomPadding: 24
+            leftPadding: page.codeMode ? 14 : page.width > 600 ? 30 : 16
+            rightPadding: leftPadding
+            background: null
+            Accessible.name: page.note.title
+            // A long line may have widened the flickable while wrapping was
+            // off. Reflow against the viewport, not that previous line width.
+            Binding on width {
+                when: field.wrapMode !== TextEdit.NoWrap
+                value: scroll.availableWidth
+            }
+            Binding on tabStopDistance {
+                when: page.codeMode
+                value: metrics.advanceWidth(" ") * page.tabs.tabWidth
+            }
+            Component.onCompleted: {
+                text = page.note.text;
+                cursorPosition = 0;
                 loaded = true;
+                contentUpdated();
+            }
+            function contentUpdated() {
+                page.total = page.tabs.lineCount(textDocument);
                 positionTimer.restart();
+                if (page.codeMode)
+                    Qt.callLater(gutter.refresh);
+            }
+            onTextChanged: {
+                if (loaded) {
+                    loaded = false;
+                    page.tabs.updateText(page.index, textDocument);
+                    loaded = true;
+                    contentUpdated();
+                }
+            }
+            onCursorPositionChanged: positionTimer.restart()
+            onContentHeightChanged: if (page.codeMode) Qt.callLater(gutter.refresh)
+            onWrapModeChanged: if (loaded && page.codeMode) Qt.callLater(gutter.refresh)
+            Keys.onPressed: event => {
+                if (!page.codeMode || inputMethodComposing || event.modifiers & (Qt.AltModifier | Qt.ControlModifier | Qt.MetaModifier))
+                    return;
+                let key = event.key;
+                if (key === Qt.Key_Tab && event.modifiers & Qt.ShiftModifier)
+                    key = Qt.Key_Backtab;
+                if (key !== Qt.Key_Tab && key !== Qt.Key_Backtab
+                        && !(page.tabs.autoIndent && (key === Qt.Key_Return || key === Qt.Key_Enter)))
+                    return;
+                event.accepted = true;
+                const anchor = cursorPosition === selectionStart ? selectionEnd : selectionStart;
+                const result = page.tabs.indent(textDocument, anchor, cursorPosition, key, page.language === "Python");
+                select(result.x, result.y);
             }
         }
-        onCursorPositionChanged: positionTimer.restart()
     }
 }
