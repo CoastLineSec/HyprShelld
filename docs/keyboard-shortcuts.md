@@ -2,8 +2,7 @@
 
 [User guide](index.md) · [Configure Hyprland](hyprland.md)
 
-On stock **Hyprland 0.57.2**, keep using your existing Lua bindings. Starting
-the shell leaves them in place. It does not import shortcuts or redirect calls
+Starting the shell leaves existing Lua bindings in place. It does not import shortcuts or redirect calls
 to another desktop shell. The defaults and controls below apply to
 [managed configurations](hyprland.md#compositor-compatibility).
 

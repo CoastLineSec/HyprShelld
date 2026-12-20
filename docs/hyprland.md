@@ -9,15 +9,18 @@ They edit the same saved configuration, not two separate sets of preferences.
 
 ## Compositor compatibility
 
-On stock **Hyprland 0.57.2**, the shell runs with your existing Lua file.
-Settings can show displays and input devices on the unmodified release build.
-It keeps compositor editing, takeover, and window border and spacing sync
-unavailable. Continue managing keybindings and window settings in Hyprland.
-You can still change your shell preferences in Settings.
+Settings supports discovery and managed Lua reloads on the **0.56** series
+and the unmodified **0.57.2** release (tag `v0.57.2`, commit
+`11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947`). The configuration catalog
+still describes 0.56 options. Options added in later versions may be absent.
+This compatibility does not enable managed compositor restarts.
 
-The managed configuration instructions below cover the **0.56** series.
-Its versioned configuration catalog is separate from the shell runtime.
-The linked 0.56.0 wiki pages describe that earlier series.
+HyprShelld Login explicitly selects the normal
+`$XDG_CONFIG_HOME/hypr/hyprland.lua` file, which defaults to
+`~/.config/hypr/hyprland.lua`. Settings accepts a single `--config` or `-c`
+with that exact absolute path as its next argument. An alternate path,
+duplicate options, safe mode or `HYPRLAND_CONFIG` prevents the compositor
+service from verifying the session.
 
 ## Before managing your configuration
 

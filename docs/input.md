@@ -2,9 +2,8 @@
 
 [User guide](index.md) · [Configure Hyprland](hyprland.md)
 
-On stock **Hyprland 0.57.2**, Settings can list connected devices. Use
-Hyprland for persistent layout and device changes. The editing instructions
-below apply to [managed configurations](hyprland.md#compositor-compatibility).
+You can inspect connected devices before taking control. Persistent changes
+require a [managed configuration](hyprland.md#compositor-compatibility).
 
 Use **Input** to adjust typing, pointer movement, touchpads, touch screens,
 tablets, cursor behavior, and touchpad gestures. Global settings and gestures

@@ -443,6 +443,7 @@ struct FakeOptions final {
     bool stale = false;
     bool explicitEnvironmentConfig = false;
     bool safeMode = false;
+    QStringList arguments;
     int delayMilliseconds = 0;
 };
 
@@ -564,7 +565,7 @@ public:
         process_.setProgram(QCoreApplication::applicationFilePath());
         process_.setArguments(
             options.safeMode ? QStringList({QStringLiteral("--safe-mode")})
-                             : QStringList()
+                             : options.arguments
         );
         process_.setProcessChannelMode(QProcess::SeparateChannels);
         process_.start();
@@ -1037,12 +1038,14 @@ private slots:
         }
     }
 
-    void stockDiscoveryDoesNotAuthorizeManagedConfiguration()
+    void stockLoginSupportsDiscoveryAndReload()
     {
         FakeOptions options;
         options.version = stockVersion;
         {
             FakePeer peer;
+            options.arguments = {QStringLiteral("--watchdog-fd"), QStringLiteral("9"),
+                                 QStringLiteral("--config"), peer.stableEntrypoint};
             QVERIFY2(peer.start(options), qPrintable(peer.error));
             auto runtime = peer.runtime();
             configureInputDiscoveryPolicy(*runtime);
@@ -1052,27 +1055,34 @@ private slots:
         }
         {
             FakePeer peer;
+            options.arguments = {QStringLiteral("--watchdog-fd"), QStringLiteral("9"),
+                                 QStringLiteral("--config"), peer.stableEntrypoint};
             QVERIFY2(peer.start(options), qPrintable(peer.error));
             auto runtime = peer.runtime();
             configureInputDiscoveryPolicy(*runtime);
             const auto session = runtime->sessionConfiguration(1000);
-            QVERIFY(!session.success);
-            QCOMPARE(session.errorCode, QStringLiteral("UnsupportedVersion"));
-            QCOMPARE(peer.commands(), QStringList({QStringLiteral("j/version")}));
+            QVERIFY2(session.success, qPrintable(session.errorMessage));
+            QCOMPARE(peer.commands(), QStringList({QStringLiteral("j/version"), QStringLiteral("j/configerrors")}));
         }
         for (const auto mode : {RuntimeActivationMode::ManagedReload,
                                 RuntimeActivationMode::AdoptionFullReset}) {
             FakePeer peer;
+            options.arguments = {QStringLiteral("--watchdog-fd"), QStringLiteral("9"),
+                                 QStringLiteral("--config"), peer.stableEntrypoint};
             QVERIFY2(peer.start(options), qPrintable(peer.error));
             auto runtime = peer.runtime();
             configureInputDiscoveryPolicy(*runtime);
             const auto attempt = runtime->prepare(ActivationRequirement::Reload, mode);
-            QVERIFY(!attempt.success);
-            QCOMPARE(attempt.errorCode, QStringLiteral("UnsupportedVersion"));
-            QCOMPARE(peer.commands(), QStringList({QStringLiteral("j/version")}));
+            QVERIFY2(attempt.success && attempt.session, qPrintable(attempt.errorMessage));
+            const auto proof = runtime->reloadAndConfirm(
+                *attempt.session, QString::fromLatin1(nonce), QByteArrayLiteral("[]"),
+                QStringLiteral("lua"));
+            QVERIFY2(proof.success, qPrintable(proof.errorMessage));
+            runtime->cancel(*attempt.session);
         }
         // A narrower explicit policy must still win for inventory queries.
         FakePeer peer;
+        options.arguments.clear();
         QVERIFY2(peer.start(options), qPrintable(peer.error));
         auto runtime = peer.runtime();
         runtime->setVersionPolicy({.major = 0, .minor = 56,
@@ -1080,6 +1090,46 @@ private slots:
         QCOMPARE(runtime->connectedDisplays().errorCode,
                  QStringLiteral("UnsupportedVersion"));
         QCOMPARE(peer.commands(), QStringList({QStringLiteral("j/version")}));
+    }
+
+    void rejectUnprovenLoginConfig()
+    {
+        for (const auto &args : QList<QStringList>{
+                 {"--config"}, {"--config", "/tmp/alternate.lua"},
+                 {"-c", "hyprland.lua"}, {"--config=other"}, {"-cother"},
+                 {"--config", "%1", "--config", "%1"},
+                 {"-c", "%1", "--config", "/tmp/other.lua"},
+                 {"--config", "%1", "--safe-mode"}}) {
+            FakePeer peer;
+            FakeOptions options;
+            options.version = stockVersion;
+            for (const auto &arg : args)
+                options.arguments.append(arg == "%1" ? peer.stableEntrypoint : arg);
+            QVERIFY2(peer.start(options), qPrintable(peer.error));
+            auto runtime = peer.runtime();
+            configureInputDiscoveryPolicy(*runtime);
+            QCOMPARE(runtime->connectedDisplays().errorCode, QStringLiteral("VerificationFailed"));
+            QVERIFY(peer.commands().isEmpty());
+        }
+    }
+
+    void stockAdoptionRejectsOtherBuilds()
+    {
+        for (const auto &version : {QByteArray(stockVersion).replace("false", "true"),
+                                    QByteArray(stockVersion).replace("11cbc6", "000000"),
+                                    QByteArray(stockVersion).replace("v0.57.2", "v0.57.1"),
+                                    QByteArray(stockVersion).replace("0.57.2", "0.57.3")}) {
+            FakePeer peer;
+            FakeOptions options;
+            options.version = version;
+            QVERIFY2(peer.start(options), qPrintable(peer.error));
+            auto runtime = peer.runtime();
+            configureInputDiscoveryPolicy(*runtime);
+            const auto result = runtime->prepare(
+                ActivationRequirement::Reload, RuntimeActivationMode::AdoptionFullReset);
+            QCOMPARE(result.errorCode, QStringLiteral("UnsupportedVersion"));
+            QCOMPARE(peer.commands(), QStringList({QStringLiteral("j/version")}));
+        }
     }
 
     void connectedInputDevicesMapsReplyFailures_data()

@@ -29,9 +29,9 @@ Use Arch Linux x86-64 and the dependency versions in the
 | Quickshell | 0.3.2 |
 | hyprsunset | 0.4.0 |
 
-Keep your existing Hyprland Lua file on this stack. Display and input discovery
-are available on stock 0.57.2. The [managed editor](hyprland.md) requires the
-earlier configuration contract and cannot take over this session.
+Installing the shell preserves the existing Lua configuration. Read the
+[compatibility and takeover guidance](hyprland.md#compositor-compatibility)
+before choosing to manage Hyprland in Settings.
 
 Check that Quickshell was built against the installed Qt patch release before
 starting the shell, especially after a Qt update.

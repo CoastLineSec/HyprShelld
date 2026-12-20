@@ -788,16 +788,26 @@ struct SignatureLookup final {
     return ProcessStat{.startTime = startTime, .state = state};
 }
 
-[[nodiscard]] bool hasExplicitConfigArgument(const QList<QByteArray> &arguments)
+// The login session names the default Lua file explicitly. Never accept
+// alternate spellings, duplicate options or a different configuration root.
+[[nodiscard]] bool matchesConfigArguments(
+    const QList<QByteArray> &arguments, const QString &stableEntrypoint
+)
 {
+    bool seen = false;
     for (qsizetype index = 1; index < arguments.size(); ++index) {
         const auto &argument = arguments.at(index);
-        if (argument == "-c" || argument.startsWith("-c")
-            || argument == "--config" || argument.startsWith("--config")) {
-            return true;
+        if (!argument.startsWith("-c") && !argument.startsWith("--config"))
+            continue;
+        if (seen || (argument != "-c" && argument != "--config")
+            || index + 1 >= arguments.size()
+            || arguments.at(index + 1) != QFile::encodeName(stableEntrypoint)) {
+            return false;
         }
+        seen = true;
+        ++index;
     }
-    return false;
+    return true;
 }
 
 [[nodiscard]] bool hasSafeModeArgument(const QList<QByteArray> &arguments)
@@ -900,8 +910,7 @@ struct SignatureLookup final {
 [[nodiscard]] bool parseAndCheckVersion(
     const QByteArrayView reply,
     const HyprlandVersionPolicy &policy,
-    QString &error,
-    const QByteArrayView query = {}
+    QString &error
 )
 {
     const auto parsed = Hyprland::JsonSupport::parseStrictObject(
@@ -917,10 +926,9 @@ struct SignatureLookup final {
         return false;
     }
     const auto versionString = versionValue.toString();
-    // Stock inventory replies were checked independently of the Lua catalog.
-    // They grant no authority to publish, reload or confirm a configuration.
-    if ((query == "j/monitors all" || query == "j/devices")
-        && policy.major == 0 && policy.minor == 56
+    // Only the qualified stock build can use the v1 Lua reload path outside
+    // the catalog's native range. Narrower policies must remain authoritative.
+    if (policy.major == 0 && policy.minor == 56
         && policy.minimumPatch == 0 && !policy.maximumPatch
         && versionString == QStringLiteral("0.57.2")
         && parsed.value->value(QStringLiteral("tag")) == QStringLiteral("v0.57.2")
@@ -1196,8 +1204,8 @@ struct HyprlandIpcRuntime::Impl final {
             || !parseNulList(environmentBytes, environmentEntries, error)) {
             return false;
         }
-        if (hasExplicitConfigArgument(arguments)) {
-            error = QStringLiteral("Hyprland was started with an explicit config argument.");
+        if (!matchesConfigArguments(arguments, stableEntrypoint)) {
+            error = QStringLiteral("Hyprland's config argument does not identify the default Lua file unambiguously.");
             return false;
         }
         if (hasSafeModeArgument(arguments)) {
@@ -1657,7 +1665,7 @@ struct HyprlandIpcRuntime::Impl final {
             return result;
         }
         if (!parseAndCheckVersion(
-                reply, configuredVersionPolicy, error, command
+                reply, configuredVersionPolicy, error
             )) {
             result.errorCode = QStringLiteral("UnsupportedVersion");
             result.errorMessage = std::move(error);

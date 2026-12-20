@@ -2,9 +2,8 @@
 
 [User guide](index.md) · [Configure Hyprland](hyprland.md)
 
-On stock **Hyprland 0.57.2**, use this page to inspect connected outputs.
-Keep your existing Lua file for layout changes. The editing and takeover
-instructions below apply to [managed configurations](hyprland.md#compositor-compatibility).
+Check [compositor compatibility](hyprland.md#compositor-compatibility) if
+Settings cannot identify the current session. Discovery does not require takeover.
 
 The **Displays** page in HyprShelld Settings reads the connected-output
 topology from the running Hyprland session. It lets you arrange those outputs

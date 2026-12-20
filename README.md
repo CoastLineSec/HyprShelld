@@ -195,9 +195,9 @@ Start with [Getting Started](docs/getting-started.md) and
 supported desktop release. The [user guide](docs/index.md) covers configuration
 and everyday use; [build instructions](tools/BUILDING.md) cover source checks.
 
-On stock Hyprland 0.57.2, keep your own Lua configuration and shortcuts.
-Settings can list connected displays and input devices. Managed compositor
-edits are read-only on this version. See [compositor compatibility](docs/hyprland.md).
+HyprShelld can manage the [supported Hyprland builds](docs/hyprland.md#compositor-compatibility)
+after explicit takeover. Review your display layout and shortcuts first.
+
 Wallpaper management and file indexing require explicit opt-in.
 
 [Image credits](docs/assets/showcase/README.md)

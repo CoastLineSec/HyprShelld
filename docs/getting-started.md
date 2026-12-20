@@ -83,10 +83,8 @@ and which keep a draft.
 
 ## Before managing Hyprland
 
-**On stock Hyprland 0.57.2**, leave your existing Lua configuration in place.
-Settings can discover displays and input devices. It keeps compositor changes
-and shortcut editing read-only. Shell preferences remain available. Existing
-bindings that run another shell still call that shell.
+Starting the shell keeps your existing shortcuts. A shortcut that calls
+a previous desktop shell still needs that program until you replace it.
 
 On releases supported by the managed configuration editor, **Take control**
 in Displays is a separate, explicit action. It replaces
