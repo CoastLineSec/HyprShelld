@@ -5,6 +5,7 @@ import QtQuick.Layouts
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Wayland
+import "SettingsLaunch.js" as SettingsLaunch
 import HyprShelld.Client
 import HyprShelld.UI
 
@@ -64,7 +65,10 @@ Scope {
                         ShellButton {
                             visible: panel.multiple || !!requests.actionError
                             text: qsTr("Review")
-                            onClicked: { Quickshell.execDetached(["hyprshelld-settings", "--route", "settings.network.firewall", "--anchor", "firewall"]); requests.dismiss(); }
+                            onClicked: {
+                                Quickshell.execDetached(SettingsLaunch.command("settings.network.firewall", "firewall"));
+                                requests.dismiss();
+                            }
                         }
                     }
                 }

@@ -11,6 +11,7 @@ import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Wayland
 import Quickshell.Services.Mpris
+import "SettingsLaunch.js" as SettingsLaunch
 import HyprShelld.Client
 import HyprShelld.UI
 import HyprShelld.Dock
@@ -325,6 +326,11 @@ ShellRoot {
         popoutPlacement = placement;
         popoutKind = kind;
         popoutOpen = !sameTrigger || !popoutOpen;
+    }
+
+    function openSettings(route, anchor, powerWidget) {
+        clearPopout();
+        Quickshell.execDetached(SettingsLaunch.command(route, anchor, powerWidget));
     }
 
     function clearPopout() {
@@ -705,40 +711,14 @@ ShellRoot {
 
             onLauncherRequested: outputName =>
                 launcherRequest.toggle(outputName)
-            onNetworkSettingsRequested: section => {
-                root.clearPopout();
-                const args = ["hyprshelld-settings", "--route", section ? "settings.network." + section : "settings.network"];
-                if (section) args.push("--anchor", section);
-                Quickshell.execDetached(args);
-            }
-            onBarSettingsRequested: {
-                root.clearPopout();
-                Quickshell.execDetached(["hyprshelld-settings", "--route", "settings.bar"]);
-            }
-            onNightLightSettingsRequested: {
-                root.clearPopout();
-                Quickshell.execDetached(["hyprshelld-settings", "--route", "settings.appearance.night-light",
-                    "--anchor", "night-light"]);
-            }
-            onInputSettingsRequested: {
-                root.clearPopout();
-                Quickshell.execDetached(["hyprshelld-settings", "--route", "settings.input"]);
-            }
-            onBluetoothSettingsRequested: {
-                root.clearPopout();
-                Quickshell.execDetached(["hyprshelld-settings", "--route", "settings.bluetooth"]);
-            }
-            onPowerSettingsRequested: instanceId => {
-                root.clearPopout();
-                const args = ["hyprshelld-settings", "--route", "settings.power"];
-                if (instanceId)
-                    args.push("--power-widget", instanceId);
-                Quickshell.execDetached(args);
-            }
-            onTimeSettingsRequested: {
-                root.clearPopout();
-                Quickshell.execDetached(["hyprshelld-settings", "--route", "settings.time"]);
-            }
+            onNetworkSettingsRequested: section => root.openSettings(
+                section ? "settings.network." + section : "settings.network", section)
+            onBarSettingsRequested: root.openSettings("settings.bar")
+            onNightLightSettingsRequested: root.openSettings("settings.appearance.night-light", "night-light")
+            onInputSettingsRequested: root.openSettings("settings.input")
+            onBluetoothSettingsRequested: root.openSettings("settings.bluetooth")
+            onPowerSettingsRequested: instanceId => root.openSettings("settings.power", "", instanceId)
+            onTimeSettingsRequested: root.openSettings("settings.time")
         }
         BarRevealSurface { bar: barSurface }
     }

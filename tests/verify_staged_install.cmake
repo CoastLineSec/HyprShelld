@@ -370,6 +370,7 @@ set(required_files
     "${data_root}/hyprshelld/bard/shell.qml"
     "${data_root}/hyprshelld/bard/KeyboardLayoutSource.qml"
     "${data_root}/hyprshelld/bard/KeyboardLayoutProtocol.js"
+    "${data_root}/hyprshelld/bard/SettingsLaunch.js"
     "${data_root}/hyprshelld/bard/components/ActiveWindowComponent.qml"
     "${data_root}/hyprshelld/bard/ConnectedFrame.qml"
     "${data_root}/hyprshelld/bard/BarPopoutFocus.qml"

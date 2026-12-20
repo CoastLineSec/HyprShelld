@@ -1,6 +1,7 @@
 install(
     FILES
         shell.qml
+        SettingsLaunch.js
         BarSurface.qml
         BarRevealInput.qml
         BarRevealSurface.qml
