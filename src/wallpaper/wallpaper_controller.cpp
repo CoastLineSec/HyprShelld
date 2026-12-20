@@ -310,10 +310,12 @@ void WallpaperController::start() {
   connection_.connect(configService, configPath, properties,
                       QStringLiteral("PropertiesChanged"), this,
                       SLOT(configChanged(QString, QVariantMap, QStringList)));
-  for (const auto &path : {unitPath, targetPath})
-    connection_.connect(manager, path, properties,
-                        QStringLiteral("PropertiesChanged"), this,
-                        SLOT(unitChanged(QString, QVariantMap, QStringList)));
+  connection_.connect(manager, targetPath, properties,
+                      QStringLiteral("PropertiesChanged"), this,
+                      SLOT(targetChanged(QString, QVariantMap, QStringList)));
+  connection_.connect(manager, unitPath, properties,
+                      QStringLiteral("PropertiesChanged"), this,
+                      SLOT(unitChanged(QString, QVariantMap, QStringList)));
   connection_.connect(
       manager, managerPath, managerInterface, QStringLiteral("JobRemoved"),
       this, SLOT(jobRemoved(uint, QDBusObjectPath, QString, QString)));
@@ -513,14 +515,34 @@ void WallpaperController::configChanged(const QString &interface,
       invalidated.contains("Revision"))
     fetchConfig();
 }
+void WallpaperController::targetChanged(const QString &interface,
+                                        const QVariantMap &changed,
+                                        const QStringList &invalidated) {
+  // Looking up an inactive renderer can load and immediately unload the
+  // unit. systemd then republishes the target's unchanged ActiveState.
+  if (interface != QStringLiteral("org.freedesktop.systemd1.Unit"))
+    return;
+  if (invalidated.contains("ActiveState")) {
+    targetState_.clear();
+  } else {
+    const auto state = changed.value("ActiveState").toString();
+    if (state.isEmpty() || state == targetState_)
+      return;
+    targetState_ = state;
+  }
+  invalidatePlan();
+  ++generation_;
+  reconcile();
+}
+
 void WallpaperController::unitChanged(const QString &,
                                       const QVariantMap &changed,
                                       const QStringList &invalidated) {
-  if (!invalidated.isEmpty() || changed.contains("ActiveState") ||
-      changed.contains("MainPID")) {
-    invalidatePlan();
-    ++generation_;
-  }
+  if (!invalidated.contains("ActiveState") && !invalidated.contains("MainPID")
+      && !changed.contains("ActiveState") && !changed.contains("MainPID"))
+    return;
+  invalidatePlan();
+  ++generation_;
   reconcile();
 }
 void WallpaperController::jobRemoved(uint, const QDBusObjectPath &,
@@ -634,8 +656,9 @@ void WallpaperController::reconcile() {
            }
            return;
          }
-         checkUnit(generation,
-                   mapReply(reply).value("ActiveState").toString() == "active");
+         const auto state = mapReply(reply).value("ActiveState").toString();
+         if (generation == generation_) targetState_ = state;
+         checkUnit(generation, state == "active");
        });
 }
 void WallpaperController::checkUnit(quint64 generation, bool targetActive) {

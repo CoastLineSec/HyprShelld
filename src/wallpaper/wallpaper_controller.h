@@ -32,6 +32,7 @@ signals:
   Q_SCRIPTABLE void SnapshotChanged(const QString &json);
 private slots:
   void configChanged(const QString &, const QVariantMap &, const QStringList &);
+  void targetChanged(const QString &, const QVariantMap &, const QStringList &);
   void unitChanged(const QString &, const QVariantMap &, const QStringList &);
   void jobRemoved(uint, const QDBusObjectPath &, const QString &,
                   const QString &);
@@ -75,6 +76,7 @@ private:
   bool currentFallback_ = false;
   QString status_ = QStringLiteral("unavailable");
   QString message_ = QStringLiteral("Waiting for saved wallpaper settings.");
+  QString targetState_;
   QString unitState_;
   qint64 ownedPid_ = 0;
   quint64 generation_ = 0;

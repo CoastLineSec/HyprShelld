@@ -41,6 +41,8 @@ public:
   int starts = 0;
   int stops = 0;
   QStringList controlledUnits;
+  int targetReads = 0;
+  bool echoTarget = false;
   bool holdTarget = false;
   bool stopStalls = false;
   bool transitionRules = true;
@@ -85,6 +87,7 @@ public:
           values.insert(QStringLiteral("EffectiveAppearanceMode"),
                         effectiveMode);
       } else if (message.path() == targetPath) {
+        ++targetReads;
         if (holdTarget) {
           message.setDelayedReply(true);
           heldTarget = message;
@@ -92,6 +95,7 @@ public:
         }
         values = {{QStringLiteral("ActiveState"), target}};
       } else if (message.path() == paperPath) {
+        if (echoTarget && targetReads < 20) publishTarget();
         values = message.arguments().value(0).toString() ==
                          QStringLiteral("org.freedesktop.systemd1.Service")
                      ? QVariantMap{{QStringLiteral("MainPID"), pid}}
@@ -125,6 +129,15 @@ public:
     auto signal = QDBusMessage::createSignal(wallpaperPresentationPath, wallpaperPresentationService, signalName);
     signal.setArguments({token.isEmpty() ? presentation.value("token").toString() : token,
         success, success ? QString{} : QStringLiteral("Synthetic presentation rejected")});
+    bus.send(signal);
+  }
+  void publishTarget() {
+    auto signal = QDBusMessage::createSignal(
+        targetPath, QStringLiteral("org.freedesktop.DBus.Properties"),
+        QStringLiteral("PropertiesChanged"));
+    signal.setArguments({QStringLiteral("org.freedesktop.systemd1.Unit"),
+                         QVariantMap{{QStringLiteral("ActiveState"), target}},
+                         QStringList{QStringLiteral("After")}});
     bus.send(signal);
   }
   void publishConfig() {
@@ -236,6 +249,20 @@ private slots:
                               3000);
     QCOMPARE(fake_->starts, 0);
     QCOMPARE(fake_->stops, 0);
+  }
+  void unchangedTargetNotificationsDoNotRetriggerUnitLookup() {
+    fake_->echoTarget = true;
+    enable();
+    start();
+    QTRY_COMPARE_WITH_TIMEOUT(status(*controller_), QStringLiteral("shell-stopped"), 3000);
+    QTest::qWait(100);
+    QCOMPARE(fake_->targetReads, 1);
+    fake_->target = QStringLiteral("active");
+    fake_->publishTarget();
+    QTRY_COMPARE_WITH_TIMEOUT(fake_->starts, 1, 3000);
+    QTest::qWait(100);
+    QCOMPARE(fake_->targetReads, 3);
+    QCOMPARE(fake_->starts, 1);
   }
   void savedWhileTargetStoppedDoesNotActivate() {
     enable();
