@@ -589,6 +589,24 @@ private slots:
                 != baseline.value->topologyDigest);
     }
 
+    void repeatedAdvertisedModesHaveOneStableChoice()
+    {
+        auto monitor = upstreamMonitor(7, QStringLiteral("DP-1"));
+        const QString first = QStringLiteral("1920x1080@60.00Hz");
+        const QString second = QStringLiteral("1920x1080@59.94Hz");
+        monitor.insert(QStringLiteral("availableModes"), QJsonArray{first, second});
+        const auto baseline = parseConnectedDisplayTopology(upstreamReply({monitor}));
+        QVERIFY(baseline);
+        monitor.insert(QStringLiteral("availableModes"), QJsonArray{first, first, second, first});
+        const auto repeated = parseConnectedDisplayTopology(upstreamReply({monitor}));
+        QVERIFY2(repeated, qPrintable(describeErrors(repeated.errors)));
+        QCOMPARE(repeated.value->outputs.first().modes.size(), 2);
+        QCOMPARE(repeated.value->document, baseline.value->document);
+        monitor.insert(QStringLiteral("availableModes"), QJsonArray{first, first, QStringLiteral("invalid")});
+        const auto malformed = parseConnectedDisplayTopology(upstreamReply({monitor}));
+        QVERIFY(hasCode(malformed.errors, QStringLiteral("display.invalid-topology-mode")));
+    }
+
     void rejectsMalformedTopology_data()
     {
         QTest::addColumn<QByteArray>("reply");
@@ -633,17 +651,6 @@ private slots:
             << upstreamReply({unresolvedMirror})
             << QStringLiteral("display.invalid-topology-mirror");
 
-        auto duplicateMode = upstreamMonitor(7, QStringLiteral("DP-1"));
-        duplicateMode.insert(
-            QStringLiteral("availableModes"),
-            QJsonArray{
-                QStringLiteral("1920x1080@60.00Hz"),
-                QStringLiteral("1920x1080@60.00Hz"),
-            }
-        );
-        QTest::newRow("duplicate-mode")
-            << upstreamReply({duplicateMode})
-            << QStringLiteral("display.duplicate-topology-mode");
 
         for (const auto &mode : {
                  QStringLiteral("1920x1080@60Hz"),

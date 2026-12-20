@@ -496,10 +496,9 @@ ValidationResult<ConnectedDisplayTopology> parseConnectedDisplayTopology(
             if (std::ranges::any_of(output.modes, [&mode](const auto &existing) {
                     return existing.managedMode == mode->managedMode;
                 })) {
-                addError(result.errors, path,
-                         QStringLiteral("display.duplicate-topology-mode"),
-                         QStringLiteral("Hyprland returned a duplicate advertised monitor mode."));
-                break;
+                // Different hardware timings can share the same advertised
+                // resolution and rounded refresh rate. Offer one selectable mode.
+                continue;
             }
             output.modes.append(*mode);
         }
