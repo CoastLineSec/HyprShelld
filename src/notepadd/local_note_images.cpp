@@ -1,4 +1,5 @@
 #include "local_note_images.h"
+#include "note_image_export.h"
 
 #include <QClipboard>
 #include <QDragEnterEvent>
@@ -51,6 +52,7 @@ void LocalNoteImages::refresh()
         return;
     endDrag();
     clearError();
+    dismissExport();
     currentId_ = id;
     count_ = count;
     emit availableChanged();
@@ -111,7 +113,7 @@ bool LocalNoteImages::begin(const QString &noteId, NoteImageImport::Source sourc
 {
     if (!available() || currentId_ != noteId)
         return fail(tr("Reopen the local note before adding images."));
-    if (busy_)
+    if (busy())
         return fail(tr("Wait for the current images to finish saving."));
     if (source.urls.isEmpty() && source.bytes.isEmpty() && source.pixels.isNull())
         return fail(tr("Choose an image to add."));
@@ -120,7 +122,7 @@ bool LocalNoteImages::begin(const QString &noteId, NoteImageImport::Source sourc
 
     clearError();
     const QPointer<TextDocument> target(tabs_->current());
-    busy_ = true;
+    importing_ = true;
     emit busyChanged();
     auto *watcher = new QFutureWatcher<NoteImageImport::Result>(this);
     connect(watcher, &QFutureWatcher<NoteImageImport::Result>::finished, this, [this, watcher, target, noteId] {
@@ -129,8 +131,10 @@ bool LocalNoteImages::begin(const QString &noteId, NoteImageImport::Source sourc
         if (!result.error.isEmpty())
             fail(result.error);
         else
-            commit(target, noteId, result.images, {});
-        busy_ = false;
+            commit(target, noteId, [&](NoteLibrary &library, const QString &revision) {
+                return library.addImages(noteId, revision, result.images);
+            });
+        importing_ = false;
         emit busyChanged();
     });
     watcher->setFuture(QtConcurrent::run(&NoteImageImport::read, std::move(source)));
@@ -139,25 +143,55 @@ bool LocalNoteImages::begin(const QString &noteId, NoteImageImport::Source sourc
 
 bool LocalNoteImages::removeImage(const QString &noteId, const QString &imageId)
 {
-    if (!available() || currentId_ != noteId || imageId.isEmpty() || busy_)
+    if (!available() || currentId_ != noteId || imageId.isEmpty() || busy())
         return fail(tr("Review the current note before removing an image."));
-    clearError();
-    return commit(tabs_->current(), noteId, {}, imageId);
+    return commit(tabs_->current(), noteId, [&](NoteLibrary &library, const QString &revision) {
+        return library.removeImage(noteId, revision, imageId);
+    });
 }
 
-bool LocalNoteImages::commit(TextDocument *doc, const QString &id, const QList<NoteLibrary::Image> &images,
-                             const QString &removeId)
+bool LocalNoteImages::moveImage(const QString &noteId, const QString &imageId, int toIndex)
+{
+    const int from = preview_.localIndex(imageId);
+    if (busy() || !available() || currentId_ != noteId || from < 0 || toIndex < 0 || toIndex >= count_)
+        return fail(tr("Review the current note before moving an image."));
+    if (!commit(tabs_->current(), noteId, [&](NoteLibrary &library, const QString &revision) {
+            return library.moveImage(noteId, revision, imageId, toIndex);
+        }))
+        return false;
+    // Saving can synchronously switch which note the gallery is displaying.
+    if (preview_.localIndex(imageId) == from)
+        preview_.moveLocalImage(from, toIndex);
+    return true;
+}
+
+bool LocalNoteImages::setCaption(const QString &noteId, const QString &imageId, const QString &caption)
+{
+    const int index = preview_.localIndex(imageId);
+    if (busy() || !available() || currentId_ != noteId || index < 0)
+        return fail(tr("Review the current note before changing a caption."));
+    if (!commit(tabs_->current(), noteId, [&](NoteLibrary &library, const QString &revision) {
+            return library.setImageCaption(noteId, revision, imageId, caption);
+        }))
+        return false;
+    if (preview_.localIndex(imageId) == index)
+        preview_.setLocalCaption(index, caption.trimmed());
+    return true;
+}
+
+bool LocalNoteImages::commit(TextDocument *doc, const QString &id, const Edit &edit)
 {
     // A file read may finish after a tab switch. Only the original open
     // document can receive the result, even if a tab index has been reused.
     if (!tabs_ || !local(doc) || tabs_->noteTab(id) != doc)
         return fail(tr("The destination note closed or changed. No images were added."));
+    clearError();
+    dismissExport();
     const auto revision = tabs_->prepareNote(id, doc->noteRevision());
     if (revision.isEmpty())
         return fail(tr("Save the note text before changing its images."));
     auto *library = tabs_->library();
-    const auto updated = removeId.isEmpty() ? library->addImages(id, revision, images)
-                                            : library->removeImage(id, revision, removeId);
+    const auto updated = edit(*library, revision);
     if (!updated) {
         const auto message = library->error();
         library->clearError();
@@ -167,10 +201,51 @@ bool LocalNoteImages::commit(TextDocument *doc, const QString &id, const QList<N
     return true;
 }
 
+void LocalNoteImages::dismissExport()
+{
+    if (!exportedFolder_.isEmpty()) {
+        exportedFolder_.clear();
+        emit exportedFolderChanged();
+    }
+}
+
+bool LocalNoteImages::exportAll(const QString &noteId, const QUrl &parent)
+{
+    dismissExport();
+    if (!tabs_ || !count_ || busy() || noteId != currentId_ || !local(tabs_->current()))
+        return fail(tr("Reopen the local note before exporting its pictures."));
+    clearError();
+    // Capture a single revision. The worker never touches the tab, preview or database.
+    auto *library = tabs_->library();
+    auto images = library->localImages(noteId, tabs_->current()->noteRevision());
+    if (!images) {
+        const auto message = library->error();
+        library->clearError();
+        return fail(message);
+    }
+    exporting_ = true;
+    emit busyChanged();
+    auto *watcher = new QFutureWatcher<NoteImageExport::Result>(this);
+    connect(watcher, &QFutureWatcher<NoteImageExport::Result>::finished, this, [this, watcher] {
+        watcher->deleteLater();
+        const auto result = watcher->result();
+        exporting_ = false;
+        if (!result.error.isEmpty())
+            fail(result.error);
+        else {
+            exportedFolder_ = result.folderName;
+            emit exportedFolderChanged();
+        }
+        emit busyChanged();
+    });
+    watcher->setFuture(QtConcurrent::run(&NoteImageExport::saveAll, parent, std::move(*images)));
+    return true;
+}
+
 void LocalNoteImages::dragEnterEvent(QDragEnterEvent *event)
 {
     const auto *data = event->mimeData();
-    if (!available() || busy_ || !(event->possibleActions() & Qt::CopyAction)
+    if (!available() || busy() || !(event->possibleActions() & Qt::CopyAction)
         || (!data->hasImage() && !data->hasUrls() && !data->hasFormat("image/png")
             && !data->hasFormat("image/jpeg") && !data->hasFormat("image/webp"))) {
         event->ignore();

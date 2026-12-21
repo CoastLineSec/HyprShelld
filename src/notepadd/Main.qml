@@ -11,7 +11,7 @@ ApplicationWindow {
     required property var tabs
     property bool lifecycleBlocked: false
     property bool confirmedClose: false
-    readonly property bool unsavedChanges: tabs.modified || view.importingImages
+    readonly property bool unsavedChanges: tabs.modified || view.imageOperationPending
     readonly property bool dialogOpen: view.dialogOpen
 
     title: (tabs.current.modified ? "● " : "") + tabs.current.title + " — Notepadd"

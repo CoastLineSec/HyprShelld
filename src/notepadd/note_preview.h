@@ -31,6 +31,9 @@ public:
     Q_INVOKABLE void load(NoteLibrary *library, const QString &id, const QString &revision);
     Q_INVOKABLE void clear();
     void loadLocal(QList<NoteLibrary::Image> images);
+    int localIndex(const QString &key) const;
+    void moveLocalImage(int from, int to);
+    void setLocalCaption(int index, const QString &caption);
     Q_INVOKABLE QImage thumbnail(const QString &key) const;
 
     QString imageKey() const { return imageKey_; }

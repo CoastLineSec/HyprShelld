@@ -12,7 +12,7 @@ Item {
     required property LocalNoteImages images
     required property bool compact
     readonly property var note: images.tabs.current
-    readonly property bool dialogOpen: choose.visible || removeDialog.visible || viewer.visible
+    readonly property bool dialogOpen: choose.visible || exportDialog.visible || removeDialog.visible || viewer.visible
     readonly property bool hasImages: note.localImageCount > 0
     signal returnToEditor()
     implicitHeight: hasImages ? (compact ? 56 : 88) : 40
@@ -32,10 +32,31 @@ Item {
         onRejected: strip.returnToEditor()
     }
 
+    FolderDialog {
+        id: exportDialog
+        property string noteId
+        objectName: "exportImagesDialog"
+        title: qsTr("Choose Where to Create the Note Images Folder")
+        onAccepted: {
+            strip.images.exportAll(noteId, selectedFolder);
+            strip.returnToEditor();
+        }
+        onRejected: strip.returnToEditor()
+    }
+
     NoteImageDialog {
         id: viewer
+        property bool returnFocus
+        property int returnIndex
         preview: strip.images.preview
-        onClosed: strip.returnToEditor()
+        localImages: strip.images
+        onAboutToHide: returnIndex = preview.blocks.findIndex(block => block.imageKey === preview.imageKey)
+        onClosed: {
+            if (returnFocus && gallery.visible && returnIndex >= 0)
+                Qt.callLater(gallery.focusAt, returnIndex);
+            else
+                strip.returnToEditor();
+        }
     }
 
     ShellAppDialog {
@@ -84,6 +105,8 @@ Item {
             viewer.close();
         if (removeDialog.visible)
             removeDialog.reject();
+        if (exportDialog.visible)
+            exportDialog.close();
         if (choose.visible)
             choose.close();
     }
@@ -129,102 +152,34 @@ Item {
             elide: Text.ElideRight
         }
 
-        ListView {
+        LocalImageGallery {
             id: gallery
-            objectName: "localImageList"
+            images: strip.images
+            compact: strip.compact
             visible: strip.hasImages && !strip.images.preview.busy
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             Layout.fillHeight: true
-            clip: true
-            orientation: ListView.Horizontal
-            boundsBehavior: Flickable.StopAtBounds
-            model: strip.images.preview.blocks
-            // The preview empties while the new thumbnails are prepared.
-            // Reveal newly added pictures without scrolling on every reopen.
-            property string lastNote
-            property int lastCount: 0
-            onCountChanged: {
-                if (!count)
-                    return;
-                if (lastNote === strip.note.noteId && count > lastCount)
-                    Qt.callLater(gallery.positionViewAtEnd);
-                lastNote = strip.note.noteId;
-                lastCount = count;
+            onOpenRequested: (key, keyboard) => {
+                viewer.returnFocus = keyboard;
+                viewer.showImage(key);
             }
-            spacing: 6
-            ScrollBar.horizontal: ShellScrollBar {}
-            Accessible.name: qsTr("Images saved in this note")
-            delegate: Item {
-                id: tile
-                required property int index
-                required property var modelData
-                width: strip.compact ? 84 : 117
-                height: gallery.height - 6
-                readonly property bool valid: modelData.kind === "image"
-
-                function confirmRemoval() {
-                    removeDialog.imageId = modelData.imageKey;
-                    removeDialog.noteId = strip.note.noteId;
-                    removeDialog.open();
-                }
-
-                AbstractButton {
-                    id: open
-                    objectName: "localImage" + tile.index
-                    anchors.fill: parent
-                    enabled: tile.valid && !strip.images.busy
-                    Accessible.name: qsTr("Open image %1").arg(tile.index + 1)
-                    onActiveFocusChanged: if (activeFocus) gallery.positionViewAtIndex(tile.index, ListView.Contain)
-                    onClicked: viewer.showImage(tile.modelData.imageKey)
-                    Keys.onReturnPressed: click()
-                    Keys.onEnterPressed: click()
-                    Keys.onDeletePressed: tile.confirmRemoval()
-                    HoverHandler { cursorShape: Qt.PointingHandCursor }
-                    background: Rectangle {
-                        color: ShellTheme.canvas
-                        border.color: open.visualFocus || open.hovered ? ShellTheme.primary : ShellTheme.outline
-                        border.width: open.visualFocus ? 2 : 1
-                        radius: ControlMetrics.fieldRadius
-                    }
-                    NotePicture {
-                        objectName: "noteThumbnail" + tile.index
-                        anchors.centerIn: parent
-                        visible: tile.valid
-                        picture: strip.images.preview.thumbnail(tile.modelData.imageKey)
-                        width: Math.max(0, Math.min(parent.width - 8, (parent.height - 8) * implicitWidth / Math.max(implicitHeight, 1)))
-                        height: width * implicitHeight / Math.max(implicitWidth, 1)
-                    }
-                    Label {
-                        visible: !tile.valid
-                        anchors.centerIn: parent
-                        color: ShellTheme.onSurfaceMuted
-                        text: qsTr("Unavailable")
-                        font.pixelSize: 11
-                    }
-                }
-
-                ShellToolButton {
-                    id: remove
-                    objectName: "removeLocalImage" + tile.index
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.margins: 3
-                    width: 25
-                    height: 25
-                    padding: 0
-                    enabled: !strip.images.busy
-                    text: "×"
-                    font.pixelSize: 18
-                    Accessible.name: qsTr("Remove image %1").arg(tile.index + 1)
-                    onActiveFocusChanged: if (activeFocus) gallery.positionViewAtIndex(tile.index, ListView.Contain)
-                    onClicked: tile.confirmRemoval()
-                    background: Rectangle {
-                        radius: width / 2
-                        color: ShellTheme.card
-                        border.color: remove.visualFocus || remove.hovered ? ShellTheme.primary : ShellTheme.outline
-                    }
-                }
+            onRemovalRequested: key => {
+                removeDialog.imageId = key;
+                removeDialog.noteId = strip.note.noteId;
+                removeDialog.open();
+            }
+        }
+        ShellToolButton {
+            objectName: "exportNoteImages"
+            visible: strip.hasImages
+            enabled: !strip.images.busy && !strip.images.preview.busy
+            focusPolicy: Qt.TabFocus
+            text: strip.width < 525 ? qsTr("Export…") : qsTr("Export All…")
+            Accessible.name: qsTr("Export all original images to a new folder")
+            onClicked: {
+                exportDialog.noteId = strip.note.noteId;
+                exportDialog.open();
             }
         }
     }

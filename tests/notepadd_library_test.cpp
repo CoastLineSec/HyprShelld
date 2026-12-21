@@ -170,6 +170,135 @@ private slots:
         QVERIFY(reopened.addImages(replacement->id, replacement->revision, *images));
     }
 
+    void migrateImageOrderAndCaptions()
+    {
+        const auto first = picture(), second = picture("2"), third = picture("3");
+        const auto other = picture("different"), extra = picture("added later");
+        std::optional<NoteLibrary::Note> a, b;
+        {
+            NoteLibrary old;
+            QVERIFY(old.open());
+            a = old.create("First", "unchanged");
+            b = old.create("Second", "account copy");
+            QVERIFY(a && b);
+            a = old.addImages(a->id, a->revision, {first});
+            b = old.addImages(b->id, b->revision, {other});
+            QVERIFY(a && b);
+            a = old.addImages(a->id, a->revision, {second, third});
+            QVERIFY(a);
+        }
+        {
+            // Version 3 interleaved image positions across all notes.
+            sqlite3 *db = nullptr;
+            const auto close = qScopeGuard([&] { sqlite3_close(db); });
+            QCOMPARE(sqlite3_open_v2(QFile::encodeName(database()), &db, SQLITE_OPEN_READWRITE, nullptr), SQLITE_OK);
+            QCOMPARE(sqlite3_exec(db, R"SQL(
+                DROP TABLE note_image_details;
+                PRAGMA user_version=3;
+                INSERT INTO note_originals(id,images,mime,title,preview,body)
+                    SELECT id,1,x'410042',title,preview,body FROM notes WHERE title='First';
+                CREATE TRIGGER protect_bytes BEFORE UPDATE ON note_images
+                    BEGIN SELECT RAISE(ABORT,'rewrote an image'); END;
+            )SQL", nullptr, nullptr, nullptr), SQLITE_OK);
+        }
+        const QString label = QStringLiteral("Café 🐾 <plain text>");
+        {
+            NoteLibrary library;
+            QVERIFY(library.open());
+            QSignalSpy pending(&library, &NoteLibrary::pendingChange);
+            auto images = library.localImages(a->id, a->revision);
+            QVERIFY(images && images->size() == 3);
+            QCOMPARE(images->at(0).id, first.id);
+            QCOMPARE(images->at(1).id, second.id);
+            QCOMPARE(images->at(2).id, third.id);
+            QVERIFY(images->first().caption.isEmpty());
+            const auto originalRevision = a->revision;
+            a = library.setImageCaption(a->id, a->revision, first.id, "  " + label + "  ");
+            QVERIFY(a && a->revision != originalRevision);
+            const auto captionRevision = a->revision;
+            a = library.moveImage(a->id, a->revision, first.id, 2);
+            QVERIFY(a && a->revision != captionRevision);
+            images = library.localImages(a->id, a->revision);
+            QVERIFY(images && images->size() == 3);
+            QCOMPARE(images->at(0).id, second.id);
+            QCOMPARE(images->at(1).id, third.id);
+            QCOMPARE(images->at(2).caption, label);
+            a = library.moveImage(a->id, a->revision, first.id, 1);
+            QVERIFY(a);
+            a = library.removeImage(a->id, a->revision, second.id);
+            QVERIFY(a);
+            a = library.addImages(a->id, a->revision, {extra});
+            QVERIFY(a && a->localImageCount == 3 && a->imageCount == 1);
+            QCOMPARE(a->text, "unchanged");
+            QVERIFY(pending.isEmpty());
+        }
+        NoteLibrary reopened;
+        QVERIFY(reopened.open());
+        const auto images = reopened.localImages(a->id, a->revision);
+        QVERIFY(images && images->size() == 3);
+        QCOMPARE(images->at(0).id, first.id);
+        QCOMPARE(images->at(0).bytes, first.bytes);
+        QCOMPARE(images->at(0).caption, label);
+        QCOMPARE(images->at(1).id, third.id);
+        QCOMPARE(images->at(2).id, extra.id);
+        QCOMPARE(reopened.originalMessage(a->id, a->revision), QByteArray("A\0B", 3));
+        const auto others = reopened.localImages(b->id, b->revision);
+        QVERIFY(others && others->size() == 1);
+        QCOMPARE(others->first().bytes, other.bytes);
+        QVERIFY(others->first().caption.isEmpty());
+    }
+
+    void imageEditValidationAndRollback()
+    {
+        NoteLibrary library, second;
+        QVERIFY(library.open());
+        auto first = picture();
+        first.caption = "  Initial  ";
+        const auto last = picture();
+        auto note = library.create("Test", "");
+        QVERIFY(note);
+        note = library.addImages(note->id, note->revision, {first, last});
+        QVERIFY(note && second.open());
+        const auto id = note->id, initial = note->revision;
+        const auto initialTime = role(library, 0, "updated");
+        const auto samePosition = library.moveImage(id, initial, last.id, 1);
+        const auto sameCaption = library.setImageCaption(id, initial, first.id, " Initial ");
+        QVERIFY(samePosition && samePosition->revision == initial);
+        QVERIFY(sameCaption && sameCaption->revision == initial);
+        for (const int index : {-1, 2, 1000})
+            QVERIFY(!library.moveImage(id, initial, first.id, index));
+        const auto missing = picture().id;
+        QVERIFY(!library.moveImage(id, initial, missing, 0));
+        QVERIFY(!library.setImageCaption(id, initial, missing, "Absent"));
+        for (const auto &invalid : QStringList{"\ntext", "text\r", "a\tb", "a\u2028b", "a\u2029b",
+                                                QString(1, QChar(0)), QString(1, QChar(0xd800)),
+                                                QString(239, 'a') + "🐈"}) {
+            QVERIFY(!library.setImageCaption(id, initial, first.id, invalid));
+        }
+        QCOMPARE(role(library, 0, "updated"), initialTime);
+        const QString longest = QString(238, 'a') + "🐈";
+        note = library.setImageCaption(id, initial, first.id, longest);
+        QVERIFY(note && note->revision != initial);
+        QVERIFY(!second.setImageCaption(id, initial, first.id, "stale"));
+        QVERIFY(!second.moveImage(id, initial, last.id, 0));
+        sqlite3 *db = nullptr;
+        const auto close = qScopeGuard([&] { sqlite3_close(db); });
+        QCOMPARE(sqlite3_open_v2(QFile::encodeName(database()), &db, SQLITE_OPEN_READWRITE, nullptr), SQLITE_OK);
+        QCOMPARE(sqlite3_exec(db, "CREATE TRIGGER stop_move AFTER UPDATE OF ordinal ON note_image_details"
+                                  " BEGIN SELECT RAISE(FAIL,'interrupted'); END", nullptr, nullptr, nullptr), SQLITE_OK);
+        QVERIFY(!library.moveImage(id, note->revision, last.id, 0));
+        QVERIFY(!library.removeImage(id, note->revision, first.id));
+        auto images = second.localImages(id, note->revision);
+        QVERIFY(images && images->size() == 2);
+        QCOMPARE(images->first().id, first.id);
+        QCOMPARE(images->first().caption, longest);
+        QCOMPARE(images->last().id, last.id);
+        note = library.setImageCaption(id, note->revision, first.id, "   ");
+        QVERIFY(note);
+        images = second.localImages(id, note->revision);
+        QVERIFY(images && images->size() == 2 && images->first().caption.isEmpty());
+    }
+
     void imageRollbackAndStaleRevisions()
     {
         NoteLibrary a, b;
@@ -260,6 +389,7 @@ private slots:
             const auto close = qScopeGuard([&] { sqlite3_close(db); });
             QCOMPARE(sqlite3_open_v2(QFile::encodeName(database()), &db, SQLITE_OPEN_READWRITE, nullptr), SQLITE_OK);
             QCOMPARE(sqlite3_exec(db, R"SQL(
+                DROP TABLE note_image_details;
                 DROP TABLE note_images;
                 PRAGMA user_version=2;
                 INSERT INTO note_originals(id,images,mime,title,preview,body)
@@ -286,6 +416,8 @@ private slots:
             QVERIFY(!library.localImages(other, version));
             QVERIFY(!library.addImages(other, version, {picture()}));
             QVERIFY(!library.removeImage(other, version, image.id));
+            QVERIFY(!library.moveImage(other, version, image.id, 0));
+            QVERIFY(!library.setImageCaption(other, version, image.id, "Cannot change"));
         }
         const auto removed = library.removeImage(id, changed->revision, image.id);
         QVERIFY(removed && !removed->localImageCount);

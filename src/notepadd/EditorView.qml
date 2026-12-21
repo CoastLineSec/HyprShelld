@@ -14,7 +14,7 @@ FocusScope {
     readonly property var note: tabs.current
     readonly property var pad: note.pad
     readonly property bool savedNote: !!note.noteId
-    readonly property bool importingImages: localImages.busy
+    readonly property bool imageOperationPending: localImages.busy
     readonly property var noteAccount: savedNote && note.collection
         ? tabs.noteSync.collections.find(c => c.id === note.collection) : null
     readonly property bool fastmail: noteAccount?.provider === "fastmail"
@@ -281,7 +281,7 @@ FocusScope {
     Shortcut { sequence: "Ctrl+Shift+P"; enabled: root.ready; onActivated: root.openScratchPad(false) }
     Shortcut { sequences: [StandardKey.Open]; enabled: root.ready; onActivated: openDialog.open() }
     Shortcut { sequences: [StandardKey.Save]; enabled: root.ready; onActivated: root.save(false) }
-    Shortcut { sequences: [StandardKey.SaveAs]; enabled: root.ready && !root.importingImages; onActivated: root.save(true) }
+    Shortcut { sequences: [StandardKey.SaveAs]; enabled: root.ready && !root.imageOperationPending; onActivated: root.save(true) }
     Shortcut { sequences: [StandardKey.Close]; enabled: root.ready; onActivated: root.requestTabClose(root.tabs.currentIndex) }
     Shortcut { sequence: "Ctrl+Q"; enabled: root.enabled && !root.dialogOpen; onActivated: { if (root.requestClose()) root.closeRequested(); } }
     Shortcut { sequence: "Ctrl+Tab"; enabled: root.ready; onActivated: root.selectTab((root.tabs.currentIndex + 1) % root.tabs.count) }
@@ -751,7 +751,7 @@ FocusScope {
             }
             Tool {
                 visible: !root.pad
-                enabled: !root.importingImages
+                enabled: !root.imageOperationPending
                 objectName: "saveAs"
                 text: root.note.localImageCount ? qsTr("Save Text…") : qsTr("Save As…")
                 hint: root.note.localImageCount ? qsTr("Save text only (Ctrl+Shift+S)") : qsTr("Save As (Ctrl+Shift+S)")
@@ -984,6 +984,19 @@ FocusScope {
         }
 
         RowLayout {
+            visible: !!localImages.exportedFolder
+            Label {
+                objectName: "exportImagesNotice"
+                Layout.fillWidth: true
+                text: qsTr("Originals exported to “%1”.").arg(localImages.exportedFolder)
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: ShellTheme.accentText
+            }
+            Tool { text: "×"; hint: qsTr("Dismiss"); onClicked: localImages.dismissExport() }
+        }
+
+        RowLayout {
             id: feedback
             readonly property string storageError: root.pad ? root.pad.error
                 : root.savedNote ? root.note.noteError : root.tabs.recoveryError
@@ -1118,7 +1131,8 @@ FocusScope {
                 objectName: "noteStatus"
                 visible: root.savedNote
                 color: root.note.noteError ? ShellTheme.error : ShellTheme.accentText
-                text: localImages.busy ? qsTr("Saving images…")
+                text: localImages.exporting ? qsTr("Exporting images…")
+                    : localImages.busy ? qsTr("Saving images…")
                     : root.note.modified ? (root.note.noteError ? qsTr("Unsaved") : qsTr("Saving…"))
                     : !root.note.collection ? qsTr("Saved locally")
                     : root.tabs.noteSync.collections.some(c => c.id === root.note.collection && c.disconnected) ? qsTr("Disconnected")

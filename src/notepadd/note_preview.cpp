@@ -176,17 +176,45 @@ void NotePreview::loadLocal(QList<NoteLibrary::Image> images)
         Result result;
         for (const auto &image : images) {
             auto thumb = NoteImage::decode(image.bytes, image.mimeType);
-            if (thumb.isNull()) {
-                result.blocks.append(QVariantMap{{"kind", "missing"}, {"imageKey", image.id}});
+            result.blocks.append(QVariantMap{{"kind", thumb.isNull() ? "missing" : "image"},
+                                             {"imageKey", image.id}, {"caption", image.caption}});
+            if (thumb.isNull())
                 continue;
-            }
             if (thumb.width() > 320 || thumb.height() > 200)
                 thumb = thumb.scaled(320, 200, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-            result.blocks.append(QVariantMap{{"kind", "image"}, {"imageKey", image.id}});
             result.images.insert(image.id, Original{image.bytes, image.mimeType, thumb});
         }
         return result;
     });
+}
+
+int NotePreview::localIndex(const QString &key) const
+{
+    for (int i = 0; i < result_.blocks.size(); ++i) {
+        const auto block = result_.blocks.at(i).toMap();
+        if (block.contains("caption") && block.value("imageKey") == key)
+            return i;
+    }
+    return -1;
+}
+
+// Metadata changes leave the decoded thumbnails and any open viewer intact.
+void NotePreview::moveLocalImage(int from, int to)
+{
+    if (from != to) {
+        result_.blocks.move(from, to);
+        emit changed();
+    }
+}
+
+void NotePreview::setLocalCaption(int index, const QString &caption)
+{
+    auto block = result_.blocks.at(index).toMap();
+    if (block.value("caption") != caption) {
+        block.insert("caption", caption);
+        result_.blocks[index] = block;
+        emit changed();
+    }
 }
 
 QImage NotePreview::thumbnail(const QString &key) const

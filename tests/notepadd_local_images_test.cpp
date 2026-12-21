@@ -20,6 +20,7 @@ using namespace HyprShelld;
 
 namespace {
 const auto body = QStringLiteral("Trip to Montréal 📷\n  Field notes\n");
+const auto caption = QStringLiteral("Café by the river — été");
 
 QByteArray readFile(const QUrl &url)
 {
@@ -32,7 +33,7 @@ bool idle(LocalNoteImages &images)
     return !images.busy() && !images.preview()->busy();
 }
 
-int saveAndInterrupt(const QString &path)
+int saveAndInterrupt(const QString &png, const QString &jpeg)
 {
     EditorTabs tabs;
     tabs.startRecovery();
@@ -42,11 +43,21 @@ int saveAndInterrupt(const QString &path)
     images.setTabs(&tabs);
     auto *doc = tabs.current();
     doc->setText(body);
-    if (!images.addFiles(doc->noteId(), {QUrl::fromLocalFile(path)}))
+    const auto id = doc->noteId();
+    if (!images.addFiles(id, {QUrl::fromLocalFile(jpeg), QUrl::fromLocalFile(png)}))
         return 2;
     if (!QTest::qWaitFor([&] { return idle(images) && !doc->modified(); }, 5000)
-        || !images.error().isEmpty() || doc->localImageCount() != 1)
+        || !images.error().isEmpty() || doc->localImageCount() != 2)
         return 3;
+    const auto blocks = images.preview()->blocks();
+    const auto first = blocks.value(0).toMap()["imageKey"].toString();
+    const auto second = blocks.value(1).toMap()["imageKey"].toString();
+    if (!images.setCaption(id, second, caption) || !QTest::qWaitFor([&] { return idle(images); }, 5000)
+        || !images.moveImage(id, second, 0))
+        return 4;
+    const auto keys = (second + '\n' + first).toUtf8();
+    if (::write(STDOUT_FILENO, keys.constData(), keys.size()) != keys.size())
+        return 5;
     // Do not run any shutdown hooks, destructors or explicit save commands.
     ::_exit(42);
 }
@@ -56,7 +67,7 @@ class NotepaddLocalImagesTest final : public QObject {
     Q_OBJECT
     QTemporaryDir home;
     QString root;
-    QUrl png;
+    QUrl png, jpeg, destination;
 
     QUrl file(const QString &name) const
     {
@@ -80,14 +91,16 @@ private slots:
         photo.setPixelColor(1919, 959, Qt::yellow);
         photo.setText("Description", "Metadata kept in the original file");
         QVERIFY(photo.save(png.toLocalFile()));
+        jpeg = file("Portrait.jpg");
+        QImage portrait(80, 120, QImage::Format_RGB32);
+        portrait.fill(Qt::red);
+        QVERIFY(portrait.save(jpeg.toLocalFile()));
+        destination = file("exports");
+        QVERIFY(QDir().mkdir(destination.toLocalFile()));
     }
 
     void importPreviewAndRemove()
     {
-        const auto jpeg = file("Portrait.jpg");
-        QImage portrait(80, 120, QImage::Format_RGB32);
-        portrait.fill(Qt::red);
-        QVERIFY(portrait.save(jpeg.toLocalFile()));
         EditorTabs tabs;
         tabs.startRecovery();
         LocalNoteImages images;
@@ -158,6 +171,57 @@ private slots:
         QCOMPARE(readFile(jpeg), last.bytes);
     }
 
+    void reorderAndCaptionByIdentity()
+    {
+        EditorTabs tabs;
+        tabs.startRecovery();
+        QVERIFY(tabs.createNote("Album"));
+        LocalNoteImages images;
+        images.setTabs(&tabs);
+        auto *doc = tabs.current();
+        const auto id = doc->noteId();
+        // Two copies of the same file must remain independently editable.
+        QVERIFY(images.addFiles(id, {png, jpeg, png}));
+        QTRY_VERIFY(idle(images));
+        auto *preview = images.preview();
+        const auto block = [&](int index) { return preview->blocks().value(index).toMap(); };
+        const auto first = block(0)["imageKey"].toString();
+        const auto middle = block(1)["imageKey"].toString();
+        const auto last = block(2)["imageKey"].toString();
+        QVERIFY(!first.isEmpty() && !middle.isEmpty() && !last.isEmpty() && first != last);
+        const auto revision = doc->noteRevision();
+        QVERIFY(!images.moveImage(id, first, -1));
+        QVERIFY(!images.moveImage(id, first, 3));
+        QVERIFY(!images.setCaption(id, first, "first\nsecond"));
+        QVERIFY(!images.setCaption(id, first, QString(241, 'x')));
+        QCOMPARE(doc->noteRevision(), revision);
+
+        doc->setText(body);
+        QVERIFY(images.setCaption(id, first, "  " + caption + "  "));
+        QTRY_VERIFY(idle(images));
+        QCOMPARE(block(0)["caption"].toString(), caption);
+        QVERIFY(images.moveImage(id, first, 2));
+        QTRY_VERIFY(idle(images));
+        QCOMPARE(block(0)["imageKey"].toString(), middle);
+        QCOMPARE(block(1)["imageKey"].toString(), last);
+        QVERIFY(block(1)["caption"].toString().isEmpty());
+        QCOMPARE(block(2)["imageKey"].toString(), first);
+        QCOMPARE(block(2)["caption"].toString(), caption);
+        QCOMPARE(preview->thumbnail(first).size(), QSize(320, 160));
+        QVERIFY(images.setCaption(id, first, ""));
+        QTRY_VERIFY(idle(images));
+        QVERIFY(block(2)["caption"].toString().isEmpty());
+        const auto note = tabs.library()->read(id);
+        QVERIFY(note);
+        QCOMPARE(note->text, body);
+        QCOMPARE(note->localImageCount, 3);
+        const auto stored = tabs.library()->localImages(id, note->revision);
+        QVERIFY(stored);
+        QCOMPARE(stored->size(), 3);
+        QCOMPARE(stored->at(2).id, first);
+        QVERIFY(stored->at(2).caption.isEmpty());
+    }
+
     void invalidBatchAndStaleRevisionLeaveOriginalIntact()
     {
         EditorTabs tabs;
@@ -167,12 +231,12 @@ private slots:
         images.setTabs(&tabs);
         auto *doc = tabs.current();
         const auto id = doc->noteId();
-        QVERIFY(images.addFiles(id, {png}));
+        QVERIFY(images.addFiles(id, {png, jpeg}));
         QTRY_VERIFY(idle(images));
         const auto before = doc->noteRevision();
         const auto original = tabs.library()->localImages(id, before);
         QVERIFY(original);
-        QCOMPARE(original->size(), 1);
+        QCOMPARE(original->size(), 2);
         const auto key = original->first().id;
         const auto bad = file("broken.png");
         QFile broken(bad.toLocalFile());
@@ -183,7 +247,7 @@ private slots:
         QTRY_VERIFY(idle(images));
         QVERIFY(!images.error().isEmpty());
         QCOMPARE(doc->noteRevision(), before);
-        QCOMPARE(doc->localImageCount(), 1);
+        QCOMPARE(doc->localImageCount(), 2);
         QCOMPARE(images.preview()->blocks().value(0).toMap()["imageKey"].toString(), key);
 
         NoteLibrary other;
@@ -198,15 +262,25 @@ private slots:
         QTRY_VERIFY(idle(images));
         QVERIFY(!images.error().isEmpty());
         QVERIFY(!images.removeImage(id, key));
+        QVERIFY(!images.setCaption(id, key, caption));
+        QVERIFY(!images.moveImage(id, key, 1));
+        images.clearError();
+        images.exportAll(id, destination);
+        QTRY_VERIFY(idle(images));
+        QVERIFY(!images.error().isEmpty());
+        QVERIFY(images.exportedFolder().isEmpty());
+        QVERIFY(QDir(destination.toLocalFile()).isEmpty());
         const auto result = other.read(id);
         QVERIFY(result);
         QCOMPARE(result->text, saved->text);
         QCOMPARE(result->revision, saved->revision);
         const auto intact = other.localImages(id, result->revision);
         QVERIFY(intact);
-        QCOMPARE(intact->size(), 1);
+        QCOMPARE(intact->size(), 2);
         QCOMPARE(intact->first().id, key);
+        QVERIFY(intact->first().caption.isEmpty());
         QCOMPARE(intact->first().bytes, original->first().bytes);
+        QCOMPARE(intact->last().id, original->last().id);
     }
 
     void importTargetsOriginalOpenTab()
@@ -257,7 +331,13 @@ private slots:
             const auto before = doc->text();
             QVERIFY(!images.available());
             QVERIFY(!images.addFiles(doc->noteId(), {png}));
-            QVERIFY(!images.removeImage(doc->noteId(), QUuid::createUuid().toString(QUuid::WithoutBraces)));
+            const auto key = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            QVERIFY(!images.removeImage(doc->noteId(), key));
+            QVERIFY(!images.moveImage(doc->noteId(), key, 0));
+            QVERIFY(!images.setCaption(doc->noteId(), key, caption));
+            QVERIFY(!images.exportAll(doc->noteId(), destination));
+            QVERIFY(!images.busy());
+            QVERIFY(QDir(destination.toLocalFile()).isEmpty());
             QCOMPARE(doc->localImageCount(), 0);
             QCOMPARE(doc->text(), before);
             QVERIFY(images.preview()->blocks().isEmpty());
@@ -302,13 +382,16 @@ private slots:
         QVERIFY(calls.isEmpty());
     }
 
-    void survivesInterruptedSession()
+    void recoverAndExportAfterInterruptedSession()
     {
         const auto original = readFile(png);
+        const auto portrait = readFile(jpeg);
         QVERIFY(!original.isEmpty());
+        QVERIFY(!portrait.isEmpty());
         QProcess child;
         auto environment = QProcessEnvironment::systemEnvironment();
         environment.insert("NOTEPADD_TEST_IMAGE", png.toLocalFile());
+        environment.insert("NOTEPADD_TEST_PORTRAIT", jpeg.toLocalFile());
         child.setProcessEnvironment(environment);
         child.setProcessChannelMode(QProcess::ForwardedErrorChannel);
         child.start(QCoreApplication::applicationFilePath(), {"--save-and-interrupt"});
@@ -316,7 +399,10 @@ private slots:
         QVERIFY(child.waitForFinished(10000));
         QCOMPARE(child.exitStatus(), QProcess::NormalExit);
         QCOMPARE(child.exitCode(), 42);
+        const auto keys = QString::fromUtf8(child.readAllStandardOutput()).split('\n');
+        QCOMPARE(keys.size(), 2);
         QVERIFY(QFile::rename(png.toLocalFile(), file("moved.png").toLocalFile()));
+        QVERIFY(QFile::rename(jpeg.toLocalFile(), file("moved.jpg").toLocalFile()));
 
         EditorTabs tabs;
         tabs.startRecovery();
@@ -327,16 +413,40 @@ private slots:
         const auto id = library->data(library->index(0), library->roleNames().key("noteId")).toString();
         QVERIFY(tabs.openNote(id));
         QCOMPARE(tabs.current()->text(), body);
-        QCOMPARE(tabs.current()->localImageCount(), 1);
-        const auto stored = library->localImages(id, tabs.current()->noteRevision());
+        QCOMPARE(tabs.current()->localImageCount(), 2);
+        const auto revision = tabs.current()->noteRevision();
+        const auto stored = library->localImages(id, revision);
         QVERIFY(stored);
-        QCOMPARE(stored->size(), 1);
+        QCOMPARE(stored->size(), 2);
+        QCOMPARE(stored->first().id, keys.first());
+        QCOMPARE(stored->first().caption, caption);
         QCOMPARE(stored->first().bytes, original);
+        QCOMPARE(stored->last().id, keys.last());
+        QVERIFY(stored->last().caption.isEmpty());
+        QCOMPARE(stored->last().bytes, portrait);
         LocalNoteImages images;
         images.setTabs(&tabs);
         QTRY_VERIFY(idle(images));
-        QCOMPARE(images.preview()->blocks().size(), 1);
-        QCOMPARE(images.preview()->blocks().first().toMap()["imageKey"].toString(), stored->first().id);
+        const auto blocks = images.preview()->blocks();
+        QCOMPARE(blocks.size(), 2);
+        QCOMPARE(blocks.first().toMap()["imageKey"].toString(), keys.first());
+        QCOMPARE(blocks.first().toMap()["caption"].toString(), caption);
+        QCOMPARE(blocks.last().toMap()["imageKey"].toString(), keys.last());
+
+        QVERIFY(images.exportAll(id, destination));
+        QVERIFY(images.busy());
+        QTRY_VERIFY(idle(images));
+        QVERIFY2(images.error().isEmpty(), qPrintable(images.error()));
+        QCOMPARE(images.exportedFolder(), "Note Images");
+        const QDir output(destination.toLocalFile() + "/" + images.exportedFolder());
+        QCOMPARE(output.entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot),
+                 QStringList({"image-01.png", "image-02.jpg"}));
+        QCOMPARE(readFile(QUrl::fromLocalFile(output.filePath("image-01.png"))), original);
+        QCOMPARE(readFile(QUrl::fromLocalFile(output.filePath("image-02.jpg"))), portrait);
+        QCOMPARE(readFile(file("moved.png")), original);
+        QCOMPARE(readFile(file("moved.jpg")), portrait);
+        QCOMPARE(tabs.current()->noteRevision(), revision);
+        QVERIFY(library->localImages(id, revision));
     }
 };
 
@@ -345,7 +455,7 @@ int main(int argc, char **argv)
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QGuiApplication app(argc, argv);
     if (argc == 2 && QByteArrayView(argv[1]) == "--save-and-interrupt" && qEnvironmentVariableIsSet("NOTEPADD_TEST_IMAGE"))
-        return saveAndInterrupt(qEnvironmentVariable("NOTEPADD_TEST_IMAGE"));
+        return saveAndInterrupt(qEnvironmentVariable("NOTEPADD_TEST_IMAGE"), qEnvironmentVariable("NOTEPADD_TEST_PORTRAIT"));
     NotepaddLocalImagesTest test;
     return QTest::qExec(&test, argc, argv);
 }

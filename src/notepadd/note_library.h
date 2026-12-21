@@ -23,10 +23,12 @@ public:
     static constexpr int maxImages = 16;
     static constexpr int maxImageBytes = 8 * 1024 * 1024;
     static constexpr int maxTotalImageBytes = 32 * 1024 * 1024;
+    static constexpr int maxCaptionLength = 240;
 
     struct Image {
         QString id;
         QByteArray bytes, mimeType;
+        QString caption{};
     };
 
     struct Note {
@@ -61,6 +63,9 @@ public:
     std::optional<QList<Image>> localImages(const QString &id, const QString &revision);
     std::optional<Note> addImages(const QString &id, const QString &revision, const QList<Image> &images);
     std::optional<Note> removeImage(const QString &id, const QString &revision, const QString &imageId);
+    std::optional<Note> moveImage(const QString &id, const QString &revision, const QString &imageId, int toIndex);
+    std::optional<Note> setImageCaption(const QString &id, const QString &revision, const QString &imageId,
+                                        const QString &caption);
     std::optional<Note> read(const QString &id);
     std::optional<Note> create(const QString &title, const QString &text, const QString &collection = {});
     std::optional<Note> update(const Note &note);
@@ -89,9 +94,10 @@ private:
     bool fail(const QString &message);
     bool refresh();
     bool beginPublication(Note &draft);
-    std::optional<Note> changeImages(const QString &id, const QString &revision,
-                                     const QList<Image> &images, const QString &removeId);
-    QString writeImages(Note &note, const QList<Image> &images, const QString &removeId, qint64 &updated);
+    struct ImageChange;
+    std::optional<Note> changeImages(const QString &id, const QString &revision, const ImageChange &change);
+    QString writeImages(Note &note, const ImageChange &change, qint64 &updated);
+    QString insertImages(Note &note, const QList<Image> &images);
     std::optional<Note> write(Note note, bool creating, bool fromServer = false,
                               const QByteArray &original = {});
     void replaceRow(const QString &id, const Row *replacement, const QString &text = {});

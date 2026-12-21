@@ -10,7 +10,21 @@ import HyprShelld.UI
 ShellAppDialog {
     id: viewer
     required property NotePreview preview
-    readonly property bool ready: visible && !saveDialog.visible && !preview.imageLoading && photo.implicitWidth > 0
+    property LocalNoteImages localImages: null
+    readonly property bool browsing: visible && !saveDialog.visible && !editingCaption
+    readonly property bool ready: browsing && !preview.imageLoading && photo.implicitWidth > 0
+    readonly property var pictures: {
+        const seen = new Set();
+        return preview.blocks.filter(block => {
+            if (block.kind !== "image" || seen.has(block.imageKey))
+                return false;
+            seen.add(block.imageKey);
+            return true;
+        });
+    }
+    readonly property int currentIndex: pictures.findIndex(block => block.imageKey === preview.imageKey)
+    readonly property string caption: pictures[currentIndex]?.caption ?? ""
+    property bool editingCaption: false
     readonly property bool compact: availableWidth < 570
     property string failure
     property string notice
@@ -25,7 +39,7 @@ ShellAppDialog {
     header: null
     modal: true
     focus: true
-    closePolicy: saveDialog.visible ? Popup.NoAutoClose : Popup.CloseOnEscape
+    closePolicy: saveDialog.visible || editingCaption ? Popup.NoAutoClose : Popup.CloseOnEscape
 
     function showImage(key: string) {
         if (!preview.openImage(key))
@@ -33,7 +47,36 @@ ShellAppDialog {
         failure = "";
         notice = "";
         pan.fit();
-        open();
+        if (!visible)
+            open();
+        else
+            pan.forceActiveFocus();
+    }
+
+    function step(delta: int) {
+        const index = currentIndex + delta;
+        if (browsing && currentIndex >= 0 && index >= 0 && index < pictures.length)
+            showImage(pictures[index].imageKey);
+    }
+
+    function editCaption() {
+        failure = notice = "";
+        field.text = caption;
+        editingCaption = true;
+        field.forceActiveFocus();
+        field.selectAll();
+    }
+
+    function finishCaption(commit: bool) {
+        if (commit && !localImages.setCaption(localImages.tabs.current.noteId, preview.imageKey, field.text)) {
+            failure = localImages.error;
+            field.forceActiveFocus();
+            return;
+        }
+        failure = "";
+        editingCaption = false;
+        field.clear();
+        pan.forceActiveFocus();
     }
 
     function copy() {
@@ -51,6 +94,8 @@ ShellAppDialog {
 
     onOpened: pan.forceActiveFocus()
     onAboutToHide: {
+        editingCaption = false;
+        field.clear();
         if (saveDialog.visible)
             saveDialog.close();
     }
@@ -80,6 +125,10 @@ ShellAppDialog {
     Shortcut { enabled: viewer.ready; sequences: ["Ctrl+-", "-"]; onActivated: pan.zoom(0.8) }
     Shortcut { enabled: viewer.ready; sequences: ["Ctrl+0", "0"]; onActivated: pan.fit() }
     Shortcut { enabled: viewer.ready; sequences: ["Ctrl+1", "1"]; onActivated: pan.zoomTo(1) }
+    Shortcut { enabled: viewer.ready && !!viewer.localImages; sequence: "F2"; onActivated: viewer.editCaption() }
+    Shortcut { enabled: viewer.editingCaption; sequence: "Escape"; onActivated: viewer.finishCaption(false) }
+    Shortcut { enabled: viewer.browsing; sequence: "PgUp"; onActivated: viewer.step(-1) }
+    Shortcut { enabled: viewer.browsing; sequence: "PgDown"; onActivated: viewer.step(1) }
 
     component ActionButton: ShellButton {
         Layout.preferredWidth: viewer.compact ? Math.max(60, implicitContentWidth + leftPadding + rightPadding) : implicitWidth
@@ -120,7 +169,7 @@ ShellAppDialog {
                 objectName: "closeNoteImage"
                 text: qsTr("Done")
                 highlighted: true
-                enabled: !saveDialog.visible
+                enabled: viewer.browsing
                 onClicked: viewer.close()
             }
         }
@@ -141,7 +190,7 @@ ShellAppDialog {
                                 (pan.contentHeight - pan.imageHeight) / 2 - pan.contentY,
                                 pan.imageWidth, pan.imageHeight)
                 Accessible.role: Accessible.Graphic
-                Accessible.name: qsTr("Full-resolution image")
+                Accessible.name: viewer.caption || qsTr("Full-resolution image")
             }
 
             Label {
@@ -195,8 +244,8 @@ ShellAppDialog {
 
                 function zoom(multiplier: real) { zoomTo(factor * multiplier); }
 
-                Keys.onLeftPressed: moveTo(contentX - 60, contentY)
-                Keys.onRightPressed: moveTo(contentX + 60, contentY)
+                Keys.onLeftPressed: if (manual) moveTo(contentX - 60, contentY); else viewer.step(-1)
+                Keys.onRightPressed: if (manual) moveTo(contentX + 60, contentY); else viewer.step(1)
                 Keys.onUpPressed: moveTo(contentX, contentY - 60)
                 Keys.onDownPressed: moveTo(contentX, contentY + 60)
 
@@ -224,6 +273,80 @@ ShellAppDialog {
             }
         }
 
+        RowLayout {
+            visible: !viewer.editingCaption && (viewer.pictures.length > 1 || !!viewer.localImages)
+            Layout.fillWidth: true
+            spacing: 5
+            ShellToolButton {
+                objectName: "previousNoteImage"
+                visible: viewer.pictures.length > 1
+                text: "‹"
+                font.pixelSize: 22
+                enabled: viewer.browsing && viewer.currentIndex > 0
+                Accessible.name: qsTr("Previous image (Page Up)")
+                onClicked: viewer.step(-1)
+            }
+            Label {
+                objectName: "imagePosition"
+                visible: viewer.pictures.length > 1
+                text: qsTr("%1 of %2").arg(viewer.currentIndex + 1).arg(viewer.pictures.length)
+                color: ShellTheme.onSurfaceMuted
+            }
+            ShellToolButton {
+                objectName: "nextNoteImage"
+                visible: viewer.pictures.length > 1
+                text: "›"
+                font.pixelSize: 22
+                enabled: viewer.browsing && viewer.currentIndex + 1 < viewer.pictures.length
+                Accessible.name: qsTr("Next image (Page Down)")
+                onClicked: viewer.step(1)
+            }
+            Label {
+                objectName: "viewCaption"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                text: viewer.caption
+                textFormat: Text.PlainText
+                horizontalAlignment: Text.AlignHCenter
+                color: ShellTheme.onSurface
+                elide: Text.ElideRight
+                wrapMode: Text.Wrap
+                maximumLineCount: viewer.compact ? 1 : 2
+            }
+            ActionButton {
+                objectName: "editImageCaption"
+                visible: !!viewer.localImages
+                text: viewer.compact ? qsTr("Caption") : viewer.caption ? qsTr("Edit Caption") : qsTr("Add Caption")
+                enabled: viewer.ready
+                Accessible.name: qsTr("Edit image caption (F2)")
+                onClicked: viewer.editCaption()
+            }
+        }
+        RowLayout {
+            visible: viewer.editingCaption
+            Layout.fillWidth: true
+            ShellTextField {
+                id: field
+                objectName: "captionInput"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                placeholderText: qsTr("Add a caption")
+                Accessible.name: qsTr("Local image caption")
+                maximumLength: 240
+                onAccepted: viewer.finishCaption(true)
+            }
+            ActionButton {
+                objectName: "cancelCaption"
+                text: qsTr("Cancel")
+                onClicked: viewer.finishCaption(false)
+            }
+            ActionButton {
+                objectName: "saveCaption"
+                text: qsTr("Save")
+                highlighted: true
+                onClicked: viewer.finishCaption(true)
+            }
+        }
         RowLayout {
             Layout.fillWidth: true
             spacing: 4
