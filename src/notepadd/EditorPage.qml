@@ -10,6 +10,7 @@ Item {
     required property var note
     required property int index
     required property bool wrap
+    required property var images
     property alias editor: field
     property bool codeMode: false
     property bool codeWrap: false
@@ -217,6 +218,11 @@ Item {
             onContentHeightChanged: if (page.codeMode) Qt.callLater(gutter.refresh)
             onWrapModeChanged: if (loaded && page.codeMode) Qt.callLater(gutter.refresh)
             Keys.onPressed: event => {
+                if (!readOnly && activeFocus && !inputMethodComposing && event.matches(StandardKey.Paste)
+                        && page.images.available && page.images.paste()) {
+                    event.accepted = true;
+                    return;
+                }
                 if (readOnly || !page.codeMode || inputMethodComposing || event.modifiers & (Qt.AltModifier | Qt.ControlModifier | Qt.MetaModifier))
                     return;
                 let key = event.key;

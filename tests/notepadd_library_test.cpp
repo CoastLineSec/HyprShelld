@@ -3,6 +3,7 @@
 #include <QAbstractItemModelTester>
 #include <QFile>
 #include <QScopeGuard>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QUuid>
@@ -25,6 +26,11 @@ class NotepaddLibraryTest final : public QObject {
     static QVariant role(const NoteLibrary &library, int row, const QByteArray &name)
     {
         return library.data(library.index(row), library.roleNames().key(name));
+    }
+
+    static NoteLibrary::Image picture(QByteArray bytes = QByteArray("a\0b", 3), QByteArray type = "image/png")
+    {
+        return {QUuid::createUuid().toString(QUuid::WithoutBraces), bytes, type};
     }
 
 private slots:
@@ -102,6 +108,188 @@ private slots:
         QVERIFY(!library.error().isEmpty());
         library.clearError();
         QVERIFY(library.error().isEmpty());
+    }
+
+    void imageOrderAndRecovery()
+    {
+        const auto first = picture();
+        const auto second = picture("second", "image/jpeg");
+        const auto third = picture("third", "image/webp");
+        QString id, revision;
+        {
+            NoteLibrary library;
+            QAbstractItemModelTester tester(&library, QAbstractItemModelTester::FailureReportingMode::QtTest);
+            QSignalSpy pending(&library, &NoteLibrary::pendingChange);
+            QVERIFY(library.open());
+            const auto note = library.create("Pictures", "original");
+            QVERIFY(note);
+            id = note->id;
+            const auto empty = library.localImages(id, note->revision);
+            QVERIFY(empty && empty->isEmpty());
+            const auto updated = role(library, 0, "updated").toLongLong();
+            auto saved = library.addImages(id, note->revision, {first, second});
+            QVERIFY(saved && saved->revision != note->revision);
+            QVERIFY(role(library, 0, "updated").toLongLong() > updated);
+            QCOMPARE(role(library, 0, "localImageCount").toInt(), 2);
+            auto both = library.localImages(id, saved->revision);
+            QVERIFY(both && both->size() == 2);
+            QCOMPARE(both->at(0).bytes, first.bytes);
+            QCOMPARE(both->at(1).id, second.id);
+            saved->text = "new text";
+            saved->title = "Renamed";
+            saved->pinned = true;
+            saved = library.update(*saved);
+            QVERIFY(saved && saved->localImageCount == 2);
+            QCOMPARE(role(library, 0, "localImageCount").toInt(), 2);
+            saved = library.removeImage(id, saved->revision, first.id);
+            QVERIFY(saved && saved->localImageCount == 1);
+            saved = library.addImages(id, saved->revision, {third});
+            QVERIFY(saved);
+            revision = saved->revision;
+            QVERIFY(pending.isEmpty());
+        }
+        NoteLibrary reopened;
+        QVERIFY(reopened.open());
+        QCOMPARE(role(reopened, 0, "localImageCount").toInt(), 2);
+        const auto note = reopened.read(id);
+        QVERIFY(note && note->pinned && note->localImageCount == 2);
+        QCOMPARE(note->text, "new text");
+        const auto images = reopened.localImages(id, revision);
+        QVERIFY(images && images->size() == 2);
+        QCOMPARE(images->at(0).id, second.id);
+        QCOMPARE(images->at(0).mimeType, second.mimeType);
+        QCOMPARE(images->at(0).bytes, second.bytes);
+        QCOMPARE(images->at(1).id, third.id);
+        QCOMPARE(images->at(1).mimeType, third.mimeType);
+        QCOMPARE(images->at(1).bytes, third.bytes);
+        QVERIFY(reopened.remove(id, revision));
+        QVERIFY(!reopened.localImages(id, revision));
+        const auto replacement = reopened.create("After removal", "");
+        QVERIFY(replacement);
+        // The global image IDs are available again only if deletion cascaded.
+        QVERIFY(reopened.addImages(replacement->id, replacement->revision, *images));
+    }
+
+    void imageRollbackAndStaleRevisions()
+    {
+        NoteLibrary a, b;
+        QVERIFY(a.open());
+        const auto note = a.create("Photo", "text");
+        QVERIFY(note);
+        QVERIFY(b.open());
+        const auto first = picture(), second = picture();
+        const auto saved = b.addImages(note->id, note->revision, {first});
+        QVERIFY(saved);
+        QVERIFY(!a.localImages(note->id, note->revision));
+        QVERIFY(!a.addImages(note->id, note->revision, {second}));
+        QVERIFY(!a.removeImage(note->id, note->revision, first.id));
+        QVERIFY(!a.update(*note));
+        const auto updated = role(a, 0, "updated");
+        // The first insert succeeds before the unique constraint fails on the second.
+        a.clearError();
+        std::optional<NoteLibrary::Note> duringError;
+        const auto observer = connect(&a, &NoteLibrary::errorChanged, &a, [&] {
+            if (!a.error().isEmpty())
+                duringError = a.read(note->id);
+        });
+        QVERIFY(!a.addImages(note->id, saved->revision, {second, first}));
+        disconnect(observer);
+        QVERIFY(duringError && duringError->revision == saved->revision && duringError->localImageCount == 1);
+        QVERIFY(!a.removeImage(note->id, saved->revision, second.id));
+        QVERIFY(!a.error().isEmpty());
+        NoteLibrary reopened;
+        QVERIFY(reopened.open());
+        QCOMPARE(role(reopened, 0, "updated"), updated);
+        QCOMPARE(role(reopened, 0, "revision"), saved->revision);
+        const auto images = reopened.localImages(note->id, saved->revision);
+        QVERIFY(images && images->size() == 1);
+        QCOMPARE(images->first().id, first.id);
+        QVERIFY(reopened.addImages(note->id, saved->revision, {second}));
+    }
+
+    void imageLimits()
+    {
+        NoteLibrary library;
+        QVERIFY(library.open());
+        const auto note = library.create("Bounds", "body");
+        QVERIFY(note);
+        const auto add = [&](const QList<NoteLibrary::Image> &images) {
+            return library.addImages(note->id, note->revision, images);
+        };
+        QVERIFY(!add({}));
+        QVERIFY(!add({picture({})}));
+        QVERIFY(!add({picture("bytes", "image/svg+xml")}));
+        QVERIFY(!add({{"not-a-uuid", "data", "image/png"}}));
+        QVERIFY(!add({picture(QByteArray(NoteLibrary::maxImageBytes + 1, 'x'))}));
+        QList<NoteLibrary::Image> pictures;
+        for (int i = 0; i < NoteLibrary::maxImages; ++i)
+            pictures.append(picture());
+        const auto full = add(pictures);
+        QVERIFY(full);
+        QVERIFY(!library.addImages(note->id, full->revision, {picture()}));
+        const auto large = library.create("Large", "");
+        QVERIFY(large);
+        pictures.clear();
+        const QByteArray bytes(NoteLibrary::maxImageBytes, 'x');
+        for (int i = 0; i < NoteLibrary::maxTotalImageBytes / NoteLibrary::maxImageBytes; ++i)
+            pictures.append(picture(bytes));
+        const auto maximum = library.addImages(large->id, large->revision, pictures);
+        QVERIFY(maximum);
+        QVERIFY(!library.addImages(large->id, maximum->revision, {picture("x")}));
+        const auto stored = library.localImages(large->id, maximum->revision);
+        QVERIFY(stored);
+        QCOMPARE(stored->size(), pictures.size());
+        QCOMPARE(stored->last().bytes, bytes);
+    }
+
+    void migrateRetainedOriginalAndExcludeAccounts()
+    {
+        QString id, revision;
+        {
+            NoteLibrary initial;
+            QVERIFY(initial.open());
+            const auto note = initial.create("Retained", "text");
+            QVERIFY(note);
+            id = note->id;
+            revision = note->revision;
+            QVERIFY(initial.create("Remote", "account"));
+            QVERIFY(initial.create("Locked", "readonly"));
+        }
+        {
+            sqlite3 *db = nullptr;
+            const auto close = qScopeGuard([&] { sqlite3_close(db); });
+            QCOMPARE(sqlite3_open_v2(QFile::encodeName(database()), &db, SQLITE_OPEN_READWRITE, nullptr), SQLITE_OK);
+            QCOMPARE(sqlite3_exec(db, R"SQL(
+                DROP TABLE note_images;
+                PRAGMA user_version=2;
+                INSERT INTO note_originals(id,images,mime,title,preview,body)
+                    SELECT id,1,x'410042',title,preview,body FROM notes WHERE title='Retained';
+                UPDATE notes SET collection='account' WHERE title='Remote';
+                UPDATE notes SET readonly=1 WHERE title='Locked';
+            )SQL", nullptr, nullptr, nullptr), SQLITE_OK);
+        }
+        NoteLibrary library;
+        QVERIFY(library.open());
+        QCOMPARE(library.originalMessage(id, revision), QByteArray("A\0B", 3));
+        const auto image = picture();
+        const auto changed = library.addImages(id, revision, {image});
+        QVERIFY(changed && changed->localImageCount == 1 && changed->imageCount == 1);
+        QCOMPARE(library.originalMessage(id, changed->revision), QByteArray("A\0B", 3));
+        library.setQuery("Locked");
+        for (const auto &collection : {QString{}, QStringLiteral("account")}) {
+            if (!collection.isEmpty())
+                library.setQuery({});
+            QVERIFY(library.select(collection));
+            QCOMPARE(library.count(), 1);
+            const auto other = role(library, 0, "noteId").toString();
+            const auto version = role(library, 0, "revision").toString();
+            QVERIFY(!library.localImages(other, version));
+            QVERIFY(!library.addImages(other, version, {picture()}));
+            QVERIFY(!library.removeImage(other, version, image.id));
+        }
+        const auto removed = library.removeImage(id, changed->revision, image.id);
+        QVERIFY(removed && !removed->localImageCount);
+        QCOMPARE(library.originalMessage(id, removed->revision), QByteArray("A\0B", 3));
     }
 
     void literalSearchAndEdits()

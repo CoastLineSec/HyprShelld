@@ -256,6 +256,7 @@ FocusScope {
                 required property bool pinned
                 required property bool lockedNote
                 required property bool hasOriginal
+                required property int localImageCount
                 required property string syncState
                 required property string revision
                 required property real updated
@@ -302,7 +303,9 @@ FocusScope {
                     Label {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
-                        text: row.preview || qsTr("Empty note")
+                        text: row.localImageCount ? (row.localImageCount === 1 ? qsTr("1 image")
+                            : qsTr("%1 images").arg(row.localImageCount)) + (row.preview ? " · " + row.preview : "")
+                            : row.preview || qsTr("Empty note")
                         textFormat: Text.PlainText
                         elide: Text.ElideRight
                         color: ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.onSurfaceMuted

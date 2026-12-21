@@ -88,6 +88,7 @@ signals:
 
 private:
     friend class NoteSync;
+    friend class LocalNoteImages;
     bool hasRoom();
     bool blankTab() const;
     int fileCount() const;

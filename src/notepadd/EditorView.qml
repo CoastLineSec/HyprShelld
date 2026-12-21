@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
+import HyprShelld.NoteReader 1.0
 import HyprShelld.UI
 
 FocusScope {
@@ -13,6 +14,7 @@ FocusScope {
     readonly property var note: tabs.current
     readonly property var pad: note.pad
     readonly property bool savedNote: !!note.noteId
+    readonly property bool importingImages: localImages.busy
     readonly property var noteAccount: savedNote && note.collection
         ? tabs.noteSync.collections.find(c => c.id === note.collection) : null
     readonly property bool fastmail: noteAccount?.provider === "fastmail"
@@ -29,9 +31,9 @@ FocusScope {
     readonly property bool coding: page?.codeMode ?? false
     readonly property bool dialogOpen: ask.visible || replace.visible || openDialog.visible || saveDialog.visible
         || preferences.visible || confirmPad.visible || padUnsaved.visible || jump.visible || options.visible || noteDialog.visible
-        || detachDialog.visible || originalDialog.visible || originalPreview.visible
+        || detachDialog.visible || originalDialog.visible || originalPreview.visible || imageStrip.dialogOpen
     readonly property bool ready: enabled && !dialogOpen && !compactNotes
-    readonly property string message: saveWarning || tabs.error || note.error
+    readonly property string message: saveWarning || tabs.error || note.error || localImages.error
     property bool wordWrap: true
     property bool finding: false
     property bool notFound: false
@@ -130,7 +132,7 @@ FocusScope {
     }
 
     function requestClose(): bool {
-        if (dialogOpen)
+        if (dialogOpen || localImages.busy)
             return false;
         if (compactNotes)
             hideNotes();
@@ -147,7 +149,7 @@ FocusScope {
     }
 
     function requestTabClose(index) {
-        if (!ready)
+        if (!ready || localImages.busy)
             return;
         if (!tabs.count || tabs.count === 1) {
             if (requestClose())
@@ -279,7 +281,7 @@ FocusScope {
     Shortcut { sequence: "Ctrl+Shift+P"; enabled: root.ready; onActivated: root.openScratchPad(false) }
     Shortcut { sequences: [StandardKey.Open]; enabled: root.ready; onActivated: openDialog.open() }
     Shortcut { sequences: [StandardKey.Save]; enabled: root.ready; onActivated: root.save(false) }
-    Shortcut { sequences: [StandardKey.SaveAs]; enabled: root.ready; onActivated: root.save(true) }
+    Shortcut { sequences: [StandardKey.SaveAs]; enabled: root.ready && !root.importingImages; onActivated: root.save(true) }
     Shortcut { sequences: [StandardKey.Close]; enabled: root.ready; onActivated: root.requestTabClose(root.tabs.currentIndex) }
     Shortcut { sequence: "Ctrl+Q"; enabled: root.enabled && !root.dialogOpen; onActivated: { if (root.requestClose()) root.closeRequested(); } }
     Shortcut { sequence: "Ctrl+Tab"; enabled: root.ready; onActivated: root.selectTab((root.tabs.currentIndex + 1) % root.tabs.count) }
@@ -395,7 +397,7 @@ FocusScope {
     FileDialog {
         id: saveDialog
         objectName: "saveDialog"
-        title: qsTr("Save As")
+        title: root.note.localImageCount ? qsTr("Save Text Only — Images Stay in Notes") : qsTr("Save As")
         fileMode: FileDialog.SaveFile
         options: FileDialog.DontConfirmOverwrite
         onAccepted: root.chooseDestination(selectedFile)
@@ -747,7 +749,14 @@ FocusScope {
                 Accessible.name: root.pad ? qsTr("Save Scratch Pad as a file (Ctrl+S)") : qsTr("Save (Ctrl+S)")
                 onClicked: root.save(false)
             }
-            Tool { visible: !root.pad; objectName: "saveAs"; text: qsTr("Save As…"); hint: qsTr("Save As (Ctrl+Shift+S)"); onClicked: root.save(true) }
+            Tool {
+                visible: !root.pad
+                enabled: !root.importingImages
+                objectName: "saveAs"
+                text: root.note.localImageCount ? qsTr("Save Text…") : qsTr("Save As…")
+                hint: root.note.localImageCount ? qsTr("Save text only (Ctrl+Shift+S)") : qsTr("Save As (Ctrl+Shift+S)")
+                onClicked: root.save(true)
+            }
             Tool {
                 objectName: "clearPad"
                 visible: !!root.pad
@@ -992,7 +1001,7 @@ FocusScope {
                 visible: root.message.length > 0
                 text: "×"
                 hint: qsTr("Dismiss")
-                onClicked: { root.saveWarning = ""; root.tabs.clearError(); }
+                onClicked: { root.saveWarning = ""; root.tabs.clearError(); localImages.clearError(); }
             }
             Tool {
                 objectName: "retryRecovery"
@@ -1023,7 +1032,10 @@ FocusScope {
             border.width: Math.max(1, ControlMetrics.borderWidth)
             border.color: ShellTheme.outline
             StackLayout {
-                anchors.fill: parent
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: imageStrip.visible ? imageStrip.top : parent.bottom
                 anchors.margins: 3
                 currentIndex: root.tabs.currentIndex
                 Repeater {
@@ -1032,8 +1044,40 @@ FocusScope {
                     EditorPage {
                         tabs: root.tabs
                         wrap: root.wordWrap
+                        images: localImages
                     }
                 }
+            }
+            LocalNoteImages {
+                id: localImages
+                objectName: "localNoteImages"
+                anchors.fill: parent
+                tabs: root.tabs
+                visible: available && root.ready
+                Rectangle {
+                    anchors.fill: parent
+                    visible: localImages.dragging
+                    color: Qt.alpha(ShellTheme.card, 0.94)
+                    border.color: ShellTheme.primary
+                    border.width: 2
+                    radius: ControlMetrics.fieldRadius
+                    Label {
+                        anchors.centerIn: parent
+                        text: qsTr("Drop images to add them to this note")
+                        color: ShellTheme.accentText
+                    }
+                }
+            }
+            LocalImageStrip {
+                id: imageStrip
+                anchors.bottom: parent.bottom
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.margins: 4
+                visible: localImages.available && !localImages.dragging
+                compact: parent.height < 210
+                images: localImages
+                onReturnToEditor: Qt.callLater(root.focusEditor)
             }
         }
 
@@ -1074,7 +1118,8 @@ FocusScope {
                 objectName: "noteStatus"
                 visible: root.savedNote
                 color: root.note.noteError ? ShellTheme.error : ShellTheme.accentText
-                text: root.note.modified ? (root.note.noteError ? qsTr("Unsaved") : qsTr("Saving…"))
+                text: localImages.busy ? qsTr("Saving images…")
+                    : root.note.modified ? (root.note.noteError ? qsTr("Unsaved") : qsTr("Saving…"))
                     : !root.note.collection ? qsTr("Saved locally")
                     : root.tabs.noteSync.collections.some(c => c.id === root.note.collection && c.disconnected) ? qsTr("Disconnected")
                     : root.note.lockedNote ? qsTr("Read-only")

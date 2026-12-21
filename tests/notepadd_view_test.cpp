@@ -5,6 +5,8 @@
 
 #include <QBuffer>
 #include <QClipboard>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -440,6 +442,193 @@ private slots:
         tabs->newTab();
         QTRY_VERIFY(!view->property("dialogOpen").toBool());
         QVERIFY(!item("previewPicture"));
+    }
+
+    void localNoteImages()
+    {
+        QCOMPARE(QGuiApplication::platformName(), "offscreen");
+        QVERIFY(!item("addNoteImages"));
+        QSignalSpy calls(tabs->noteSync(), &NoteSync::requested);
+        window->resize(1024, 610);
+        click("toggleNotes");
+        click("newNote");
+        submitNote("weekend walks");
+        auto *doc = tabs->current();
+        const auto id = doc->noteId();
+        QVERIFY(!id.isEmpty());
+        auto *clipboard = QGuiApplication::clipboard();
+        const QString plan = "Cedar Ridge   ·   Saturday at sunrise\n\n"
+            "Follow the creek past the lookout.\nMeet at the north trailhead at 6:30.\n\n"
+            "Pack water, a warm layer and the camera.";
+        clipboard->setText(plan);
+        QTRY_VERIFY(item("editor0") && item("editor0")->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_V, Qt::ControlModifier);
+        QTRY_COMPARE(doc->text(), plan);
+
+        const auto original = Accounts::FastmailNoteMime::preview(illustratedNote());
+        QVERIFY(original && !original->images.isEmpty());
+        const auto bytes = original->images.front().bytes;
+        const auto photo = QImage::fromData(bytes);
+        auto *mime = new QMimeData;
+        mime->setData("image/png", bytes);
+        mime->setText("do not replace the text selection");
+        clipboard->setMimeData(mime);
+        QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_V, Qt::ControlModifier);
+        QTRY_COMPARE(doc->localImageCount(), 1);
+        QCOMPARE(doc->text(), plan);
+        click("localImage0");
+        clipboard->clear();
+        click("copyNoteImage");
+        QCOMPARE(clipboard->mimeData()->data("image/png"), bytes);
+        click("closeNoteImage");
+        QTest::keyClick(window, Qt::Key_End, Qt::ControlModifier);
+        clipboard->setImage(photo.copy(1230, 0, 530, 780));
+        click("pasteNoteImage");
+        QTRY_COMPARE(doc->localImageCount(), 2);
+        clipboard->clear();
+
+        QBuffer jpeg;
+        QVERIFY(jpeg.open(QIODevice::WriteOnly));
+        QVERIFY(photo.copy(0, 0, 940, 780).save(&jpeg, "JPEG"));
+        const auto path = file("lookout.jpg", jpeg.data());
+        QMimeData dropData;
+        dropData.setUrls({path});
+        auto *area = item("localNoteImages");
+        QVERIFY(area);
+        const auto pos = area->mapToScene(area->boundingRect().center()).toPoint();
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+        QDragEnterEvent enter(QPointF(pos), Qt::CopyAction, &dropData, Qt::LeftButton, {});
+#else
+        QDragEnterEvent enter(pos, Qt::CopyAction, &dropData, Qt::LeftButton, {});
+#endif
+        QCoreApplication::sendEvent(window, &enter);
+        QVERIFY(enter.isAccepted());
+        QTRY_VERIFY(area->property("dragging").toBool());
+        capture("drop-images.png");
+        QDropEvent drop(pos, Qt::CopyAction, &dropData, Qt::LeftButton, {});
+        QCoreApplication::sendEvent(window, &drop);
+        QVERIFY(drop.isAccepted());
+        QCOMPARE(drop.dropAction(), Qt::CopyAction);
+        QVERIFY(view->property("importingImages").toBool());
+        QVERIFY(!item("saveAs")->isEnabled());
+        QVERIFY(!window->close());
+        QTRY_COMPARE(doc->localImageCount(), 3);
+        QTRY_VERIFY(item("localImage2"));
+        QCOMPARE(doc->text(), plan);
+        capture("local-images.png");
+
+        click("removeLocalImage2");
+        QTRY_VERIFY(item("cancelImageRemoval") && item("cancelImageRemoval")->hasActiveFocus());
+        capture("remove-image.png");
+        click("cancelImageRemoval");
+        QCOMPARE(doc->localImageCount(), 3);
+        item("localImage2")->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Delete);
+        click("confirmImageRemoval");
+        QTRY_COMPARE(doc->localImageCount(), 2);
+        QCOMPARE(read(path), jpeg.data());
+        QCOMPARE(calls.size(), 0);
+        restartEditor();
+        click("toggleNotes");
+        click("noteRow0");
+        QTRY_VERIFY(item("localImage1"));
+        QTRY_VERIFY(item("noteThumbnail1") && item("noteThumbnail1")->width() > 0);
+        QCOMPARE(item("noteThumbnail1")->property("picture").value<QImage>().height(), 200);
+        QCOMPARE(item("saveAs")->property("text").toString(), "Save Text…");
+        QCOMPARE(tabs->current()->noteId(), id);
+        QCOMPARE(tabs->current()->localImageCount(), 2);
+        QCOMPARE(tabs->current()->text(), plan);
+        const auto images = tabs->library()->localImages(id, tabs->current()->noteRevision());
+        QVERIFY(images && images->size() == 2);
+        QCOMPARE(images->front().bytes, bytes);
+        QCOMPARE(QImage::fromData(images->last().bytes).size(), QSize(530, 780));
+        click("toggleNotes");
+        window->resize(420, 340);
+        for (const QString style : {"fluid", "structured", "precise", "simple"}) {
+            window->setProperty("style", style);
+            window->setProperty("mode", style == "structured" || style == "simple" ? "light" : "dark");
+            QTRY_VERIFY(item("editor0")->height() > 35);
+            QVERIFY(item("addNoteImages") && item("pasteNoteImage") && item("localImage0"));
+            capture("local-images-" + style + ".png");
+        }
+        window->resize(900, 600);
+        auto *save = window->findChild<QObject *>("saveDialog");
+        QVERIFY(save && save->setProperty("currentFolder", QUrl::fromLocalFile(folder.path())));
+        click("saveAs");
+        const auto textFile = QUrl::fromLocalFile(folder.filePath("walks.txt"));
+        submitSaveDialog(save, textFile);
+        QTRY_COMPARE(tabs->current()->fileUrl(), textFile);
+        QCOMPARE(read(textFile), plan.toUtf8());
+        QVERIFY(!item("localImageStrip"));
+        const auto retained = tabs->library()->read(id);
+        QVERIFY(retained);
+        QCOMPARE(retained->localImageCount, 2);
+    }
+
+    void localImageFilePicker()
+    {
+        click("toggleNotes");
+        click("newNote");
+        submitNote("sunrise");
+        QTemporaryDir images(folder.filePath("pictures-XXXXXX"));
+        QVERIFY(images.isValid());
+        const auto original = Accounts::FastmailNoteMime::preview(illustratedNote());
+        QVERIFY(original && !original->images.isEmpty());
+        const auto bytes = original->images.front().bytes;
+        const auto path = file(QDir(folder.path()).relativeFilePath(images.filePath("sunrise.png")), bytes);
+        auto *choose = window->findChild<QObject *>("chooseNoteImages");
+        QVERIFY(choose && choose->setProperty("currentFolder", QUrl::fromLocalFile(images.path())));
+        click("addNoteImages");
+        QTRY_VERIFY(choose->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(choose, "reject"));
+        QTRY_VERIFY(!choose->property("visible").toBool());
+        QCOMPARE(tabs->current()->localImageCount(), 0);
+        window->requestActivate();
+        click("addNoteImages");
+        QTRY_VERIFY(choose->property("visible").toBool());
+        const auto firstFile = []() -> QQuickItem * {
+            for (auto *w : QGuiApplication::allWindows()) {
+                if (auto *quick = qobject_cast<QQuickWindow *>(w))
+                    if (auto *entry = visibleItem(quick->contentItem(), "fileDialogDelegate0"))
+                        return entry;
+            }
+            return nullptr;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(firstFile(), 1800);
+        auto *entry = firstFile();
+        QCOMPARE(entry->property("fileName").toString(), "sunrise.png");
+        const auto point = entry->mapToScene(entry->boundingRect().center()).toPoint();
+        QTest::mouseDClick(entry->window(), Qt::LeftButton, {}, point, 40);
+        QTRY_VERIFY(!choose->property("visible").toBool());
+        window->requestActivate();
+        QTRY_COMPARE(tabs->current()->localImageCount(), 1);
+        click("localImage0");
+        QTRY_VERIFY(item("fullNoteImage"));
+        QCOMPARE(read(path), bytes);
+        click("closeNoteImage");
+        QTRY_VERIFY(item("editor0")->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_F9);
+        QTRY_VERIFY(view->property("coding").toBool());
+        auto *clipboard = QGuiApplication::clipboard();
+        QCOMPARE(QGuiApplication::platformName(), "offscreen");
+        auto *bad = new QMimeData;
+        bad->setUrls({path, file("broken.png", "corrupt")});
+        clipboard->setMimeData(bad);
+        QTest::keyClick(window, Qt::Key_V, Qt::ControlModifier);
+        QTRY_VERIFY(item("documentMessage"));
+        QCOMPARE(tabs->current()->localImageCount(), 1);
+        QVERIFY(tabs->current()->text().isEmpty());
+        auto *files = new QMimeData;
+        files->setUrls({path, path, path, path, path});
+        clipboard->setMimeData(files);
+        QTest::keyClick(window, Qt::Key_V, Qt::ControlModifier);
+        clipboard->clear();
+        QTRY_COMPARE(tabs->current()->localImageCount(), 6);
+        QTRY_VERIFY(item("noteThumbnail5") && item("noteThumbnail5")->width() > 0);
+        QTRY_VERIFY(item("localImageList")->property("contentX").toReal() > 0);
+        QVERIFY(!item("documentMessage"));
+        QVERIFY(tabs->current()->text().isEmpty());
     }
 
     void embeddedImageViewer()

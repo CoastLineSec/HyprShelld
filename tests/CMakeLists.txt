@@ -4677,13 +4677,15 @@ foreach(check IN ITEMS imap content)
     set_tests_properties(fastmail-notes-${check} PROPERTIES TIMEOUT 15 LABELS "email;notes")
 endforeach()
 
-foreach(feature IN ITEMS indent highlighter image markup preview)
-    qt_add_executable(hyprshelld-notepadd-${feature}-test notepadd_${feature}_test.cpp)
-    target_link_libraries(hyprshelld-notepadd-${feature}-test PRIVATE hyprshelld-notepadd-core Qt6::Gui Qt6::Test)
-    add_test(NAME notepadd-${feature} COMMAND hyprshelld-notepadd-${feature}-test)
-    set_tests_properties(notepadd-${feature} PROPERTIES TIMEOUT 30
+foreach(feature IN ITEMS indent highlighter image markup preview image_import local_images)
+    string(REPLACE "_" "-" test_feature "${feature}")
+    qt_add_executable(hyprshelld-notepadd-${test_feature}-test notepadd_${feature}_test.cpp)
+    target_link_libraries(hyprshelld-notepadd-${test_feature}-test PRIVATE hyprshelld-notepadd-core Qt6::Gui Qt6::Test)
+    add_test(NAME notepadd-${test_feature} COMMAND hyprshelld-notepadd-${test_feature}-test)
+    set_tests_properties(notepadd-${test_feature} PROPERTIES TIMEOUT 30
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=generic;QT_FATAL_WARNINGS=1")
 endforeach()
+target_link_libraries(hyprshelld-notepadd-local-images-test PRIVATE Qt6::Quick)
 
 qt_add_executable(hyprshelld-scratch-pad-test scratch_pad_test.cpp)
 target_link_libraries(hyprshelld-scratch-pad-test PRIVATE hyprshelld-scratch-pad Qt6::Test)

@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QAbstractListModel>
+#include <QByteArray>
+#include <QList>
 #include <QUrl>
 
 #include <optional>
@@ -18,12 +20,22 @@ class NoteLibrary final : public QAbstractListModel {
     Q_PROPERTY(QString collection READ collection NOTIFY collectionChanged)
 
 public:
+    static constexpr int maxImages = 16;
+    static constexpr int maxImageBytes = 8 * 1024 * 1024;
+    static constexpr int maxTotalImageBytes = 32 * 1024 * 1024;
+
+    struct Image {
+        QString id;
+        QByteArray bytes, mimeType;
+    };
+
     struct Note {
         QString id, title, text, revision;
         bool pinned = false;
         QString collection, remote, etag, state;
         bool readOnly = false;
         int imageCount = -1; // A nonnegative count means an original MIME record is available.
+        int localImageCount = 0;
     };
 
     explicit NoteLibrary(QObject *parent = nullptr);
@@ -46,6 +58,9 @@ public:
     Q_INVOKABLE bool exportOriginal(const QString &id, const QString &revision, const QUrl &file);
 
     QByteArray originalMessage(const QString &id, const QString &revision) const;
+    std::optional<QList<Image>> localImages(const QString &id, const QString &revision);
+    std::optional<Note> addImages(const QString &id, const QString &revision, const QList<Image> &images);
+    std::optional<Note> removeImage(const QString &id, const QString &revision, const QString &imageId);
     std::optional<Note> read(const QString &id);
     std::optional<Note> create(const QString &title, const QString &text, const QString &collection = {});
     std::optional<Note> update(const Note &note);
@@ -68,11 +83,15 @@ private:
         QString state;
         bool readOnly = false;
         bool hasOriginal = false;
+        int localImageCount = 0;
     };
 
     bool fail(const QString &message);
     bool refresh();
     bool beginPublication(Note &draft);
+    std::optional<Note> changeImages(const QString &id, const QString &revision,
+                                     const QList<Image> &images, const QString &removeId);
+    QString writeImages(Note &note, const QList<Image> &images, const QString &removeId, qint64 &updated);
     std::optional<Note> write(Note note, bool creating, bool fromServer = false,
                               const QByteArray &original = {});
     void replaceRow(const QString &id, const Row *replacement, const QString &text = {});

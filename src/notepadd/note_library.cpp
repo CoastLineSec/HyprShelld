@@ -15,7 +15,18 @@ namespace HyprShelld {
 using namespace NoteStorage;
 namespace {
 constexpr auto filename = "notes.sqlite3";
-enum Role { Id = Qt::UserRole + 1, Title, Preview, Pinned, Revision, Updated, State, ReadOnly, HasOriginal };
+enum Role { Id = Qt::UserRole + 1, Title, Preview, Pinned, Revision, Updated, State, ReadOnly, HasOriginal, LocalImageCount };
+
+bool validImageId(const QString &id)
+{
+    const QUuid value(id);
+    return !value.isNull() && value.toString(QUuid::WithoutBraces) == id;
+}
+
+bool supportedImage(const QByteArray &type)
+{
+    return type == "image/png" || type == "image/jpeg" || type == "image/webp";
+}
 
 bool migrate(sqlite3 *db)
 {
@@ -23,8 +34,8 @@ bool migrate(sqlite3 *db)
     if (!version.sql || sqlite3_step(version.sql) != SQLITE_ROW)
         return false;
     const int schema = sqlite3_column_int(version.sql, 0);
-    if (schema != 0 && schema != 1)
-        return schema == 2;
+    if (schema < 0 || schema >= 3)
+        return schema == 3;
     sqlite3_reset(version.sql);
     // Empty collection always means local. Existing notes never enter an
     // account queue, including on an interrupted upgrade.
@@ -44,7 +55,7 @@ bool migrate(sqlite3 *db)
         CREATE INDEX notes_collection ON notes(collection,pinned,updated);
     )SQL", nullptr, nullptr, nullptr) != SQLITE_OK)
         return false;
-    return sqlite3_exec(db, R"SQL(
+    if (schema < 2 && sqlite3_exec(db, R"SQL(
         ALTER TABLE collections ADD COLUMN provider TEXT NOT NULL DEFAULT 'nextcloud'
             CHECK(provider IN ('nextcloud','fastmail'));
         CREATE TABLE note_originals(
@@ -52,7 +63,20 @@ bool migrate(sqlite3 *db)
             images INTEGER NOT NULL CHECK(images>=0), mime BLOB NOT NULL,
             title TEXT NOT NULL, preview TEXT NOT NULL, body TEXT NOT NULL
         ) STRICT;
-        PRAGMA user_version=2;
+    )SQL", nullptr, nullptr, nullptr) != SQLITE_OK)
+        return false;
+    // Local pictures have their own insertion order. Retained Fastmail
+    // messages and their embedded parts stay in note_originals.
+    return sqlite3_exec(db, R"SQL(
+        CREATE TABLE note_images(
+            position INTEGER PRIMARY KEY,
+            note TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+            id TEXT NOT NULL UNIQUE,
+            mime_type TEXT NOT NULL CHECK(mime_type IN ('image/png','image/jpeg','image/webp')),
+            bytes BLOB NOT NULL CHECK(length(bytes) BETWEEN 1 AND 8388608)
+        ) STRICT;
+        CREATE INDEX note_images_order ON note_images(note,position);
+        PRAGMA user_version=3;
     )SQL", nullptr, nullptr, nullptr) == SQLITE_OK && transaction.commit();
 }
 
@@ -80,7 +104,7 @@ QHash<int, QByteArray> NoteLibrary::roleNames() const
 {
     return {{Id, "noteId"}, {Title, "title"}, {Preview, "preview"}, {Pinned, "pinned"},
             {Revision, "revision"}, {Updated, "updated"}, {State, "syncState"}, {ReadOnly, "lockedNote"},
-            {HasOriginal, "hasOriginal"}};
+            {HasOriginal, "hasOriginal"}, {LocalImageCount, "localImageCount"}};
 }
 
 QVariant NoteLibrary::data(const QModelIndex &index, int role) const
@@ -98,6 +122,7 @@ QVariant NoteLibrary::data(const QModelIndex &index, int role) const
     case State: return row.state;
     case ReadOnly: return row.readOnly;
     case HasOriginal: return row.hasOriginal;
+    case LocalImageCount: return row.localImageCount;
     default: return {};
     }
 }
@@ -185,6 +210,7 @@ bool NoteLibrary::refresh()
     const auto filter = query_.trimmed();
     Statement rows(db_, "SELECT id,title,preview,revision,pinned,updated,CASE WHEN ? THEN body END,state,readonly"
                         ",EXISTS(SELECT 1 FROM note_originals WHERE id=notes.id)"
+                        ",(SELECT count(*) FROM note_images WHERE note=notes.id)"
                         " FROM notes WHERE collection=? AND state!='deleting' ORDER BY pinned DESC, updated DESC, rowid DESC");
     if (!rows.bind(2, collection_) || sqlite3_bind_int(rows.sql, 1, !filter.isEmpty()) != SQLITE_OK)
         return fail(unavailable());
@@ -194,7 +220,8 @@ bool NoteLibrary::refresh()
     while ((status = sqlite3_step(rows.sql)) == SQLITE_ROW) {
         Row row{rows.text(0), rows.text(1), rows.text(2), rows.text(3),
                 sqlite3_column_int(rows.sql, 4) != 0, sqlite3_column_int64(rows.sql, 5),
-                rows.text(7), sqlite3_column_int(rows.sql, 8) != 0, sqlite3_column_int(rows.sql, 9) != 0};
+                rows.text(7), sqlite3_column_int(rows.sql, 8) != 0, sqlite3_column_int(rows.sql, 9) != 0,
+                sqlite3_column_int(rows.sql, 10)};
         if (QUuid::fromString(row.id).isNull() || QUuid::fromString(row.revision).isNull()
             || !validTitle(row.title) || row.preview.size() > 160)
             return fail(unavailable());
@@ -218,7 +245,8 @@ bool NoteLibrary::refresh()
 std::optional<NoteLibrary::Note> NoteLibrary::read(const QString &id)
 {
     Statement row(db_, "SELECT title,body,revision,pinned,updated,collection,remote,etag,state,readonly,"
-                       "COALESCE((SELECT images FROM note_originals WHERE id=notes.id),-1) FROM notes WHERE id=?");
+                       "COALESCE((SELECT images FROM note_originals WHERE id=notes.id),-1),"
+                       "(SELECT count(*) FROM note_images WHERE note=notes.id) FROM notes WHERE id=?");
     if (!row.bind(1, id.toUtf8())) {
         fail(unavailable());
         return {};
@@ -232,7 +260,7 @@ std::optional<NoteLibrary::Note> NoteLibrary::read(const QString &id)
     }
     Note note{id, row.text(0), row.text(1), row.text(2), sqlite3_column_int(row.sql, 3) != 0,
               row.text(5), row.text(6), row.text(7), row.text(8), sqlite3_column_int(row.sql, 9) != 0,
-              sqlite3_column_int(row.sql, 10)};
+              sqlite3_column_int(row.sql, 10), sqlite3_column_int(row.sql, 11)};
     if (!validTitle(note.title) || !validText(note.text) || sqlite3_column_bytes(row.sql, 1) > maxBytes
         || QUuid::fromString(note.revision).isNull() || (note.text.isNull() && sqlite3_column_bytes(row.sql, 1))) {
         fail(tr("This note is damaged or contains unsupported text."));
@@ -240,7 +268,7 @@ std::optional<NoteLibrary::Note> NoteLibrary::read(const QString &id)
     }
     // Another session may have changed a closed note since the list was loaded.
     Row fresh{id, note.title, previewOf(note.text), note.revision, note.pinned, sqlite3_column_int64(row.sql, 4),
-              note.state, note.readOnly, note.imageCount >= 0};
+              note.state, note.readOnly, note.imageCount >= 0, note.localImageCount};
     if (note.collection == collection_ && note.state != "deleting")
         replaceRow(id, &fresh, note.text);
     clearError();
@@ -286,7 +314,7 @@ std::optional<NoteLibrary::Note> NoteLibrary::write(Note note, bool creating, bo
             note.state = "queued";
     }
     Row row{note.id, note.title, previewOf(note.text), newId(), note.pinned, QDateTime::currentMSecsSinceEpoch(),
-            note.state, note.readOnly, note.imageCount >= 0};
+            note.state, note.readOnly, note.imageCount >= 0, note.localImageCount};
     // Never expose a new text projection without committing the exact source
     // that produced it. Local edits leave this separate record untouched.
     std::optional<Transaction> transaction;
@@ -396,6 +424,150 @@ bool NoteLibrary::remove(const QString &id, const QString &revision)
     if (remote)
         emit pendingChange();
     return true;
+}
+
+std::optional<QList<NoteLibrary::Image>> NoteLibrary::localImages(const QString &id, const QString &revision)
+{
+    // Keep the revision check and all image reads in one SQLite snapshot.
+    // A valid note with no pictures returns a single row of NULLs.
+    Statement rows(db_, "SELECT i.id,i.mime_type,i.bytes FROM notes AS n"
+                        " LEFT JOIN note_images AS i ON i.note=n.id"
+                        " WHERE n.id=? AND n.revision=? AND n.collection='' AND n.readonly=0"
+                        " AND n.state='' AND n.remote='' ORDER BY i.position");
+    if (!rows.bind(1, id) || !rows.bind(2, revision)) {
+        fail(unavailable());
+        return {};
+    }
+    QList<Image> result;
+    int total = 0;
+    int status = sqlite3_step(rows.sql);
+    if (status == SQLITE_DONE) {
+        fail(tr("This local note changed or is unavailable. Reopen it and try again."));
+        return {};
+    }
+    for (; status == SQLITE_ROW; status = sqlite3_step(rows.sql)) {
+        if (sqlite3_column_type(rows.sql, 0) == SQLITE_NULL)
+            continue;
+        const auto imageId = rows.text(0);
+        const auto type = rows.text(1).toUtf8();
+        const auto *data = static_cast<const char *>(sqlite3_column_blob(rows.sql, 2));
+        const int size = sqlite3_column_bytes(rows.sql, 2);
+        if (!validImageId(imageId) || !supportedImage(type) || result.size() >= maxImages
+            || !data || size <= 0 || size > maxImageBytes || size > maxTotalImageBytes - total) {
+            fail(tr("This note contains damaged or unsupported images."));
+            return {};
+        }
+        result.append(Image{imageId, QByteArray(data, size), type});
+        total += size;
+    }
+    if (status != SQLITE_DONE) {
+        fail(unavailable());
+        return {};
+    }
+    clearError();
+    return result;
+}
+
+std::optional<NoteLibrary::Note> NoteLibrary::addImages(const QString &id, const QString &revision,
+                                                      const QList<Image> &images)
+{
+    if (images.isEmpty() || images.size() > maxImages) {
+        fail(tr("Select between 1 and 16 images."));
+        return {};
+    }
+    for (const auto &image : images) {
+        if (!validImageId(image.id) || !supportedImage(image.mimeType) || image.bytes.isEmpty()
+            || image.bytes.size() > maxImageBytes) {
+            fail(tr("Choose PNG, JPEG or WebP images up to 8 MiB each."));
+            return {};
+        }
+    }
+    return changeImages(id, revision, images, {});
+}
+
+std::optional<NoteLibrary::Note> NoteLibrary::removeImage(const QString &id, const QString &revision,
+                                                        const QString &imageId)
+{
+    if (!validImageId(imageId)) {
+        fail(tr("Choose an image in this note."));
+        return {};
+    }
+    return changeImages(id, revision, {}, imageId);
+}
+
+std::optional<NoteLibrary::Note> NoteLibrary::changeImages(const QString &id, const QString &revision,
+                                                         const QList<Image> &images, const QString &removeId)
+{
+    auto note = read(id);
+    if (!note)
+        return {};
+    if (!note->collection.isEmpty() || note->readOnly || !note->state.isEmpty() || !note->remote.isEmpty()) {
+        fail(tr("Images can only be changed in writable notes on this computer."));
+        return {};
+    }
+    if (note->revision != revision) {
+        fail(conflict());
+        return {};
+    }
+    // Error handlers can read the library synchronously. Finish the transaction
+    // before notifying them, so they cannot see a partially inserted batch.
+    qint64 updated = 0;
+    if (const auto error = writeImages(*note, images, removeId, updated); !error.isEmpty()) {
+        fail(error);
+        return {};
+    }
+    Row row{id, note->title, previewOf(note->text), note->revision, note->pinned, updated,
+            note->state, note->readOnly, note->imageCount >= 0, note->localImageCount};
+    if (collection_.isEmpty())
+        replaceRow(id, &row, note->text);
+    clearError();
+    return note;
+}
+
+QString NoteLibrary::writeImages(Note &note, const QList<Image> &images, const QString &removeId, qint64 &updated)
+{
+    Transaction transaction(db_);
+    Statement touch(db_, "UPDATE notes SET revision=?,updated=max(updated+1,?)"
+                        " WHERE id=? AND revision=? AND collection='' AND readonly=0"
+                        " AND state='' AND remote='' RETURNING updated");
+    const auto next = newId();
+    if (!transaction || !touch.bind(1, next)
+        || sqlite3_bind_int64(touch.sql, 2, QDateTime::currentMSecsSinceEpoch()) != SQLITE_OK
+        || !touch.bind(3, note.id) || !touch.bind(4, note.revision))
+        return unavailable();
+    const int status = sqlite3_step(touch.sql);
+    if (status != SQLITE_ROW)
+        return status == SQLITE_DONE ? conflict() : unavailable();
+    updated = sqlite3_column_int64(touch.sql, 0);
+    if (sqlite3_step(touch.sql) != SQLITE_DONE)
+        return unavailable();
+    if (!removeId.isEmpty()) {
+        Statement erase(db_, "DELETE FROM note_images WHERE note=? AND id=?");
+        if (!erase.run({note.id, removeId}) || sqlite3_changes(db_) != 1)
+            return tr("Could not remove the image. Reopen the note and try again.");
+        --note.localImageCount;
+    } else {
+        Statement usage(db_, "SELECT coalesce(sum(length(bytes)),0) FROM note_images WHERE note=?");
+        if (!usage.bind(1, note.id) || sqlite3_step(usage.sql) != SQLITE_ROW)
+            return unavailable();
+        auto total = sqlite3_column_int64(usage.sql, 0);
+        for (const auto &image : images)
+            total += image.bytes.size();
+        if (note.localImageCount + images.size() > maxImages || total > maxTotalImageBytes)
+            return tr("A note can hold up to 16 images totaling 32 MiB.");
+        Statement insert(db_, "INSERT INTO note_images(note,id,mime_type,bytes) VALUES(?,?,?,?)");
+        for (const auto &image : images) {
+            if (!insert.bind(1, note.id) || !insert.bind(2, image.id) || !insert.bind(3, image.mimeType)
+                || sqlite3_bind_blob(insert.sql, 4, image.bytes.constData(), image.bytes.size(), SQLITE_TRANSIENT) != SQLITE_OK
+                || sqlite3_step(insert.sql) != SQLITE_DONE || sqlite3_reset(insert.sql) != SQLITE_OK)
+                return unavailable();
+        }
+        note.localImageCount += images.size();
+    }
+    if (!transaction.commit())
+        return unavailable();
+    note.revision = next;
+    return {};
 }
 
 QByteArray NoteLibrary::originalMessage(const QString &id, const QString &revision) const

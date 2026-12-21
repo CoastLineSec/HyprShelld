@@ -142,7 +142,7 @@ ShellAppDialog {
                                         id: photo
                                         objectName: "previewPicture"
                                         anchors.centerIn: parent
-                                        picture: block.modelData.picture
+                                        picture: preview.thumbnail(block.modelData.imageKey)
                                         width: Math.min(parent.width, implicitWidth)
                                         height: width * implicitHeight / Math.max(implicitWidth, 1)
                                     }

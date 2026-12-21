@@ -115,7 +115,11 @@ ShellAppDialog {
         Label {
             Layout.fillWidth: true
             visible: (dialog.saving || (dialog.creating && !!dialog.destination)) && !dialog.failure
-            text: dialog.fastmail ? qsTr("Drafts stay on this computer until you choose Publish to Fastmail.")
+            text: dialog.saving && dialog.tabs.current.localImageCount
+                ? (dialog.fastmail ? qsTr("Only text goes into the local Fastmail draft. Choose Publish to upload it. Images stay in this note.")
+                    : dialog.destination ? qsTr("Only text will upload to Nextcloud. Images stay in this note.")
+                    : qsTr("This copies only the text. Images stay with the original local note."))
+                : dialog.fastmail ? qsTr("Drafts stay on this computer until you choose Publish to Fastmail.")
                 : dialog.saving && dialog.tabs.current.pad ? qsTr("This clears Scratch Pad on every monitor after saving.")
                 : dialog.destination ? qsTr("This note will upload to the selected Nextcloud account.")
                 : dialog.tabs.current.fileUrl.toString() || dialog.tabs.current.noteId

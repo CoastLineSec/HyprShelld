@@ -139,6 +139,32 @@ copies, including downloaded Fastmail originals. It is
 private to your user account and unencrypted. Turning off draft recovery
 leaves it intact.
 
+### Add pictures to a local note
+
+Open a saved note under **On This Computer**. You can paste a copied picture
+with **Ctrl+V** in the editor, click **Paste Image**, drop pictures onto the
+note, or choose **+ Add Images** to select one or more files. The buttons
+may shorten to **Paste** and **+ Add**. Pasting an image keeps any selected
+text intact. Pictures appear in a strip below the text, including in Code Mode.
+
+Wait for **Saved locally**. Notepadd stores a copy in the note library and
+restores it when you reopen the note, even if you move the source file or
+turn off draft recovery. Files retain their original bytes and metadata.
+Clipboard pictures supplied as pixels are stored as PNG.
+
+- Click a thumbnail or focus it and press **Enter** to
+  [zoom, copy or save the picture](#enlarge-copy-or-save-an-embedded-picture).
+- Choose **×** on a picture or focus it and press **Delete**. Confirm
+  **Remove** to delete only that copy. The source file stays intact.
+- **Save Text…** and **Save to Notes** copy only the text. Pictures stay
+  in the original local note. Notepadd does not upload them to your accounts.
+
+Use static PNG or JPEG files, or static WebP where supported. Choose regular
+local files outside Secret Folder. A note holds up to 16 pictures, with a
+limit of 8 MiB each and 32 MiB total. Each picture can have up to 16 million
+pixels and be at most 8192 pixels on either side. If any file in a selection
+fails, the whole selection is left out. Correct the problem and try again.
+
 ## Sync with Nextcloud
 
 1. [Turn on Notes](online-accounts.md#turn-on-nextcloud-notes) for a saved
@@ -234,9 +260,9 @@ computer. Neither action removes server notes.
 
 ### Enlarge, copy or save an embedded picture
 
-Choose **View Original**, then click a picture or focus it with **Tab**
-and press **Enter**. The viewer loads the full image from the downloaded
-note. The toolbar shows the image format and pixel dimensions.
+In a local note, use the picture strip. For a Fastmail note, choose
+**View Original** first. Click a picture or focus it with **Tab** and
+press **Enter**. The toolbar shows the image format and pixel dimensions.
 
 | Action | Controls |
 | --- | --- |

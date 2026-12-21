@@ -5,6 +5,8 @@
 #include <QImage>
 #include <QVariantList>
 
+#include <functional>
+
 namespace HyprShelld {
 
 void registerNotePreviewTypes();
@@ -28,6 +30,8 @@ public:
 
     Q_INVOKABLE void load(NoteLibrary *library, const QString &id, const QString &revision);
     Q_INVOKABLE void clear();
+    void loadLocal(QList<NoteLibrary::Image> images);
+    Q_INVOKABLE QImage thumbnail(const QString &key) const;
 
     QString imageKey() const { return imageKey_; }
     bool imageLoading() const { return decoding_ && !imageKey_.isEmpty(); }
@@ -45,6 +49,7 @@ signals:
 private:
     struct Original {
         QByteArray bytes, mimeType;
+        QImage thumbnail;
     };
     struct Result {
         QString title;
@@ -52,12 +57,13 @@ private:
         QHash<QString, Original> images;
     };
     static Result render(const QByteArray &message);
+    void schedule(std::function<Result()> work);
     void start();
     void decodeImage();
     const Original *selectedImage(const QString &key) const;
 
     Result result_;
-    QByteArray pending_;
+    std::function<Result()> pending_;
     bool running_ = false;
     bool busy_ = false;
     QString imageKey_;

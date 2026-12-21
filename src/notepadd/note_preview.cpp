@@ -1,6 +1,7 @@
 #include "note_preview.h"
 
 #include "accountsd/fastmail_note_mime.h"
+#include "local_note_images.h"
 #include "note_image.h"
 #include "note_markup.h"
 #include "text_document.h"
@@ -80,6 +81,7 @@ void registerNotePreviewTypes()
 {
     qmlRegisterType<NotePreview>("HyprShelld.NoteReader", 1, 0, "NotePreview");
     qmlRegisterType<NotePicture>("HyprShelld.NoteReader", 1, 0, "NotePicture");
+    qmlRegisterType<LocalNoteImages>("HyprShelld.NoteReader", 1, 0, "LocalNoteImages");
 }
 
 NotePreview::Result NotePreview::render(const QByteArray &message)
@@ -128,10 +130,9 @@ NotePreview::Result NotePreview::render(const QByteArray &message)
                 const auto key = QUuid::createUuid().toString(QUuid::WithoutBraces);
                 const auto &part = source->images[index];
                 keys.insert(index, key);
-                result.images.insert(key, Original{part.bytes, part.mimeType});
+                result.images.insert(key, Original{part.bytes, part.mimeType, image});
             }
-            result.blocks.append(QVariantMap{{"kind", "image"}, {"picture", image},
-                                            {"imageKey", keys.value(index)}});
+            result.blocks.append(QVariantMap{{"kind", "image"}, {"imageKey", keys.value(index)}});
         } else {
             result.blocks.append(QVariantMap{{"kind", "missing"}});
         }
@@ -156,19 +157,52 @@ NotePreview::Result NotePreview::render(const QByteArray &message)
 
 void NotePreview::clear()
 {
-    closeImage();
-    pending_.clear();
-    busy_ = false;
-    result_ = {};
-    emit changed();
+    schedule({});
 }
 
 void NotePreview::load(NoteLibrary *library, const QString &id, const QString &revision)
 {
+    const auto message = library ? library->originalMessage(id, revision) : QByteArray{};
+    if (message.isEmpty())
+        return clear();
+    schedule([message] { return render(message); });
+}
+
+void NotePreview::loadLocal(QList<NoteLibrary::Image> images)
+{
+    if (images.isEmpty())
+        return clear();
+    schedule([images = std::move(images)] {
+        Result result;
+        for (const auto &image : images) {
+            auto thumb = NoteImage::decode(image.bytes, image.mimeType);
+            if (thumb.isNull()) {
+                result.blocks.append(QVariantMap{{"kind", "missing"}, {"imageKey", image.id}});
+                continue;
+            }
+            if (thumb.width() > 320 || thumb.height() > 200)
+                thumb = thumb.scaled(320, 200, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            result.blocks.append(QVariantMap{{"kind", "image"}, {"imageKey", image.id}});
+            result.images.insert(image.id, Original{image.bytes, image.mimeType, thumb});
+        }
+        return result;
+    });
+}
+
+QImage NotePreview::thumbnail(const QString &key) const
+{
+    // A ListView can create delegates long after the QML model was evaluated.
+    // Keep pixels in the preview until a visible tile requests them by ID.
+    const auto entry = result_.images.constFind(key);
+    return entry == result_.images.cend() ? QImage{} : entry->thumbnail;
+}
+
+void NotePreview::schedule(std::function<Result()> work)
+{
     closeImage();
     result_ = {};
-    pending_ = library ? library->originalMessage(id, revision) : QByteArray{};
-    busy_ = !pending_.isEmpty();
+    pending_ = std::move(work);
+    busy_ = bool(pending_);
     if (busy_ && !running_)
         start();
     emit changed();
@@ -183,7 +217,7 @@ void NotePreview::start()
     connect(watcher, &QFutureWatcher<Result>::finished, this, [this, watcher] {
         watcher->deleteLater();
         running_ = false;
-        if (!pending_.isEmpty()) {
+        if (pending_) {
             start();
         } else if (busy_) {
             result_ = watcher->result();
@@ -191,7 +225,7 @@ void NotePreview::start()
             emit changed();
         }
     });
-    watcher->setFuture(QtConcurrent::run(&NotePreview::render, std::exchange(pending_, {})));
+    watcher->setFuture(QtConcurrent::run(std::exchange(pending_, {})));
 }
 
 bool NotePreview::openImage(const QString &key)

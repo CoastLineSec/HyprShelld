@@ -107,7 +107,7 @@ private slots:
             const auto blocks = preview.blocks();
             QCOMPARE(blocks.size(), 5);
             QVERIFY(blocks[0].toMap()["html"].toString().contains("<b>First</b>"));
-            QCOMPARE(blocks[1].toMap()["picture"].value<QImage>().pixelColor(0, 0), QColor(Qt::cyan));
+            QCOMPARE(preview.thumbnail(blocks[1].toMap()["imageKey"].toString()).pixelColor(0, 0), QColor(Qt::cyan));
             QVERIFY(blocks[2].toMap()["html"].toString().contains("<i>Last</i>"));
             QCOMPARE(blocks[3].toMap()["kind"], "missing");
             QCOMPARE(blocks[4].toMap()["kind"], "missing");
@@ -170,8 +170,8 @@ private slots:
         QCOMPARE(blocks[2].toMap()["imageKey"].toString(), landscape);
         QCOMPARE(blocks[3].toMap()["kind"], "missing");
         QVERIFY(!blocks[3].toMap().contains("imageKey"));
-        QCOMPARE(blocks[0].toMap()["picture"].value<QImage>().size(), QSize(800, 1200));
-        QCOMPARE(blocks[1].toMap()["picture"].value<QImage>().size(), QSize(1600, 1200));
+        QCOMPARE(preview.thumbnail(portrait).size(), QSize(800, 1200));
+        QCOMPARE(preview.thumbnail(landscape).size(), QSize(1600, 1200));
 
         const auto pngUrl = QUrl::fromLocalFile(home.filePath("landscape.png"));
         const auto jpgUrl = QUrl::fromLocalFile(home.filePath("portrait.jpg"));
@@ -294,7 +294,8 @@ private slots:
             if (data["kind"] != "image")
                 continue;
             keys.insert(data["imageKey"].toString());
-            const auto image = data["picture"].value<QImage>();
+            const auto image = preview.thumbnail(data["imageKey"].toString());
+            QVERIFY(!image.isNull());
             pixels += image.width() * image.height();
         }
         QCOMPARE(keys.size(), 6);
