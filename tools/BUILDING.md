@@ -424,6 +424,77 @@ The test interrupts delivery of one successful create response and restarts
 the editor before reconciling. Check for both a passing result and an empty
 server collection at the end.
 
+### Optional Fastmail and Apple Notes check
+
+The `fastmail-notes-imap` and `fastmail-notes-content` tests use synthetic
+protocol and MIME data. The separate observer below requires Python 3 and
+Zenity on a Linux desktop, a disposable IMAP-capable Fastmail account,
+Fastmail web and an Apple Notes client. Use a separate temporary
+[Mail app password](https://www.fastmail.help/hc/en-us/articles/360058752854-App-passwords)
+for the observer. Mail access can cover the whole account. Keep it out of
+shell arguments, logs and chat. Revoke it after the trial.
+
+1. Generate a fresh marker and use it in the first line of each test note.
+
+   ```sh
+   marker=$(python3 -c 'import secrets; print("HSN-" + secrets.token_hex(4).upper())')
+   printf '%s\n' "$marker"
+   ```
+
+2. On iPhone, check **Settings → Apps → Notes → Notes Accounts**. Turn
+   on **Notes** for the test account. If it is missing, follow Fastmail's
+   [iOS account setup](https://www.fastmail.com/help/articles/360058752914/set-up-ios-devices-manually/)
+   using a separate app password. In Apple Notes, navigate to **Folders**
+   and create three unpinned notes directly under **Fastmail**. Leave
+   existing iCloud and local notes alone.
+   Use the marker, one space and the exact suffix below for each title.
+   Start each body on a new line. Keep the samples nonsensitive.
+
+   | Suffix | Body |
+   | --- | --- |
+   | `rich` | Type `Café bold italic`. Apply bold and italic to the corresponding words. |
+   | `image` | Type `Picture` and add a small image. |
+   | `edits` | Type `Original`. Keep a separate copy of the starting text. |
+
+3. Wait for Fastmail web to show them. Check formatting, the image and
+   whether the clients allow editing. Keep unavailable controls in the
+   results. If a feature is unavailable, create the text sample anyway.
+   Run the observer from the source root.
+
+   ```sh
+   python3 -B tests/fastmail_notes_live.py --marker "$marker"
+   ```
+
+4. Enter the test address and temporary app password only in the local
+   dialog. Leave it open between observations. Choose **Check again**
+   after each change has synced. Start with a second unchanged reading.
+   Pin and unpin the rich note in Fastmail, then in Apple Notes if offered.
+   Compare each UI independently with the IMAP flags. A flag by itself
+   cannot establish what either app displays.
+5. On the disposable edits note only, take the phone offline and append
+   `Phone edit`. In Fastmail web, append `Web edit` to the same starting
+   version and save. Observe the server before reconnecting the phone.
+   Reconnect, wait for both clients, then observe again after reopening
+   both apps. Check for both phrases, duplicates, replacement or loss.
+   Compare the untouched rich and image controls throughout. For another
+   edit order, start a separate trial with a fresh marker.
+6. Choose **Finish** and revoke the observer's password. Avoid moving the
+   samples to iCloud or reorganizing the Notes folder in a mail client.
+
+The observer uses TLS to Fastmail, opens Notes with IMAP `EXAMINE`, checks
+candidate subject headers and reads only the three exact titles with
+`BODY.PEEK`. It excludes messages marked for deletion.
+It limits the search to 16 results, 8 MiB each and 32 MiB total. It never
+renders content, opens attachments or requests a server change. Comparisons
+cover the original wire bytes, decoded MIME parts and embedded images in
+memory. The report lists only test labels, recognized sample phrases,
+counts and comparison results. Each comparison refers to zero-based
+positions in the corresponding observation lists. Check identity and
+byte retention on the same copy. Text markers come from the preferred
+HTML body or its plain-text fallback. Confirm appearance in the clients.
+A missing record does not establish deletion. This check provides no
+Fastmail write support in Notepadd.
+
 ### Optional worker qualification
 
 The worker fixtures exercise one fixed offline calculation in a disposable

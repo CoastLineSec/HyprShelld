@@ -4670,6 +4670,12 @@ target_link_libraries(hyprshelld-notepadd-nextcloud-live-test PRIVATE
 add_test(NAME notepadd-nextcloud-live COMMAND hyprshelld-notepadd-nextcloud-live-test)
 set_tests_properties(notepadd-nextcloud-live PROPERTIES TIMEOUT 180 SKIP_RETURN_CODE 77 LABELS live)
 
+foreach(check IN ITEMS imap content)
+    add_test(NAME fastmail-notes-${check}
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/fastmail_notes_${check}_test.py")
+    set_tests_properties(fastmail-notes-${check} PROPERTIES TIMEOUT 15 LABELS "email;notes")
+endforeach()
+
 foreach(feature IN ITEMS indent highlighter)
     qt_add_executable(hyprshelld-notepadd-${feature}-test notepadd_${feature}_test.cpp)
     target_link_libraries(hyprshelld-notepadd-${feature}-test PRIVATE hyprshelld-notepadd-core Qt6::Gui Qt6::Test)
