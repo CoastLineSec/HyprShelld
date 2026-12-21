@@ -48,8 +48,8 @@ bool migrate(sqlite3 *db)
     if (!version.sql || sqlite3_step(version.sql) != SQLITE_ROW)
         return false;
     const int schema = sqlite3_column_int(version.sql, 0);
-    if (schema < 0 || schema >= 5)
-        return schema == 5;
+    if (schema < 0 || schema >= 6)
+        return schema == 6;
     sqlite3_reset(version.sql);
     // Empty collection always means local. Existing notes never enter an
     // account queue, including on an interrupted upgrade.
@@ -103,19 +103,40 @@ bool migrate(sqlite3 *db)
             SELECT id,row_number() OVER (PARTITION BY note ORDER BY position)-1 FROM note_images;
     )SQL", nullptr, nullptr, nullptr) != SQLITE_OK)
         return false;
-    return NoteOrganization::migrate(db) && sqlite3_exec(db, R"SQL(
+    if (schema < 5 && (!NoteOrganization::migrate(db) || sqlite3_exec(db, R"SQL(
         CREATE TABLE note_view(
             id INTEGER PRIMARY KEY CHECK(id=1),
             sort TEXT NOT NULL CHECK(sort IN ('recent','oldest','title','title-desc'))
         ) STRICT;
         INSERT INTO note_view VALUES(1,'recent');
-        PRAGMA user_version=5;
+    )SQL", nullptr, nullptr, nullptr) != SQLITE_OK))
+        return false;
+    // Keep the entire note under its existing ID until final deletion. A
+    // folder may have been removed or renamed while the note was in the bin.
+    return sqlite3_exec(db, R"SQL(
+        ALTER TABLE notes ADD COLUMN deleted_at INTEGER NOT NULL DEFAULT 0
+            CHECK(deleted_at=0 OR (deleted_at>0 AND collection='' AND remote='' AND state='' AND readonly=0));
+        CREATE INDEX notes_deleted ON notes(deleted_at) WHERE deleted_at>0;
+        CREATE TRIGGER note_folder_restore AFTER UPDATE OF deleted_at ON notes
+        WHEN OLD.deleted_at>0 AND NEW.deleted_at=0
+        BEGIN
+            INSERT OR IGNORE INTO note_folders(collection,key,name)
+                SELECT '',folder_key,folder FROM note_labels WHERE note=NEW.id AND folder!='';
+            INSERT INTO note_labels(note,folder_key,folder,tags,version) VALUES(NEW.id,'','','',NEW.revision)
+                ON CONFLICT(note) DO UPDATE SET version=NEW.revision;
+        END;
+        PRAGMA user_version=6;
     )SQL", nullptr, nullptr, nullptr) == SQLITE_OK && transaction.commit();
 }
 
 } // namespace
 
-NoteLibrary::NoteLibrary(QObject *parent) : QAbstractListModel(parent) {}
+NoteLibrary::NoteLibrary(QObject *parent) : QAbstractListModel(parent)
+{
+    expiry_.setSingleShot(true);
+    expiry_.setTimerType(Qt::PreciseTimer);
+    connect(&expiry_, &QTimer::timeout, this, &NoteLibrary::refreshDeleted);
+}
 
 NoteLibrary::~NoteLibrary()
 {
@@ -187,7 +208,7 @@ void NoteLibrary::clearError()
 bool NoteLibrary::open()
 {
     if (db_)
-        return refresh();
+        return refresh() && refreshDeleted();
     const auto path = directoryPath();
     const int directory = openPrivateDatabase(path, filename);
     if (directory < 0)
@@ -216,6 +237,7 @@ bool NoteLibrary::open()
                 view_.sort = saved.text(0);
                 sqlite3_reset(saved.sql);
                 if (refresh()) {
+                    refreshDeleted();
                     emit viewChanged();
                     emit availableChanged();
                     return true;
@@ -310,7 +332,7 @@ std::optional<QList<NoteLibrary::Row>> NoteLibrary::listing(const QString &colle
     QByteArray sql = "SELECT id,title,preview,revision,pinned,updated,CASE WHEN ? THEN body END,state,readonly,"
                      "coalesce((SELECT images FROM note_originals WHERE id=notes.id),-1),"
                      "(SELECT count(*) FROM note_images WHERE note=notes.id),rowid"
-                     " FROM notes WHERE collection=? AND state!='deleting'";
+                     " FROM notes WHERE collection=? AND state!='deleting' AND deleted_at=0";
     if (!id.isEmpty())
         sql += " AND id=?";
     Statement rows(db_, sql.constData());
@@ -418,7 +440,7 @@ std::optional<NoteLibrary::Note> NoteLibrary::read(const QString &id)
 {
     Statement row(db_, "SELECT title,body,revision,pinned,updated,collection,remote,etag,state,readonly,"
                        "COALESCE((SELECT images FROM note_originals WHERE id=notes.id),-1),"
-                       "(SELECT count(*) FROM note_images WHERE note=notes.id) FROM notes WHERE id=?");
+                       "(SELECT count(*) FROM note_images WHERE note=notes.id) FROM notes WHERE id=? AND deleted_at=0");
     if (!row.bind(1, id.toUtf8())) {
         fail(unavailable());
         return {};
@@ -500,7 +522,8 @@ std::optional<NoteLibrary::Note> NoteLibrary::write(Note note, bool creating, bo
         ? "INSERT INTO notes(title,preview,revision,pinned,updated,body,id,collection,remote,etag,state,readonly)"
           " SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE ?8='' OR EXISTS(SELECT 1 FROM collections WHERE id=?8 AND disconnected=0)"
         : "UPDATE notes SET title=?,preview=?,revision=?,pinned=?,updated=?,body=?,collection=?8,remote=?9,"
-          "etag=?10,state=?11,readonly=?12 WHERE id=?7 AND revision=?13 AND (?14 OR (collection=?8 AND readonly=0 AND state!='deleting'))");
+          "etag=?10,state=?11,readonly=?12 WHERE id=?7 AND revision=?13 AND deleted_at=0"
+          " AND (?14 OR (collection=?8 AND readonly=0 AND state!='deleting'))");
     if (!save.bind(1, note.title) || !save.bind(2, previewOf(note.text)) || !save.bind(3, revision)
         || sqlite3_bind_int(save.sql, 4, note.pinned) != SQLITE_OK
         || sqlite3_bind_int64(save.sql, 5, QDateTime::currentMSecsSinceEpoch()) != SQLITE_OK || !save.bind(6, body)
@@ -590,10 +613,12 @@ bool NoteLibrary::remove(const QString &id, const QString &revision)
     if (note->readOnly || note->state == "uncertain" || note->state == "deleting"
         || (!note->remote.isEmpty() && note->imageCount >= 0))
         return fail(tr("This note cannot be deleted. Review its sync status."));
+    if (note->collection.isEmpty())
+        return moveToTrash(*note);
     const bool remote = !note->remote.isEmpty();
     Statement erase(db_, remote
         ? "UPDATE notes SET state='deleting',revision=?3 WHERE id=?1 AND revision=?2"
-        : "DELETE FROM notes WHERE id=? AND revision=?");
+        : "DELETE FROM notes WHERE id=? AND revision=? AND collection!=''");
     if (remote && !erase.bind(3, newId()))
         return fail(unavailable());
     if (!erase.bind(1, id.toUtf8()) || !erase.bind(2, revision.toUtf8()) || sqlite3_step(erase.sql) != SQLITE_DONE)
@@ -616,7 +641,7 @@ std::optional<QList<NoteLibrary::Image>> NoteLibrary::localImages(const QString 
     Statement rows(db_, "SELECT i.id,i.mime_type,i.bytes,d.ordinal,d.caption FROM notes AS n"
                         " LEFT JOIN note_images AS i ON i.note=n.id"
                         " LEFT JOIN note_image_details AS d ON d.image=i.id"
-                        " WHERE n.id=? AND n.revision=? AND n.collection='' AND n.readonly=0"
+                        " WHERE n.id=? AND n.revision=? AND n.collection='' AND n.readonly=0 AND n.deleted_at=0"
                         " AND n.state='' AND n.remote=''");
     if (!rows.bind(1, id) || !rows.bind(2, revision)) {
         fail(unavailable());
@@ -749,7 +774,7 @@ QString NoteLibrary::writeImages(Note &note, const ImageChange &change)
     Transaction transaction(db_);
     Statement touch(db_, "UPDATE notes SET revision=?,updated=max(updated+1,?)"
                         " WHERE id=? AND revision=? AND collection='' AND readonly=0"
-                        " AND state='' AND remote=''");
+                        " AND state='' AND remote='' AND deleted_at=0");
     const auto next = newId();
     if (!transaction || !touch.bind(1, next)
         || sqlite3_bind_int64(touch.sql, 2, QDateTime::currentMSecsSinceEpoch()) != SQLITE_OK
@@ -834,7 +859,7 @@ QByteArray NoteLibrary::originalMessage(const QString &id, const QString &revisi
 {
     if (!db_)
         return {};
-    Statement source(db_, "SELECT mime FROM note_originals JOIN notes USING(id) WHERE id=? AND revision=?");
+    Statement source(db_, "SELECT mime FROM note_originals JOIN notes USING(id) WHERE id=? AND revision=? AND deleted_at=0");
     if (!source.bind(1, id) || !source.bind(2, revision) || sqlite3_step(source.sql) != SQLITE_ROW)
         return {};
     const auto *data = static_cast<const char *>(sqlite3_column_blob(source.sql, 0));

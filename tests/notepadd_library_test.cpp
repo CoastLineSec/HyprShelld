@@ -33,6 +33,29 @@ class NotepaddLibraryTest final : public QObject {
         return {QUuid::createUuid().toString(QUuid::WithoutBraces), bytes, type};
     }
 
+    static int downgrade(sqlite3 *db, int version)
+    {
+        QByteArray sql = R"SQL(
+            DROP INDEX notes_deleted;
+            DROP TRIGGER note_folder_restore;
+            ALTER TABLE notes DROP COLUMN deleted_at;
+        )SQL";
+        if (version < 5)
+            sql += R"SQL(
+                DROP TRIGGER note_folder_cleanup;
+                DROP TRIGGER note_folder_retention;
+                DROP TABLE note_labels;
+                DROP TABLE note_folders;
+                DROP TABLE note_view;
+            )SQL";
+        if (version < 4)
+            sql += "DROP TABLE note_image_details;";
+        if (version < 3)
+            sql += "DROP TABLE note_images;";
+        sql += "PRAGMA user_version=" + QByteArray::number(version);
+        return sqlite3_exec(db, sql.constData(), nullptr, nullptr, nullptr);
+    }
+
 private slots:
     void init()
     {
@@ -164,10 +187,91 @@ private slots:
         QCOMPARE(images->at(1).bytes, third.bytes);
         QVERIFY(reopened.remove(id, revision));
         QVERIFY(!reopened.localImages(id, revision));
+        const auto deleted = reopened.recentlyDeleted();
+        QCOMPARE(deleted.size(), 1);
+        const auto entry = deleted.first().toMap();
+        QCOMPARE(entry.value("noteId"), id);
+        QCOMPARE(entry.value("pictureCount").toInt(), 2);
+        const auto deletedRevision = entry.value("revision").toString();
+        QVERIFY(!deletedRevision.isEmpty() && deletedRevision != revision);
         const auto replacement = reopened.create("After removal", "");
         QVERIFY(replacement);
-        // The global image IDs are available again only if deletion cascaded.
+        // The original still owns these IDs until permanent deletion cascades.
+        QVERIFY(!reopened.addImages(replacement->id, replacement->revision, *images));
+        QVERIFY(!reopened.deleteForever(id, revision));
+        QVERIFY(reopened.deleteForever(id, deletedRevision));
+        QVERIFY(reopened.recentlyDeleted().isEmpty());
         QVERIFY(reopened.addImages(replacement->id, replacement->revision, *images));
+    }
+
+    void migrateOrganizedLibrary()
+    {
+        auto image = picture();
+        image.caption = "First light";
+        std::optional<NoteLibrary::Note> note;
+        QString labelVersion;
+        {
+            NoteLibrary old;
+            QVERIFY(old.open());
+            note = old.create("Sunrise", "field notes");
+            QVERIFY(note);
+            note = old.addImages(note->id, note->revision, {image});
+            QVERIFY(note);
+            QVERIFY(old.organize(note->id, {}, "Walks", {"Morning"}));
+            labelVersion = role(old, 0, "labelVersion").toString();
+            QVERIFY(!labelVersion.isEmpty());
+            QVERIFY(old.setView({}, {}, false, "title-desc"));
+        }
+        {
+            sqlite3 *db = nullptr;
+            const auto close = qScopeGuard([&] { sqlite3_close(db); });
+            QCOMPARE(sqlite3_open_v2(QFile::encodeName(database()), &db, SQLITE_OPEN_READWRITE, nullptr), SQLITE_OK);
+            QCOMPARE(downgrade(db, 5), SQLITE_OK);
+        }
+        QString deletedRevision;
+        {
+            NoteLibrary upgraded;
+            QVERIFY(upgraded.open());
+            QCOMPARE(upgraded.count(), 1);
+            QVERIFY(upgraded.recentlyDeleted().isEmpty());
+            QCOMPARE(upgraded.sortOrder(), "title-desc");
+            QCOMPARE(role(upgraded, 0, "noteId"), note->id);
+            QCOMPARE(role(upgraded, 0, "revision"), note->revision);
+            QCOMPARE(role(upgraded, 0, "labelVersion"), labelVersion);
+            QCOMPARE(role(upgraded, 0, "folderName"), "Walks");
+            QCOMPARE(role(upgraded, 0, "noteTags").toStringList(), QStringList{"Morning"});
+            {
+                sqlite3 *db = nullptr;
+                const auto close = qScopeGuard([&] { sqlite3_close(db); });
+                QCOMPARE(sqlite3_open_v2(QFile::encodeName(database()), &db, SQLITE_OPEN_READONLY, nullptr), SQLITE_OK);
+                sqlite3_stmt *row = nullptr;
+                const auto finalize = qScopeGuard([&] { sqlite3_finalize(row); });
+                QCOMPARE(sqlite3_prepare_v2(db, "SELECT user_version,deleted_at FROM pragma_user_version,notes",
+                                            -1, &row, nullptr), SQLITE_OK);
+                QCOMPARE(sqlite3_step(row), SQLITE_ROW);
+                QCOMPARE(sqlite3_column_int(row, 0), 6);
+                QCOMPARE(sqlite3_column_type(row, 1), SQLITE_INTEGER);
+                QCOMPARE(sqlite3_column_int64(row, 1), 0);
+            }
+            QVERIFY(upgraded.remove(note->id, note->revision));
+            const auto rows = upgraded.recentlyDeleted();
+            QCOMPARE(rows.size(), 1);
+            deletedRevision = rows.first().toMap().value("revision").toString();
+            QVERIFY(!deletedRevision.isEmpty() && deletedRevision != note->revision);
+        }
+        NoteLibrary reopened;
+        QVERIFY(reopened.open());
+        QCOMPARE(reopened.count(), 0);
+        QVERIFY(reopened.restoreNote(note->id, deletedRevision));
+        const auto restored = reopened.read(note->id);
+        QVERIFY(restored);
+        QCOMPARE(restored->text, note->text);
+        QCOMPARE(role(reopened, 0, "folderName"), "Walks");
+        QCOMPARE(role(reopened, 0, "noteTags").toStringList(), QStringList{"Morning"});
+        const auto pictures = reopened.localImages(note->id, restored->revision);
+        QVERIFY(pictures && pictures->size() == 1);
+        QCOMPARE(pictures->first().caption, image.caption);
+        QCOMPARE(pictures->first().bytes, image.bytes);
     }
 
     void migrateCaptionedLibrary()
@@ -190,13 +294,8 @@ private slots:
             sqlite3 *db = nullptr;
             const auto close = qScopeGuard([&] { sqlite3_close(db); });
             QCOMPARE(sqlite3_open_v2(QFile::encodeName(database()), &db, SQLITE_OPEN_READWRITE, nullptr), SQLITE_OK);
+            QCOMPARE(downgrade(db, 4), SQLITE_OK);
             QCOMPARE(sqlite3_exec(db, R"SQL(
-                DROP TRIGGER note_folder_cleanup;
-                DROP TRIGGER note_folder_retention;
-                DROP TABLE note_labels;
-                DROP TABLE note_folders;
-                DROP TABLE note_view;
-                PRAGMA user_version=4;
                 CREATE TRIGGER protect_notes BEFORE UPDATE ON notes
                     BEGIN SELECT RAISE(ABORT,'rewrote note'); END;
             )SQL", nullptr, nullptr, nullptr), SQLITE_OK);
@@ -242,14 +341,8 @@ private slots:
             sqlite3 *db = nullptr;
             const auto close = qScopeGuard([&] { sqlite3_close(db); });
             QCOMPARE(sqlite3_open_v2(QFile::encodeName(database()), &db, SQLITE_OPEN_READWRITE, nullptr), SQLITE_OK);
+            QCOMPARE(downgrade(db, 3), SQLITE_OK);
             QCOMPARE(sqlite3_exec(db, R"SQL(
-                DROP TRIGGER note_folder_cleanup;
-                DROP TRIGGER note_folder_retention;
-                DROP TABLE note_labels;
-                DROP TABLE note_folders;
-                DROP TABLE note_view;
-                DROP TABLE note_image_details;
-                PRAGMA user_version=3;
                 INSERT INTO note_originals(id,images,mime,title,preview,body)
                     SELECT id,1,x'410042',title,preview,body FROM notes WHERE title='First';
                 CREATE TRIGGER protect_bytes BEFORE UPDATE ON note_images
@@ -443,15 +536,8 @@ private slots:
             sqlite3 *db = nullptr;
             const auto close = qScopeGuard([&] { sqlite3_close(db); });
             QCOMPARE(sqlite3_open_v2(QFile::encodeName(database()), &db, SQLITE_OPEN_READWRITE, nullptr), SQLITE_OK);
+            QCOMPARE(downgrade(db, 2), SQLITE_OK);
             QCOMPARE(sqlite3_exec(db, R"SQL(
-                DROP TRIGGER note_folder_cleanup;
-                DROP TRIGGER note_folder_retention;
-                DROP TABLE note_labels;
-                DROP TABLE note_folders;
-                DROP TABLE note_view;
-                DROP TABLE note_image_details;
-                DROP TABLE note_images;
-                PRAGMA user_version=2;
                 INSERT INTO note_originals(id,images,mime,title,preview,body)
                     SELECT id,1,x'410042',title,preview,body FROM notes WHERE title='Retained';
                 UPDATE notes SET collection='account' WHERE title='Remote';

@@ -82,7 +82,7 @@ std::optional<Catalog> readCatalog(sqlite3 *db, const QString &collection, bool 
         SELECT NULL,name,'','' FROM note_folders WHERE collection=?1
         UNION ALL
         SELECT l.note,l.folder,l.tags,l.version FROM note_labels l JOIN notes n ON n.id=l.note
-            WHERE n.collection=?1 AND (?2 OR n.state!='deleting')
+            WHERE n.collection=?1 AND n.deleted_at=0 AND (?2 OR n.state!='deleting')
         ORDER BY 1
     )SQL");
     if (!rows.bind(1, collection) || sqlite3_bind_int(rows.sql, 2, includeDeleting) != SQLITE_OK)
@@ -135,7 +135,7 @@ bool save(sqlite3 *db, const QString &id, const Labels &labels)
 QString apply(sqlite3 *db, const QString &noteId, const QString *expectedCollection, const QString &version,
               const QString &folder, const QStringList &tags)
 {
-    Statement note(db, "SELECT collection FROM notes WHERE id=? AND state!='deleting'");
+    Statement note(db, "SELECT collection FROM notes WHERE id=? AND deleted_at=0 AND state!='deleting'");
     if (!note.bind(1, noteId))
         return unavailable();
     const int status = sqlite3_step(note.sql);

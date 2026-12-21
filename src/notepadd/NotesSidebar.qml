@@ -16,7 +16,7 @@ FocusScope {
     readonly property var selected: sync.collections.find(c => c.id === library.collection)
     readonly property bool disconnected: !!selected?.disconnected
     readonly property bool fastmail: selected?.provider === "fastmail"
-    readonly property bool dialogOpen: organization.visible
+    readonly property bool dialogOpen: organization.visible || deleted.visible
     readonly property string filters: [
         library.folderFilter === "*" ? qsTr("Unfiled") : library.folderFilter,
         library.tagFilter ? "#" + library.tagFilter : "",
@@ -67,6 +67,13 @@ FocusScope {
         onClosed: if (root.visible) Qt.callLater(root.focusSearch)
     }
 
+    RecentlyDeletedDialog {
+        id: deleted
+        library: root.library
+        onRestored: id => root.openRequested(id)
+        onRejected: if (root.visible) deletedButton.forceActiveFocus()
+    }
+
     function firstResult(open: bool) {
         applySearch();
         if (!notes.visible || !notes.count)
@@ -100,8 +107,8 @@ FocusScope {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: ControlMetrics.precise ? 8 : 10
-        spacing: ControlMetrics.panelGap
+        anchors.margins: ControlMetrics.precise || root.height < 380 ? 8 : 10
+        spacing: root.height < 380 ? 2 : ControlMetrics.panelGap
 
         RowLayout {
             Label {
@@ -426,5 +433,16 @@ FocusScope {
             }
         }
         Item { Layout.fillHeight: true; visible: error.visible }
+        ShellToolButton {
+            id: deletedButton
+            objectName: "recentlyDeleted"
+            visible: root.library.available && !root.library.collection
+            Layout.fillWidth: true
+            implicitHeight: 32
+            text: root.library.recentlyDeleted.length
+                ? qsTr("Recently Deleted (%1)").arg(root.library.recentlyDeleted.length)
+                : qsTr("Recently Deleted")
+            onClicked: deleted.present()
+        }
     }
 }

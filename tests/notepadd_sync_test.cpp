@@ -362,6 +362,89 @@ private slots:
         QVERIFY(requests->isEmpty());
     }
 
+    void fastmailAccountDraftStaysOutOfRecentlyDeleted()
+    {
+        loadFastmail();
+        const auto original = firstId(library);
+        const auto revision = tabs->current()->noteRevision();
+        QVERIFY(tabs->createNote("Unpublished", key));
+        const auto draft = tabs->current()->savedNote();
+        QCOMPARE(draft.collection, key);
+        QVERIFY(draft.remote.isEmpty());
+
+        // The sidebar can switch collections while an account tab is open.
+        QVERIFY(sync->select({}));
+        QSignalSpy pending(library, &NoteLibrary::pendingChange);
+        QVERIFY(tabs->deleteNote(draft.id, draft.revision));
+        QVERIFY(!library->read(draft.id));
+        QVERIFY(library->recentlyDeleted().isEmpty());
+        QVERIFY(!library->restoreNote(original, revision));
+        QVERIFY(!library->deleteForever(original, revision));
+        QVERIFY(pending.isEmpty());
+        QVERIFY(requests->isEmpty());
+        accounts(fastAccounts);
+        reply("list", inventory("41:1"));
+        QVERIFY(requests->isEmpty());
+        QVERIFY(sync->select(key));
+        QCOMPARE(library->count(), 1);
+        QCOMPARE(firstId(library), original);
+        verifyOriginal(original, source);
+    }
+
+    void retainedFastmailOriginalRestoresIndependentlyOfAccount()
+    {
+        loadFastmail();
+        const auto id = firstId(library);
+        QVERIFY(library->organize(id, {}, "Trips", {"photos"}));
+        tabs->current()->setText("Local edits");
+        QVERIFY(tabs->flushNotes());
+        accounts({});
+        QVERIFY(sync->detach(key, false));
+        QVERIFY(tabs->current()->collection().isEmpty());
+        QSignalSpy pending(library, &NoteLibrary::pendingChange);
+        QVERIFY(tabs->deleteNote(id, tabs->current()->noteRevision()));
+        QCOMPARE(library->count(), 0);
+        const auto deleted = library->recentlyDeleted();
+        QCOMPARE(deleted.size(), 1);
+        const auto item = deleted.first().toMap();
+        QCOMPARE(item.value("noteId").toString(), id);
+        QCOMPARE(item.value("pictureCount").toInt(), 1);
+        QCOMPARE(item.value("folderName").toString(), "Trips");
+        QCOMPARE(item.value("noteTags").toStringList(), QStringList{"photos"});
+        const auto revision = item.value("revision").toString();
+        QVERIFY(!revision.isEmpty());
+        QVERIFY(!tabs->openNote(id));
+        QVERIFY(library->originalMessage(id, revision).isEmpty());
+        QVERIFY(pending.isEmpty());
+        QVERIFY(requests->isEmpty());
+
+        // Reconnecting the same mailbox must import a separate account record.
+        restart();
+        accounts(fastAccounts);
+        reply("list", inventory("41:2"));
+        reply("get", message("41:2", "New server version", "second original"));
+        QVERIFY(sync->select(key));
+        QCOMPARE(library->count(), 1);
+        const auto remote = firstId(library);
+        QVERIFY(remote != id);
+        QVERIFY(sync->select({}));
+        QSignalSpy uploads(library, &NoteLibrary::pendingChange);
+        QVERIFY(library->restoreNote(id, revision));
+        QVERIFY(library->recentlyDeleted().isEmpty());
+        QCOMPARE(firstId(library), id);
+        const auto restored = library->read(id);
+        QVERIFY(restored);
+        QVERIFY(restored->collection.isEmpty() && restored->remote.isEmpty() && restored->state.isEmpty());
+        QCOMPARE(restored->text, "Local edits");
+        QCOMPARE(field("pictureCount").toInt(), 1);
+        QCOMPARE(field("folderName").toString(), "Trips");
+        QCOMPARE(field("noteTags").toStringList(), QStringList{"photos"});
+        verifyOriginal(id, source);
+        verifyOriginal(remote, "second original");
+        QVERIFY(uploads.isEmpty());
+        QVERIFY(requests->isEmpty());
+    }
+
     void fastmailLocalDraftAndChangedSource()
     {
         const auto raw = source + QByteArray(5*1024*1024,'x');
@@ -710,6 +793,7 @@ private slots:
         reply("get",{{"error","missing"}});
         QCOMPARE(library->count(),0);
         QVERIFY(sync->select({}));
+        QVERIFY(library->recentlyDeleted().isEmpty());
         QCOMPARE(library->count(),1);
         QCOMPARE(library->read(firstId(library))->text,"keep me");
     }
@@ -728,11 +812,19 @@ private slots:
         QVERIFY(!tabs->current()->lockedNote());
         QVERIFY(tabs->deleteNote(id, tabs->current()->savedNote().revision));
         QCOMPARE(library->count(),0);
+        QVERIFY(sync->select({}));
+        const auto pending = library->read(id);
+        QVERIFY(pending);
+        QCOMPARE(pending->state, "deleting");
+        QVERIFY(library->recentlyDeleted().isEmpty());
+        QVERIFY(!library->restoreNote(id, pending->revision));
+        QVERIFY(!library->deleteForever(id, pending->revision));
         restart();
         accounts();
         reply("list",list("second"));
         QCOMPARE(request()["etag"].toString(),"second");
         reply("delete",{{"deleted", true}});
+        QVERIFY(library->recentlyDeleted().isEmpty());
         QVERIFY(sync->select(key));
         QCOMPARE(library->count(),0);
         accounts();

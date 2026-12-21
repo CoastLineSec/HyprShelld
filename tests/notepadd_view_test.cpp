@@ -17,6 +17,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QTemporaryDir>
+#include <QUuid>
 #include <QtTest>
 
 using namespace HyprShelld;
@@ -305,6 +306,130 @@ private slots:
         QVERIFY(tabs->current()->noteId().isEmpty());
     }
 
+    void recentlyDeletedNotes()
+    {
+        window->resize(1024, 630);
+        click("toggleNotes");
+        click("recentlyDeleted");
+        QTRY_VERIFY(item("deletedNotesEmpty"));
+        click("closeDeletedNotes");
+        auto *library = tabs->library();
+        const auto other = library->create("Weekend list", "Thermos, map and camera");
+        QVERIFY(other);
+        QVERIFY(library->remove(other->id, other->revision));
+        QVERIFY(library->create("Trail guide", "The east loop is open again."));
+        const auto photo = Accounts::FastmailNoteMime::preview(illustratedNote());
+        QVERIFY(photo && !photo->images.isEmpty());
+        const auto image = photo->images.first().bytes;
+        auto note = library->create("Cedar Ridge", "Saturday morning\n\nWe took the north trail to the lookout.");
+        QVERIFY(note);
+        const auto id = note->id;
+        note->pinned = true;
+        note = library->update(*note);
+        QVERIFY(note);
+        note = library->addImages(id, note->revision,
+            {{QUuid::createUuid().toString(QUuid::WithoutBraces), image, "image/png", "Sunrise over the lake"}});
+        QVERIFY(note);
+        QVERIFY(library->organize(id, {}, "Trips", {"Travel", "Hike"}));
+        click("noteRow0");
+        QTRY_VERIFY(item("localImage0"));
+        click("deleteNote0");
+        QTRY_VERIFY(item("cancelNote") && item("cancelNote")->hasActiveFocus());
+        capture("move-to-recently-deleted.png");
+        click("cancelNote");
+        QCOMPARE(library->count(), 2);
+        click("deleteNote0");
+        click("confirmNote");
+        QCOMPARE(library->count(), 1);
+        QVERIFY(tabs->current()->noteId() != id);
+        QCOMPARE(library->recentlyDeleted().size(), 2);
+        restartEditor();
+        window->resize(1024, 630);
+        click("toggleNotes");
+        library = tabs->library();
+        QTRY_VERIFY(item("recentlyDeleted") && item("recentlyDeleted")->property("text") == "Recently Deleted (2)");
+        capture("deleted-sidebar.png");
+        click("recentlyDeleted");
+        QTRY_VERIFY(item("deletedTitle0") && item("deletedTitle0")->property("text") == "Cedar Ridge");
+        QVERIFY(item("deletedDetails0"));
+        QCOMPARE(item("deletedDetails0")->property("text"), "Pinned  ·  1 picture  ·  Trips  ·  #Travel  ·  #Hike");
+        capture("recently-deleted.png");
+        click("deleteForever0");
+        QTRY_VERIFY(item("cancelPermanentDelete") && item("cancelPermanentDelete")->hasActiveFocus());
+        QVERIFY(item("permanentDeleteMessage")->property("text").toString().contains("Cedar Ridge"));
+        capture("delete-forever.png");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!item("confirmPermanentDelete"));
+        QCOMPARE(library->recentlyDeleted().size(), 2);
+        click("restoreNote0");
+        QTRY_COMPARE(tabs->current()->noteId(), id);
+        QCOMPARE(tabs->current()->text(), note->text);
+        QTRY_VERIFY(item("localImage0"));
+        QVERIFY(item("noteLabels0") && item("noteRow0")->property("pinned").toBool());
+        const auto pictures = library->localImages(id, tabs->current()->noteRevision());
+        QVERIFY(pictures && pictures->size() == 1);
+        QCOMPARE(pictures->first().bytes, image);
+        QCOMPARE(pictures->first().caption, "Sunrise over the lake");
+        capture("restored-note.png");
+        click("recentlyDeleted");
+        click("deleteForever0");
+        click("cancelPermanentDelete");
+        QCOMPARE(library->recentlyDeleted().size(), 1);
+        click("deleteForever0");
+        click("confirmPermanentDelete");
+        QTRY_VERIFY(item("deletedNotesEmpty"));
+        click("closeDeletedNotes");
+        restartEditor();
+        click("toggleNotes");
+        QVERIFY(tabs->library()->recentlyDeleted().isEmpty());
+        QCOMPARE(tabs->library()->count(), 2);
+        QVERIFY(tabs->library()->read(id));
+    }
+
+    void deletedNotesInSmallWindows()
+    {
+        window->resize(420, 340);
+        click("toggleNotes");
+        auto *library = tabs->library();
+        const auto note = library->create("Saturday walk", "Creek and hillside");
+        QVERIFY(note);
+        QVERIFY(library->organize(note->id, {}, "Trips", {"Trail"}));
+        QVERIFY(library->remove(note->id, note->revision));
+        click("recentlyDeleted");
+        QTRY_VERIFY(item("restoreNote0"));
+        for (const QString style : {"fluid", "structured", "precise", "simple"}) {
+            QSignalSpy rendered(window, &QQuickWindow::frameSwapped);
+            window->setProperty("style", style);
+            window->setProperty("mode", style == "structured" || style == "simple" ? "light" : "dark");
+            window->requestUpdate();
+            QTRY_VERIFY_WITH_TIMEOUT(!rendered.isEmpty(), 1500);
+            auto *list = item("deletedNotesList");
+            QVERIFY(list);
+            for (const auto *name : {"deleteForever0", "restoreNote0"}) {
+                auto *control = item(name);
+                QVERIFY(control);
+                QTRY_VERIFY2_WITH_TIMEOUT(list->mapRectToScene(list->boundingRect())
+                    .contains(control->mapRectToScene(control->boundingRect())), qPrintable(style), 1200);
+            }
+            capture("deleted-" + style + ".png");
+        }
+        click("deleteForever0");
+        QTRY_VERIFY(item("confirmPermanentDelete"));
+        // A second session restored and removed the same note during confirmation.
+        NoteLibrary peer;
+        QVERIFY(peer.open());
+        const auto revision = peer.recentlyDeleted().first().toMap().value("revision").toString();
+        QVERIFY(peer.restoreNote(note->id, revision));
+        const auto restored = peer.read(note->id);
+        QVERIFY(restored);
+        QVERIFY(peer.remove(note->id, restored->revision));
+        click("confirmPermanentDelete");
+        QTRY_VERIFY(item("deletedNotesMessage") && item("deletedNotesMessage")->property("text").toString().contains("changed"));
+        QCOMPARE(library->recentlyDeleted().size(), 1);
+        click("restoreNote0");
+        QTRY_VERIFY(!item("notesSidebar") && tabs->current()->noteId() == note->id);
+    }
+
     void organizeAndSearchNotes()
     {
         QCOMPARE(QGuiApplication::platformName(), "offscreen");
@@ -483,6 +608,7 @@ private slots:
         };
         choose("noteCollection");
         QCOMPARE(tabs->library()->collection(),key);
+        QVERIFY(!item("recentlyDeleted"));
         click("noteRow0");
         QCOMPARE(tabs->current()->text(), "Cedar Ridge");
         capture("nextcloud.png");

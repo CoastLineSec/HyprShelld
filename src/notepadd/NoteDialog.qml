@@ -30,7 +30,7 @@ ShellAppDialog {
     modal: true
     focus: true
     closePolicy: Popup.CloseOnEscape
-    title: deleting ? qsTr("Delete Note?") : creating ? qsTr("New Note")
+    title: deleting ? (destination ? qsTr("Delete Note?") : qsTr("Move to Recently Deleted?")) : creating ? qsTr("New Note")
         : saving ? qsTr("Save to Notes") : qsTr("Rename Note")
 
     function present(action: int, name: string, id: string, version: string) {
@@ -82,9 +82,9 @@ ShellAppDialog {
         Label {
             Layout.fillWidth: true
             visible: !dialog.choosing
-            text: dialog.deleting ? (dialog.fastmail ? qsTr("Delete the local draft “%1”?").arg(input.text) : dialog.destination
+            text: dialog.deleting ? (dialog.fastmail ? qsTr("Permanently delete the local Fastmail draft “%1”?").arg(input.text) : dialog.destination
                 ? qsTr("Delete “%1” on Nextcloud and all synced devices? If offline, deletion waits for sync.").arg(input.text)
-                : qsTr("Permanently remove “%1” from this computer?").arg(input.text))
+                : qsTr("You can restore “%1” and its pictures for 30 days. After that, the note is deleted permanently.").arg(input.text))
                 : dialog.fastmail ? qsTr("Fastmail draft") : dialog.destination ? qsTr("Nextcloud") : qsTr("On This Computer")
             textFormat: Text.PlainText
             color: ShellTheme.onSurfaceMuted
@@ -143,7 +143,7 @@ ShellAppDialog {
             ShellButton {
                 id: confirm
                 objectName: "confirmNote"
-                text: dialog.deleting ? qsTr("Delete") : dialog.creating ? qsTr("Create")
+                text: dialog.deleting ? (dialog.destination ? qsTr("Delete") : qsTr("Move")) : dialog.creating ? qsTr("Create")
                     : dialog.saving ? qsTr("Save") : qsTr("Rename")
                 highlighted: !dialog.deleting
                 enabled: (dialog.deleting || !!input.text.trim()) && dialog.choices.some(c => c.id === dialog.destination)

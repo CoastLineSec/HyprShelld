@@ -5,7 +5,9 @@
 #include <QAbstractListModel>
 #include <QByteArray>
 #include <QList>
+#include <QTimer>
 #include <QUrl>
+#include <QVariantList>
 
 #include <optional>
 
@@ -26,6 +28,7 @@ class NoteLibrary final : public QAbstractListModel {
     Q_PROPERTY(QString tagFilter READ tagFilter NOTIFY viewChanged)
     Q_PROPERTY(bool picturesOnly READ picturesOnly NOTIFY viewChanged)
     Q_PROPERTY(QString sortOrder READ sortOrder NOTIFY viewChanged)
+    Q_PROPERTY(QVariantList recentlyDeleted READ recentlyDeleted NOTIFY recentlyDeletedChanged)
 
 public:
     static constexpr int maxImages = 16;
@@ -65,11 +68,15 @@ public:
     QString tagFilter() const { return view_.tag; }
     bool picturesOnly() const { return view_.pictures; }
     QString sortOrder() const { return view_.sort; }
+    QVariantList recentlyDeleted() const { return deleted_; }
     bool select(const QString &collection);
     void setQuery(const QString &query);
     QString error() const { return error_; }
     bool available() const { return db_ != nullptr; }
     Q_INVOKABLE bool open();
+    Q_INVOKABLE bool refreshDeleted();
+    Q_INVOKABLE bool restoreNote(const QString &id, const QString &revision);
+    Q_INVOKABLE bool deleteForever(const QString &id, const QString &revision);
     Q_INVOKABLE bool setView(const QString &folder, const QString &tag, bool pictures, const QString &sort);
     Q_INVOKABLE bool organize(const QString &id, const QString &version, const QString &folder, const QStringList &tags);
     Q_INVOKABLE bool changeLabel(bool tag, const QString &oldName, const QString &newName);
@@ -96,6 +103,7 @@ signals:
     void collectionChanged();
     void labelsChanged();
     void viewChanged();
+    void recentlyDeletedChanged();
     void pendingChange();
 
 private:
@@ -120,6 +128,8 @@ private:
     };
 
     bool fail(const QString &message);
+    bool moveToTrash(const Note &note);
+    bool changeDeleted(const QString &id, const QString &revision, bool restore);
     bool refresh();
     bool refresh(View view, const QString &collection, const QString &query);
     std::optional<QList<Row>> listing(const QString &collection, const NoteOrganization::Catalog &catalog,
@@ -137,6 +147,8 @@ private:
                               const QByteArray &original = {});
 
     sqlite3 *db_ = nullptr;
+    QTimer expiry_;
+    QVariantList deleted_;
     QList<Row> rows_;
     NoteOrganization::Catalog catalog_;
     View view_;

@@ -110,7 +110,16 @@ FocusScope {
 
     // A bar launch can arrive before the editor has a focused Wayland
     // surface. Let it become the parent before presenting a modal picker.
-    Window.onActiveChanged: if (pendingPadSave) Qt.callLater(showPadPicker)
+    Window.onActiveChanged: {
+        if (pendingPadSave)
+            Qt.callLater(showPadPicker);
+        // A suspended computer can pass a deadline while Qt timers are paused.
+        if (Window.active && tabs.library.available) {
+            const deleted = tabs.library.recentlyDeleted;
+            if (deleted.length && deleted[deleted.length - 1].expiresAt <= Date.now())
+                tabs.library.refreshDeleted();
+        }
+    }
     function showPadPicker() {
         if (!pendingPadSave || !Window.active)
             return;

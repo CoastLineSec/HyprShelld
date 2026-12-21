@@ -118,8 +118,8 @@ a note returns you to the editor.
   and changes its order.
 - **Pin** keeps a note above unpinned notes in every sort order. **Rename**
   changes the title without changing the text. Notes can share a title.
-- **Delete** asks for confirmation, then removes the note and closes
-  its tab. This cannot be undone.
+- **Delete → Move** closes the tab and moves the local note to
+  **Recently Deleted** for 30 days.
 
 To keep existing text, choose **Save to Notes** and confirm the title.
 An untitled draft becomes a note in the same tab. For a named file, a
@@ -138,6 +138,29 @@ Notes support up to 2 MiB of UTF-8 plain text each. They stay in
 copies, including downloaded Fastmail originals. It is
 private to your user account and unencrypted. Turning off draft recovery
 leaves it intact.
+
+### Restore a deleted note
+
+1. Open **Notes** and select **On This Computer**.
+2. Choose **Recently Deleted** at the bottom of the sidebar. The newest
+   deletions appear first. Each entry shows when it expires.
+3. Choose **Restore** to return the note to the library and open it.
+   The note keeps its text, pictures, captions, picture order, pin, folder
+   and tags. If you removed its folder in the meantime, Notepadd recreates
+   it. Existing search terms and filters still apply to the sidebar.
+
+Deleted notes stay in local storage and disappear from normal searches.
+After 30 days they expire automatically. If Notepadd is closed at that
+time, it cleans up expired notes the next time it opens the library.
+To remove one sooner, choose **Delete Forever…**, check the note title
+and confirm **Delete Forever**. This also removes the pictures stored
+with the note. Separate files and exported images stay on disk.
+Permanent deletion cannot be undone.
+
+Recently Deleted covers notes under **On This Computer**, including copies
+you chose to **Keep Locally**. It excludes Scratch Pad, files, account
+deletions and **Remove Copies**. Check the separate instructions for
+[Nextcloud](#sync-with-nextcloud) and [Fastmail](#use-fastmail-notes).
 
 ### File notes and find them again
 
@@ -310,8 +333,8 @@ text appear below it. An unavailable picture or a note too complex to
 preview can still be kept with **Save Original**. Edits and publication
 are text only.
 
-Use Fastmail to pin or delete server notes. You can delete an unpublished
-new draft locally. Scratch Pad remains local.
+Use Fastmail to pin or delete server notes. Deleting an unpublished draft
+in the Fastmail collection permanently removes that local draft.
 
 If both copies changed, the Fastmail version stays in the account. Look for
 your edits under **On This Computer** with **(conflict)** in the title.

@@ -2,7 +2,8 @@ find_package(KF6SyntaxHighlighting REQUIRED)
 
 qt_add_library(hyprshelld-notepadd-core STATIC
     text_document.cpp text_document.h editor_tabs.cpp editor_tabs.h
-    note_library.cpp note_library.h note_storage.h note_organization.cpp note_organization.h note_sync.cpp note_sync.h
+    note_library.cpp note_library.h note_storage.h note_trash.cpp
+    note_organization.cpp note_organization.h note_sync.cpp note_sync.h
     note_preview.cpp note_preview.h note_image.cpp note_image.h note_markup.cpp note_markup.h
     note_image_import.cpp note_image_import.h note_image_export.cpp note_image_export.h
     local_note_images.cpp local_note_images.h
@@ -17,7 +18,7 @@ qt_add_executable(hyprshelld-notepadd main.cpp note_accounts_client.cpp note_acc
 qt_add_qml_module(hyprshelld-notepadd
     URI HyprShelld.Notepadd
     QML_FILES Main.qml EditorView.qml EditorPage.qml CodeOptions.qml NotesSidebar.qml NoteDialog.qml NoteOrganizationDialog.qml
-    OriginalDialog.qml NoteImageDialog.qml LocalImageStrip.qml LocalImageGallery.qml)
+    RecentlyDeletedDialog.qml OriginalDialog.qml NoteImageDialog.qml LocalImageStrip.qml LocalImageGallery.qml)
 target_compile_definitions(hyprshelld-notepadd PRIVATE
     HYPRSHELLD_ACCOUNTSD_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-accountsd"
     HYPRSHELLD_NOTEPADD_INSTALL_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-notepadd")
