@@ -73,7 +73,7 @@ packages, add a compatible widget to the bar, and update or remove it.
 
 ### Applications
 
-- [Notepadd](notepadd.md) — edit local text files in tabs, find text and recover unsaved drafts.
+- [Notepadd](notepadd.md) — edit text and code, recover drafts and keep searchable local notes.
 - [Files](files.md) — browse folders, copy paths, rename groups of files, move items and resolve transfer conflicts.
 - [Calendard](calendard.md) — local and connected calendars, event editing and
   preferences, with optional enablement and shared desktop appearance.

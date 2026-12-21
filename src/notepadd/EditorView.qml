@@ -12,14 +12,19 @@ FocusScope {
     required property var tabs
     readonly property var note: tabs.current
     readonly property var pad: note.pad
+    readonly property bool savedNote: !!note.noteId
+    readonly property bool canSaveToNotes: pad ? pad.hasText && !pad.conflict
+        : savedNote ? !!note.noteError : !!note.text.length
+    property bool notesVisible: false
+    readonly property bool compactNotes: notesVisible && width < 724
     property string saveRevision: ""
     property bool pendingPadSave: false
     readonly property var page: pages.count > tabs.currentIndex ? pages.itemAt(tabs.currentIndex) : null
     readonly property var editor: page?.editor ?? null
     readonly property bool coding: page?.codeMode ?? false
     readonly property bool dialogOpen: ask.visible || replace.visible || openDialog.visible || saveDialog.visible
-        || preferences.visible || confirmPad.visible || padUnsaved.visible || jump.visible || options.visible
-    readonly property bool ready: enabled && !dialogOpen
+        || preferences.visible || confirmPad.visible || padUnsaved.visible || jump.visible || options.visible || noteDialog.visible
+    readonly property bool ready: enabled && !dialogOpen && !compactNotes
     readonly property string message: tabs.error || note.error
     property bool wordWrap: true
     property bool finding: false
@@ -34,17 +39,58 @@ FocusScope {
             page.focusEditor();
     }
 
+    function showNotes(search: bool) {
+        notesVisible = true;
+        if (!tabs.library.available)
+            tabs.library.open();
+        if (search || compactNotes)
+            Qt.callLater(() => { if (!root.dialogOpen && root.notesVisible) sidebar.focusSearch(); });
+    }
+
+    function hideNotes() {
+        notesVisible = false;
+        Qt.callLater(focusEditor);
+    }
+
+    function newNote(copy: bool) {
+        if (copy && !canSaveToNotes)
+            return;
+        if (copy && pad && !pad.flush()) {
+            hideNotes();
+            return;
+        }
+        tabs.clearError();
+        showNotes(false);
+        if (!tabs.library.available)
+            return;
+        const name = !copy ? qsTr("Untitled")
+            : savedNote ? qsTr("Copy of %1").arg(note.title)
+            : note.fileUrl.toString() ? note.title.replace(/\.[^.]+$/, "") || note.title
+            : note.text.slice(0, 100).replace(/[\uD800-\uDBFF]$/, "").split("\n")[0].trim().replace(/\s+/g, " ") || qsTr("Untitled");
+        noteDialog.present(copy ? NoteDialog.Save : NoteDialog.Create, name, "", copy && pad ? pad.revision : "");
+    }
+
+    function manageNote(action: int, id: string, title: string, revision: string) {
+        const version = tabs.prepareNote(id, revision);
+        if (version)
+            noteDialog.present(action, title, id, version);
+        else if (compactNotes)
+            hideNotes();
+    }
+
     function openFile(url: url): bool {
-        if (!ready)
+        if (!enabled || dialogOpen)
             return false;
+        notesVisible = notesVisible && !compactNotes;
         const result = tabs.openFile(url);
         Qt.callLater(focusEditor);
         return result;
     }
 
     function openScratchPad(saveAs: bool): bool {
-        if (!ready)
+        if (!enabled || dialogOpen)
             return false;
+        notesVisible = notesVisible && !compactNotes;
         tabs.openScratchPad();
         pendingPadSave = saveAs && pad.hasText;
         if (pendingPadSave)
@@ -80,6 +126,9 @@ FocusScope {
     function requestClose(): bool {
         if (dialogOpen)
             return false;
+        if (compactNotes)
+            hideNotes();
+        tabs.flushNotes();
         if (!tabs.flushScratchPad()) {
             padUnsaved.open();
             return false;
@@ -97,7 +146,7 @@ FocusScope {
         if (!tabs.count || tabs.count === 1) {
             if (requestClose())
                 closeRequested();
-        } else if (tabs.nextModified(index) === index) {
+        } else if (!tabs.flushNotes(index) || tabs.nextModified(index) === index) {
             selectTab(index);
             closeMode = EditorView.Tab;
             ask.open();
@@ -127,13 +176,13 @@ FocusScope {
         Qt.callLater(focusEditor);
     }
 
-    function finishSave(ok) {
+    function finishSave(ok, discard = false) {
         if (ok && closeMode === EditorView.Window) {
             reviewNext(tabs.currentIndex + 1);
             return;
         }
         if (ok && closeMode === EditorView.Tab)
-            tabs.closeTab(tabs.currentIndex);
+            tabs.closeTab(tabs.currentIndex, discard);
         cancelClose();
     }
 
@@ -141,7 +190,9 @@ FocusScope {
         tabs.clearError();
         if (pad && !pad.hasText && !pad.pending)
             return;
-        if (copy || note.originalChanged || !note.fileUrl.toString()) {
+        if (!copy && savedNote) {
+            finishSave(tabs.flushNotes(tabs.currentIndex));
+        } else if (copy || note.originalChanged || !note.fileUrl.toString()) {
             saveRevision = pad && pad.flush() ? pad.revision : "";
             saveDialog.selectedFile = note.originalChanged ? "" : note.fileUrl;
             saveDialog.open();
@@ -190,6 +241,14 @@ FocusScope {
         }
     }
 
+    Shortcut {
+        sequence: "Ctrl+Shift+L"
+        enabled: root.enabled && !root.dialogOpen
+        onActivated: root.notesVisible ? root.hideNotes() : root.showNotes(false)
+    }
+    Shortcut { sequence: "Ctrl+Shift+F"; enabled: root.enabled && !root.dialogOpen; onActivated: root.showNotes(true) }
+    Shortcut { sequence: "Ctrl+Shift+N"; enabled: root.enabled && !root.dialogOpen; onActivated: root.newNote(false) }
+    Shortcut { sequence: "Ctrl+Alt+S"; enabled: root.enabled && !root.dialogOpen && root.canSaveToNotes; onActivated: root.newNote(true) }
     Shortcut { sequences: [StandardKey.New]; enabled: root.ready; onActivated: root.tabs.newTab() }
     Shortcut { sequence: "Ctrl+T"; enabled: root.ready; onActivated: root.tabs.newTab() }
     Shortcut { sequence: "Ctrl+Shift+P"; enabled: root.ready; onActivated: root.openScratchPad(false) }
@@ -197,7 +256,7 @@ FocusScope {
     Shortcut { sequences: [StandardKey.Save]; enabled: root.ready; onActivated: root.save(false) }
     Shortcut { sequences: [StandardKey.SaveAs]; enabled: root.ready; onActivated: root.save(true) }
     Shortcut { sequences: [StandardKey.Close]; enabled: root.ready; onActivated: root.requestTabClose(root.tabs.currentIndex) }
-    Shortcut { sequence: "Ctrl+Q"; enabled: root.ready; onActivated: { if (root.requestClose()) root.closeRequested(); } }
+    Shortcut { sequence: "Ctrl+Q"; enabled: root.enabled && !root.dialogOpen; onActivated: { if (root.requestClose()) root.closeRequested(); } }
     Shortcut { sequence: "Ctrl+Tab"; enabled: root.ready; onActivated: root.selectTab((root.tabs.currentIndex + 1) % root.tabs.count) }
     Shortcut { sequence: "Ctrl+Shift+Tab"; enabled: root.ready; onActivated: root.selectTab((root.tabs.currentIndex + root.tabs.count - 1) % root.tabs.count) }
     Shortcut { sequences: [StandardKey.Find]; enabled: root.ready; onActivated: root.showFind() }
@@ -206,7 +265,20 @@ FocusScope {
     Shortcut { sequence: "Ctrl+G"; enabled: root.ready && root.coding; onActivated: jump.open() }
     Shortcut { sequence: "F3"; enabled: root.ready && root.finding; onActivated: root.find(false) }
     Shortcut { sequence: "Shift+F3"; enabled: root.ready && root.finding; onActivated: root.find(true) }
-    Shortcut { sequence: "Escape"; enabled: root.ready && root.finding; onActivated: { root.finding = false; root.focusEditor(); } }
+    Shortcut { sequence: "Escape"; enabled: root.ready && root.finding && !sidebar.activeFocus; onActivated: { root.finding = false; root.focusEditor(); } }
+
+    NoteDialog {
+        id: noteDialog
+        tabs: root.tabs
+        onAccepted: {
+            if (creating || saving) {
+                sidebar.resetSearch();
+                if (root.compactNotes)
+                    root.hideNotes();
+            }
+        }
+        onClosed: if (root.compactNotes) Qt.callLater(sidebar.focusSearch); else Qt.callLater(root.focusEditor)
+    }
 
     FileDialog {
         id: openDialog
@@ -391,10 +463,10 @@ FocusScope {
             Label {
                 Layout.fillWidth: true
                 text: recovery.checked
-                    ? qsTr("Reopen unsaved edits after an interruption. Scratch Pad always saves separately.")
+                    ? qsTr("Reopen unsaved edits after an interruption. Notes and Scratch Pad save separately.")
                     : preferences.changed
-                        ? qsTr("Turning off recovery deletes local draft copies. Open edits and Scratch Pad remain available.")
-                        : qsTr("Unsaved edits will be lost if Notepadd closes unexpectedly. Scratch Pad still saves locally.")
+                        ? qsTr("Turning off recovery deletes local draft copies. Open edits, notes and Scratch Pad remain available.")
+                        : qsTr("Unsaved file edits can be lost after an interruption. Notes and Scratch Pad still save locally.")
                 color: ShellTheme.onSurfaceMuted
                 wrapMode: Text.Wrap
             }
@@ -459,7 +531,7 @@ FocusScope {
                     objectName: "discardChanges"
                     text: qsTr("Discard")
                     flat: true
-                    onClicked: { ask.close(); root.finishSave(true); }
+                    onClicked: { ask.close(); root.finishSave(true, true); }
                 }
                 Item { Layout.fillWidth: true }
                 ShellButton { objectName: "cancelClose"; text: qsTr("Cancel"); onClicked: ask.reject() }
@@ -514,11 +586,44 @@ FocusScope {
         ToolTip.visible: hovered
         ToolTip.delay: 500
         font.pixelSize: 14
-        horizontalPadding: root.width < 480 ? 6 : 10
+        horizontalPadding: content.width < 480 ? 6 : 10
+    }
+
+    NotesSidebar {
+        id: sidebar
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.margins: ControlMetrics.precise ? 8 : 12
+        width: root.compactNotes ? parent.width - 2 * anchors.margins : implicitWidth
+        visible: root.notesVisible
+        library: root.tabs.library
+        currentId: root.note.noteId
+        canSave: root.canSaveToNotes
+        onDismissRequested: root.hideNotes()
+        onNewRequested: root.newNote(false)
+        onSaveRequested: root.newNote(true)
+        onOpenRequested: id => {
+            if (root.tabs.openNote(id)) {
+                if (root.compactNotes)
+                    root.hideNotes();
+                Qt.callLater(root.focusEditor);
+            } else if (root.compactNotes && root.tabs.error) {
+                root.hideNotes();
+            }
+        }
+        onRenameRequested: (id, name, revision) => root.manageNote(NoteDialog.Rename, id, name, revision)
+        onDeleteRequested: (id, name, revision) => root.manageNote(NoteDialog.Delete, id, name, revision)
+        onPinRequested: (id, pinned, revision) => root.tabs.pinNote(id, revision, pinned)
     }
 
     ColumnLayout {
-        anchors.fill: parent
+        id: content
+        visible: !root.compactNotes
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.left: root.notesVisible && !root.compactNotes ? sidebar.right : parent.left
+        anchors.right: parent.right
         anchors.margins: ControlMetrics.precise ? 8 : 12
         spacing: ControlMetrics.panelGap
 
@@ -553,7 +658,7 @@ FocusScope {
             }
             Item { Layout.fillWidth: true }
             Tool {
-                visible: root.width >= 540
+                visible: content.width >= 540
                 text: "↶"
                 font.pixelSize: 22
                 hint: qsTr("Undo (Ctrl+Z)")
@@ -561,7 +666,7 @@ FocusScope {
                 onClicked: { root.editor.undo(); root.focusEditor(); }
             }
             Tool {
-                visible: root.width >= 540
+                visible: content.width >= 540
                 text: "↷"
                 font.pixelSize: 22
                 hint: qsTr("Redo (Ctrl+Shift+Z)")
@@ -599,6 +704,13 @@ FocusScope {
 
         RowLayout {
             spacing: 4
+            Tool {
+                objectName: "toggleNotes"
+                text: qsTr("Notes")
+                hint: qsTr("Show or hide notes (Ctrl+Shift+L)")
+                checked: root.notesVisible
+                onClicked: root.notesVisible ? root.hideNotes() : root.showNotes(false)
+            }
             ListView {
                 id: tabList
                 Layout.fillWidth: true
@@ -622,8 +734,8 @@ FocusScope {
                         checkable: false
                         onClicked: root.selectTab(tab.index)
                         Accessible.name: tab.note.title
-                        ToolTip.visible: hovered && tab.note.fileUrl.toString().length > 0
-                        ToolTip.text: tab.note.fileUrl.toString()
+                        ToolTip.visible: hovered && (!!tab.note.noteId || !!tab.note.fileUrl.toString())
+                        ToolTip.text: tab.note.noteId ? qsTr("Notes · On This Computer") : tab.note.fileUrl.toString()
                         ToolTip.delay: 500
                         contentItem: RowLayout {
                             spacing: 8
@@ -662,7 +774,7 @@ FocusScope {
             }
             Tool {
                 objectName: "toggleCode"
-                text: root.width < 580 ? "</>" : qsTr("Code Mode")
+                text: content.width < 580 ? "</>" : qsTr("Code Mode")
                 checked: root.coding
                 hint: qsTr("Toggle Code Mode (F9)")
                 onClicked: root.toggleCode()
@@ -687,7 +799,7 @@ FocusScope {
                 onAccepted: root.find(false)
                 onTextChanged: root.notFound = false
             }
-            Label { visible: root.notFound && root.width > 550; text: qsTr("No matches"); color: ShellTheme.onSurfaceMuted }
+            Label { visible: root.notFound && content.width > 550; text: qsTr("No matches"); color: ShellTheme.onSurfaceMuted }
             Tool { text: "↑"; hint: qsTr("Previous match (Shift+F3)"); onClicked: root.find(true) }
             Tool { text: "↓"; hint: qsTr("Next match (F3)"); onClicked: root.find(false) }
             Tool { text: "×"; hint: qsTr("Close Find (Esc)"); onClicked: { root.finding = false; root.focusEditor(); } }
@@ -695,7 +807,8 @@ FocusScope {
 
         RowLayout {
             id: feedback
-            readonly property string storageError: root.pad ? root.pad.error : root.tabs.recoveryError
+            readonly property string storageError: root.pad ? root.pad.error
+                : root.savedNote ? root.note.noteError : root.tabs.recoveryError
             readonly property bool recoveryFailed: !root.message && storageError.length > 0
             visible: root.message.length > 0 || recoveryFailed || root.note.originalChanged
             Label {
@@ -718,6 +831,8 @@ FocusScope {
                         confirmPad.open();
                     } else if (root.pad) {
                         root.pad.flush();
+                    } else if (root.savedNote) {
+                        root.tabs.flushNotes(root.tabs.currentIndex);
                     } else {
                         root.tabs.flushRecovery();
                     }
@@ -751,7 +866,7 @@ FocusScope {
         RowLayout {
             Layout.leftMargin: 8
             Layout.rightMargin: 8
-            spacing: root.width < 620 ? 6 : 12
+            spacing: content.width < 620 ? 6 : 12
             component Status: Label { color: ShellTheme.onSurfaceMuted; font.pixelSize: 12 }
             Status { visible: !root.coding; text: root.page?.location ?? "" }
             Tool {
@@ -764,11 +879,11 @@ FocusScope {
                 onClicked: jump.open()
             }
             Status {
-                visible: root.coding && root.width >= 640
+                visible: root.coding && content.width >= 640
                 text: root.page?.total === 1 ? qsTr("1 line") : qsTr("%1 lines").arg(root.page?.total ?? 1)
             }
             Status {
-                visible: root.width > (root.coding ? 810 : 560)
+                visible: content.width > (root.coding ? 810 : 560)
                 text: root.editor && root.editor.selectionEnd !== root.editor.selectionStart
                     ? qsTr("%1 selected").arg(root.editor.selectionEnd - root.editor.selectionStart)
                     : root.note.text.length === 1 ? qsTr("1 character") : qsTr("%1 characters").arg(root.note.text.length)
@@ -782,8 +897,14 @@ FocusScope {
                     : root.pad?.pending ? qsTr("Saving…") : qsTr("Saved locally")
             }
             Status {
+                objectName: "noteStatus"
+                visible: root.savedNote
+                color: root.note.noteError ? ShellTheme.error : ShellTheme.accentText
+                text: root.note.modified ? (root.note.noteError ? qsTr("Unsaved") : qsTr("Saving…")) : qsTr("Saved locally")
+            }
+            Status {
                 objectName: "draftStatus"
-                visible: root.note.modified
+                visible: root.note.modified && !root.savedNote
                 color: ShellTheme.accentText
                 text: {
                     if (!root.tabs.recoveryEnabled || root.tabs.recoveryError)
@@ -797,15 +918,15 @@ FocusScope {
                 objectName: "codeSettings"
                 visible: root.coding
                 Layout.preferredHeight: 30
-                Layout.maximumWidth: Math.max(95, root.width * 0.3)
+                Layout.maximumWidth: Math.max(95, content.width * 0.3)
                 font.pixelSize: 12
-                text: (root.page?.language ?? "") + (root.width >= 690
+                text: (root.page?.language ?? "") + (content.width >= 690
                     ? (root.tabs.indentSpaces ? qsTr("  ·  Spaces %1") : qsTr("  ·  Tabs %1")).arg(root.tabs.tabWidth) : "") + "  ⌄"
                 hint: qsTr("Language and indentation")
                 onClicked: options.open()
             }
-            Status { visible: !root.coding || root.width > 570; text: "UTF-8" }
-            Status { visible: !root.coding || root.width > 570; text: root.note.lineEnding }
+            Status { visible: !root.coding || content.width > 570; text: "UTF-8" }
+            Status { visible: !root.coding || content.width > 570; text: root.note.lineEnding }
         }
     }
 }

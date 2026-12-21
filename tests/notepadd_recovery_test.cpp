@@ -14,6 +14,7 @@
 
 using HyprShelld::DraftStore;
 using HyprShelld::EditorTabs;
+using HyprShelld::NoteLibrary;
 
 namespace {
 const auto untitled = QStringLiteral("One\u00a0more idea — 猫\n\n");
@@ -51,6 +52,20 @@ int editUntilKilled(const QString &path, bool resumed)
     // Wait for the normal idle timer. No explicit save or shutdown hooks.
     if (!QTest::qWaitFor([&] { return !tabs.recoveryPending(); }, 5000) || !tabs.recoveryError().isEmpty())
         return 4;
+    std::puts("ready");
+    std::fflush(stdout);
+    return QCoreApplication::exec();
+}
+
+int saveNoteUntilKilled()
+{
+    EditorTabs tabs;
+    tabs.startRecovery();
+    if (!tabs.setRecoveryEnabled(false) || !tabs.createNote("Hike"))
+        return 1;
+    tabs.current()->setText(untitled);
+    if (!QTest::qWaitFor([&] { return !tabs.modified(); }, 5000))
+        return 2;
     std::puts("ready");
     std::fflush(stdout);
     return QCoreApplication::exec();
@@ -100,6 +115,106 @@ private slots:
         for (const auto *name : {"HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME",
                                  "XDG_CACHE_HOME", "XDG_RUNTIME_DIR"})
             QVERIFY(qputenv(name, root.toUtf8()));
+    }
+
+    void savedNoteSurvivesInterruptWithDraftsOff()
+    {
+        interruptEditor(home.path(), "--saved-note");
+        EditorTabs tabs;
+        tabs.startRecovery();
+        QVERIFY(!tabs.recoveryEnabled());
+        QVERIFY(tabs.library()->open());
+        QCOMPARE(tabs.library()->count(), 1);
+        auto *model = tabs.library();
+        const auto id = model->data(model->index(0), model->roleNames().key("noteId")).toString();
+        QVERIFY(tabs.openNote(id));
+        QCOMPARE(tabs.current()->text(), untitled);
+        QCOMPARE(tabs.current()->title(), "Hike");
+        tabs.current()->setText("Changed");
+        QVERIFY(tabs.setRecoveryEnabled(true));
+        QVERIFY(tabs.current()->draft().isEmpty());
+        QVERIFY(!tabs.recoveryPending());
+        QVERIFY(tabs.setRecoveryEnabled(false));
+        QVERIFY(tabs.flushRecovery());
+        QCOMPARE(model->read(id)->text, "Changed");
+    }
+
+    void convertDraftAndProtectStorage()
+    {
+        QString id;
+        {
+            EditorTabs tabs;
+            tabs.startRecovery();
+            tabs.current()->setText(untitled);
+            QVERIFY(tabs.flushRecovery());
+            QVERIFY(tabs.saveToNotes("Field notes"));
+            id = tabs.current()->noteId();
+            QVERIFY(!id.isEmpty());
+            QVERIFY(!tabs.modified());
+            const auto db = QUrl::fromLocalFile(NoteLibrary::directoryPath() + "/notes.sqlite3");
+            QVERIFY(!tabs.openFile(db));
+            QVERIFY(!tabs.saveAs(db, true));
+            QCOMPARE(tabs.library()->read(id)->text, untitled);
+        }
+        EditorTabs tabs;
+        tabs.startRecovery();
+        QCOMPARE(tabs.rowCount(), 1);
+        QVERIFY(tabs.current()->text().isEmpty());
+        QVERIFY(tabs.openNote(id));
+        QCOMPARE(tabs.current()->text(), untitled);
+    }
+
+    void staleNotesPreserveBothVersions()
+    {
+        EditorTabs tabs;
+        tabs.startRecovery();
+        QVERIFY(tabs.createNote("Ideas"));
+        const auto id = tabs.current()->noteId();
+        const auto revision = tabs.current()->savedNote().revision;
+        NoteLibrary other;
+        QVERIFY(other.open());
+        auto newer = other.read(id).value();
+        newer.text = "other window";
+        QVERIFY(other.update(newer));
+        QVERIFY(!tabs.deleteNote(id, revision));
+        QVERIFY(!tabs.renameNote(id, revision, "changed"));
+        QVERIFY(!tabs.pinNote(id, revision, true));
+        QVERIFY(tabs.openNote(id));
+        QVERIFY(!tabs.error().isEmpty());
+        tabs.current()->setText("local edits");
+        tabs.newTab();
+        QVERIFY(!tabs.closeTab(0));
+        tabs.setCurrentIndex(0);
+        QVERIFY(tabs.modified());
+        QVERIFY(!tabs.current()->noteError().isEmpty());
+        QVERIFY(tabs.saveToNotes("Local copy"));
+        QCOMPARE(tabs.library()->count(), 2);
+        QVERIFY(tabs.current()->noteId() != id);
+        QCOMPARE(other.read(tabs.current()->noteId())->text, "local edits");
+        QCOMPARE(other.read(id)->text, "other window");
+        QVERIFY(!tabs.modified());
+    }
+
+    void failedSaveWaitsForExplicitRetry()
+    {
+        EditorTabs tabs;
+        tabs.startRecovery();
+        QVERIFY(tabs.createNote("Ideas"));
+        const auto id = tabs.current()->noteId();
+        tabs.current()->setText("pending");
+        sqlite3 *db = nullptr;
+        const auto close = qScopeGuard([&] { sqlite3_close(db); });
+        const auto path = NoteLibrary::directoryPath() + "/notes.sqlite3";
+        QCOMPARE(sqlite3_open(QFile::encodeName(path), &db), SQLITE_OK);
+        QCOMPARE(sqlite3_exec(db, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr), SQLITE_OK);
+        QVERIFY(!tabs.flushNotes());
+        QCOMPARE(sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr), SQLITE_OK);
+        QVERIFY(!tabs.flushRecovery());
+        QVERIFY(tabs.library()->read(id)->text.isEmpty());
+        QVERIFY(tabs.modified());
+        QVERIFY(tabs.flushNotes());
+        QCOMPARE(tabs.library()->read(id)->text, "pending");
+        QVERIFY(!tabs.modified());
     }
 
     void repeatedCrashAndExternalChange()
@@ -372,6 +487,8 @@ int main(int argc, char **argv)
         const auto path = qEnvironmentVariable("NOTEPADD_TEST_INPUT");
         if (QByteArrayView(argv[1]) == "--interrupt-write")
             return interruptibleWrite(path);
+        if (QByteArrayView(argv[1]) == "--saved-note")
+            return saveNoteUntilKilled();
         return editUntilKilled(path, QByteArrayView(argv[1]) == "--resume");
     }
     NotepaddRecoveryTest test;

@@ -55,7 +55,8 @@ class NotepaddViewTest final : public QObject {
 
     void type(const QString &text)
     {
-        QTRY_VERIFY_WITH_TIMEOUT(window->activeFocusItem() && window->activeFocusItem()->objectName().startsWith("editor"), 1200);
+        QTRY_VERIFY_WITH_TIMEOUT(window->activeFocusItem()
+            && window->activeFocusItem()->objectName() == "editor" + QString::number(tabs->currentIndex()), 1200);
         for (QChar letter : text)
             QTest::keyClick(window, letter.toLatin1());
     }
@@ -132,6 +133,16 @@ class NotepaddViewTest final : public QObject {
         QVERIFY(QTest::qWaitForWindowActive(window));
     }
 
+    void submitNote(const QString &name)
+    {
+        QTRY_VERIFY(item("noteTitle") && item("noteTitle")->hasActiveFocus());
+        QCOMPARE(item("noteTitle")->property("selectedText"), item("noteTitle")->property("text"));
+        for (auto letter : name)
+            QTest::keyClick(window, letter.toLatin1());
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!item("confirmNote"));
+    }
+
 private slots:
     void init()
     {
@@ -139,6 +150,7 @@ private slots:
         QVERIFY(QDir::setCurrent(folder.path()));
         const auto state = folder.filePath(QString::fromLatin1(QTest::currentTestFunction()));
         QVERIFY(qputenv("XDG_STATE_HOME", state.toUtf8()));
+        QVERIFY(qputenv("XDG_DATA_HOME", (state + "/data").toUtf8()));
         restartEditor();
     }
 
@@ -147,6 +159,137 @@ private slots:
         engine.reset();
         QVERIFY(QDir::setCurrent(QDir::homePath()));
         tabs.reset();
+    }
+
+    void noteActionsAndSearch()
+    {
+        QVERIFY(!tabs->library()->available());
+        click("toggleNotes");
+        QVERIFY(item("notesEmpty"));
+        click("newNote");
+        QTRY_VERIFY(item("noteTitle"));
+        item("noteTitle")->setProperty("text", "   ");
+        QVERIFY(!item("confirmNote")->isEnabled());
+        click("cancelNote");
+        QCOMPARE(tabs->library()->count(), 0);
+        QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier | Qt::ShiftModifier);
+        submitNote("shopping");
+        const auto first = tabs->current()->noteId();
+        QVERIFY(!first.isEmpty());
+        QCOMPARE(tabs->rowCount(), 1);
+        type("bread and coffee");
+        QTRY_VERIFY(item("noteStatus") && item("noteStatus")->property("text").toString() == "Saved locally");
+        QVERIFY(!item("draftStatus"));
+        click("newNote");
+        submitNote("garden");
+        type("plant mint");
+        click("renameNote0");
+        submitNote("herbs");
+        QCOMPARE(tabs->current()->title(), "herbs");
+        QCOMPARE(tabs->current()->text(), "plant mint");
+        click("pinNote1");
+        QTRY_VERIFY(item("noteRow0") && item("noteRow0")->property("noteId").toString() == first);
+        QVERIFY(item("noteRow0")->property("pinned").toBool());
+        click("noteRow0");
+        QCOMPARE(tabs->rowCount(), 2);
+        QCOMPARE(tabs->current()->noteId(), first);
+        for (const QString style : {"fluid", "structured", "precise", "simple"}) {
+            window->setProperty("style", style);
+            window->setProperty("mode", style == "structured" || style == "simple" ? "light" : "dark");
+            capture("notes-" + style + ".png");
+        }
+        click("deleteNote1");
+        capture("confirm-delete.png");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!item("confirmNote"));
+        QCOMPARE(tabs->rowCount(), 2);
+        click("deleteNote1");
+        click("confirmNote");
+        QTRY_COMPARE(tabs->rowCount(), 1);
+        QCOMPARE(tabs->current()->noteId(), first);
+        restartEditor();
+        QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(item("notesSearch") && item("notesSearch")->hasActiveFocus());
+        QCOMPARE(tabs->library()->count(), 1);
+        QTRY_VERIFY(item("noteRow0") && item("noteRow0")->property("pinned").toBool());
+        for (const auto c : QByteArray("coffee"))
+            QTest::keyClick(window, c, Qt::ShiftModifier);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(tabs->current()->noteId(), first);
+        QCOMPARE(tabs->current()->text(), "bread and coffee");
+        click("pinNote0");
+        QTRY_VERIFY(item("noteRow0") && !item("noteRow0")->property("pinned").toBool());
+        click("deleteNote0");
+        click("confirmNote");
+        QTRY_COMPARE(tabs->library()->count(), 0);
+        QCOMPARE(tabs->rowCount(), 1);
+        QVERIFY(tabs->current()->text().isEmpty());
+        QVERIFY(tabs->current()->noteId().isEmpty());
+    }
+
+    void compactNotesAndScratchPad()
+    {
+        window->resize(420, 340);
+        click("openScratchPad");
+        type("book train");
+        QVERIFY(tabs->flushScratchPad());
+        ScratchPad widget;
+        QCOMPARE(widget.text(), "book train");
+        click("toggleNotes");
+        QVERIFY(!item("editor0"));
+        click("saveToNotes");
+        QTRY_VERIFY(item("noteTitle") && item("noteTitle")->hasActiveFocus());
+        QCOMPARE(item("noteTitle")->property("text").toString(), "book train");
+        widget.edit("train at noon");
+        QVERIFY(widget.flush());
+        click("confirmNote");
+        QTRY_VERIFY(item("noteDialogError"));
+        QCOMPARE(tabs->library()->count(), 0);
+        click("cancelNote");
+        QTRY_VERIFY(item("notesSearch") && item("notesSearch")->hasActiveFocus());
+        click("saveToNotes");
+        submitNote("tickets");
+        QTRY_VERIFY(!item("notesSidebar"));
+        widget.refresh();
+        QVERIFY(!widget.hasText());
+        QCOMPARE(tabs->current()->text(), "train at noon");
+        QCOMPARE(tabs->current()->title(), "tickets");
+        click("toggleNotes");
+        capture("notes-compact.png");
+        click("noteRow0");
+        QTRY_VERIFY(item("editor0") && item("editor0")->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Home, Qt::ControlModifier);
+        type("new ");
+        QTest::keyClick(window, Qt::Key_Q, Qt::ControlModifier);
+        QTRY_VERIFY(window->property("finished").toBool());
+        QCOMPARE(tabs->library()->read(tabs->current()->noteId())->text, "new train at noon");
+    }
+
+    void noteCopyAndRecovery()
+    {
+        const auto path = file("Recipes.txt", "Soup\r\n");
+        open(path);
+        type("onion ");
+        QTest::keyClick(window, Qt::Key_S, Qt::ControlModifier | Qt::AltModifier);
+        submitNote("recipes");
+        QCOMPARE(tabs->rowCount(), 2);
+        const auto id = tabs->current()->noteId();
+        type("red ");
+        QVERIFY(tabs->flushRecovery());
+        QCOMPARE(read(path), "Soup\r\n");
+        restartEditor();
+        QCOMPARE(tabs->rowCount(), 1);
+        QVERIFY(tabs->current()->recovered());
+        QCOMPARE(tabs->current()->text(), "onion Soup\n");
+        QVERIFY(tabs->openNote(id));
+        QCOMPARE(tabs->current()->text(), "red onion Soup\n");
+        type("a ");
+        const auto copy = QUrl::fromLocalFile(folder.filePath("export.txt"));
+        QVERIFY(tabs->saveAs(copy, false));
+        QVERIFY(tabs->current()->noteId().isEmpty());
+        QCOMPARE(read(copy), "a red onion Soup\n");
+        QCOMPARE(tabs->library()->read(id)->text, "a red onion Soup\n");
+        QCOMPARE(read(path), "Soup\r\n");
     }
 
     void editSaveUndoAndReopen()

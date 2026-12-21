@@ -1,37 +1,18 @@
 #include "draft_store.h"
 
-#include "files/local_filesystem.h"
-#include "files/secret_paths.h"
 #include "text_document.h"
 #include "state_directory.h"
 
 #include <QCryptographicHash>
-#include <QDir>
 #include <QScopeGuard>
 
-#include <fcntl.h>
-#include <linux/openat2.h>
 #include <sqlite3.h>
 #include <sys/file.h>
-#include <sys/stat.h>
-#include <sys/syscall.h>
 #include <unistd.h>
 
 namespace HyprShelld {
 namespace {
 constexpr auto filename = "drafts.sqlite3";
-
-bool privateDatabase(int directory)
-{
-    const int fd = ::openat(directory, filename, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0600);
-    if (fd < 0)
-        return false;
-    struct stat st{};
-    const bool ok = !::fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_nlink == 1
-        && st.st_uid == ::geteuid() && !(st.st_mode & 0077) && localFilesystem(fd);
-    ::close(fd);
-    return ok;
-}
 
 QByteArray checksum(const QByteArray &data)
 {
@@ -77,18 +58,9 @@ bool DraftStore::open(Records &records, bool &enabled, qint64 &selected)
     if (isOpen())
         return false;
     const auto path = directoryPath();
-    if (path.isEmpty() || SecretPaths::protectedPath(path)
-        || !QDir().mkpath(path, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner))
-        return false;
-
     auto failure = qScopeGuard([this] { close(); });
-    open_how how{};
-    how.flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC;
-    how.resolve = RESOLVE_NO_SYMLINKS;
-    directory_ = ::syscall(SYS_openat2, AT_FDCWD, QFile::encodeName(path).constData(), &how, sizeof how);
-    struct stat st{};
-    if (directory_ < 0 || ::fstat(directory_, &st) || st.st_uid != ::geteuid() || (st.st_mode & 0077)
-        || !localFilesystem(directory_) || ::flock(directory_, LOCK_EX | LOCK_NB) || !privateDatabase(directory_))
+    directory_ = openPrivateDatabase(path, filename);
+    if (directory_ < 0 || ::flock(directory_, LOCK_EX | LOCK_NB))
         return false;
 
     const auto flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW;

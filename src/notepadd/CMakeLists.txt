@@ -2,6 +2,7 @@ find_package(KF6SyntaxHighlighting REQUIRED)
 
 qt_add_library(hyprshelld-notepadd-core STATIC
     text_document.cpp text_document.h editor_tabs.cpp editor_tabs.h
+    note_library.cpp note_library.h
     code_highlighter.cpp code_highlighter.h code_indent.cpp code_indent.h
     draft_store.cpp draft_store.h)
 target_include_directories(hyprshelld-notepadd-core PUBLIC "${PROJECT_SOURCE_DIR}/src")
@@ -11,7 +12,7 @@ target_link_libraries(hyprshelld-notepadd-core PUBLIC Qt6::Core hyprshelld-scrat
 qt_add_executable(hyprshelld-notepadd main.cpp)
 qt_add_qml_module(hyprshelld-notepadd
     URI HyprShelld.Notepadd
-    QML_FILES Main.qml EditorView.qml EditorPage.qml CodeOptions.qml)
+    QML_FILES Main.qml EditorView.qml EditorPage.qml CodeOptions.qml NotesSidebar.qml NoteDialog.qml)
 target_compile_definitions(hyprshelld-notepadd PRIVATE
     HYPRSHELLD_NOTEPADD_INSTALL_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-notepadd")
 target_link_libraries(hyprshelld-notepadd PRIVATE

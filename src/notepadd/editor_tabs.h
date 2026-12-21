@@ -15,6 +15,7 @@ class EditorTabs final : public QAbstractListModel {
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
     Q_PROPERTY(int currentIndex READ currentIndex WRITE setCurrentIndex NOTIFY currentChanged)
     Q_PROPERTY(QObject *current READ current NOTIFY currentChanged)
+    Q_PROPERTY(NoteLibrary *library READ library CONSTANT)
     Q_PROPERTY(bool modified READ modified NOTIFY modifiedChanged)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
     Q_PROPERTY(bool recoveryEnabled READ recoveryEnabled NOTIFY recoveryChanged)
@@ -56,8 +57,17 @@ public:
     Q_INVOKABLE void newTab();
     Q_INVOKABLE void openScratchPad();
     Q_INVOKABLE bool flushScratchPad();
+    NoteLibrary *library() { return &library_; }
+    Q_INVOKABLE bool createNote(const QString &title);
+    Q_INVOKABLE bool saveToNotes(const QString &title, const QString &padRevision = {});
+    Q_INVOKABLE bool openNote(const QString &id);
+    Q_INVOKABLE bool flushNotes(int index = -1, bool retry = true);
+    Q_INVOKABLE QString prepareNote(const QString &id, const QString &revision);
+    Q_INVOKABLE bool renameNote(const QString &id, const QString &revision, const QString &title);
+    Q_INVOKABLE bool pinNote(const QString &id, const QString &revision, bool pinned);
+    Q_INVOKABLE bool deleteNote(const QString &id, const QString &revision);
     Q_INVOKABLE bool openFile(const QUrl &url);
-    Q_INVOKABLE bool closeTab(int index);
+    Q_INVOKABLE bool closeTab(int index, bool discard = false);
     Q_INVOKABLE bool saveAs(const QUrl &url, bool overwrite, const QString &padRevision = {});
     Q_INVOKABLE bool exists(const QUrl &url) const;
     Q_INVOKABLE void clearError();
@@ -78,6 +88,10 @@ private:
     bool blankTab() const;
     int fileCount() const;
     void releasePad();
+    TextDocument *noteTab(const QString &id) const;
+    void showNote(const NoteLibrary::Note &note);
+    bool updateNote(const QString &id, const QString &revision, const QString &title, std::optional<bool> pinned);
+    bool writeNote(TextDocument *doc, const NoteLibrary::Note &note);
     int indexOf(const QUrl &url) const;
     void append(TextDocument *note);
     bool fail(const QString &message);
@@ -90,6 +104,8 @@ private:
     int index_ = -1;
     QString error_;
     DraftStore store_;
+    NoteLibrary library_;
+    QSet<TextDocument *> dirtyNotes_;
     CodePreferences code_;
     QTimer idle_, deadline_;
     bool started_ = false;

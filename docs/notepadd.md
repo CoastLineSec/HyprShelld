@@ -29,6 +29,10 @@ for exact, case-sensitive text within the current document and wraps around.
 | New tab | Ctrl+N or Ctrl+T |
 | Open a file | Ctrl+O |
 | Open Scratch Pad | Ctrl+Shift+P |
+| Show or hide Notes | Ctrl+Shift+L |
+| New note | Ctrl+Shift+N |
+| Save to Notes | Ctrl+Alt+S |
+| Search notes | Ctrl+Shift+F |
 | Toggle Code Mode for this tab | F9 |
 | Go to Line in Code Mode | Ctrl+G |
 | Indent / unindent in Code Mode | Tab / Shift+Tab |
@@ -85,6 +89,9 @@ and come back to the note later.
 - **Save As…** or **Ctrl+S** turns the note into a file. The tab stays
   open on the saved file and the pad empties. Canceling the picker keeps
   the note. If all 24 document tabs are in use, close one before saving.
+- **Notes → Save to Notes** moves the text into a named local note.
+  The pad clears on every monitor after the note is saved. Canceling keeps
+  the pad as it was.
 - **Clear** asks for confirmation before emptying the pad everywhere.
 - If another view changes the note during a save or clear, check the latest
   text before trying again. If you see a conflict, copy any edits you want
@@ -95,6 +102,40 @@ Notepadd’s [local storage](#control-local-storage). It stays local and
 unencrypted, even when **Recover unsaved drafts** is off. Wait for **Saved
 locally** before shutting down. If saving fails, keep a copy of the text,
 check free space and permissions, then choose **Retry**.
+
+## Organize local notes
+
+Choose **Notes** beside the tabs. Under **On This Computer**, choose **New
+Note**, enter a title and press **Enter**. Start typing in the editor.
+Notepadd saves the note automatically even if draft recovery is off.
+Wait for **Saved locally** or press **Ctrl+S** before shutting down.
+Closing a tab leaves the note in the sidebar. On narrow windows, opening
+a note returns you to the editor.
+
+- **Search notes** looks for a phrase in titles and saved text, ignoring
+  capitalization. Press **Enter** to open the first match. **Ctrl+F**
+  still searches just the active tab.
+- **Pin** keeps a note above unpinned notes. The most recently updated
+  notes appear first in each group. **Rename** changes the title without
+  changing the text. Notes can share a title.
+- **Delete** asks for confirmation, then removes the note and closes
+  its tab. This cannot be undone.
+
+To keep existing text, choose **Save to Notes** and confirm the title.
+An untitled draft becomes a note in the same tab. For a named file, a
+new tab opens with an independent copy including any unsaved edits.
+The original tab keeps its edits and the file on disk stays unchanged.
+**Save As…** on a saved note writes a file and switches that tab to the file.
+
+If a note cannot save, keep the tab open. Check free space and permissions,
+then choose **Retry**. If another session changed or deleted the note,
+use **Save to Notes** to preserve your version as a new note, or **Save As…**
+to keep a separate file. Reopen the original to review its latest version.
+
+Notes support up to 2 MiB of UTF-8 plain text each. They stay in
+`$XDG_DATA_HOME/hyprshelld/notepadd/notes.sqlite3`, usually under
+`~/.local/share/`. The library is private to your user account, unencrypted
+and local to this computer. Turning off draft recovery leaves it intact.
 
 ## Save and close
 

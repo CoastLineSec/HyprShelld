@@ -115,7 +115,9 @@ Under **Settings → Components → Bar Widgets**, choose **Add to Bar** for
 with Notepadd closed. Press **Esc** or click another window to dismiss the
 panel. You can pick up the same note on another monitor or after a restart.
 
-Choose **Open in Notepadd** to edit in a full window. **Save As…** opens
+Choose **Open in Notepadd** to edit in a full window. From there, choose
+**Notes → Save to Notes** to [keep a named note](notepadd.md#organize-local-notes).
+**Save As…** in the widget opens
 Notepadd’s file picker. **Clear** asks before removing the note from all
 displays. See [Keep a quick note](notepadd.md#keep-a-quick-note) for saving,
 storage and handling simultaneous edits.

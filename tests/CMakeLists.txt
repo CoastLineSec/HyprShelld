@@ -4647,6 +4647,11 @@ qt_add_executable(hyprshelld-notepadd-document-test notepadd_document_test.cpp)
 target_link_libraries(hyprshelld-notepadd-document-test PRIVATE hyprshelld-notepadd-core Qt6::Test)
 add_test(NAME notepadd-document COMMAND hyprshelld-notepadd-document-test)
 
+qt_add_executable(hyprshelld-notepadd-library-test notepadd_library_test.cpp)
+target_link_libraries(hyprshelld-notepadd-library-test PRIVATE hyprshelld-notepadd-core Qt6::Gui Qt6::Test SQLite3::SQLite3)
+add_test(NAME notepadd-library COMMAND hyprshelld-notepadd-library-test)
+set_tests_properties(notepadd-library PROPERTIES TIMEOUT 40)
+
 foreach(feature IN ITEMS indent highlighter)
     qt_add_executable(hyprshelld-notepadd-${feature}-test notepadd_${feature}_test.cpp)
     target_link_libraries(hyprshelld-notepadd-${feature}-test PRIVATE hyprshelld-notepadd-core Qt6::Gui Qt6::Test)

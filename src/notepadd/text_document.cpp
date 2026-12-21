@@ -41,7 +41,7 @@ QString tooLarge()
 
 QString unsupported()
 {
-    return TextDocument::tr("Choose a local file outside the Secret Folder and recovery folder, without symbolic links.");
+    return TextDocument::tr("Choose a local file outside the Secret Folder and Notepadd storage, without symbolic links.");
 }
 
 bool plainText(const QString &text)
@@ -82,10 +82,11 @@ public:
         if (!url.isValid() || !url.isLocalFile() || !url.authority().isEmpty() || url.hasQuery() || url.hasFragment())
             return;
         path = url.toLocalFile();
-        const auto recovery = DraftStore::directoryPath();
-        if (!validPath(path) || QUrl::fromLocalFile(path) != url || SecretPaths::protectedPath(path)
-            || (!recovery.isEmpty() && (path == recovery || path.startsWith(recovery + '/'))))
+        if (!validPath(path) || QUrl::fromLocalFile(path) != url || SecretPaths::protectedPath(path))
             return;
+        for (const auto &folder : {DraftStore::directoryPath(), NoteLibrary::directoryPath()})
+            if (!folder.isEmpty() && (path == folder || path.startsWith(folder + '/')))
+                return;
 
         const QFileInfo info(path);
         parent = QFile::encodeName(info.path());
@@ -141,6 +142,18 @@ QObject *TextDocument::pad() const
     return pad_;
 }
 
+QString TextDocument::title() const
+{
+    if (!note_.id.isEmpty())
+        return note_.title;
+    return pad_ ? tr("Scratch Pad") : fileUrl_.isEmpty() ? tr("Untitled") : fileUrl_.fileName();
+}
+
+void TextDocument::acceptNote(const NoteLibrary::Note &note)
+{
+    accept({}, note.text, {}, false, false, nullptr, note);
+}
+
 void TextDocument::setText(const QString &text)
 {
     if (text_ == text)
@@ -153,6 +166,7 @@ void TextDocument::setText(const QString &text)
     text_ = text;
     const bool previous = modified_;
     modified_ = originalChanged_ || text_ != savedText_;
+    setNoteError({});
     if (recovered_ && !modified_) {
         recovered_ = false;
         emit recoveryChanged();
@@ -170,6 +184,14 @@ void TextDocument::clearError()
     }
 }
 
+void TextDocument::setNoteError(const QString &message)
+{
+    if (message != noteError_) {
+        noteError_ = message;
+        emit noteErrorChanged();
+    }
+}
+
 bool TextDocument::fail(const QString &reason)
 {
     if (error_ != reason) {
@@ -180,8 +202,10 @@ bool TextDocument::fail(const QString &reason)
 }
 
 void TextDocument::accept(const QUrl &url, const QString &text, const QList<quint64> &version,
-                          bool bom, bool crlf, const TextDocument *original)
+                          bool bom, bool crlf, const TextDocument *original, const NoteLibrary::Note &note)
 {
+    const bool titleChangedNow = pad_ || note.id != note_.id || note.title != note_.title;
+    note_ = note;
     if (pad_) {
         pad_->disconnect(this);
         pad_ = nullptr;
@@ -204,10 +228,11 @@ void TextDocument::accept(const QUrl &url, const QString &text, const QList<quin
     bom_ = bom;
     crlf_ = crlf;
     clearError();
-    if (pathChanged) {
+    setNoteError({});
+    if (pathChanged)
         emit fileUrlChanged();
+    if (pathChanged || titleChangedNow)
         emit titleChanged();
-    }
     if (contentChanged)
         emit textChanged();
     if (wasModified != modified_)
@@ -221,7 +246,7 @@ void TextDocument::accept(const QUrl &url, const QString &text, const QList<quin
 QByteArray TextDocument::draft() const
 {
     // Allow recovery of an oversized paste so the user can trim it before saving.
-    if (!modified_ || text_.size() > maxDraftText || !plainText(text_))
+    if (!modified_ || !note_.id.isEmpty() || text_.size() > maxDraftText || !plainText(text_))
         return {};
     const auto path = fileUrl_.toLocalFile().toUtf8();
     const auto value = text_.toUtf8();

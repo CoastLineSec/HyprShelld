@@ -1,5 +1,7 @@
 #pragma once
 
+#include "note_library.h"
+
 #include <QByteArray>
 #include <QList>
 #include <QObject>
@@ -20,6 +22,8 @@ class TextDocument final : public QObject {
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
     Q_PROPERTY(QString lineEnding READ lineEnding NOTIFY lineEndingChanged)
     Q_PROPERTY(QObject *pad READ pad NOTIFY titleChanged)
+    Q_PROPERTY(QString noteId READ noteId NOTIFY titleChanged)
+    Q_PROPERTY(QString noteError READ noteError NOTIFY noteErrorChanged)
 
 public:
     explicit TextDocument(QObject *parent = nullptr) : QObject(parent) {}
@@ -30,7 +34,12 @@ public:
     bool modified() const { return modified_; }
     bool recovered() const { return recovered_; }
     bool originalChanged() const { return originalChanged_; }
-    QString title() const { return pad_ ? tr("Scratch Pad") : fileUrl_.isEmpty() ? tr("Untitled") : fileUrl_.fileName(); }
+    QString title() const;
+    QString noteId() const { return note_.id; }
+    const NoteLibrary::Note &savedNote() const { return note_; }
+    void acceptNote(const NoteLibrary::Note &note);
+    QString noteError() const { return noteError_; }
+    void setNoteError(const QString &message);
     QObject *pad() const;
     QUrl fileUrl() const { return fileUrl_; }
     QString error() const { return error_; }
@@ -54,15 +63,19 @@ signals:
     void titleChanged();
     void fileUrlChanged();
     void errorChanged();
+    void noteErrorChanged();
     void lineEndingChanged();
 
 private:
     bool fail(const QString &reason);
     void accept(const QUrl &url, const QString &text, const QList<quint64> &version,
-                bool bom, bool crlf, const TextDocument *original = nullptr);
+                bool bom, bool crlf, const TextDocument *original = nullptr,
+                const NoteLibrary::Note &note = {});
 
     QString text_;
     ScratchPad *pad_ = nullptr;
+    NoteLibrary::Note note_;
+    QString noteError_;
     QString savedText_;
     QUrl fileUrl_;
     QString error_;

@@ -87,28 +87,35 @@ bool EditorTabs::openStore()
 
 void EditorTabs::scheduleRecovery(TextDocument *doc)
 {
-    if (!started_ || !recoveryEnabled_ || !doc->modified())
+    if (!doc->modified())
         return;
-    const bool first = pending_.isEmpty();
-    pending_.insert(doc);
+    if (!doc->noteId().isEmpty()) {
+        dirtyNotes_.insert(doc);
+    } else {
+        if (!started_ || !recoveryEnabled_)
+            return;
+        const bool first = pending_.isEmpty();
+        pending_.insert(doc);
+        if (first)
+            emit recoveryChanged();
+    }
     idle_.start();
     if (!deadline_.isActive())
         deadline_.start();
-    if (first)
-        emit recoveryChanged();
 }
 
 bool EditorTabs::flushRecovery()
 {
     const bool padSaved = !pad_ || !pad_->pending() || pad_->flush();
+    const bool saved = flushNotes(-1, false) && padSaved;
     idle_.stop();
     deadline_.stop();
     if (!started_)
-        return padSaved;
+        return saved;
     if (!openStore())
         return false;
     if (!recoveryEnabled_ || pending_.isEmpty())
-        return reportRecovery() && padSaved;
+        return reportRecovery() && saved;
 
     DraftStore::Records changes;
     auto ids = stored_;
@@ -144,7 +151,7 @@ bool EditorTabs::flushRecovery()
         return reportRecovery(tr("Recovery is full. Save a tab to a file and retry."));
     if (!pending_.isEmpty())
         return reportRecovery(tr("A draft exceeds 4 MiB or contains unsupported text. Its latest changes are not backed up."));
-    return reportRecovery() && padSaved;
+    return reportRecovery() && saved;
 }
 
 bool EditorTabs::forgetDraft(TextDocument *doc)
@@ -172,6 +179,7 @@ bool EditorTabs::discardRecovery()
         return reportRecovery(tr("Could not remove local drafts. Check storage and retry."));
     stored_.clear();
     pending_.clear();
+    dirtyNotes_.clear();
     return reportRecovery();
 }
 
@@ -186,7 +194,7 @@ bool EditorTabs::setRecoveryEnabled(bool enabled)
     QHash<TextDocument *, qint64> ids;
     if (enabled) {
         for (auto *doc : documents_) {
-            if (!doc->modified())
+            if (!doc->modified() || !doc->noteId().isEmpty())
                 continue;
             const auto bytes = doc->draft();
             if (bytes.isEmpty())
@@ -361,7 +369,7 @@ int EditorTabs::fileCount() const
 
 bool EditorTabs::blankTab() const
 {
-    return !pad_ && rowCount() == 1 && !modified() && current()->fileUrl().isEmpty();
+    return !pad_ && rowCount() == 1 && !modified() && current()->fileUrl().isEmpty() && current()->noteId().isEmpty();
 }
 
 void EditorTabs::openScratchPad()
@@ -401,13 +409,197 @@ void EditorTabs::releasePad()
     emit modifiedChanged();
 }
 
+TextDocument *EditorTabs::noteTab(const QString &id) const
+{
+    for (auto *doc : documents_)
+        if (!id.isEmpty() && doc->noteId() == id)
+            return doc;
+    return nullptr;
+}
+
+void EditorTabs::showNote(const NoteLibrary::Note &note)
+{
+    const bool replaceBlank = blankTab();
+    auto *doc = new TextDocument(this);
+    doc->acceptNote(note);
+    append(doc);
+    if (replaceBlank)
+        closeTab(0);
+}
+
+bool EditorTabs::openNote(const QString &id)
+{
+    clearError();
+    if (auto *doc = noteTab(id)) {
+        setCurrentIndex(documents_.indexOf(doc));
+        const auto stored = library_.read(id);
+        if (!stored || doc->savedNote().revision != stored->revision)
+            fail(tr("This open tab no longer matches the stored note. Save any edits separately before reopening it."));
+        return true;
+    }
+    if (!hasRoom() || (!library_.available() && !library_.open()))
+        return false;
+    const auto note = library_.read(id);
+    if (!note)
+        return false;
+    showNote(*note);
+    return true;
+}
+
+bool EditorTabs::createNote(const QString &title)
+{
+    clearError();
+    if (!hasRoom() || (!library_.available() && !library_.open()))
+        return false;
+    const auto note = library_.create(title, {});
+    if (!note)
+        return false;
+    showNote(*note);
+    return true;
+}
+
+bool EditorTabs::saveToNotes(const QString &title, const QString &padRevision)
+{
+    clearError();
+    auto *doc = current();
+    const bool copy = !doc->fileUrl().isEmpty();
+    if (!doc->noteId().isEmpty() && doc->noteError().isEmpty())
+        return false;
+    if ((copy || doc->pad()) && !hasRoom())
+        return false;
+    if (doc->pad()) {
+        pad_->refresh();
+        if (padRevision.isEmpty() || pad_->pending() || !pad_->hasText() || pad_->revision() != padRevision)
+            return fail(tr("Scratch Pad changed. Review it and choose Save to Notes again."));
+    }
+    if (!library_.available() && !library_.open())
+        return false;
+    const auto note = library_.create(title, doc->text());
+    if (!note)
+        return false;
+
+    // Only retire a draft or clear a shared pad after the new copy is durable.
+    // Named files retain their own tab, unsaved edits and recovery record.
+    if (copy) {
+        showNote(*note);
+    } else {
+        const bool fromPad = doc->pad();
+        if (doc->modified() && doc->noteId().isEmpty() && !forgetDraft(doc)) {
+            fail(tr("Note saved. The original draft is still open because its recovery copy could not be removed."));
+            return true;
+        }
+        doc->acceptNote(*note);
+        if (fromPad) {
+            if (!pad_->clear(padRevision))
+                fail(tr("Note saved. Scratch Pad could not be cleared. Reopen it to review the latest text."));
+            releasePad();
+        }
+    }
+    return true;
+}
+
+bool EditorTabs::writeNote(TextDocument *doc, const NoteLibrary::Note &note)
+{
+    const auto saved = library_.update(note);
+    if (!saved)
+        return false;
+    if (doc)
+        doc->acceptNote(*saved);
+    return true;
+}
+
+bool EditorTabs::flushNotes(int index, bool retry)
+{
+    bool saved = true;
+    for (auto *doc : documents_) {
+        if (!dirtyNotes_.contains(doc) || (index >= 0 && doc != documents_.value(index)))
+            continue;
+        // A timer or focus change must not commit an edit while the user
+        // is deciding whether to discard it after a failed save.
+        if (!retry && !doc->noteError().isEmpty()) {
+            saved = false;
+            continue;
+        }
+        auto note = doc->savedNote();
+        note.text = doc->text();
+        if (!writeNote(doc, note)) {
+            doc->setNoteError(library_.error());
+            library_.clearError();
+            saved = false;
+        }
+    }
+    return saved;
+}
+
+// A modal confirmation must apply to the exact revision the user saw.
+// Flush any pending typing before capturing that revision.
+QString EditorTabs::prepareNote(const QString &id, const QString &revision)
+{
+    clearError();
+    auto *doc = noteTab(id);
+    if (!doc)
+        return revision;
+    if (doc->savedNote().revision != revision) {
+        fail(tr("This tab has an older version. Close it and reopen the note first."));
+        return {};
+    }
+    return flushNotes(documents_.indexOf(doc)) ? doc->savedNote().revision : QString{};
+}
+
+bool EditorTabs::updateNote(const QString &id, const QString &revision, const QString &title, std::optional<bool> pinned)
+{
+    clearError();
+    auto *doc = noteTab(id);
+    auto note = doc ? std::optional(doc->savedNote()) : library_.read(id);
+    if (!note)
+        return false;
+    if (note->revision != revision)
+        return fail(tr("The note changed. Review it and try again."));
+    if (doc)
+        note->text = doc->text();
+    if (pinned)
+        note->pinned = *pinned;
+    else
+        note->title = title;
+    return writeNote(doc, *note);
+}
+
+bool EditorTabs::renameNote(const QString &id, const QString &revision, const QString &title)
+{
+    return updateNote(id, revision, title, {});
+}
+
+bool EditorTabs::pinNote(const QString &id, const QString &revision, bool pinned)
+{
+    return updateNote(id, revision, {}, pinned);
+}
+
+bool EditorTabs::deleteNote(const QString &id, const QString &revision)
+{
+    clearError();
+    auto *doc = noteTab(id);
+    if (doc && (doc->modified() || doc->savedNote().revision != revision))
+        return fail(tr("The note changed. Review it before deleting."));
+    if (!library_.remove(id, revision))
+        return false;
+    if (doc) {
+        if (rowCount() == 1)
+            newTab();
+        closeTab(documents_.indexOf(doc));
+    }
+    return true;
+}
+
 void EditorTabs::append(TextDocument *note)
 {
     connect(note, &TextDocument::modifiedChanged, this, &EditorTabs::modifiedChanged);
     connect(note, &TextDocument::textChanged, this, [this, note] { scheduleRecovery(note); });
     connect(note, &TextDocument::modifiedChanged, this, [this, note] {
-        if (!note->modified())
-            forgetDraft(note);
+        if (!note->modified()) {
+            dirtyNotes_.remove(note);
+            if (note->noteId().isEmpty())
+                forgetDraft(note);
+        }
     });
     const int index = rowCount();
     beginInsertRows({}, index, index);
@@ -471,6 +663,8 @@ bool EditorTabs::saveAs(const QUrl &url, bool overwrite, const QString &padRevis
     const int other = indexOf(url);
     if (other >= 0 && other != index_)
         return fail(tr("That file is open in another tab. Choose a different name."));
+    if (!current()->noteId().isEmpty())
+        flushNotes(index_); // Save As can still rescue a conflicting note to a separate file.
     if (!current()->pad())
         return current()->saveAs(url, overwrite);
     if (fileCount() >= DraftStore::maxDrafts)
@@ -497,9 +691,11 @@ bool EditorTabs::saveAs(const QUrl &url, bool overwrite, const QString &padRevis
     return true;
 }
 
-bool EditorTabs::closeTab(int index)
+bool EditorTabs::closeTab(int index, bool discard)
 {
     if (index < 0 || index >= rowCount() || rowCount() == 1)
+        return false;
+    if (!discard && !flushNotes(index))
         return false;
     if (documents_.at(index)->pad() && !flushScratchPad())
         return false;
@@ -507,6 +703,7 @@ bool EditorTabs::closeTab(int index)
         return false;
     beginRemoveRows({}, index, index);
     auto *doc = documents_.takeAt(index);
+    dirtyNotes_.remove(doc);
     if (index < index_ || index_ == rowCount())
         --index_;
     endRemoveRows();
