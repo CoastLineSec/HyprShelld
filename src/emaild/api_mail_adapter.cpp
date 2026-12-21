@@ -7,6 +7,7 @@
 #include "email_recipients.h"
 #include "email_thread.h"
 #include "graph_submission.h"
+#include "note_mailbox.h"
 #include "reply_headers.h"
 
 #include <QCryptographicHash>
@@ -322,7 +323,7 @@ private:
                         const QString &messageId, QString *state = nullptr);
   QJsonValue submissions(const QString &account, const QString &emailId);
   bool fastmailBody(const QUrl &url, const QString &account,
-                    const QJsonObject &session);
+                    const QJsonObject &session, const QHash<QString, QString> &paths);
   void discoverIdentities(const QString &kind, const QString &account,
                           QStringView submittingAs = {});
   struct SubmissionResponse {
@@ -1407,22 +1408,10 @@ bool Operation::openFastmail(const QString &account, QJsonObject &session,
   return true;
 }
 
-bool Operation::fastmail(const QString &account) {
-  QJsonObject session;
-  QUrl url;
-  if (!openFastmail(account, session, url))
-    return false;
-  if (request_.body)
-    return fastmailBody(url, account, session);
-  const auto inventory =
-      jmap(url, account, u"Mailbox/get"_s,
-           {{"ids", QJsonValue::Null},
-            {"properties",
-             QJsonArray{"id", "name", "role", "parentId", "totalEmails",
-                        "unreadEmails", "isSubscribed", "myRights"}}});
-  const auto list = inventory[u"list"].toArray();
-  if (list.isEmpty() || list.size() > maxFolders ||
-      !inventory[u"notFound"].toArray().isEmpty())
+// Resolve the full hierarchy again before every write. A label, search
+// result or undo receipt may have been cached before a mailbox was renamed.
+bool fastmailPaths(const QJsonArray &list, QHash<QString, QString> &paths) {
+  if (list.isEmpty() || list.size() > maxFolders)
     return false;
   QHash<QString, QJsonObject> byId;
   for (const auto &item : list) {
@@ -1433,23 +1422,73 @@ bool Operation::fastmail(const QString &account) {
     byId.insert(id, item.toObject());
   }
   for (const auto &item : list) {
+    const auto id = item[u"id"].toString();
+    QString path;
+    bool notes = false;
+    QSet<QString> ancestors;
+    auto current = id;
+    for (;;) {
+      if (!byId.contains(current) || ancestors.contains(current))
+        return false;
+      ancestors.insert(current);
+      const auto entry = byId.value(current);
+      const auto role = entry[u"role"].toString();
+      notes |= role.compare(u"xnotes", Qt::CaseInsensitive) == 0;
+      const auto name = line(entry[u"name"].toString());
+      path = path.isEmpty() ? name : name + u'/' + path;
+      if (path.size() > 1024)
+        return false;
+      const auto parent = entry[u"parentId"];
+      if (parent.isNull() || parent.isUndefined())
+        break;
+      current = parent.toString();
+    }
+    if (!notes && !fastmailNotesPath(path, u"/"))
+      paths.insert(id, path);
+  }
+  return true;
+}
+
+bool mailMemberships(const QJsonObject &owners, const QHash<QString, QString> &paths) {
+  // A server can omit its Notes mailbox from Mailbox/get. An unlisted ID
+  // is never authority to remove a membership, including during Trash.
+  if (owners.isEmpty() || owners.size() > maxFolders)
+    return false;
+  for (auto it = owners.constBegin(); it != owners.constEnd(); ++it)
+    if (it.value() != true || !paths.contains(it.key()))
+      return false;
+  return true;
+}
+
+bool Operation::fastmail(const QString &account) {
+  QJsonObject session;
+  QUrl url;
+  if (!openFastmail(account, session, url))
+    return false;
+  const auto inventory =
+      jmap(url, account, u"Mailbox/get"_s,
+           {{"ids", QJsonValue::Null},
+            {"properties",
+             QJsonArray{"id", "name", "role", "parentId", "totalEmails",
+                        "unreadEmails", "isSubscribed", "myRights"}}});
+  const auto list = inventory[u"list"].toArray();
+  QHash<QString, QString> paths;
+  if (!fastmailPaths(list, paths) || inventory[u"notFound"] != QJsonArray{})
+    return false;
+  if (request_.body) {
+    if (!paths.contains(request_.folderServerIdentity))
+      return staleMessage();
+    return fastmailBody(url, account, session, paths);
+  }
+  QSet<QString> junk;
+  for (const auto &item : list) {
     ImapFolderMetadata folder;
     folder.serverIdentity = item[u"id"].toString();
-    folder.displayName = line(item[u"name"].toString());
-    auto parent = item[u"parentId"];
-    QSet<QString> ancestors{folder.serverIdentity};
-    while (!parent.isNull() && !parent.isUndefined()) {
-      const auto id = parent.toString();
-      if (!byId.contains(id) || ancestors.contains(id))
-        return false;
-      ancestors.insert(id);
-      const auto entry = byId.value(id);
-      folder.displayName =
-          line(entry[u"name"].toString()) + u'/' + folder.displayName;
-      if (folder.displayName.size() > 1024)
-        return false;
-      parent = entry[u"parentId"];
-    }
+    if (!paths.contains(folder.serverIdentity))
+      continue;
+    folder.displayName = paths.value(folder.serverIdentity);
+    if (item[u"role"] == u"junk"_s)
+      junk.insert(folder.serverIdentity);
     folder.specialUse = standardRole(item[u"role"].toString());
     folder.selectable = item[u"myRights"][u"mayReadItems"].toBool();
     folder.subscribed = item[u"isSubscribed"].toBool();
@@ -1514,7 +1553,8 @@ bool Operation::fastmail(const QString &account) {
     const auto id = item[u"id"].toString();
     if (!expected.remove(id) || !item[u"mailboxIds"].isObject())
       return false;
-    if (!item[u"mailboxIds"][folderId].toBool())
+    const auto owners = item[u"mailboxIds"].toObject();
+    if (!owners.contains(folderId) || !mailMemberships(owners, paths))
       continue;
     ImapEnvelopeMetadata message;
     if (!parseTime(item[u"receivedAt"], message) ||
@@ -1541,9 +1581,8 @@ bool Operation::fastmail(const QString &account) {
     if (keywords[u"$draft"].toBool())
       message.systemFlags |= ImapMessageDraft;
     // A message may also belong to a user folder included in All Inboxes.
-    const auto owners = item[u"mailboxIds"].toObject();
     const bool inJunk = std::ranges::any_of(owners.keys(), [&](const auto &box) {
-      return owners[box].toBool() && byId.value(box)[u"role"] == u"junk"_s;
+      return junk.contains(box);
     });
     if (inJunk || keywords[u"$junk"].toBool())
       message.systemFlags |= ImapMessageJunk;
@@ -1556,7 +1595,7 @@ bool Operation::fastmail(const QString &account) {
 }
 
 bool Operation::fastmailBody(const QUrl &url, const QString &account,
-                             const QJsonObject &session) {
+                             const QJsonObject &session, const QHash<QString, QString> &paths) {
   const auto &id = request_.body->nativeId;
   QJsonObject arguments{
       {"ids", QJsonArray{id}},
@@ -1583,7 +1622,8 @@ bool Operation::fastmailBody(const QUrl &url, const QString &account,
   const auto message = messages.first().toObject();
   if (message[u"id"] != id || !message[u"mailboxIds"].isObject())
     return false;
-  if (!message[u"mailboxIds"][request_.folderServerIdentity].toBool())
+  if (!message[u"mailboxIds"][request_.folderServerIdentity].toBool() ||
+      !mailMemberships(message[u"mailboxIds"].toObject(), paths))
     return staleMessage();
 
   // A credential lease only authorizes api.fastmail.com. Prefer RFC 9404
@@ -1931,8 +1971,9 @@ bool Operation::openSubmission(const QString &account, QJsonObject &session,
   const auto folders =
       jmap(url, account, u"Mailbox/get"_s,
            {{"ids", QJsonValue::Null},
-            {"properties", QJsonArray{"id", "role", "myRights"}}});
-  if (!listComplete(folders, maxFolders))
+            {"properties", QJsonArray{"id", "role", "myRights", "name", "parentId"}}});
+  QHash<QString, QString> paths;
+  if (!listComplete(folders, maxFolders) || !fastmailPaths(folders[u"list"].toArray(), paths))
     return false;
   QSet<QString> ids;
   for (const auto &item : folders[u"list"].toArray()) {
@@ -1943,6 +1984,8 @@ bool Operation::openSubmission(const QString &account, QJsonObject &session,
     const auto role = item[u"role"].toString();
     if (role != u"sent" && role != u"drafts")
       continue;
+    if (!paths.contains(id))
+      return false;
     auto &destination = role == u"sent" ? filing.sent : filing.drafts;
     const auto rights = item[u"myRights"];
     if (!destination.isEmpty() || !rights[u"mayReadItems"].toBool() ||
@@ -2192,7 +2235,7 @@ FastmailResult Operation::check(const QString &account, const QString &emailId,
   // Repair only a confirmed submission still in Drafts. Never change a
   // message the user already moved elsewhere or canceled at the provider.
   if (!filed && status != u"canceled" && identifier(emailState) &&
-      memberships.value(filing.drafts).toBool() &&
+      memberships == QJsonObject{{filing.drafts, true}} &&
       email[u"keywords"][u"$draft"].toBool()) {
     const auto update =
         jmap(submissionUrl_, account, u"Email/set"_s,
@@ -2706,10 +2749,10 @@ bool Operation::updateFastmail(const QString &account, const QVector<MoveTarget>
     return false;
   }
   const auto boxes = jmap(url, account, u"Mailbox/get"_s,
-      {{"ids", QJsonValue::Null}, {"properties", QJsonArray{"id", "myRights", "role"}}});
+      {{"ids", QJsonValue::Null}, {"properties", QJsonArray{"id", "myRights", "role", "name", "parentId"}}});
   const auto mailboxes = boxes[u"list"].toArray();
-  if (mailboxes.isEmpty() || mailboxes.size() > maxFolders ||
-      !boxes[u"notFound"].toArray().isEmpty())
+  QHash<QString, QString> paths;
+  if (!fastmailPaths(mailboxes, paths) || boxes[u"notFound"] != QJsonArray{})
     return false;
   QHash<QString, QJsonObject> rights;
   QHash<QString, QString> roles;
@@ -2720,7 +2763,7 @@ bool Operation::updateFastmail(const QString &account, const QVector<MoveTarget>
     rights.insert(id, box[u"myRights"].toObject());
     roles.insert(id, box[u"role"].toString());
   }
-  if (!rights.contains(source) || (move && !rights.contains(move->destination)))
+  if (!paths.contains(source) || (move && !paths.contains(move->destination)))
     return staleMessage();
   const auto allowed = [&](const QString &id, QStringView operation) {
     const auto box = rights.value(id);
@@ -2772,7 +2815,10 @@ bool Operation::updateFastmail(const QString &account, const QVector<MoveTarget>
       if (!target || owners.isEmpty() || owners.size() > maxFolders ||
           !std::ranges::all_of(owners, [](const QJsonValue &value) { return value == true; }))
         return false;
-      if (!owners.contains(source)) {
+      if (!owners.contains(source) || !mailMemberships(owners, paths) ||
+          !std::ranges::all_of(target->restoreMembership, [&](const auto &box) {
+            return paths.contains(box);
+          })) {
         failure_ = Status::FolderUnavailable;
         continue;
       }

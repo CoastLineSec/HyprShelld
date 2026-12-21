@@ -18,7 +18,7 @@
 
 namespace HyprShelld::Emaild {
 
-inline constexpr quint32 emailStorageSchemaVersion = 27;
+inline constexpr quint32 emailStorageSchemaVersion = 28;
 inline constexpr qsizetype maximumEmailProfiles = 64;
 inline constexpr qsizetype maximumMailTemplates = 64;
 inline constexpr qsizetype maximumTemplateName = 80;

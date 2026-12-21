@@ -10,6 +10,7 @@
 #include "email_search.h"
 #include "email_signature.h"
 #include "email_thread.h"
+#include "note_mailbox.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -970,6 +971,8 @@ CREATE TABLE offline_mutations (
 [[nodiscard]] bool hasColumns(sqlite3 *database, QStringView table,
                               const QStringList &required);
 
+[[nodiscard]] bool protectCachedNotes(sqlite3 *database);
+
 [[nodiscard]] bool migrateProfile(sqlite3 *database, const int version) {
   // These secondary indexes apply to existing caches as well as new ones.
   // The last accepted References ID is the direct parent, including the
@@ -1389,7 +1392,8 @@ PRAGMA user_version=25;
                      execute(database, "ALTER TABLE draft_revisions ADD COLUMN formatting "
                                        "TEXT NOT NULL DEFAULT '' "
                                        "CHECK(length(CAST(formatting AS BLOB))<=8192)")) &&
-                    execute(database, "PRAGMA user_version=27") &&
+                    protectCachedNotes(database) &&
+                    execute(database, "PRAGMA user_version=28") &&
                     execute(database, conversationIndexes) && commit(database);
   if (!okay)
     rollback(database);
@@ -1492,6 +1496,31 @@ void draftContains(sqlite3_context *context, int, sqlite3_value **values) {
   const auto encoded = value.toString().toUtf8();
   return sqlite3_bind_text(statement, index, encoded.constData(), encoded.size(),
                            SQLITE_TRANSIENT) == SQLITE_OK;
+}
+
+// Old profiles may already include Notes in All Inboxes or a saved search.
+// Make those folders unavailable before the first offline query. Leave the
+// cache intact until routine provider reconciliation.
+bool protectCachedNotes(sqlite3 *database) {
+  Statement folders;
+  if (!folders.prepare(database, "SELECT folder_id,COALESCE(NULLIF(display_path,''),server_name),delimiter "
+                                 "FROM folders WHERE provider_id='fastmail'"))
+    return false;
+  QStringList protectedIds;
+  int step;
+  while ((step = sqlite3_step(folders.get())) == SQLITE_ROW) {
+    if (fastmailNotesPath(readTextColumn(folders.get(), 1), readTextColumn(folders.get(), 2)))
+      protectedIds.append(readTextColumn(folders.get(), 0));
+  }
+  if (step != SQLITE_DONE)
+    return false;
+  for (const auto &id : protectedIds) {
+    Statement update;
+    if (!update.prepare(database, "UPDATE folders SET selectable=0,included_in_inbox=0 WHERE folder_id=?") ||
+        !bindText(update.get(), 1, id) || sqlite3_step(update.get()) != SQLITE_DONE)
+      return false;
+  }
+  return true;
 }
 
 [[nodiscard]] bool bindUnsigned(sqlite3_stmt *statement, const int index,
@@ -4857,6 +4886,10 @@ StorageResult writeImapInventory(
   QSet<QString> folderIds;
   QSet<QString> serverIdentities;
   for (const auto &folder : folders) {
+    if (providerId == u"fastmail" &&
+        fastmailNotesPath(folder.displayPath.isEmpty() ? folder.serverIdentity : folder.displayPath,
+                          folder.delimiter))
+      return {StorageError::InvalidValue, QStringLiteral("protected-notes-folder")};
     if (!validImapFolder(folder) || folderIds.contains(folder.folderId) ||
         serverIdentities.contains(folder.serverIdentity))
       return {StorageError::InvalidValue, QStringLiteral("invalid-imap-folder-inventory")};
@@ -5855,7 +5888,7 @@ SnoozeStatus EmailStorage::reconcileSnoozes(const ProfileScope &scope) {
     Statement reminders;
     if (!reminders.prepare(db, "SELECT count(*) FROM message_snoozes s "
                                "JOIN messages m USING(message_id) JOIN folders f USING(folder_id) "
-                               "WHERE s.binding_generation=? AND s.until_utc_ms<=? AND f.muted=0") ||
+                               "WHERE s.binding_generation=? AND s.until_utc_ms<=? AND f.muted=0 AND f.selectable=1") ||
         !bindUnsigned(reminders.get(), 1, scope.generation) ||
         sqlite3_bind_int64(reminders.get(), 2, now) != SQLITE_OK ||
         sqlite3_step(reminders.get()) != SQLITE_ROW)
@@ -6582,7 +6615,7 @@ ImapMessageQueryResult EmailStorage::queryImapMessages(
     if (!folder.prepare(
             database.get(),
             "SELECT special_use='inbox' OR (special_use='none' AND included_in_inbox=1) "
-            "FROM folders WHERE folder_id=? AND binding_generation=?") ||
+            "FROM folders WHERE folder_id=? AND binding_generation=? AND selectable=1") ||
         !bindText(folder.get(), 1, folderId) ||
         !bindUnsigned(folder.get(), 2, bindingGeneration)) {
       result.error = StorageError::StorageFailure;
@@ -6613,7 +6646,9 @@ ImapMessageQueryResult EmailStorage::queryImapMessages(
       "rfc_size,rfc_message_id,thread_id,sender,recipients,subject,flags,folder_id";
   if (snoozed) {
     sql += ",until_utc_ms FROM message_snoozes s CROSS JOIN messages m USING(message_id) "
-           "WHERE s.binding_generation=?2 AND s.until_utc_ms>?7 ";
+           "WHERE s.binding_generation=?2 AND s.until_utc_ms>?7 "
+           "AND EXISTS(SELECT 1 FROM folders f WHERE f.folder_id=m.folder_id "
+           "AND f.binding_generation=?2 AND f.selectable=1) ";
   } else if (unifiedRole.isEmpty()) {
     sql += " FROM messages WHERE folder_id=?1 AND binding_generation=?2 ";
   } else {

@@ -70,6 +70,8 @@ struct Fixture {
   bool unsafeRoute = false;
   bool wrongAccount = false;
   bool loop = false;
+  QString parentName = u"Aliases"_s;
+  bool noteMembership = false;
   bool missing = false;
   bool nested = false;
   bool bodyProjection = false;
@@ -296,7 +298,7 @@ struct Fixture {
         validRequests = false;
       result["list"] = QJsonArray{*blob};
       result["notFound"] = QJsonArray{};
-    } else if (readMessage) {
+    } else if (readMessage && method != u"Mailbox/get") {
       if (method != u"Email/get" ||
           call.at(1)[u"ids"].toArray() != QJsonArray{"mail1"} ||
           !call.at(1)[u"bodyProperties"].toArray().contains("blobId") ||
@@ -321,7 +323,7 @@ struct Fixture {
                       {"myRights", read}},
           QJsonObject{
               {"id", "parent"},
-              {"name", "Aliases"},
+              {"name", parentName},
               {"role", QJsonValue::Null},
               {"myRights", QJsonObject{{"mayReadItems", false}}},
               {"parentId", loop ? "parent" : QJsonValue(QJsonValue::Null)}},
@@ -341,6 +343,8 @@ struct Fixture {
                                  {"myRights", read},
                                  {"totalEmails", 2},
                                  {"unreadEmails", 1}});
+      if (noteMembership)
+        boxes.append(QJsonObject{{"id", "n"}, {"name", "Notes"}, {"myRights", read}});
       result["list"] = boxes;
       result["notFound"] = QJsonArray{};
     } else if (method == u"Email/query") {
@@ -373,6 +377,11 @@ struct Fixture {
           {"to", QJsonArray{QJsonObject{{"email", "work@example.test"}}}},
           {"cc", QJsonArray{QJsonObject{{"email", "friend@example.test"}}}},
           {"bcc", QJsonArray{QJsonObject{{"email", "private@example.test"}}}}}};
+      if (noteMembership) {
+        auto item = result.value("list").toArray().first().toObject();
+        item["mailboxIds"] = QJsonObject{{"alias", true}, {"n", true}};
+        result["list"] = QJsonArray{item};
+      }
       if (call.at(1)[u"ids"].toArray().contains("older")) {
         auto list = result.value("list").toArray();
         auto older = list.first().toObject();
@@ -884,7 +893,8 @@ struct FastmailFixture {
           {"from", QJsonArray{QJsonObject{{"email", message.sender}}}},
           {"to", QJsonArray{QJsonObject{{"email", "to@example.test"}}}},
           {"blobId", fault == u"changed" ? "other" : "blob"},
-          {"mailboxIds", QJsonObject{{filed ? sent : drafts, true}}},
+          {"mailboxIds", fault == u"mixed" ? QJsonObject{{drafts, true}, {"notes", true}}
+                                            : QJsonObject{{filed ? sent : drafts, true}}},
           {"keywords", filed ? QJsonObject{} : QJsonObject{{"$draft", true}}}}};
       result["notFound"] = QJsonArray{};
     } else if (method == u"EmailSubmission/query") {
@@ -1065,8 +1075,9 @@ struct FlagFixture {
     if (method == u"Mailbox/get") {
       const QJsonObject rights{{"mayReadItems", true}, {"maySetSeen", flags.seen},
                                 {"maySetKeywords", !flags.seen}};
-      output["list"] = QJsonArray{QJsonObject{{"id", "primary"}, {"myRights", rights}},
-                                  QJsonObject{{"id", "locked"}, {"myRights", QJsonObject{}}}};
+      output["list"] = QJsonArray{QJsonObject{{"id", "primary"}, {"name", "Inbox"}, {"myRights", rights}},
+                                  QJsonObject{{"id", "locked"}, {"name", "Other"}, {"myRights", QJsonObject{}}},
+                                  QJsonObject{{"id", "n"}, {"name", "Notes"}, {"myRights", rights}}};
       output["notFound"] = QJsonArray{};
     } else if (method == u"Email/get") {
       valid &= args[u"properties"].toArray() == QJsonArray{"id", "mailboxIds"};
@@ -1075,6 +1086,8 @@ struct FlagFixture {
         QJsonObject boxes{{"primary", true}};
         if (fault == u"partial" && id == u"m2"_s)
           boxes["locked"] = true;
+        if (fault == u"notes")
+          boxes["n"] = true;
         list.append(QJsonObject{{"id", id}, {"mailboxIds", boxes}});
       }
       output["list"] = list;
@@ -1280,7 +1293,16 @@ struct MoveFixture {
                                  {"maySetKeywords", !(fault == u"keywords" && id == u"Label_9")},
                                  {"mayRemoveItems", !(fault == u"remove" && id == u"Label_9")},
                                  {"mayAddItems", !(fault == u"add" && id == u"trash")}};
-        boxes.append(QJsonObject{{"id", id}, {"role", id}, {"myRights", rights}});
+        auto name = id;
+        if ((fault == u"notes" && id == u"Label_9") ||
+            (fault == u"destination" && id == u"Label_2") ||
+            (fault == u"source" && id == u"inbox"))
+          name = "Notes";
+        boxes.append(QJsonObject{{"id", id}, {"name", name}, {"role", id}, {"myRights", rights}});
+        if (id == u"Label_9") {
+          boxes.append(QJsonObject{{"id", "n"}, {"name", "My Notes"}, {"role", "xnotes"}, {"myRights", rights}});
+          boxes.append(QJsonObject{{"id", "child"}, {"name", "Shopping"}, {"parentId", "n"}, {"myRights", rights}});
+        }
       }
       output["list"] = boxes;
       output["notFound"] = QJsonArray{};
@@ -1582,6 +1604,76 @@ private slots:
       QCOMPARE(stale.move.confirmed.first().nativeId, "m2");
       QCOMPARE(fixture.memberships.value("m1"), QStringList{"Label_2"});
     }
+  }
+
+  void fastmailNoteMembershipCannotBeChanged() {
+    for (const auto &action : QStringList{"trash", "archive", "move", "junk"}) {
+      for (const auto &fault : QStringList{"notes", "source"}) {
+        MoveFixture blocked(fastmail, action);
+        blocked.fault = fault;
+        QCOMPARE(blocked.run().status, Status::FolderUnavailable);
+        QVERIFY(blocked.valid && blocked.writes.isEmpty());
+      }
+    }
+    MoveFixture destination(fastmail, "move");
+    destination.fault = "destination";
+    QCOMPARE(destination.run().status, Status::FolderUnavailable);
+    QVERIFY(destination.valid && destination.writes.isEmpty());
+
+    for (const auto &mailbox : QStringList{"child", "n", "unlisted"}) {
+      MoveFixture mixed(fastmail, "trash", 2);
+      mixed.memberships["m1"].append(mailbox);
+      const auto original = mixed.memberships["m1"];
+      const auto result = mixed.run();
+      QCOMPARE(result.status, Status::FolderUnavailable);
+      QVERIFY(mixed.valid);
+      QCOMPARE(mixed.writes, QStringList{"m2"});
+      QCOMPARE(mixed.memberships["m1"], original);
+      QCOMPARE(result.move.confirmed.size(), 1);
+    }
+    MoveFixture undo(fastmail, "trash");
+    QVERIFY(undo.run().status == Status::Ready);
+    undo.page.folderServerIdentity = "trash";
+    undo.page.move->action = "undo";
+    undo.page.move->destination = "inbox";
+    auto &target = undo.page.move->targets.first();
+    target.expectedMembership = QStringList{"trash"};
+    target.restoreMembership = QStringList{"Label_9", "inbox"};
+    undo.fault = "notes"; // A restored label is now the Notes mailbox.
+    QCOMPARE(undo.run().status, Status::FolderUnavailable);
+    QCOMPARE(undo.writes.size(), 1);
+    QVERIFY(undo.valid);
+
+    FlagFixture flags(fastmail, false, true);
+    flags.fault = "notes";
+    QCOMPARE(flags.run().status, Status::FolderUnavailable);
+    QVERIFY(flags.valid && flags.changed.isEmpty());
+  }
+
+  void fastmailNotesAreSeparateFromMail() {
+    Fixture fixture;
+    const auto adapter = fixture.adapter("api.fastmail.com");
+    ImapPageRequest request;
+    request.folderServerIdentity = "alias";
+    fixture.parentName = "MailNotes";
+    const auto ordinary = adapter.sync(fastmail, token, request, nullptr, account);
+    QCOMPARE(ordinary.status, Status::Ready);
+    QCOMPARE(ordinary.messages.size(), 1);
+    auto body = bodyRequest(ordinary);
+    fixture.noteMembership = true;
+    const auto mixed = adapter.sync(fastmail, token, request, nullptr, account);
+    QCOMPARE(mixed.status, Status::Ready);
+    QVERIFY(mixed.messages.isEmpty());
+    fixture.noteMembership = false;
+    fixture.parentName = "Notes";
+    fixture.methods.clear();
+    const auto protectedBox = adapter.sync(fastmail, token, request, nullptr, account);
+    QCOMPARE(protectedBox.status, Status::FolderUnavailable);
+    QCOMPARE(protectedBox.folders.size(), 3);
+    QCOMPARE(fixture.methods.size(), 1);
+    QCOMPARE(adapter.sync(fastmail, token, body, nullptr, account).status, Status::FolderUnavailable);
+    QCOMPARE(fixture.methods.size(), 2);
+    QVERIFY(fixture.validRequests);
   }
 
   void fastmailMovesRequireRightsAndExactState() {
@@ -2319,6 +2411,8 @@ private slots:
     QCOMPARE(fixture.check().outcome, SubmissionOutcome::Unknown);
     fixture.fault = "canceled";
     QVERIFY(fixture.check().deliveryFailed);
+    fixture.fault = "mixed";
+    QVERIFY(!fixture.check().filed);
     QVERIFY(!fixture.calls.contains("Email/set"));
     fixture.fault.clear();
     const auto repaired = fixture.check();
@@ -3385,7 +3479,7 @@ private slots:
     const auto result = read();
     QCOMPARE(result.status, Status::Ready);
     QCOMPARE(result.body.plainText, "Hello\nworld\nMore");
-    QCOMPARE(fixture.urls.size(), 2);
+    QCOMPARE(fixture.urls.size(), 3);
     value["isTruncated"] = true;
     (*fixture.readMessage)["bodyValues"] =
         QJsonObject{{"1", other}, {"5", value}};
@@ -3445,7 +3539,7 @@ private slots:
     QCOMPARE(both.body.state, BodyState::Html);
     QCOMPARE(both.body.plainText, "Text");
     QCOMPARE(both.body.htmlText, "<p>Rich</p>");
-    QCOMPARE(fixture.urls.size(), 2);
+    QCOMPARE(fixture.urls.size(), 3);
     (*fixture.readMessage)["textBody"] = QJsonArray{html};
     const auto only = read();
     QCOMPARE(only.body.state, BodyState::Html);
@@ -3584,7 +3678,7 @@ private slots:
     QCOMPARE(part.name, contact ? "contact.vcf" : "invitation.ics");
     QCOMPARE(part.mimeType, mime);
     QVERIFY(part.downloadable);
-    const int listingRequests = provider == gmail ? 1 : 2;
+    const int listingRequests = provider == gmail ? 1 : provider == fastmail ? 3 : 2;
     QCOMPARE(fixture.urls.size(), listingRequests);
     request.body->attachmentId = part.id;
     fixture.selectingFile = true;
@@ -3839,7 +3933,7 @@ private slots:
     QCOMPARE(read.body.attachments.size(), 1);
     QVERIFY(read.body.attachments.first().downloadable);
     QVERIFY(!read.body.file);
-    QCOMPARE(fixture.urls.size(), 4);
+    QCOMPARE(fixture.urls.size(), 6);
     request.body->attachmentId = read.body.attachments.first().id;
     fixture.selectingFile = true;
     QList<int> progress;
@@ -3847,7 +3941,7 @@ private slots:
     const auto download = sync();
     QVERIFY(download.body.file && *download.body.file == bytes);
     QCOMPARE(progress, QList<int>({99, 100}));
-    QCOMPARE(fixture.urls.size(), 7);
+    QCOMPARE(fixture.urls.size(), 10);
     (*fixture.blob)["id"] = "another";
     QCOMPARE(sync().status, Status::MalformedResponse);
     (*fixture.blob)["id"] = "GTEST";
@@ -3857,7 +3951,7 @@ private slots:
     fixture.urls.clear();
     const auto rejected = sync();
     QVERIFY(rejected.status != Status::Ready && !rejected.body.file);
-    QCOMPARE(fixture.urls.size(), 2);
+    QCOMPARE(fixture.urls.size(), 3);
     fixture.downloadUrl = "https://api.fastmail.com/jmap/download/{accountId}/"
                           "{blobId}/{name}?type={type}";
     fixture.raw = {200, bytes};
@@ -3869,7 +3963,7 @@ private slots:
     (*fixture.readMessage)["attachments"] = QJsonArray{file};
     fixture.urls.clear();
     QCOMPARE(sync().status, Status::FolderUnavailable);
-    QCOMPARE(fixture.urls.size(), 2);
+    QCOMPARE(fixture.urls.size(), 3);
     QVERIFY(fixture.validRequests);
   }
 

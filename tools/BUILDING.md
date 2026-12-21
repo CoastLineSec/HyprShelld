@@ -396,6 +396,34 @@ services. It runs those services on a private bus with temporary data, verifies
 their loaded libraries, and checks refusal, zero background credential reads
 and no authenticated requests. It never activates the host's EDS services.
 
+### Optional Nextcloud Notes check
+
+`notepadd-nextcloud-live` skips by default. It runs two independent editor
+stores and sync engines against the real Notes API. The test supplies the
+account grant and credentials directly to the provider. It does not exercise
+desktop sign-in, the keyring or the user interface.
+
+Use an isolated Nextcloud instance with Notes enabled, an empty disposable
+user account and two distinct app passwords for that user. The test creates,
+changes and deletes notes. It refuses to start with a nonempty collection.
+If interrupted, discard the test account and start with a fresh one.
+
+1. Build `hyprshelld-notepadd-nextcloud-live-test` in the configured build.
+2. Set `HYPRSHELLD_NOTES_TEST_URL` to the HTTPS installation root on
+   `127.0.0.1`, including the port and any installation path. Set
+   `HYPRSHELLD_NOTES_TEST_CA` to the PEM certificate for the test issuer.
+   The server certificate must cover the loopback IP.
+3. Run `build/dev/tests/hyprshelld-notepadd-nextcloud-live-test` directly
+   from the test harness. Pipe a single line of JSON to its standard input
+   with string fields `user`, `password` and `secondPassword`. To check
+   rejected access, also pass `revokedPassword` for a third app password
+   already revoked on that instance. Keep credentials out of arguments,
+   shell history and logs.
+
+The test interrupts delivery of one successful create response and restarts
+the editor before reconciling. Check for both a passing result and an empty
+server collection at the end.
+
 ### Optional worker qualification
 
 The worker fixtures exercise one fixed offline calculation in a disposable

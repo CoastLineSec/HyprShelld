@@ -3,6 +3,7 @@
 #include "email_flags.h"
 #include "email_organization.h"
 #include "email_recipients.h"
+#include "note_mailbox.h"
 #include "outbound_message.h"
 #include "reply_headers.h"
 
@@ -1600,6 +1601,9 @@ ImapSyncResult moveMessages(ImapxApi &api, CamelIMAPXServer *server,
   const auto validity = api.mailboxGetUidValidity(destination);
   const auto uidNext = api.mailboxGetUidNext(destination);
   if (!validity || !uidNext ||
+      api.mailboxHasAttribute(destination, "\\XNotes") ||
+      checkedUtf8(api.mailboxGetName(destination), maximumFolderIdentity,
+                  false) != page.move->destination ||
       (page.move->destinationValidity && validity != page.move->destinationValidity))
     return result(ImapSyncStatus::FolderUnavailable);
 
@@ -1675,6 +1679,7 @@ ImapSyncResult updateMessages(ImapxApi &api, CamelIMAPXServer *server,
   }
   const auto current = [&] {
     return api.mailboxGetUidValidity(mailbox) == page.expectedUidValidity &&
+           !api.mailboxHasAttribute(mailbox, "\\XNotes") &&
            checkedUtf8(api.mailboxGetName(mailbox), maximumFolderIdentity,
                        false) == page.folderServerIdentity;
   };
@@ -2086,8 +2091,10 @@ ImapSyncResult runSync(const MailEndpoint &endpoint, QByteArrayView password,
   qsizetype selectedIndex = -1;
   const bool listStatus = (capabilities & imapxCapabilityListStatus) != 0;
   const bool condStore = (capabilities & imapxCapabilityCondStore) != 0;
+  const bool fastmail = endpoint.host.compare(u"imap.fastmail.com", Qt::CaseInsensitive) == 0;
+  QStringList noteParents;
 
-  if ((request.sent || request.move) && !api.mailboxHasAttribute)
+  if ((request.sent || request.move || request.flags) && !api.mailboxHasAttribute)
     return result(ImapSyncStatus::DependencyUnavailable);
   for (const auto *info : flattened) {
     bool explicitSent = false;
@@ -2096,6 +2103,9 @@ ImapSyncResult runSync(const MailEndpoint &endpoint, QByteArrayView password,
     const auto display = checkedUtf8(info->display_name, maximumDisplayName);
     if (!path || !display)
       return result(ImapSyncStatus::MalformedResponse);
+    if ((fastmail && HyprShelld::Emaild::fastmailNotesPath(*path, u"/")) ||
+        std::ranges::any_of(noteParents, [&](const auto &root) { return path->startsWith(root); }))
+      continue;
 
     ImapFolderMetadata folder;
     folder.serverIdentity = *path;
@@ -2127,6 +2137,16 @@ ImapSyncResult runSync(const MailEndpoint &endpoint, QByteArrayView password,
       if (!identity)
         return result(ImapSyncStatus::MalformedResponse);
       folder.serverIdentity = *identity;
+      const auto separator = api.mailboxGetSeparator(mailbox.get());
+      if (separator != 0)
+        folder.delimiter = QString(QChar::fromLatin1(separator));
+      // Check the fresh LIST before the folder can become a MOVE source,
+      // a destination, or a Sent filing target. Camel lists parents first.
+      if ((fastmail && HyprShelld::Emaild::fastmailNotesPath(*identity, folder.delimiter)) ||
+          (api.mailboxHasAttribute && api.mailboxHasAttribute(mailbox.get(), "\\XNotes"))) {
+        noteParents.append(*path + u'/');
+        continue;
+      }
 
       // CamelFolderInfo may discard the server's type bits. Prefer the
       // original LIST attributes, including on localized and nested folders.
@@ -2157,10 +2177,6 @@ ImapSyncResult runSync(const MailEndpoint &endpoint, QByteArrayView password,
         // Sent filing still requires an explicit role, never a name match.
         explicitSent = request.sent && listed == ImapSpecialUse::Sent;
       }
-      const auto separator = api.mailboxGetSeparator(mailbox.get());
-      if (separator != 0)
-        folder.delimiter = QString(QChar::fromLatin1(separator));
-
       // LIST-STATUS is trusted only when it actually supplied UID metadata.
       // Otherwise issue the ordinary IMAP4rev1 STATUS fallback explicitly.
       if (!listStatus ||
@@ -2243,6 +2259,8 @@ ImapSyncResult runSync(const MailEndpoint &endpoint, QByteArrayView password,
   if (!selectedMailbox)
     return result(mapError(error.get(), endpoint.security, false, false,
                            false));
+  if (api.mailboxHasAttribute && api.mailboxHasAttribute(selectedMailbox.get(), "\\XNotes"))
+    return result(ImapSyncStatus::FolderUnavailable);
 
   if (request.flags || request.move) {
     auto output = updateMessages(api, capture.server, selectedMailbox.get(),
@@ -2300,6 +2318,7 @@ ImapSyncResult runSync(const MailEndpoint &endpoint, QByteArrayView password,
     const auto stillSelected = [&] {
       return api.mailboxGetUidValidity(selectedMailbox.get()) ==
                  listedValidity &&
+             !api.mailboxHasAttribute(selectedMailbox.get(), "\\XNotes") &&
              api.mailboxHasAttribute(selectedMailbox.get(), "\\Sent");
     };
     if (!stillSelected() || (request.expectedUidValidity &&

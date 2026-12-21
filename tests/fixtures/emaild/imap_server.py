@@ -405,6 +405,11 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
                 replace(item, name="Archiv") if item.name == "Archive" else item
                 for item in active_mailboxes)
             audit.folders = active_mailboxes
+        if mode == "move-notes":
+            active_mailboxes = tuple(
+                replace(item, attributes=("\\XNotes", "\\HasNoChildren"))
+                if item.name == "Projects/Alpha" else item
+                for item in active_mailboxes)
     if mode.startswith("flags"):
         active_mailboxes = (replace(active_mailboxes[0], messages=audit.inbox),
                             *active_mailboxes[1:])
@@ -717,7 +722,7 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
             elif command in {"SELECT", "EXAMINE"} and authenticated:
                 name = parse_mailbox(argument)
                 mailbox = mailbox_by_name.get((name or "").casefold())
-                if not mailbox or not mailbox.uid_validity or not audit.record("SELECT"):
+                if not mailbox or not mailbox.uid_validity or not audit.record("SELECT", mailbox.name):
                     audit.unsupported(command)
                     send_line(stream, f"{tag} BAD restricted mailbox selection")
                     return
@@ -832,7 +837,7 @@ def main() -> None:
                  "flags", "flags-starttls", "flags-limited", "flags-readonly",
                  "flags-denied", "flags-stale", "flags-changed", "flags-partial",
                  "flags-duplicate", "flags-lost",
-                 "move", "move-tagged", "move-spam", "move-starttls", "move-disabled", "move-localized",
+                 "move", "move-tagged", "move-spam", "move-starttls", "move-disabled", "move-localized", "move-notes",
                  "move-no-uidplus", "move-readonly", "move-denied", "move-lost",
                  "move-absent", "move-wrong-validity", "move-foreign",
                  "move-duplicate", "move-overflow", "move-conflict"),

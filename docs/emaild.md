@@ -184,6 +184,30 @@ Drafts folder stays separate from **Local drafts**.
 - Other connected **IMAP/SMTP** accounts use IMAP for reading. For **Proton
   Mail Bridge**, keep Bridge running while you sync.
 
+### Protect Fastmail notes
+
+[Fastmail Notes](https://www.fastmail.help/hc/en-us/articles/360058753194-Troubleshooting-notes)
+can appear as mail in other clients. Moving a note to Trash or another
+mailbox can make it disappear in Fastmail and Apple Notes.
+
+Emaild skips the Fastmail **Notes** folder and its subfolders during sync.
+On Fastmail profiles, older cached folders under **Notes** become
+unavailable after upgrade. Renaming a folder locally doesn't change
+this protection. **MailNotes** and ordinary mail with “Notes” in the
+subject remain usable. Use Fastmail or Apple Notes to manage your notes.
+
+For Fastmail JMAP, Emaild checks all current mailbox memberships before
+moving mail, undoing a move or changing flags. If any membership belongs
+to Notes or cannot be identified, Emaild leaves that message alone.
+Other messages in a bulk action can still change. An older copy under a
+second label may remain visible offline until that folder refreshes.
+
+For IMAP, Emaild checks the current server folders before acting. It
+recognizes the **Notes** path on `imap.fastmail.com` and the `\XNotes` flag
+on servers that advertise it. A note previously moved to an ordinary mail
+folder by another app may look like regular mail. Check Fastmail before
+moving or deleting such a message.
+
 ### Include an alias folder
 
 If you route an alias to its own folder, select that folder and turn on

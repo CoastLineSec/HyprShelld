@@ -261,6 +261,7 @@ private slots:
   void notificationMessagesRespectScopeAndPreview();
   void snoozeLifecycle();
   void snoozeInboxEligibility();
+  void protectsOfflineFastmailNotes();
   void snoozeNativeCopies();
   void arrivalBaselineOnUpgradeAndRestart();
   void imapArrivalsCommitOnce();
@@ -586,6 +587,63 @@ void EmaildStorageTest::snoozeLifecycle() {
   QCOMPARE(scalar(path, "SELECT count(*) FROM offline_mutations"), 0);
   QCOMPARE(storage.queryImapMessages(scope.profileId, scope.bindingReceipt, 1, inbox.folderId, 3).messages,
            (QVector<ImapMessageEnvelope>{first, second, third}));
+}
+
+void EmaildStorageTest::protectsOfflineFastmailNotes() {
+  QTemporaryDir temporary;
+  const qint64 now = 1'800'000'000'000LL;
+  EmailStorage storage(temporary.filePath("emaild"), {}, [&] { return now; });
+  auto profile = binding();
+  profile.providerId = "fastmail";
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+  const auto path = storage.rootPath() + "/profiles/" + scope.profileId + "/mail.sqlite";
+  const auto old = imapFolder(u"old");
+  auto nested = imapFolder(u"opaque");
+  const auto ordinary = imapFolder(u"MailNotes");
+  const auto note = imapMessage(1, u"Trip");
+  const auto mail = imapMessage(2, u"Notes");
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  const auto replace = [&] {
+    return storage.replaceImapFolderInventory(scope.profileId, scope.bindingReceipt, 1,
+                                              {old, nested, ordinary});
+  };
+  QVERIFY(replace().ok());
+  QVERIFY(storage.setInboxFolder(scope.profileId, scope.bindingReceipt, 1, old.folderId, true).ok());
+  QVERIFY(storage.applyImapEnvelopeBatch(scope.profileId, scope.bindingReceipt, 1,
+                                        imapBatch(old.folderId, {note})).ok());
+  QVERIFY(storage.applyImapEnvelopeBatch(scope.profileId, scope.bindingReceipt, 1,
+                                        imapBatch(ordinary.folderId, {mail})).ok());
+  QVERIFY(storage.setSnooze(scope, old.folderId, note.messageId, 0, now + 60'000).ok());
+  storage.close();
+  // An older client had cached a Fastmail server path and a JMAP path.
+  // Neither a local alias nor a note-looking message subject is evidence.
+  QVERIFY(createLegacyDatabase(path, R"SQL(
+    UPDATE folders SET server_name='INBOX.Notes',delimiter='.',local_alias='Trips' WHERE server_name='old';
+    UPDATE folders SET display_path='Notes/Home' WHERE server_name='opaque';
+    UPDATE folders SET local_alias='Notes' WHERE server_name='MailNotes';
+    PRAGMA user_version=27;
+  )SQL"));
+  QVERIFY(storage.open().ok());
+  const auto inventory = storage.queryImapFolders(scope.profileId, scope.bindingReceipt, 1);
+  QVERIFY(inventory.ok());
+  QCOMPARE(inventory.folders.size(), 3);
+  for (const auto &row : inventory.folders) {
+    QCOMPARE(row.folder.selectable, row.folder.folderId == ordinary.folderId);
+    QVERIFY(!row.includedInInbox);
+  }
+  QCOMPARE(userVersion(path), int(emailStorageSchemaVersion));
+  QCOMPARE(scalar(path, "SELECT count(*) FROM messages"), 2);
+  QVERIFY(!storage.messageSources(scope, old.folderId, {note.messageId}).ok());
+  QVERIFY(!storage.readMessage(scope, old.folderId, note.messageId).ok());
+  QVERIFY(!storage.setInboxFolder(scope.profileId, scope.bindingReceipt, 1, old.folderId, true).ok());
+  QVERIFY(!storage.queryImapMessages(scope.profileId, scope.bindingReceipt, 1, old.folderId, 3).ok());
+  const auto snoozed = storage.queryImapMessages(scope.profileId, scope.bindingReceipt, 1,
+                                                 {}, 3, 0, {}, u"snoozed");
+  QVERIFY(snoozed.ok() && snoozed.messages.isEmpty());
+  QVERIFY(storage.messageSources(scope, ordinary.folderId, {mail.messageId}).ok());
+  nested.displayPath = "Notes/Home";
+  QVERIFY(!replace().ok());
 }
 
 void EmaildStorageTest::snoozeInboxEligibility() {

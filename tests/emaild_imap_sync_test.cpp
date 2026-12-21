@@ -564,6 +564,26 @@ private slots:
     QCOMPARE(auditCount(transcript, "UID_MOVE"), writes);
   }
 
+  void noMovesInOrOutOfNotes() {
+    ImapServerFixture fixture(QStringLiteral("move-notes"));
+    QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
+    const auto endpoint = pinnedEndpoint(fixture);
+    const CamelImapAdapter adapter;
+    ImapPageRequest page;
+    page.expectedUidValidity = 777;
+    page.move = MoveRequest{"Projects/Alpha", 783, "move", {{14}, {15}}};
+    QCOMPARE(adapter.sync(endpoint, QByteArray(password), page).status, ImapSyncStatus::FolderUnavailable);
+    page.expectedUidValidity = 783;
+    page.folderServerIdentity = "Projects/Alpha";
+    page.move = MoveRequest{"Trash", 782, "trash", {{2}}};
+    QCOMPARE(adapter.sync(endpoint, QByteArray(password), page).status, ImapSyncStatus::FolderUnavailable);
+    const auto transcript = fixture.transcript();
+    QVERIFY2(!transcript.contains("VIOLATION"), qPrintable(transcript));
+    QCOMPARE(auditCount(transcript, "UID_MOVE"), 0);
+    // Camel may select INBOX during authentication, before LIST.
+    QCOMPARE(auditCount(transcript, "SELECT"), auditCount(transcript, "SELECT INBOX"));
+  }
+
   void invalidMovesNeverConnect() {
     ImapServerFixture fixture(QStringLiteral("move"));
     QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
