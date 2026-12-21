@@ -29,6 +29,7 @@ class TextDocument final : public QObject {
     Q_PROPERTY(QString syncState READ syncState NOTIFY syncChanged)
     Q_PROPERTY(bool lockedNote READ lockedNote NOTIFY syncChanged)
     Q_PROPERTY(int originalImages READ originalImages NOTIFY syncChanged)
+    Q_PROPERTY(QString originalVersion READ originalVersion NOTIFY syncChanged)
 
 public:
     explicit TextDocument(QObject *parent = nullptr) : QObject(parent) {}
@@ -46,6 +47,8 @@ public:
     QString syncState() const { return note_.state; }
     bool lockedNote() const { return note_.readOnly; }
     int originalImages() const { return note_.imageCount; }
+    // Saving a text draft advances its revision without changing the original.
+    QString originalVersion() const { return note_.imageCount < 0 ? QString{} : note_.id + '/' + note_.etag; }
     const NoteLibrary::Note &savedNote() const { return note_; }
     void acceptNote(const NoteLibrary::Note &note);
     QString noteError() const { return noteError_; }
@@ -56,6 +59,7 @@ public:
     QString lineEnding() const { return crlf_ ? QStringLiteral("CRLF") : QStringLiteral("LF"); }
 
     static QString saveOriginalMessage(const QUrl &file, QByteArrayView bytes);
+    static QString saveOriginalImage(const QUrl &file, QByteArrayView bytes, QByteArrayView mimeType);
     static constexpr qsizetype maxDraftBytes = 4 * 1024 * 1024 + 8192;
     QByteArray draft() const;
     bool restoreDraft(const QByteArray &bytes);

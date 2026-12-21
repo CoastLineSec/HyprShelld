@@ -50,9 +50,7 @@ bool simpleWebp(QByteArrayView bytes)
     return (type == "VP8 " || type == "VP8L") && size > 0 && size + (size & 1) == bytes.size() - 20;
 }
 
-} // namespace
-
-QImage decode(const QByteArray &bytes, const QByteArray &mimeType)
+QImage readRaster(const QByteArray &bytes, const QByteArray &mimeType, QSize limit)
 {
     if (bytes.isEmpty() || bytes.size() > maxBytes || mimeType.size() > 10)
         return {};
@@ -80,11 +78,22 @@ QImage decode(const QByteArray &bytes, const QByteArray &mimeType)
     const auto size = reader.size();
     if (!allowed(size) || reader.imageCount() != 1)
         return {};
-    const auto limit = reader.transformation().testFlag(QImageIOHandler::TransformationRotate90)
-        ? bounds.transposed() : bounds;
-    if (size.width() > limit.width() || size.height() > limit.height())
+    const bool rotated = reader.transformation().testFlag(QImageIOHandler::TransformationRotate90);
+    if (rotated)
+        limit.transpose();
+    if (!limit.isEmpty() && (size.width() > limit.width() || size.height() > limit.height()))
         reader.setScaledSize(size.scaled(limit, Qt::KeepAspectRatio).expandedTo({1, 1}));
     const auto image = reader.read();
+    if (limit.isEmpty() && image.size() != (rotated ? size.transposed() : size))
+        return {};
+    return image;
+}
+
+} // namespace
+
+QImage decode(const QByteArray &bytes, const QByteArray &mimeType)
+{
+    const auto image = readRaster(bytes, mimeType, bounds);
     if (image.isNull() || image.width() > bounds.width() || image.height() > bounds.height())
         return {};
 
@@ -97,6 +106,21 @@ QImage decode(const QByteArray &bytes, const QByteArray &mimeType)
     painter.drawImage(preview.rect(), image);
     painter.end();
     return preview;
+}
+
+QImage decodeFull(const QByteArray &bytes, const QByteArray &mimeType)
+{
+    const auto image = readRaster(bytes, mimeType, {});
+    if (image.isNull())
+        return {};
+
+    // Copy only the raster and its palette. Painting into the 8-bit preview
+    // format would round low-alpha colors and discard 16-bit channel precision.
+    const QImage raster(image.constBits(), image.width(), image.height(), image.bytesPerLine(), image.format());
+    auto pixels = raster.copy();
+    if (!pixels.isNull() && image.colorCount())
+        pixels.setColorTable(image.colorTable());
+    return pixels;
 }
 
 } // namespace HyprShelld::NoteImage

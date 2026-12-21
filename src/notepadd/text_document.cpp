@@ -149,17 +149,44 @@ QString writeLocal(const Target &target, QByteArrayView bytes, struct stat &writ
         return TextDocument::tr("The file was written, but the saved version could not be verified.");
     return {};
 }
+
+QString writeOriginal(const QUrl &file, QByteArrayView bytes)
+{
+    const Target target(file);
+    if (!target.valid)
+        return unsupported();
+    if (target.exists)
+        return TextDocument::tr("Choose a new filename. Existing files are never replaced.");
+    struct stat written{};
+    return writeLocal(target, bytes, written);
+}
 } // namespace
 
 QString TextDocument::saveOriginalMessage(const QUrl &file, QByteArrayView bytes)
 {
-    const Target target(file);
-    if (!target.valid || !file.toLocalFile().endsWith(".eml", Qt::CaseInsensitive))
-        return tr("Choose a local .eml file outside the Secret Folder and Notepadd storage, without symbolic links.");
-    if (target.exists)
-        return tr("Choose a new filename. Existing files are never replaced.");
-    struct stat written{};
-    return writeLocal(target, bytes, written);
+    if (!file.toLocalFile().endsWith(".eml", Qt::CaseInsensitive))
+        return tr("Choose a local file ending in .eml.");
+    return writeOriginal(file, bytes);
+}
+
+QString TextDocument::saveOriginalImage(const QUrl &file, QByteArrayView bytes, QByteArrayView mimeType)
+{
+    if (bytes.isEmpty())
+        return tr("The original image is unavailable.");
+    const auto path = file.toLocalFile();
+    if (mimeType == "image/png") {
+        if (!path.endsWith(".png", Qt::CaseInsensitive))
+            return tr("Choose a filename ending in .png for this image.");
+    } else if (mimeType == "image/jpeg") {
+        if (!path.endsWith(".jpg", Qt::CaseInsensitive) && !path.endsWith(".jpeg", Qt::CaseInsensitive))
+            return tr("Choose a filename ending in .jpg or .jpeg for this image.");
+    } else if (mimeType == "image/webp") {
+        if (!path.endsWith(".webp", Qt::CaseInsensitive))
+            return tr("Choose a filename ending in .webp for this image.");
+    } else {
+        return tr("This image format cannot be saved.");
+    }
+    return writeOriginal(file, bytes);
 }
 
 TextDocument::TextDocument(ScratchPad *pad, QObject *parent)

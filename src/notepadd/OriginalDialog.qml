@@ -12,7 +12,7 @@ ShellAppDialog {
     required property var tabs
     readonly property var note: tabs.current
     readonly property bool draft: note.modified || note.syncState === "queued"
-    readonly property string revision: note.noteRevision
+    readonly property string originalVersion: note.originalVersion
     objectName: "originalPreview"
     parent: Overlay.overlay
     anchors.centerIn: parent
@@ -24,21 +24,27 @@ ShellAppDialog {
     title: qsTr("Original note")
 
     function refresh() {
+        viewer.close();
         if (note.originalImages < 0 || !note.noteId) {
             close();
             return;
         }
         scroll.contentY = 0;
-        preview.load(tabs.library, note.noteId, revision);
+        preview.load(tabs.library, note.noteId, note.noteRevision);
     }
 
     onAboutToShow: refresh()
     onOpened: back.forceActiveFocus()
+    onAboutToHide: viewer.close()
     onClosed: preview.clear()
     onNoteChanged: if (visible) close()
-    onRevisionChanged: if (visible) refresh()
+    onOriginalVersionChanged: if (visible) refresh()
 
     NotePreview { id: preview }
+    NoteImageDialog {
+        id: viewer
+        preview: preview
+    }
 
     contentItem: ColumnLayout {
         spacing: 12
@@ -113,16 +119,50 @@ ShellAppDialog {
                         Component {
                             id: picture
                             Item {
-                                implicitHeight: photo.height
-                                NotePicture {
-                                    id: photo
-                                    objectName: "previewPicture"
+                                implicitHeight: enlarge.height
+                                AbstractButton {
+                                    id: enlarge
+                                    objectName: "enlargeImage"
+                                    width: Math.min(parent.width, Math.max(40, photo.implicitWidth))
+                                    height: Math.max(40, photo.height)
                                     anchors.horizontalCenter: parent.horizontalCenter
-                                    picture: block.modelData.picture
-                                    width: Math.min(parent.width, implicitWidth)
-                                    height: width * implicitHeight / Math.max(implicitWidth, 1)
-                                    Accessible.role: Accessible.Graphic
-                                    Accessible.name: qsTr("Embedded image")
+                                    Accessible.name: qsTr("Open embedded image")
+                                    onClicked: viewer.showImage(block.modelData.imageKey)
+                                    Keys.onReturnPressed: click()
+                                    Keys.onEnterPressed: click()
+                                    onActiveFocusChanged: {
+                                        if (!activeFocus)
+                                            return;
+                                        const y = mapToItem(body, 0, 0).y;
+                                        if (y < scroll.contentY || y + height > scroll.contentY + scroll.height)
+                                            scroll.moveBy(y - scroll.contentY);
+                                    }
+                                    HoverHandler { cursorShape: Qt.PointingHandCursor }
+                                    NotePicture {
+                                        id: photo
+                                        objectName: "previewPicture"
+                                        anchors.centerIn: parent
+                                        picture: block.modelData.picture
+                                        width: Math.min(parent.width, implicitWidth)
+                                        height: width * implicitHeight / Math.max(implicitWidth, 1)
+                                    }
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        visible: enlarge.visualFocus || enlarge.hovered
+                                        color: "transparent"
+                                        border.color: ShellTheme.primary
+                                        border.width: 2
+                                        Label {
+                                            visible: parent.width >= implicitWidth + 16 && parent.height >= implicitHeight + 16
+                                            anchors.right: parent.right
+                                            anchors.bottom: parent.bottom
+                                            anchors.margins: 8
+                                            padding: 6
+                                            text: qsTr("Enlarge")
+                                            color: ShellTheme.onSurface
+                                            background: Rectangle { color: ShellTheme.card; radius: ControlMetrics.fieldRadius }
+                                        }
+                                    }
                                 }
                             }
                         }

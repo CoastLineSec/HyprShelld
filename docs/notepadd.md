@@ -232,6 +232,27 @@ After disconnecting an account, **Keep Locally** retains the downloaded
 originals and drafts. **Remove Copies** permanently removes them from this
 computer. Neither action removes server notes.
 
+### Enlarge, copy or save an embedded picture
+
+Choose **View Original**, then click a picture or focus it with **Tab**
+and press **Enter**. The viewer loads the full image from the downloaded
+note. The toolbar shows the image format and pixel dimensions.
+
+| Action | Controls |
+| --- | --- |
+| Zoom in or out | Scroll over the picture or use **+** and **−**. Zoom goes up to 800%. |
+| See the entire picture | Choose **Fit** or press **Ctrl+0**. |
+| See actual size | Choose **100%** or press **Ctrl+1**. Double-click to switch between Fit and actual size. |
+| Move around a zoomed picture | Drag the picture or use the arrow keys while the image has focus. |
+| Copy | Choose **Copy Image** or press **Ctrl+C**. |
+| Save | Choose **Save Image…** or press **Ctrl+S** and select a new local filename in the original format. Existing files are left untouched. |
+| Return to the note | Choose **Done** or press **Esc**. |
+
+Zoom and pan affect only the view. Saving writes the exact embedded file,
+including any location data or other metadata. Copy offers the original
+image format and full-resolution pixels. The app you paste into decides
+which version it uses. Use Save when you need an exact copy.
+
 The integration recognizes Apple mail notes with a UUID in the Notes
 mailbox. The limit is 10,000 records, 8 MiB per original message, 2 MiB
 of UTF-8 text and 120 characters per title. Keep the server copy of any

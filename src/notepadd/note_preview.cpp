@@ -3,12 +3,18 @@
 #include "accountsd/fastmail_note_mime.h"
 #include "note_image.h"
 #include "note_markup.h"
+#include "text_document.h"
 
+#include <QClipboard>
 #include <QFutureWatcher>
+#include <QGuiApplication>
+#include <QMimeData>
 #include <QPainter>
 #include <QQuickPaintedItem>
+#include <QUuid>
 #include <QtConcurrentRun>
 
+#include <cmath>
 #include <utility>
 
 namespace HyprShelld {
@@ -18,6 +24,7 @@ namespace {
 class NotePicture : public QQuickPaintedItem {
     Q_OBJECT
     Q_PROPERTY(QImage picture READ picture WRITE setPicture NOTIFY pictureChanged)
+    Q_PROPERTY(QRectF target READ target WRITE setTarget NOTIFY targetChanged)
 
 public:
     QImage picture() const { return image_; }
@@ -30,17 +37,41 @@ public:
         emit pictureChanged();
     }
 
+    QRectF target() const { return target_; }
+
+    void setTarget(const QRectF &rect)
+    {
+        if (target_ == rect)
+            return;
+        target_ = rect;
+        update();
+        emit targetChanged();
+    }
+
     void paint(QPainter *painter) override
     {
+        if (image_.isNull())
+            return;
+        // Keep the backing texture bounded by the viewport even at high zoom.
+        const auto target = target_.isEmpty() ? boundingRect() : target_;
+        const auto visible = target.intersected(boundingRect());
+        if (visible.isEmpty())
+            return;
+        const auto scaleX = image_.width() / target.width();
+        const auto scaleY = image_.height() / target.height();
+        const QRectF source((visible.x() - target.x()) * scaleX, (visible.y() - target.y()) * scaleY,
+                            visible.width() * scaleX, visible.height() * scaleY);
         painter->setRenderHint(QPainter::SmoothPixmapTransform);
-        painter->drawImage(boundingRect(), image_);
+        painter->drawImage(visible, image_, source);
     }
 
 signals:
     void pictureChanged();
+    void targetChanged();
 
 private:
     QImage image_;
+    QRectF target_;
 };
 
 } // namespace
@@ -60,7 +91,7 @@ NotePreview::Result NotePreview::render(const QByteArray &message)
     if (parts.isEmpty())
         return {};
 
-    Result result{source->title, {}};
+    Result result{source->title, {}, {}};
     QHash<QString, int> byId;
     for (int i = 0; i < source->images.size(); ++i) {
         const auto &id = source->images[i].cid;
@@ -68,23 +99,39 @@ NotePreview::Result NotePreview::render(const QByteArray &message)
             byId.insert(id, i);
     }
 
-    // Repeated references share the decode, but each also needs its own
-    // scene texture. Budget for every occurrence.
+    // Reserve room for each distinct image so a large or repeated picture
+    // cannot make later originals inaccessible. Zoom uses the original bytes.
     QHash<int, QImage> decoded;
+    QHash<int, QString> keys;
     qint64 pixelsLeft = 8 * 1024 * 1024;
+    const auto share = pixelsLeft / qMax<qsizetype>(1, source->images.size());
     auto addImage = [&](int index) {
         if (index >= 0 && !decoded.contains(index)) {
             const auto &part = source->images[index];
-            auto image = pixelsLeft > 0 ? NoteImage::decode(part.bytes, part.mimeType) : QImage{};
-            if (qint64(image.width()) * image.height() > pixelsLeft)
-                image = {};
+            auto image = NoteImage::decode(part.bytes, part.mimeType);
+            const auto pixels = qint64(image.width()) * image.height();
+            if (pixels > share) {
+                const auto ratio = std::sqrt(double(share) / pixels);
+                image = image.scaled(int(image.width() * ratio), int(image.height() * ratio),
+                                     Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            }
             decoded.insert(index, std::move(image));
         }
         const auto image = decoded.value(index);
         const auto pixels = qint64(image.width()) * image.height();
-        if (pixels > 0 && pixels <= pixelsLeft) {
+        const auto reserved = share * (source->images.size() - decoded.size());
+        if (pixels > 0 && pixels <= pixelsLeft - reserved) {
             pixelsLeft -= pixels;
-            result.blocks.append(QVariantMap{{"kind", "image"}, {"picture", image}});
+            if (!keys.contains(index)) {
+                // Identify a part within this snapshot only. A stale file picker
+                // must never export a new note's image at the same position.
+                const auto key = QUuid::createUuid().toString(QUuid::WithoutBraces);
+                const auto &part = source->images[index];
+                keys.insert(index, key);
+                result.images.insert(key, Original{part.bytes, part.mimeType});
+            }
+            result.blocks.append(QVariantMap{{"kind", "image"}, {"picture", image},
+                                            {"imageKey", keys.value(index)}});
         } else {
             result.blocks.append(QVariantMap{{"kind", "missing"}});
         }
@@ -109,6 +156,7 @@ NotePreview::Result NotePreview::render(const QByteArray &message)
 
 void NotePreview::clear()
 {
+    closeImage();
     pending_.clear();
     busy_ = false;
     result_ = {};
@@ -117,6 +165,7 @@ void NotePreview::clear()
 
 void NotePreview::load(NoteLibrary *library, const QString &id, const QString &revision)
 {
+    closeImage();
     result_ = {};
     pending_ = library ? library->originalMessage(id, revision) : QByteArray{};
     busy_ = !pending_.isEmpty();
@@ -143,6 +192,87 @@ void NotePreview::start()
         }
     });
     watcher->setFuture(QtConcurrent::run(&NotePreview::render, std::exchange(pending_, {})));
+}
+
+bool NotePreview::openImage(const QString &key)
+{
+    if (!result_.images.contains(key))
+        return false;
+    imageKey_ = key;
+    fullImage_ = {};
+    if (!decoding_)
+        decodeImage();
+    emit imageChanged();
+    return true;
+}
+
+void NotePreview::closeImage()
+{
+    if (imageKey_.isEmpty())
+        return;
+    imageKey_.clear();
+    fullImage_ = {};
+    emit imageChanged();
+}
+
+void NotePreview::decodeImage()
+{
+    decoding_ = true;
+    auto *watcher = new QFutureWatcher<QImage>(this);
+    connect(watcher, &QFutureWatcher<QImage>::finished, this, [this, watcher, key = imageKey_] {
+        decoding_ = false;
+        watcher->deleteLater();
+        if (imageKey_ == key) {
+            fullImage_ = watcher->result();
+            emit imageChanged();
+        } else if (!imageKey_.isEmpty()) {
+            // Only the most recent selection needs a full-size decode.
+            decodeImage();
+        }
+    });
+    const auto &image = result_.images.constFind(imageKey_).value();
+    watcher->setFuture(QtConcurrent::run(&NoteImage::decodeFull, image.bytes, image.mimeType));
+}
+
+QString NotePreview::imageSuffix() const
+{
+    const auto type = result_.images.value(imageKey_).mimeType;
+    if (type == "image/jpeg")
+        return "jpg";
+    if (type == "image/png")
+        return "png";
+    return type == "image/webp" ? "webp" : QString{};
+}
+
+const NotePreview::Original *NotePreview::selectedImage(const QString &key) const
+{
+    if (imageKey_ != key || fullImage_.isNull())
+        return nullptr;
+    const auto it = result_.images.constFind(key);
+    return it == result_.images.cend() ? nullptr : &it.value();
+}
+
+QString NotePreview::copyImage(const QString &key) const
+{
+    const auto *image = selectedImage(key);
+    if (!image)
+        return tr("Reopen the image before copying it.");
+    auto *clipboard = QGuiApplication::clipboard();
+    if (!clipboard)
+        return tr("The clipboard is unavailable.");
+    auto *data = new QMimeData;
+    data->setData(QString::fromLatin1(image->mimeType), image->bytes);
+    data->setImageData(fullImage_);
+    clipboard->setMimeData(data);
+    return {};
+}
+
+QString NotePreview::saveImage(const QString &key, const QUrl &file) const
+{
+    const auto *image = selectedImage(key);
+    if (!image)
+        return tr("This image is no longer open. Reopen it and try again.");
+    return TextDocument::saveOriginalImage(file, image->bytes, image->mimeType);
 }
 
 } // namespace HyprShelld

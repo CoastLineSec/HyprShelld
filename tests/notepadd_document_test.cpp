@@ -79,6 +79,61 @@ private slots:
         QCOMPARE(doc.lineEnding(), QStringLiteral("LF"));
     }
 
+    void saveOriginalImage_data()
+    {
+        QTest::addColumn<QString>("name");
+        QTest::addColumn<QByteArray>("type");
+        QTest::newRow("png") << QStringLiteral("Trip #1 – 猫.PnG") << QByteArray("image/png");
+        QTest::newRow("jpg") << QStringLiteral("photo.jpg") << QByteArray("image/jpeg");
+        QTest::newRow("jpeg") << QStringLiteral("photo.JPEG") << QByteArray("image/jpeg");
+        QTest::newRow("webp") << QStringLiteral("image.WeBp") << QByteArray("image/webp");
+    }
+
+    void saveOriginalImage()
+    {
+        QFETCH(QString, name);
+        QFETCH(QByteArray, type);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath(name);
+        const auto url = QUrl::fromLocalFile(path);
+        // The decoder validates the image. Export must preserve every byte, including NULs.
+        const auto bytes = QByteArray::fromHex("00feff0d0a01007fff");
+        const auto error = TextDocument::saveOriginalImage(url, bytes, type);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(readFile(path), bytes);
+        struct stat st{};
+        QVERIFY(!::stat(QFile::encodeName(path), &st));
+        QCOMPARE(st.st_mode & 0777, 0600U);
+        QVERIFY(!TextDocument::saveOriginalImage(url, "replacement", type).isEmpty());
+        QCOMPARE(readFile(path), bytes);
+        QCOMPARE(QDir(dir.path()).entryList(QDir::Files | QDir::Hidden), QStringList{name});
+    }
+
+    void rejectsInvalidImageTargets()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("picture.png");
+        const auto url = QUrl::fromLocalFile(path);
+        for (const auto *type : {"image/jpeg", "image/webp", "image/gif", "text/html", ""})
+            QVERIFY(!TextDocument::saveOriginalImage(url, "image", type).isEmpty());
+        QVERIFY(!TextDocument::saveOriginalImage(url, {}, "image/png").isEmpty());
+        const auto mismatch = QUrl::fromLocalFile(path + ".txt");
+        const auto error = TextDocument::saveOriginalImage(mismatch, "image", "image/png");
+        QVERIFY(error.contains(".png"));
+        QVERIFY(!QFileInfo::exists(mismatch.toLocalFile()));
+        for (const auto &bad : {QUrl("https://example.org/a.png"), QUrl("file://remote/a.png"),
+                                QUrl("file:relative.png"), QUrl(url.toString() + "?query"),
+                                QUrl::fromLocalFile(dir.path() + "/missing/picture.png")})
+            QVERIFY(!TextDocument::saveOriginalImage(bad, "image", "image/png").isEmpty());
+        QVERIFY(!QFileInfo::exists(path));
+        const auto link = dir.filePath("alias.png");
+        QVERIFY(QFile::link(path, link));
+        QVERIFY(!TextDocument::saveOriginalImage(QUrl::fromLocalFile(link), "image", "image/png").isEmpty());
+        QVERIFY(!QFileInfo::exists(path));
+    }
+
     void retainsFormat_data()
     {
         QTest::addColumn<QByteArray>("signature");
@@ -411,6 +466,9 @@ private slots:
         QVERIFY(!doc.open(QUrl::fromLocalFile(path)));
         QVERIFY(!doc.saveAs(QUrl::fromLocalFile(path), true));
         QVERIFY(!doc.saveAs(QUrl::fromLocalFile(path + "-journal")));
+        const auto picture = QUrl::fromLocalFile(recovery + "/picture.jpg");
+        QVERIFY(!TextDocument::saveOriginalImage(picture, "image", "image/jpeg").isEmpty());
+        QVERIFY(!QFileInfo::exists(picture.toLocalFile()));
         QCOMPARE(readFile(path), "private");
         QVERIFY(doc.saveAs(QUrl::fromLocalFile(recovery + "-notes")));
     }
@@ -439,6 +497,9 @@ private slots:
         QVERIFY(!doc.open(QUrl::fromLocalFile(path)));
         QVERIFY(!doc.saveAs(QUrl::fromLocalFile(path), true));
         QVERIFY(!doc.saveAs(QUrl::fromLocalFile(dir.filePath("private/new"))));
+        const auto picture = QUrl::fromLocalFile(dir.filePath("private/picture.png"));
+        QVERIFY(!TextDocument::saveOriginalImage(picture, "image", "image/png").isEmpty());
+        QVERIFY(!QFileInfo::exists(picture.toLocalFile()));
         QCOMPARE(doc.text(), QStringLiteral("unsaved"));
         QCOMPARE(readFile(path), QByteArray("private"));
     }

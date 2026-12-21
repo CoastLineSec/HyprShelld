@@ -4,9 +4,11 @@
 #include "accountsd/fastmail_note_mime.h"
 
 #include <QBuffer>
+#include <QClipboard>
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMimeData>
 #include <QPainter>
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
@@ -20,8 +22,10 @@ using namespace HyprShelld;
 namespace {
 QByteArray illustratedNote()
 {
-    QImage photo(1100, 390, QImage::Format_RGB32);
+    QImage photo(2200, 780, QImage::Format_RGB32);
+    photo.setText("Description", "Original illustration");
     QPainter painter(&photo);
+    painter.scale(2, 2);
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setPen(Qt::NoPen);
     QLinearGradient sky(0, 0, 0, 310);
@@ -191,6 +195,30 @@ class NotepaddViewTest final : public QObject {
         QTRY_VERIFY(!item("confirmNote"));
     }
 
+    void openIllustrated(const QByteArray &raw, QSignalSpy &calls)
+    {
+        auto note = Accounts::FastmailNoteMime::decode(raw);
+        QCOMPARE(note["images"].toInt(), 1);
+        note.insert("original", QString::fromLatin1(raw.toBase64()));
+        note.insert("favorite", false);
+        note.insert("readonly", false);
+        note.insert("id", "935b693b-14ff-4c65-90dc-e9e2aa98a8eb");
+        note.insert("etag", "21:54");
+        auto *sync = tabs->noteSync();
+        auto reply = [&](const QByteArray &json) {
+            QCOMPARE(calls.size(), 1);
+            sync->complete(calls.takeFirst().at(0).toULongLong(), json);
+        };
+        sync->start();
+        reply(R"([{"id":"d5c00d45-c181-40e0-aa6f-4bb06cf4a885","generation":"29252794-245c-402f-ae43-c1fb5308ec5a","label":"Fastmail · Studio","provider":"fastmail"}])");
+        reply(R"({"notes":[{"id":"935b693b-14ff-4c65-90dc-e9e2aa98a8eb","etag":"21:54"}]})");
+        reply(QJsonDocument(QJsonObject{{"note", note}}).toJson());
+        QVERIFY(sync->select("29252794-245c-402f-ae43-c1fb5308ec5a"));
+        window->resize(1024, 700);
+        click("toggleNotes");
+        click("noteRow0");
+    }
+
 private slots:
     void init()
     {
@@ -344,27 +372,8 @@ private slots:
     void fastmailOriginalPreview()
     {
         const auto raw = illustratedNote();
-        auto note = Accounts::FastmailNoteMime::decode(raw);
-        QCOMPARE(note["images"].toInt(), 1);
-        note.insert("original", QString::fromLatin1(raw.toBase64()));
-        note.insert("favorite", false);
-        note.insert("readonly", false);
-        note.insert("id", "935b693b-14ff-4c65-90dc-e9e2aa98a8eb");
-        note.insert("etag", "21:54");
-        auto *sync = tabs->noteSync();
-        QSignalSpy calls(sync, &NoteSync::requested);
-        auto reply = [&](const QByteArray &json) {
-            QCOMPARE(calls.size(), 1);
-            sync->complete(calls.takeFirst().at(0).toULongLong(), json);
-        };
-        sync->start();
-        reply(R"([{"id":"d5c00d45-c181-40e0-aa6f-4bb06cf4a885","generation":"29252794-245c-402f-ae43-c1fb5308ec5a","label":"Fastmail · Studio","provider":"fastmail"}])");
-        reply(R"({"notes":[{"id":"935b693b-14ff-4c65-90dc-e9e2aa98a8eb","etag":"21:54"}]})");
-        reply(QJsonDocument(QJsonObject{{"note", note}}).toJson());
-        QVERIFY(sync->select("29252794-245c-402f-ae43-c1fb5308ec5a"));
-        window->resize(1024, 700);
-        click("toggleNotes");
-        click("noteRow0");
+        QSignalSpy calls(tabs->noteSync(), &NoteSync::requested);
+        openIllustrated(raw, calls);
         auto *doc = tabs->current();
         const auto originalText = doc->text();
         const auto revision = doc->noteRevision();
@@ -373,7 +382,7 @@ private slots:
         QTRY_VERIFY(item("previewPicture"));
         QCOMPARE(item("previewTitle")->property("text"), "Weekend walks");
         QVERIFY(item("previewText") && item("previewText")->property("readOnly").toBool());
-        QCOMPARE(item("previewPicture")->property("picture").value<QImage>().size(), QSize(1100, 390));
+        QCOMPARE(item("previewPicture")->property("picture").value<QImage>().width(), 1600);
         QVERIFY(item("previewPicture")->height() > 100);
         QVERIFY(!item("previewPlaceholder"));
         capture("fastmail-preview.png");
@@ -431,6 +440,133 @@ private slots:
         tabs->newTab();
         QTRY_VERIFY(!view->property("dialogOpen").toBool());
         QVERIFY(!item("previewPicture"));
+    }
+
+    void embeddedImageViewer()
+    {
+        QCOMPARE(QGuiApplication::platformName(), "offscreen");
+        const auto raw = illustratedNote();
+        const auto original = Accounts::FastmailNoteMime::preview(raw);
+        QVERIFY(original && original->images.size() == 1);
+        const auto bytes = original->images.front().bytes;
+        const auto full = QImage::fromData(bytes);
+        QCOMPARE(full.size(), QSize(2200, 780));
+        QSignalSpy calls(tabs->noteSync(), &NoteSync::requested);
+        openIllustrated(raw, calls);
+        auto *doc = tabs->current();
+        doc->setText("Separate draft");
+        auto *clipboard = QGuiApplication::clipboard();
+        clipboard->setText("unchanged");
+        click("viewOriginal");
+        QTRY_VERIFY(item("enlargeImage"));
+        click("enlargeImage");
+        QVERIFY(tabs->flushNotes());
+        const auto revision = doc->noteRevision();
+        QTRY_VERIFY(item("imageActual") && item("imageActual")->isEnabled());
+        QCOMPARE(clipboard->text(), "unchanged");
+        auto *pan = item("imagePan");
+        auto *photo = item("fullNoteImage");
+        QVERIFY(pan && photo);
+        const auto fit = pan->property("factor").toReal();
+        QVERIFY(fit > 0 && fit < 1);
+        QCOMPARE(photo->property("picture").value<QImage>().size(), full.size());
+        QCOMPARE(item("imageDimensions")->property("text").toString(), "PNG  ·  2200 × 780");
+        capture("image-fit.png");
+        click("imageActual");
+        QTRY_COMPARE(pan->property("factor").toReal(), 1.);
+        QVERIFY(pan->property("contentX").toReal() > 0);
+        const auto center = pan->property("contentX").toReal();
+        pan->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Right);
+        QVERIFY(pan->property("contentX").toReal() > center);
+        click("imageZoomIn");
+        QTRY_COMPARE(pan->property("factor").toReal(), 1.25);
+        QVERIFY(photo->width() <= window->width());
+        capture("image-zoom.png");
+        click("imageZoomOut");
+        QCOMPARE(pan->property("factor").toReal(), 1.);
+        QTest::keyClick(window, Qt::Key_0, Qt::ControlModifier);
+        QTRY_COMPARE(pan->property("factor").toReal(), fit);
+        QTest::keyClick(window, Qt::Key_Equal, Qt::ControlModifier);
+        QTRY_VERIFY(pan->property("factor").toReal() > fit);
+        click("imageFit");
+        QCOMPARE(pan->property("factor").toReal(), fit);
+        const auto point = pan->mapToScene(QPointF(pan->width() * 0.65, pan->height() / 2));
+        QWheelEvent wheel(point, window->mapToGlobal(point.toPoint()), {}, QPoint(0, 120), {}, {},
+                          Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(window, &wheel);
+        QTRY_VERIFY(pan->property("factor").toReal() > fit);
+        QVERIFY(pan->property("contentX").toReal() > 0);
+        QTest::keyClick(window, Qt::Key_1, Qt::ControlModifier);
+        QTRY_COMPARE(pan->property("factor").toReal(), 1.);
+        const auto startX = pan->property("contentX").toReal();
+        const auto middle = pan->mapToScene(pan->boundingRect().center()).toPoint();
+        QTest::mousePress(window, Qt::LeftButton, {}, middle);
+        for (int i = 1; i <= 8; ++i)
+            QTest::mouseMove(window, middle - QPoint(i * 12, 0), 10);
+        QTest::mouseRelease(window, Qt::LeftButton, {}, middle - QPoint(96, 0));
+        QTRY_VERIFY(pan->property("contentX").toReal() > startX);
+        QTRY_VERIFY(!pan->property("moving").toBool());
+        QTest::mouseDClick(window, Qt::LeftButton, {}, middle, 30);
+        QTRY_COMPARE_WITH_TIMEOUT(pan->property("factor").toReal(), fit, 1000);
+
+        click("copyNoteImage");
+        QCOMPARE(clipboard->mimeData()->data("image/png"), bytes);
+        QCOMPARE(clipboard->image().size(), full.size());
+        QCOMPARE(clipboard->image().pixelColor(500, 300), full.pixelColor(500, 300));
+        QVERIFY(clipboard->image().textKeys().isEmpty());
+        QVERIFY(!clipboard->mimeData()->hasUrls());
+        clipboard->clear();
+        QTest::keyClick(window, Qt::Key_C, Qt::ControlModifier);
+        QCOMPARE(clipboard->mimeData()->data("image/png"), bytes);
+
+        auto *save = window->findChild<QObject *>("saveNoteImageDialog");
+        QVERIFY(save && save->setProperty("currentFolder", QUrl::fromLocalFile(folder.path())));
+        const auto dest = file("existing.png", "unchanged");
+        QTest::keyClick(window, Qt::Key_S, Qt::ControlModifier);
+        submitSaveDialog(save, dest);
+        QCOMPARE(read(dest), "unchanged");
+        QTRY_VERIFY(item("imageStatus") && item("imageStatus")->property("text").toString().contains("new filename"));
+        const auto path = QUrl::fromLocalFile(folder.filePath("sunrise.png"));
+        click("saveNoteImage");
+        submitSaveDialog(save, path);
+        QCOMPARE(read(path), bytes);
+        QCOMPARE(QImage(path.toLocalFile()).text("Description"), "Original illustration");
+        for (const QString style : {"fluid", "structured", "precise", "simple"}) {
+            window->setProperty("style", style);
+            window->setProperty("mode", style == "structured" || style == "simple" ? "light" : "dark");
+            window->resize(420, 340);
+            QTest::qWait(40);
+            QVERIFY(!item("imageDimensions")->property("truncated").toBool());
+            for (const auto *name : {"copyNoteImage", "saveNoteImage", "closeNoteImage", "imageZoomOut",
+                                     "imageZoomIn", "imageFit", "imageActual"}) {
+                auto *button = item(name);
+                QVERIFY2(button && QRectF({}, window->size()).contains(button->mapRectToScene(button->boundingRect())), name);
+            }
+        }
+        click("imageFit");
+        capture("image-compact.png");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!item("imagePan") && item("previewPicture"));
+        QCOMPARE(clipboard->mimeData()->data("image/png"), bytes);
+        item("enlargeImage")->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(item("imageActual") && item("imageActual")->isEnabled());
+        QCOMPARE(pan->property("manual").toReal(), 0.);
+        click("saveNoteImage");
+        QTRY_VERIFY(save->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(save, "reject"));
+        QTRY_VERIFY(!save->property("visible").toBool());
+        window->requestActivate();
+        QTRY_COMPARE(QGuiApplication::focusWindow(), window);
+        QCOMPARE(read(path), bytes);
+        click("closeNoteImage");
+        click("backToText");
+        QCOMPARE(doc->text(), "Separate draft");
+        QCOMPARE(doc->noteRevision(), revision);
+        QCOMPARE(tabs->library()->originalMessage(doc->noteId(), revision), raw);
+        QVERIFY(calls.isEmpty());
+        clipboard->clear();
     }
 
     void fastmailTextCopy()
