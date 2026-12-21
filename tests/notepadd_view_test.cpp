@@ -227,6 +227,120 @@ private slots:
         QVERIFY(tabs->current()->noteId().isEmpty());
     }
 
+    void accountNotesAndRetention()
+    {
+        const QString key = "29252794-245c-402f-ae43-c1fb5308ec5a";
+        const auto accounts = R"([{"id":"d5c00d45-c181-40e0-aa6f-4bb06cf4a885","generation":"29252794-245c-402f-ae43-c1fb5308ec5a","label":"Nextcloud · Work"}])";
+        auto *sync = tabs->noteSync();
+        QSignalSpy calls(sync, &NoteSync::requested);
+        auto reply = [&](const QByteArray &json) {
+            QCOMPARE(calls.size(), 1);
+            sync->complete(calls.takeFirst().at(0).toULongLong(), json);
+        };
+        sync->start();
+        reply(accounts);
+        reply(R"({"notes":[{"id":"41","etag":"a"}]})");
+        reply(R"({"note":{"id":"41","etag":"a","content":"Cedar Ridge","title":"Weekend walks","favorite":true,"readonly":false}})");
+        click("toggleNotes");
+        QTRY_VERIFY(item("noteCollection"));
+        QCOMPARE(tabs->library()->count(), 0);
+        auto choose = [&](const QString &name) {
+            QTRY_VERIFY(item(name));
+            auto *combo = item(name);
+            QCOMPARE(combo->property("currentIndex").toInt(), 0);
+            combo->forceActiveFocus();
+            QTest::keyClick(window, Qt::Key_Down);
+            QTRY_COMPARE(combo->property("currentIndex").toInt(), 1);
+        };
+        choose("noteCollection");
+        QCOMPARE(tabs->library()->collection(),key);
+        click("noteRow0");
+        QCOMPARE(tabs->current()->text(), "Cedar Ridge");
+        capture("nextcloud.png");
+        click("syncNow");
+        reply(accounts);
+        reply(R"({"notes":[{"id":"41","etag":"b"}]})");
+        reply(R"({"note":{"id":"41","etag":"b","content":"Lake trail","title":"Walks","favorite":true,"readonly":true}})");
+        QTRY_VERIFY(item("editor0") && item("editor0")->property("readOnly").toBool());
+        QCOMPARE(item("editor0")->property("text").toString(),"Lake trail");
+        QVERIFY(!item("deleteNote0"));
+        click("saveToNotes");
+        submitNote("local copy");
+        QCOMPARE(tabs->library()->collection(), QString{});
+        QCOMPARE(tabs->current()->text(),"Lake trail");
+        QVERIFY(!tabs->current()->lockedNote());
+        click("saveToNotes");
+        choose("noteDestination");
+        capture("choose-destination.png");
+        click("confirmNote");
+        QTRY_COMPARE(tabs->current()->collection(),key);
+        QCOMPARE(tabs->current()->syncState(),"queued");
+        capture("pending.png");
+        sync->invalidate();
+        sync->sync();
+        reply("[]");
+        QTRY_VERIFY(item("keepCollection"));
+        capture("disconnected.png");
+        click("removeCollection");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!item("confirmDetach"));
+        QCOMPARE(tabs->library()->count(),2);
+        click("keepCollection");
+        click("confirmDetach");
+        QTRY_COMPARE(tabs->library()->collection(),QString{});
+        QCOMPARE(tabs->library()->count(),3);
+        QCOMPARE(tabs->current()->collection(),QString{});
+        QVERIFY(!item("noteCollection"));
+    }
+
+    void remoteDeletionWhileCopying()
+    {
+        open(file("neighbor.txt", "private"));
+        auto *sync = tabs->noteSync();
+        QSignalSpy calls(sync, &NoteSync::requested);
+        auto reply = [&](const QByteArray &json) {
+            QCOMPARE(calls.size(), 1);
+            sync->complete(calls.takeFirst().at(0).toULongLong(), json);
+        };
+        const auto accounts = R"([{"id":"d5c00d45-c181-40e0-aa6f-4bb06cf4a885","generation":"29252794-245c-402f-ae43-c1fb5308ec5a","label":"Nextcloud"}])";
+        sync->start();
+        reply(accounts);
+        reply(R"({"notes":[{"id":"41","etag":"a"}]})");
+        reply(R"({"note":{"id":"41","etag":"a","content":"Trail","title":"Walks","favorite":false,"readonly":false}})");
+        click("toggleNotes");
+        QVERIFY(sync->select("29252794-245c-402f-ae43-c1fb5308ec5a"));
+        click("noteRow0");
+        click("saveToNotes");
+        QTRY_VERIFY(item("noteDestination"));
+        item("noteDestination")->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Down);
+        QTRY_COMPARE(item("noteDestination")->property("currentIndex").toInt(), 1);
+        sync->sync();
+        reply(accounts);
+        reply(R"({"notes":[]})");
+        reply(R"({"error":"missing"})");
+        QCOMPARE(tabs->current()->text(), "private");
+        click("confirmNote");
+        QTRY_VERIFY(item("noteDialogError"));
+        QCOMPARE(tabs->library()->count(), 0);
+        click("cancelNote");
+    }
+
+    void switchedTabWhileReplacing()
+    {
+        const auto path = file("replace.txt", "old");
+        open(file("neighbor.txt", "private"));
+        tabs->newTab();
+        type("new");
+        QVERIFY(QMetaObject::invokeMethod(view, "captureFileSource"));
+        QVERIFY(QMetaObject::invokeMethod(view, "chooseDestination", Q_ARG(QUrl, path)));
+        QTRY_VERIFY(item("confirmReplace"));
+        tabs->setCurrentIndex(0);
+        click("confirmReplace");
+        QCOMPARE(read(path), "old");
+        QVERIFY(!view->property("saveWarning").toString().isEmpty());
+    }
+
     void compactNotesAndScratchPad()
     {
         window->resize(420, 340);
@@ -460,6 +574,7 @@ private slots:
         restartEditor();
         QCOMPARE(tabs->current()->text(), draft);
         const auto copy = QUrl::fromLocalFile(folder.filePath("recovered.txt"));
+        QVERIFY(QMetaObject::invokeMethod(view, "captureFileSource"));
         QVERIFY(QMetaObject::invokeMethod(view, "chooseDestination", Q_ARG(QUrl, copy)));
         QCOMPARE(read(copy), draft.toUtf8());
         QCOMPARE(read(path), "Other edits\n");
@@ -496,6 +611,7 @@ private slots:
         QCOMPARE(read(path), "external");
         QCOMPARE(tabs->current()->text(), "myoriginal");
         const auto copy = QUrl::fromLocalFile(folder.filePath("copy.txt"));
+        QVERIFY(QMetaObject::invokeMethod(view, "captureFileSource"));
         QVERIFY(QMetaObject::invokeMethod(view, "chooseDestination", Q_ARG(QUrl, copy)));
         QCOMPARE(read(copy), "myoriginal");
         type("a");
@@ -715,10 +831,12 @@ private slots:
     {
         const auto path = file("replace.txt", "old");
         type("new");
+        QVERIFY(QMetaObject::invokeMethod(view, "captureFileSource"));
         QVERIFY(QMetaObject::invokeMethod(view, "chooseDestination", Q_ARG(QUrl, path)));
         click("cancelReplace");
         QCOMPARE(read(path), "old");
         QVERIFY(tabs->modified());
+        QVERIFY(QMetaObject::invokeMethod(view, "captureFileSource"));
         QVERIFY(QMetaObject::invokeMethod(view, "chooseDestination", Q_ARG(QUrl, path)));
         click("confirmReplace");
         QCOMPARE(read(path), "new");

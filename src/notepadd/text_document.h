@@ -24,6 +24,10 @@ class TextDocument final : public QObject {
     Q_PROPERTY(QObject *pad READ pad NOTIFY titleChanged)
     Q_PROPERTY(QString noteId READ noteId NOTIFY titleChanged)
     Q_PROPERTY(QString noteError READ noteError NOTIFY noteErrorChanged)
+    Q_PROPERTY(QString collection READ collection NOTIFY syncChanged)
+    Q_PROPERTY(QString noteRevision READ noteRevision NOTIFY syncChanged)
+    Q_PROPERTY(QString syncState READ syncState NOTIFY syncChanged)
+    Q_PROPERTY(bool lockedNote READ lockedNote NOTIFY syncChanged)
 
 public:
     explicit TextDocument(QObject *parent = nullptr) : QObject(parent) {}
@@ -36,6 +40,10 @@ public:
     bool originalChanged() const { return originalChanged_; }
     QString title() const;
     QString noteId() const { return note_.id; }
+    QString collection() const { return note_.collection; }
+    QString noteRevision() const { return note_.revision; }
+    QString syncState() const { return note_.state; }
+    bool lockedNote() const { return note_.readOnly; }
     const NoteLibrary::Note &savedNote() const { return note_; }
     void acceptNote(const NoteLibrary::Note &note);
     QString noteError() const { return noteError_; }
@@ -64,6 +72,7 @@ signals:
     void fileUrlChanged();
     void errorChanged();
     void noteErrorChanged();
+    void syncChanged();
     void lineEndingChanged();
 
 private:

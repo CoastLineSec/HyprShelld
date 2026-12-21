@@ -14,11 +14,14 @@ class NoteLibrary final : public QAbstractListModel {
     Q_PROPERTY(QString query READ query WRITE setQuery NOTIFY queryChanged)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
     Q_PROPERTY(bool available READ available NOTIFY availableChanged)
+    Q_PROPERTY(QString collection READ collection NOTIFY collectionChanged)
 
 public:
     struct Note {
         QString id, title, text, revision;
         bool pinned = false;
+        QString collection, remote, etag, state;
+        bool readOnly = false;
     };
 
     explicit NoteLibrary(QObject *parent = nullptr);
@@ -31,6 +34,8 @@ public:
     QHash<int, QByteArray> roleNames() const override;
 
     QString query() const { return query_; }
+    QString collection() const { return collection_; }
+    bool select(const QString &collection);
     void setQuery(const QString &query);
     QString error() const { return error_; }
     bool available() const { return db_ != nullptr; }
@@ -38,7 +43,7 @@ public:
     Q_INVOKABLE void clearError();
 
     std::optional<Note> read(const QString &id);
-    std::optional<Note> create(const QString &title, const QString &text);
+    std::optional<Note> create(const QString &title, const QString &text, const QString &collection = {});
     std::optional<Note> update(const Note &note);
     bool remove(const QString &id, const QString &revision);
 
@@ -47,22 +52,27 @@ signals:
     void queryChanged();
     void errorChanged();
     void availableChanged();
+    void collectionChanged();
+    void pendingChange();
 
 private:
+    friend class NoteSync;
     struct Row {
         QString id, title, preview, revision;
         bool pinned;
         qint64 updated;
+        QString state;
+        bool readOnly = false;
     };
 
     bool fail(const QString &message);
     bool refresh();
-    std::optional<Note> write(Note note, bool creating);
+    std::optional<Note> write(Note note, bool creating, bool fromServer = false);
     void replaceRow(const QString &id, const Row *replacement, const QString &text = {});
 
     sqlite3 *db_ = nullptr;
     QList<Row> rows_;
-    QString query_, error_;
+    QString query_, error_, collection_;
 };
 
 } // namespace HyprShelld

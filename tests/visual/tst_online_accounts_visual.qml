@@ -206,6 +206,7 @@ TestCase {
                 "sharing-disclosure", "sharing-pause", "sharing-unconfirmed", "sharing-backend", "sharing-storage", "sharing-active",
                 "standards-overview", "standards-choose", "email-connect", "email-separate", "email-details",
                 "files-connect", "files-nextcloud", "files-details", "service-disconnect",
+                "notes-off", "notes-consent", "notes-disconnect",
                 "v3-google-calendar", "v3-google-email", "v3-microsoft-files", "v3-fastmail-email",
                 "v3-dropbox-details", "v3-calendar-no-sharing", "v3-google-consent", "v3-microsoft-consent",
                 "v3-fastmail-consent", "v3-dropbox-choose", "v3-dropbox-review", "v3-dropbox-unavailable",
@@ -330,8 +331,23 @@ TestCase {
             window.page.icloudDriveAvailable = data.state !== "v5-icloud-unavailable";
             window.page.accounts = [iCloudDriveAccount(connected, readiness, data.rtl)];
         }
+        const notesState = data.state.startsWith("notes-");
+        if (notesState) {
+            window.page.serviceModelVersion = 6;
+            window.page.accounts = [standardsAccount("nextcloud", false, data.rtl)];
+            window.page.notepaddEnabled = true;
+            window.page.notesAccess = {enabled: data.state === "notes-disconnect", revision: "a".repeat(64)};
+        }
         waitForRendering(window.page); wait(100);
-        if (experimentalState) {
+        if (notesState) {
+            const scroll = findChild(window, "onlineAccountsScroll");
+            const card = findChild(window, "onlineAccountsNotes");
+            scroll.contentItem.contentY = card.mapToItem(scroll.contentItem.contentItem, 0, 0).y - 24;
+            if (data.state !== "notes-off") {
+                findChild(window, "onlineAccountsNotesChange").clicked();
+                tryCompare(findChild(window, "onlineAccountsNotesDialog"), "opened", true);
+            }
+        } else if (experimentalState) {
             if (data.state === "v5-icloud-details") {
                 const scroll = findChild(window, "onlineAccountsScroll");
                 const card = findChild(window, "onlineAccountsFilesService");

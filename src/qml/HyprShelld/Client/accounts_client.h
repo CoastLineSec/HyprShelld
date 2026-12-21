@@ -33,6 +33,10 @@ class AccountsClient final : public QObject {
     Q_PROPERTY(QVariantMap driveAccess READ driveAccess NOTIFY driveAccessChanged)
     Q_PROPERTY(bool savingDriveAccess READ savingDriveAccess NOTIFY driveAccessChanged)
     Q_PROPERTY(QString driveAccessError READ driveAccessError NOTIFY driveAccessChanged)
+    Q_PROPERTY(QString notesAccountId READ notesAccountId WRITE setNotesAccountId NOTIFY notesAccessChanged)
+    Q_PROPERTY(QVariantMap notesAccess READ notesAccess NOTIFY notesAccessChanged)
+    Q_PROPERTY(bool savingNotesAccess READ savingNotesAccess NOTIFY notesAccessChanged)
+    Q_PROPERTY(QString notesAccessError READ notesAccessError NOTIFY notesAccessChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY changed)
     Q_PROPERTY(QString notice READ notice NOTIFY changed)
     Q_PROPERTY(QString operation READ operation NOTIFY changed)
@@ -63,6 +67,12 @@ public:
     bool savingDriveAccess() const { return savingDriveAccess_; }
     QString driveAccessError() const { return driveAccessError_; }
     Q_INVOKABLE void setDriveVisible(const QString &accountId, const QString &revision, bool enabled);
+    QString notesAccountId() const { return notesAccountId_; }
+    void setNotesAccountId(const QString &accountId);
+    QVariantMap notesAccess() const { return notesAccess_; }
+    bool savingNotesAccess() const { return savingNotesAccess_; }
+    QString notesAccessError() const { return notesAccessError_; }
+    Q_INVOKABLE void setNotesEnabled(const QString &accountId, const QString &revision, bool enabled);
     // Native-only, validated non-secret EDS descriptors. Not a credential API.
     QVariantList calendarSources() const { return calendarSources_; }
     QString errorMessage() const { return error_; }
@@ -118,8 +128,10 @@ public:
 signals:
     void changed();
     void driveAccessChanged();
+    void notesAccessChanged();
 private slots:
     void refreshDriveAccess();
+    void refreshNotesAccess(bool changeFailed = false);
     void snapshotChanged(const QString &json, const QDBusMessage &message);
     void authorizationRequired(const QString &requestId, const QString &url, const QDBusMessage &message);
     void icloudDriveChallengeRequired(const QString &requestId, const QString &challenge,
@@ -129,6 +141,8 @@ private slots:
 private:
     bool acceptSnapshot(const QString &json);
     void refreshSnapshot(bool preserveError);
+    void clearNotesAccess();
+    bool selectedNotesIdentity() const;
     bool canOperate() const;
     bool hasAccount(const QString &id, bool allowPendingRemoval, const QString &provider = {}) const;
     void beginOperation(const QString &operation, const QString &method, QVariantList args, const QString &provider = {});
@@ -162,6 +176,11 @@ private:
     bool savingDriveAccess_ = false;
     QString driveAccessError_;
     QVariantMap driveAccess_;
+    QString notesAccountId_;
+    quint64 notesObservation_ = 0;
+    bool savingNotesAccess_ = false;
+    QString notesAccessError_;
+    QVariantMap notesAccess_;
     QVariantList calendarSources_;
     QString requestId_;
     QString operation_;

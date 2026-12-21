@@ -14,18 +14,21 @@ FocusScope {
     readonly property var pad: note.pad
     readonly property bool savedNote: !!note.noteId
     readonly property bool canSaveToNotes: pad ? pad.hasText && !pad.conflict
-        : savedNote ? !!note.noteError : !!note.text.length
+        : savedNote ? !!note.noteError || tabs.noteSync.collections.length > 1 : !!note.text.length
     property bool notesVisible: false
     readonly property bool compactNotes: notesVisible && width < 724
     property string saveRevision: ""
+    property var saveSource: null
+    property string saveWarning: ""
     property bool pendingPadSave: false
     readonly property var page: pages.count > tabs.currentIndex ? pages.itemAt(tabs.currentIndex) : null
     readonly property var editor: page?.editor ?? null
     readonly property bool coding: page?.codeMode ?? false
     readonly property bool dialogOpen: ask.visible || replace.visible || openDialog.visible || saveDialog.visible
         || preferences.visible || confirmPad.visible || padUnsaved.visible || jump.visible || options.visible || noteDialog.visible
+        || detachDialog.visible
     readonly property bool ready: enabled && !dialogOpen && !compactNotes
-    readonly property string message: tabs.error || note.error
+    readonly property string message: saveWarning || tabs.error || note.error
     property bool wordWrap: true
     property bool finding: false
     property bool notFound: false
@@ -172,6 +175,7 @@ FocusScope {
     }
 
     function cancelClose() {
+        saveSource = null;
         closeMode = EditorView.None;
         Qt.callLater(focusEditor);
     }
@@ -186,14 +190,21 @@ FocusScope {
         cancelClose();
     }
 
+    function captureFileSource() {
+        // A remote deletion can close the source tab while a picker is open.
+        saveSource = { document: note, text: note.text };
+        saveRevision = pad && pad.flush() ? pad.revision : "";
+    }
+
     function save(copy) {
+        saveWarning = "";
         tabs.clearError();
         if (pad && !pad.hasText && !pad.pending)
             return;
         if (!copy && savedNote) {
             finishSave(tabs.flushNotes(tabs.currentIndex));
         } else if (copy || note.originalChanged || !note.fileUrl.toString()) {
-            saveRevision = pad && pad.flush() ? pad.revision : "";
+            captureFileSource();
             saveDialog.selectedFile = note.originalChanged ? "" : note.fileUrl;
             saveDialog.open();
         } else {
@@ -206,7 +217,18 @@ FocusScope {
         if (tabs.exists(url) && url.toString() !== note.fileUrl.toString())
             replace.open();
         else
-            finishSave(tabs.saveAs(url, false, saveRevision));
+            saveFile(false);
+    }
+
+    function saveFile(overwrite: bool) {
+        const source = saveSource;
+        saveSource = null;
+        if (!source || note !== source.document || (!pad && note.text !== source.text)) {
+            saveWarning = qsTr("The source changed. Review the note and choose Save As again.");
+            cancelClose();
+            return;
+        }
+        finishSave(tabs.saveAs(destination, overwrite, saveRevision));
     }
 
     function showFind() {
@@ -278,6 +300,52 @@ FocusScope {
             }
         }
         onClosed: if (root.compactNotes) Qt.callLater(sidebar.focusSearch); else Qt.callLater(root.focusEditor)
+    }
+
+    ShellAppDialog {
+        id: detachDialog
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(414, root.width - 24)
+        property string key: ""
+        property string label: ""
+        property bool remove: false
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape
+        title: remove ? qsTr("Remove local copies?") : qsTr("Keep notes locally?")
+        onOpened: cancelDetach.forceActiveFocus()
+        contentItem: ColumnLayout {
+            spacing: 14
+            Label {
+                Layout.fillWidth: true
+                text: detachDialog.label
+                elide: Text.ElideMiddle
+                textFormat: Text.PlainText
+                color: ShellTheme.onSurface
+            }
+            Label {
+                Layout.fillWidth: true
+                text: detachDialog.remove
+                    ? qsTr("All cached notes for this connection, including unsent changes, will be removed permanently. Nextcloud stays unchanged.")
+                    : qsTr("Move the cached notes and pending edits to On This Computer. Pending deletions will be canceled.")
+                wrapMode: Text.Wrap
+                color: ShellTheme.onSurfaceMuted
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                ShellButton { id: cancelDetach; text: qsTr("Cancel"); onClicked: detachDialog.reject() }
+                ShellButton {
+                    objectName: "confirmDetach"
+                    text: detachDialog.remove ? qsTr("Remove Copies") : qsTr("Keep Locally")
+                    onClicked: {
+                        if (root.tabs.noteSync.detach(detachDialog.key, detachDialog.remove))
+                            sidebar.resetSearch();
+                        detachDialog.close();
+                    }
+                }
+            }
+        }
     }
 
     FileDialog {
@@ -573,7 +641,7 @@ FocusScope {
                     objectName: "confirmReplace"
                     text: qsTr("Replace")
                     highlighted: true
-                    onClicked: { replace.close(); root.finishSave(root.tabs.saveAs(root.destination, true, root.saveRevision)); }
+                    onClicked: { replace.close(); root.saveFile(true); }
                 }
             }
         }
@@ -598,6 +666,13 @@ FocusScope {
         width: root.compactNotes ? parent.width - 2 * anchors.margins : implicitWidth
         visible: root.notesVisible
         library: root.tabs.library
+        sync: root.tabs.noteSync
+        onDisconnectRequested: (key, label, remove) => {
+            detachDialog.key = key;
+            detachDialog.label = label;
+            detachDialog.remove = remove;
+            detachDialog.open();
+        }
         currentId: root.note.noteId
         canSave: root.canSaveToNotes
         onDismissRequested: root.hideNotes()
@@ -735,7 +810,9 @@ FocusScope {
                         onClicked: root.selectTab(tab.index)
                         Accessible.name: tab.note.title
                         ToolTip.visible: hovered && (!!tab.note.noteId || !!tab.note.fileUrl.toString())
-                        ToolTip.text: tab.note.noteId ? qsTr("Notes · On This Computer") : tab.note.fileUrl.toString()
+                        ToolTip.text: tab.note.noteId
+                            ? qsTr("Notes · %1").arg(root.tabs.noteSync.collections.find(c => c.id === tab.note.collection)?.label ?? "")
+                            : tab.note.fileUrl.toString()
                         ToolTip.delay: 500
                         contentItem: RowLayout {
                             spacing: 8
@@ -806,6 +883,18 @@ FocusScope {
         }
 
         RowLayout {
+            visible: !!root.tabs.noteSync.notice
+            Label {
+                Layout.fillWidth: true
+                text: root.tabs.noteSync.notice
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: ShellTheme.accentText
+            }
+            Tool { text: "×"; hint: qsTr("Dismiss"); onClicked: root.tabs.noteSync.dismiss() }
+        }
+
+        RowLayout {
             id: feedback
             readonly property string storageError: root.pad ? root.pad.error
                 : root.savedNote ? root.note.noteError : root.tabs.recoveryError
@@ -819,7 +908,12 @@ FocusScope {
                 color: root.message || feedback.storageError ? ShellTheme.error : ShellTheme.accentText
                 wrapMode: Text.Wrap
             }
-            Tool { visible: root.message.length > 0; text: "×"; hint: qsTr("Dismiss"); onClicked: root.tabs.clearError() }
+            Tool {
+                visible: root.message.length > 0
+                text: "×"
+                hint: qsTr("Dismiss")
+                onClicked: { root.saveWarning = ""; root.tabs.clearError(); }
+            }
             Tool {
                 objectName: "retryRecovery"
                 visible: feedback.recoveryFailed
@@ -900,7 +994,12 @@ FocusScope {
                 objectName: "noteStatus"
                 visible: root.savedNote
                 color: root.note.noteError ? ShellTheme.error : ShellTheme.accentText
-                text: root.note.modified ? (root.note.noteError ? qsTr("Unsaved") : qsTr("Saving…")) : qsTr("Saved locally")
+                text: root.note.modified ? (root.note.noteError ? qsTr("Unsaved") : qsTr("Saving…"))
+                    : !root.note.collection ? qsTr("Saved locally")
+                    : root.tabs.noteSync.collections.some(c => c.id === root.note.collection && c.disconnected) ? qsTr("Disconnected")
+                    : root.note.lockedNote ? qsTr("Read-only")
+                    : root.note.syncState === "uncertain" ? qsTr("Unconfirmed")
+                    : root.note.syncState === "queued" ? qsTr("Pending sync") : qsTr("Nextcloud")
             }
             Status {
                 objectName: "draftStatus"

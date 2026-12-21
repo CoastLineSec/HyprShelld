@@ -1230,6 +1230,7 @@ std::pair<StoreStatus, QByteArray> readRegistry(int directory, const char *name,
 }
 
 constexpr qsizetype maximumDriveGrantsBytes = 32 * 1024;
+constexpr qsizetype maximumNoteGrantsBytes = 32 * 1024;
 constexpr qsizetype maximumContactsBytes = 8 * 1024 * 1024;
 
 StoreResult readDirectory(int directory)
@@ -2404,5 +2405,24 @@ StoreStatus AccountStore::saveDriveGrants(const QByteArray &bytes) const
     const auto status = readRegistry(directory.fd, "drives.json", maximumDriveGrantsBytes).first;
     if (status != StoreStatus::Ready) return status;
     return writeRegistry(directory.fd, QStringLiteral("drives.json"), bytes);
+}
+
+std::pair<StoreStatus, QByteArray> AccountStore::loadNoteGrants() const
+{
+    Directory directory;
+    openDirectory(path_, false, directory);
+    if (directory.status != StoreStatus::Ready || directory.absent) return {directory.status, {}};
+    return readRegistry(directory.fd, "notes.json", maximumNoteGrantsBytes);
+}
+
+StoreStatus AccountStore::saveNoteGrants(const QByteArray &bytes) const
+{
+    if (bytes.isEmpty() || bytes.size() > maximumNoteGrantsBytes) return StoreStatus::Invalid;
+    Directory directory;
+    openDirectory(path_, true, directory);
+    if (directory.status != StoreStatus::Ready) return directory.status;
+    const auto status = readRegistry(directory.fd, "notes.json", maximumNoteGrantsBytes).first;
+    if (status != StoreStatus::Ready) return status;
+    return writeRegistry(directory.fd, QStringLiteral("notes.json"), bytes);
 }
 } // namespace HyprShelld::Accounts

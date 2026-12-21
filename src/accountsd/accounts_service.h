@@ -60,6 +60,7 @@ public:
     // Private in-process handoff to the AF_UNIX lease server. This snapshot
     // contains no credential bytes; the lease resolver separately reads the
     // exact authorized generation from Secret Service.
+    bool credentialLeaseReady() const { return storeReady_; }
     Accounts::AccountSnapshot credentialLeaseSnapshot() const;
     Accounts::AccountSnapshot emailCredentialLeaseSnapshot() const { return credentialLeaseSnapshot(); }
     using DriveRenewal = std::function<void(const Accounts::AccountSnapshot &, const Accounts::AccountSnapshot &,

@@ -9,8 +9,12 @@ FocusScope {
     id: root
 
     required property var library
+    required property var sync
     required property string currentId
     required property bool canSave
+    readonly property bool multiple: sync.collections.length > 1
+    readonly property var selected: sync.collections.find(c => c.id === library.collection)
+    readonly property bool disconnected: !!selected?.disconnected
 
     signal openRequested(string noteId)
     signal newRequested()
@@ -19,6 +23,7 @@ FocusScope {
     signal pinRequested(string noteId, bool pinned, string revision)
     signal deleteRequested(string noteId, string title, string revision)
     signal dismissRequested()
+    signal disconnectRequested(string key, string name, bool remove)
 
     objectName: "notesSidebar"
     implicitWidth: 260
@@ -87,6 +92,7 @@ FocusScope {
 
         RowLayout {
             Label {
+                visible: !root.multiple
                 Layout.fillWidth: true
                 Layout.leftMargin: 4
                 text: qsTr("On This Computer")
@@ -95,6 +101,21 @@ FocusScope {
                 font.weight: Font.DemiBold
                 Accessible.role: Accessible.Heading
                 elide: Text.ElideRight
+            }
+            ShellComboBox {
+                id: picker
+                objectName: "noteCollection"
+                visible: root.multiple
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Accessible.name: qsTr("Note collection")
+                model: root.sync.collections
+                textRole: "label"
+                currentIndex: root.sync.collections.findIndex(c => c.id === root.library.collection)
+                onActivated: index => {
+                    root.resetSearch();
+                    root.sync.select(model[index].id);
+                }
             }
             ShellToolButton {
                 objectName: "closeNotes"
@@ -108,7 +129,41 @@ FocusScope {
         }
 
         RowLayout {
-            visible: root.library.available
+            visible: !!root.library.collection && !root.disconnected
+            Label {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                objectName: "syncStatus"
+                text: root.sync.status
+                color: ShellTheme.onSurfaceMuted
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
+            NoteAction {
+                objectName: "syncNow"
+                text: qsTr("Sync")
+                Layout.fillWidth: false
+                enabled: !root.sync.busy
+                onClicked: root.sync.sync()
+            }
+        }
+
+        RowLayout {
+            visible: root.disconnected
+            NoteAction {
+                objectName: "keepCollection"
+                text: qsTr("Keep Locally")
+                onClicked: root.disconnectRequested(root.selected.id, root.selected.label, false)
+            }
+            NoteAction {
+                objectName: "removeCollection"
+                text: qsTr("Remove Copies")
+                onClicked: root.disconnectRequested(root.selected.id, root.selected.label, true)
+            }
+        }
+
+        RowLayout {
+            visible: root.library.available && !root.disconnected
             spacing: ControlMetrics.panelGap
             ShellButton {
                 objectName: "newNote"
@@ -198,6 +253,8 @@ FocusScope {
                 required property string title
                 required property string preview
                 required property bool pinned
+                required property bool lockedNote
+                required property string syncState
                 required property string revision
                 required property real updated
 
@@ -232,7 +289,10 @@ FocusScope {
                             font.weight: Font.DemiBold
                         }
                         Label {
-                            text: Qt.formatDate(new Date(row.updated), Locale.ShortFormat)
+                            text: row.lockedNote ? qsTr("Read-only")
+                                : row.syncState === "uncertain" ? qsTr("Unconfirmed")
+                                : row.syncState === "queued" ? qsTr("Pending")
+                                : Qt.formatDate(new Date(row.updated), Locale.ShortFormat)
                             color: ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.onSurfaceMuted
                             font.pixelSize: 11
                         }
@@ -247,9 +307,11 @@ FocusScope {
                         font.pixelSize: 13
                     }
                     RowLayout {
+                        visible: !row.lockedNote && !root.disconnected
                         spacing: 2
                         NoteAction {
                             id: pin
+                            visible: row.syncState !== "uncertain"
                             KeyNavigation.tab: rename
                             objectName: "pinNote" + row.index
                             text: row.pinned ? qsTr("Unpin") : qsTr("Pin")
@@ -259,6 +321,7 @@ FocusScope {
                         }
                         NoteAction {
                             id: rename
+                            visible: row.syncState !== "uncertain"
                             KeyNavigation.tab: remove
                             objectName: "renameNote" + row.index
                             text: qsTr("Rename")
@@ -267,10 +330,18 @@ FocusScope {
                         }
                         NoteAction {
                             id: remove
+                            visible: row.syncState !== "uncertain"
                             objectName: "deleteNote" + row.index
                             text: qsTr("Delete")
                             Accessible.name: qsTr("Delete %1").arg(row.title)
                             onClicked: root.deleteRequested(row.noteId, row.title, row.revision)
+                        }
+                        NoteAction {
+                            objectName: "keepUnconfirmed" + row.index
+                            visible: row.syncState === "uncertain"
+                            enabled: !root.sync.busy
+                            text: qsTr("Keep Locally")
+                            onClicked: if (root.sync.keepUncertain(row.noteId, row.revision)) root.sync.select("")
                         }
                     }
                 }

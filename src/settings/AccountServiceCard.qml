@@ -121,6 +121,16 @@ Frame {
                             context.moveTo(2, 7); context.lineTo(5, 7);
                             context.moveTo(2, 15); context.lineTo(5, 15);
                             context.stroke();
+                        } else if (kind === "notes") {
+                            context.beginPath();
+                            context.moveTo(4, 3); context.lineTo(18, 3);
+                            context.lineTo(18, 14); context.lineTo(13, 19);
+                            context.lineTo(4, 19); context.closePath();
+                            context.moveTo(13, 19); context.lineTo(13, 14);
+                            context.lineTo(18, 14);
+                            context.moveTo(7, 7); context.lineTo(15, 7);
+                            context.moveTo(7, 11); context.lineTo(12, 11);
+                            context.stroke();
                         } else if (kind === "files") {
                             context.beginPath();
                             context.moveTo(2.5, 7); context.lineTo(8.5, 7);

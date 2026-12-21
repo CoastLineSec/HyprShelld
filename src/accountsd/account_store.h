@@ -304,6 +304,8 @@ public:
     StoreStatus saveContacts(const QByteArray &bytes) const;
     std::pair<StoreStatus, QByteArray> loadDriveGrants() const;
     StoreStatus saveDriveGrants(const QByteArray &bytes) const;
+    std::pair<StoreStatus, QByteArray> loadNoteGrants() const;
+    StoreStatus saveNoteGrants(const QByteArray &bytes) const;
     QString path() const { return path_; }
 
 private:

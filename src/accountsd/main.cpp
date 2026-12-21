@@ -1,6 +1,7 @@
 #include "accounts_service.h"
 #include "contact_accounts_service.h"
 #include "drive_accounts.h"
+#include "note_accounts.h"
 #include "accounts1_adaptor.h"
 #include "email_credential_lease_server.h"
 #include <QCoreApplication>
@@ -29,6 +30,11 @@ int main(int argc, char **argv) {
     HyprShelld::Accounts::DriveAccountsService drives(
         bus, HyprShelld::Accounts::AccountStore::defaultPath(), service);
     if (!bus.registerObject(QStringLiteral("/org/hyprshelld/Accounts1/Files"), &drives,
+                            QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals))
+        return 1;
+    HyprShelld::Accounts::NoteAccountsService notes(
+        bus, HyprShelld::Accounts::AccountStore::defaultPath(), service, vault);
+    if (!bus.registerObject(QStringLiteral("/org/hyprshelld/Accounts1/Notes"), &notes,
                             QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals))
         return 1;
     const Accounts1Adaptor adaptor(&service);

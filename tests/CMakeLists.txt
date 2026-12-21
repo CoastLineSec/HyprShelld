@@ -15,7 +15,14 @@ if(HYPRSHELLD_BUILD_WORKER_QUALIFICATION)
         "${CMAKE_CURRENT_SOURCE_DIR}/worker-sandbox/test_worker_controller.py")
 endif()
 
-foreach(accounts_test IN ITEMS account_store accounts_provider accounts_service google_crypto google_callback google_provider microsoft_crypto microsoft_provider fastmail_provider dropbox_provider caldav_provider mail_probe webdav_provider proton_bridge_companion proton_drive_companion icloud_drive_adapter)
+qt_add_executable(hyprshelld-note-accounts-test note_accounts_test.cpp)
+target_link_libraries(hyprshelld-note-accounts-test PRIVATE hyprshelld-accounts-core Qt6::Test)
+add_test(NAME note-accounts COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- "$<TARGET_FILE:hyprshelld-note-accounts-test>")
+set_tests_properties(note-accounts PROPERTIES TIMEOUT 30 ENVIRONMENT "HYPRSHELLD_NOTES_PRIVATE_BUS=1")
+
+foreach(accounts_test IN ITEMS account_store accounts_provider nextcloud_notes_provider accounts_service google_crypto google_callback google_provider microsoft_crypto microsoft_provider fastmail_provider dropbox_provider caldav_provider mail_probe webdav_provider proton_bridge_companion proton_drive_companion icloud_drive_adapter)
     string(REPLACE "_" "-" accounts_test_name "${accounts_test}")
     qt_add_executable(hyprshelld-${accounts_test_name}-test ${accounts_test}_test.cpp)
     target_link_libraries(hyprshelld-${accounts_test_name}-test PRIVATE hyprshelld-accounts-core Qt6::Test)
@@ -4651,6 +4658,11 @@ qt_add_executable(hyprshelld-notepadd-library-test notepadd_library_test.cpp)
 target_link_libraries(hyprshelld-notepadd-library-test PRIVATE hyprshelld-notepadd-core Qt6::Gui Qt6::Test SQLite3::SQLite3)
 add_test(NAME notepadd-library COMMAND hyprshelld-notepadd-library-test)
 set_tests_properties(notepadd-library PROPERTIES TIMEOUT 40)
+
+qt_add_executable(hyprshelld-notepadd-sync-test notepadd_sync_test.cpp)
+target_link_libraries(hyprshelld-notepadd-sync-test PRIVATE hyprshelld-notepadd-core Qt6::Test SQLite3::SQLite3)
+add_test(NAME notepadd-sync COMMAND hyprshelld-notepadd-sync-test)
+set_tests_properties(notepadd-sync PROPERTIES TIMEOUT 40 ENVIRONMENT "QT_FATAL_WARNINGS=1")
 
 foreach(feature IN ITEMS indent highlighter)
     qt_add_executable(hyprshelld-notepadd-${feature}-test notepadd_${feature}_test.cpp)

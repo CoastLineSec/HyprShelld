@@ -30,7 +30,7 @@ already installed, open [Settings basics](settings.md) or choose a topic below.
 - [Time](time.md) — set the clock and time zone, choose personal and system
   formats, and share the 12-hour or 24-hour choice with compatible apps.
 - [Online Accounts](online-accounts.md) — connect provider accounts and manage
-  independent Calendar, Email and WebDAV Files access securely.
+  separate access for Calendar, Email, WebDAV Files and Nextcloud Notes.
 - [Lock & Login](lock-login.md) — a coordinated layout, background treatment,
   shared typography, manual/automatic locking and optional public login appearance.
 - [Searchd](launcher.md) — Full launcher and Search bar, applications,
@@ -73,7 +73,7 @@ packages, add a compatible widget to the bar, and update or remove it.
 
 ### Applications
 
-- [Notepadd](notepadd.md) — edit text and code, recover drafts and keep searchable local notes.
+- [Notepadd](notepadd.md) — edit text and code, recover drafts, keep local notes or sync with Nextcloud.
 - [Files](files.md) — browse folders, copy paths, rename groups of files, move items and resolve transfer conflicts.
 - [Calendard](calendard.md) — local and connected calendars, event editing and
   preferences, with optional enablement and shared desktop appearance.

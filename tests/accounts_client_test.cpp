@@ -313,6 +313,10 @@ public:
     int snapshotCalls = 0;
     QByteArray driveStatus;
     QVariantList driveMutation;
+    QByteArray notesStatus;
+    int notesReads = 0;
+    QVariantList notesMutation;
+    bool acceptNotes = false;
     QStringList methods;
     QString requestId;
     QString owner;
@@ -341,6 +345,18 @@ public:
         signal.setArguments({requestId, code, accountId}); return bus.send(signal);
     }
     bool handleMessage(const QDBusMessage &message, const QDBusConnection &bus) override {
+        if (message.interface() == "org.hyprshelld.Accounts.Notes1") {
+            if (message.member() == "Status") {
+                ++notesReads;
+                bus.send(message.createReply(QVariantList{notesStatus}));
+                return true;
+            }
+            if (message.member() == "SetEnabled") {
+                notesMutation = message.arguments();
+                bus.send(message.createReply(QVariantList{acceptNotes}));
+                return true;
+            }
+        }
         if (message.interface() == "org.hyprshelld.Accounts.Files1") {
             if (message.member() == "Status") {
                 bus.send(message.createReply(QVariantList{driveStatus}));
@@ -499,6 +515,87 @@ private slots:
         QVERIFY(client.available());
         QCOMPARE(client.serviceModelVersion(), 6);
         server_.unregisterObject(path + "/Files");
+    }
+    void notesAccessRequiresAnExplicitNextcloudSelection()
+    {
+        const QString revision(64, 'a');
+        const QString updated(64, 'b');
+        const auto status = [](bool enabled, const QString &version) {
+            return encoded({{accountId, QJsonObject{{"enabled", enabled}, {"revision", version}}}}).toUtf8();
+        };
+        service_.current = v2Snapshot({v2Account("nextcloud", false)});
+        service_.notesStatus = status(false, revision);
+        QVERIFY(server_.registerVirtualObject(path + "/Notes", &service_));
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true);
+        QTRY_VERIFY(client.available());
+        QCOMPARE(service_.notesReads, 0);
+        client.setNotesAccountId(accountId);
+        QTRY_COMPARE(client.notesAccess().value("revision").toString(), revision);
+        QVERIFY(!client.notesAccess().value("enabled").toBool());
+        QVERIFY(client.accounts().first().toMap().value("files").isNull());
+        client.setNotesEnabled(accountId, "stale", true);
+        client.setNotesEnabled(accountId, revision, false);
+        client.setNotesEnabled("other", revision, true);
+        QVERIFY(!client.savingNotesAccess());
+        QVERIFY(service_.notesMutation.isEmpty());
+
+        client.setNotesEnabled(accountId, revision, true);
+        QVERIFY(client.savingNotesAccess());
+        QTRY_VERIFY(!client.notesAccessError().isEmpty());
+        QTRY_COMPARE(client.notesAccess().value("revision").toString(), revision);
+        QCOMPARE(service_.notesMutation, (QVariantList{accountId, revision, true}));
+        QVERIFY(!client.notesAccess().value("enabled").toBool());
+        service_.acceptNotes = true;
+        service_.notesStatus = status(true, updated);
+        client.setNotesEnabled(accountId, revision, true);
+        QTRY_COMPARE(client.notesAccess().value("revision").toString(), updated);
+        QVERIFY(client.notesAccess().value("enabled").toBool());
+        QVERIFY(client.notesAccessError().isEmpty());
+        QVERIFY(service_.methods.isEmpty());
+        QVERIFY(opened_.isEmpty());
+
+        auto signal = QDBusMessage::createSignal(path + "/Notes", "org.hyprshelld.Accounts.Notes1", "Changed");
+        service_.notesStatus = status(false, revision);
+        QVERIFY(server_.send(signal));
+        QTRY_COMPARE(client.notesAccess().value("revision").toString(), revision);
+        service_.current = googleSnapshot();
+        QVERIFY(service_.publish(server_));
+        QTRY_VERIFY(client.notesAccess().isEmpty());
+        client.setNotesEnabled(accountId, revision, true);
+        QVERIFY(!client.savingNotesAccess());
+        service_.current = calendarSnapshot({calendarAccount("nextcloud")});
+        QVERIFY(service_.publish(server_));
+        QTRY_VERIFY(client.accounts().first().toMap().value("calendarOnly").toBool());
+        QVERIFY(client.available());
+        QVERIFY(client.notesAccess().isEmpty());
+        service_.current = snapshot();
+        QVERIFY(service_.publish(server_));
+        QTRY_VERIFY(!client.notesAccess().isEmpty());
+        client.setActive(false);
+        QVERIFY(client.notesAccess().isEmpty());
+        server_.unregisterObject(path + "/Notes");
+    }
+
+    void malformedNotesPermissionNeverEnablesAccessOrInvalidatesAccounts()
+    {
+        const QString revision(64, 'a');
+        service_.notesStatus = encoded({{accountId, QJsonObject{{"enabled", true}, {"revision", revision}}}}).toUtf8();
+        QVERIFY(server_.registerVirtualObject(path + "/Notes", &service_));
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setNotesAccountId(accountId);
+        client.setActive(true);
+        QTRY_VERIFY(client.notesAccess().value("enabled").toBool());
+        service_.notesStatus = encoded({{accountId, QJsonObject{{"enabled", true}, {"revision", revision},
+                                                                {"password", "PRIVATE_SENTINEL"}}}}).toUtf8();
+        client.refresh();
+        QTRY_VERIFY(client.notesAccess().isEmpty());
+        client.setNotesEnabled(accountId, revision, false);
+        QVERIFY(!client.savingNotesAccess());
+        QVERIFY(client.available());
+        QVERIFY(client.errorMessage().isEmpty());
+        QVERIFY(service_.notesMutation.isEmpty());
+        server_.unregisterObject(path + "/Notes");
     }
     void emailConsumerV6IsStrictProjectedAndDispatchesOnlyPolicy() {
         service_.current = v6Snapshot();
@@ -1372,6 +1469,7 @@ private slots:
     }
     void init() {
         service_.current = snapshot(); service_.snapshotCalls = 0; service_.methods.clear();
+        service_.notesStatus.clear(); service_.notesReads = 0; service_.notesMutation.clear(); service_.acceptNotes = false;
         service_.requestId.clear(); service_.owner.clear(); service_.args.clear();
         service_.earlyAuthorization = false; service_.cancellationAccepted = true; service_.cancellationCompletes = true;
         service_.challengeBeforeSubmitReply = false;

@@ -9,7 +9,7 @@ their sign-in state with their companion. You can connect several accounts,
 including accounts on different Nextcloud servers.
 
 Choose a provider card, then choose the service you want and review its access
-before connecting. Account identity, Calendar, Email, Files and Contacts have
+before connecting. Account identity, Calendar, Email, Files, Contacts and Notes have
 independent permissions. For [Contacts](#connect-an-address-book), use the
 separate address book setup below.
 
@@ -28,7 +28,8 @@ separate address book setup below.
 | Proton | Proton Calendar is not connected. | Link a separately signed-in, official Proton Mail Bridge installation. | Link an existing session in the official Proton Drive CLI. |
 
 Each saved account has separate **Calendar**, **Email** and **Files** service
-cards. Compatible accounts also have a **Contacts** card.
+cards. Compatible accounts also have a **Contacts** card. Saved Nextcloud
+accounts offer a separate [Notes control](#turn-on-nextcloud-notes).
 These cards distinguish what the provider offers from what this build
 implements, what you authorized, whether the connection was checked, and
 whether an application is using it. A successful account sign-in is therefore
@@ -76,6 +77,7 @@ HyprShelld cloud account.
 | Contacts | [Contactsd](contactsd.md) syncs saved Google contacts, Microsoft contact folders and selected Fastmail, Nextcloud, iCloud, mailbox.org, Synology and custom CardDAV books. Writable books accept offline edits. | Approve suggestions separately for each Emaild sending profile and address book. |
 | Shared CalDAV calendars | Calendard and compatible Evolution Data Server clients can use the exact managed calendar sources after you enable sharing. | Google and Microsoft provider-API calendars are connected but are not yet published to an event-sync consumer. |
 | Email | Enable Emaild separately. Manual refreshes and optional [scheduled inbox checks](emaild.md#schedule-inbox-checks) support IMAP, Proton Mail Bridge, Gmail API, Graph Mail and Fastmail JMAP. [All Inboxes, All Sent and All Trash](emaild.md#check-your-inbox) combine mail across accounts. [Search synced mail](emaild.md#search-synced-mail) checks saved headers and cached text locally. You can [mark messages as read or unread and manage stars](emaild.md#mark-messages-and-manage-stars) individually or in batches. You can also [archive, move and restore messages](emaild.md#organize-messages). | Emaild loads formatted mail on demand with a plain-text fallback and keeps a bounded [offline copy](emaild.md#read-a-message). Remote content stays blocked. You can [download and save received attachments](emaild.md#download-received-attachments) on demand. [Replies and forwards](emaild.md#reply-or-forward-a-message) stay in the selected account’s local drafts. [Default From addresses](emaild.md#choose-a-from-address) are available for Gmail and Fastmail JMAP. Browser-connected Gmail, Microsoft and Fastmail JMAP accounts can [send a confirmed message](emaild.md#send-a-message) and sync its Sent copy. [Send with SMTP](emaild.md#send-with-smtp) using a verified outgoing email address on IMAP/SMTP or Proton Mail Bridge accounts. |
+| Notes | [Notepadd](notepadd.md#sync-with-nextcloud) keeps an offline copy for each enabled Nextcloud connection. | Choose **Turn on Notes…** for each account. Scratch Pad stays local. |
 | Files | The connection check validates only the provider resource or WebDAV root described on its service card. | Enable **Show in Files** separately for each supported drive. The [Files application](files.md) lists folders when you open the drive. |
 | Experimental iCloud Drive | No file access is published. The current adapter validates only its protected service session. | Root discovery, listing, download and every write operation need separate qualification before a Files consumer may offer them. |
 
@@ -275,6 +277,25 @@ calendars**. HyprShelld uses its retained app password to discover the server's
 calendar home and calendars. No second password or browser sign-in is needed
 unless the original credential has been revoked. Calendar access is checked
 separately; an account identity check alone is not evidence of calendar access.
+
+### Turn on Nextcloud Notes
+
+1. Select the saved Nextcloud account in **Settings → Online Accounts**.
+2. Choose **Turn on Notes…**, check the account and read the access summary.
+3. Confirm **Turn on Notes**. Open **Notepadd → Notes** and choose the
+   account to [check sync and work offline](notepadd.md#sync-with-nextcloud).
+
+Notes starts off for each account. Online Accounts uses the saved Nextcloud
+app password for this connection. The password may cover more services than
+Notes. Notepadd receives note data without receiving the password. Turning on
+Notes permits downloads, edits and deletions. It leaves Files, Contacts and
+Calendar access unchanged. The server needs the Nextcloud Notes app with
+[Notes API](https://github.com/nextcloud/notes/blob/main/docs/api/v1.md) 1.2 or later.
+
+Choose **Turn off Notes…** and confirm to stop access. Removing the account
+or replacing its sign-in also ends this connection. An operation already sent
+may still complete. In Notepadd, choose what to do with the disconnected
+collection. Signing in again and turning Notes back on starts a new collection.
 
 ## Connect Apple, Yahoo, Fastmail or custom calendars
 

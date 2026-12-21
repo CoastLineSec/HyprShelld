@@ -1,4 +1,5 @@
 #include "editor_tabs.h"
+#include "note_accounts_client.h"
 #include "application/first_party_application_lifecycle.h"
 #include "application/session_bus_peer.h"
 
@@ -206,6 +207,7 @@ int main(int argc, char **argv)
         return 1;
 
     EditorTabs tabs;
+    NoteAccountsClient notes(*tabs.noteSync(), bus);
     QObject::connect(&application, &QCoreApplication::aboutToQuit, &tabs, &EditorTabs::flushRecovery);
     QObject::connect(&application, &QGuiApplication::applicationStateChanged, &tabs, [&](Qt::ApplicationState state) {
         if (state != Qt::ApplicationActive)
@@ -220,6 +222,7 @@ int main(int argc, char **argv)
             return;
         }
         tabs.startRecovery();
+        tabs.noteSync()->start();
         engine.setInitialProperties({{"tabs", QVariant::fromValue(&tabs)}});
         engine.loadFromModule("HyprShelld.Notepadd", "Main");
         if (engine.rootObjects().isEmpty())

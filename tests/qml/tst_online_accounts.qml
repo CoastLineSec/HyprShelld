@@ -84,6 +84,7 @@ TestCase {
     SignalSpy { id: calendarsCheckSpy; signalName: "calendarsCheckRequested" }
     SignalSpy { id: calendarsDisconnectSpy; signalName: "calendarsDisconnectRequested" }
     SignalSpy { id: sharingSpy; signalName: "calendarSharingRequested" }
+    SignalSpy { id: notesSpy; signalName: "notesAccessRequested" }
     SignalSpy { id: mailConnectSpy; signalName: "mailConnectRequested" }
     SignalSpy { id: emailCheckSpy; signalName: "emailCheckRequested" }
     SignalSpy { id: emailDisconnectSpy; signalName: "emailDisconnectRequested" }
@@ -319,6 +320,7 @@ TestCase {
         caldavAddSpy.target = window.page; calendarsConnectSpy.target = window.page; calendarsCheckSpy.target = window.page;
         calendarsDisconnectSpy.target = window.page;
         sharingSpy.target = window.page;
+        notesSpy.target = window.page;
         mailConnectSpy.target = window.page; emailCheckSpy.target = window.page; emailDisconnectSpy.target = window.page;
         emailConsumerStateSpy.target = window.page;
         filesConnectSpy.target = window.page; filesCheckSpy.target = window.page; filesDisconnectSpy.target = window.page;
@@ -398,6 +400,7 @@ TestCase {
         calendarsCheckSpy.target = null; calendarsCheckSpy.clear();
         calendarsDisconnectSpy.target = null; calendarsDisconnectSpy.clear();
         sharingSpy.target = null; sharingSpy.clear();
+        notesSpy.target = null; notesSpy.clear();
         mailConnectSpy.target = null; mailConnectSpy.clear();
         emailCheckSpy.target = null; emailCheckSpy.clear();
         emailDisconnectSpy.target = null; emailDisconnectSpy.clear();
@@ -1881,6 +1884,101 @@ TestCase {
         compare(filesConnectSpy.count, 1);
         compare(Array.from(filesConnectSpy.signalArguments[0]), ["standards", "nextcloud",
             "", "", ""]);
+    }
+    function test_notesPermissionIsIndependentAndRequiresReview() {
+        const window = make();
+        window.page.accounts = [account()];
+        window.page.notesAccess = {enabled: false, revision: "a".repeat(64)};
+        const action = control(window, "onlineAccountsNotesChange");
+        verify(action.visible);
+        compare(control(window, "onlineAccountsNotesStatus").text, "Off");
+        verify(!action.enabled);
+        window.page.notepaddEnabled = true;
+        verify(action.enabled);
+        clickPage(window, action.objectName);
+        const dialog = control(window, "onlineAccountsNotesDialog");
+        tryCompare(dialog, "opened", true);
+        const disclosure = control(window, "onlineAccountsNotesDisclosure");
+        for (const phrase of ["sample-user", "https://cloud.example.test/nextcloud", "delete notes",
+                "offline use", "Scratch Pad", "app password", "broader access", "Files"])
+            verify(disclosure.text.includes(phrase), phrase);
+        tryVerify(() => control(window, "onlineAccountsNotesCancel").activeFocus);
+        keyClick(Qt.Key_Escape);
+        tryCompare(dialog, "opened", false);
+        compare(notesSpy.count, 0);
+        clickPage(window, action.objectName);
+        tryCompare(dialog, "opened", true);
+        const confirm = control(window, "onlineAccountsNotesConfirm");
+        mouseClick(confirm);
+        tryCompare(dialog, "opened", false);
+        confirm.clicked();
+        compare(notesSpy.count, 1);
+        compare(Array.from(notesSpy.signalArguments[0]), ["one", "a".repeat(64), true]);
+        compare(control(window, "onlineAccountsNotesStatus").text, "Off");
+        window.page.notesAccess = {enabled: true, revision: "b".repeat(64)};
+        window.page.notepaddEnabled = false;
+        verify(action.enabled);
+        clickPage(window, action.objectName);
+        tryCompare(dialog, "opened", true);
+        for (const phrase of ["Keep Locally", "offline changes", "Remove Copies", "already sent"])
+            verify(disclosure.text.includes(phrase), phrase);
+        mouseClick(confirm);
+        compare(Array.from(notesSpy.signalArguments[1]), ["one", "b".repeat(64), false]);
+        compare(sharingSpy.count, 0);
+        compare(filesConnectSpy.count, 0);
+        compare(filesDisconnectSpy.count, 0);
+    }
+    function test_notesReviewInvalidatesOnAccountOrPermissionChanges_data() {
+        return ["revision", "identity", "selection", "removal", "outage", "hide"].map(tag => ({tag}));
+    }
+    function test_notesReviewInvalidatesOnAccountOrPermissionChanges(data) {
+        const window = make();
+        window.page.accounts = [account(), account("two")];
+        window.page.notesAccess = {enabled: true, revision: "a".repeat(64)};
+        clickPage(window, "onlineAccountsNotesChange");
+        const dialog = control(window, "onlineAccountsNotesDialog");
+        tryCompare(dialog, "opened", true);
+        if (data.tag === "revision") window.page.notesAccess = {enabled: true, revision: "b".repeat(64)};
+        else if (data.tag === "identity") window.page.accounts = [Object.assign(account(), {identity: "other"})];
+        else if (data.tag === "selection") window.page.selectedAccountId = "two";
+        else if (data.tag === "removal") window.page.accounts = [account("one", "removal-pending")];
+        else if (data.tag === "outage") window.page.serviceAvailable = false;
+        else window.page.visible = false;
+        tryCompare(dialog, "opened", false);
+        control(window, "onlineAccountsNotesConfirm").clicked();
+        compare(notesSpy.count, 0);
+    }
+    function test_notesOnlyForSavedNextcloudIdentityAndReportsUnavailableState() {
+        const window = make();
+        const card = control(window, "onlineAccountsNotes");
+        window.page.notesAccess = {enabled: true, revision: "a".repeat(64)};
+        for (const row of [googleAccount(), caldavAccount("nextcloud"), fastmailAccount(), account("one", "removal-pending"),
+                Object.assign(account(), {lastChecked: ""})]) {
+            window.page.accounts = [row];
+            verify(!card.visible);
+        }
+        window.page.notesAccess = {};
+        window.page.accounts = [account()];
+        verify(!card.visible);
+        window.page.notesAccessError = "Could not check Notes access.";
+        verify(card.visible);
+        verify(!control(window, "onlineAccountsNotesChange").visible);
+        verify(control(window, "onlineAccountsNotesReload").visible);
+        window.page.notesAccess = {enabled: true, revision: "a".repeat(64)};
+        window.page.notesAccessError = "Could not confirm the change.";
+        verify(control(window, "onlineAccountsNotesError").visible);
+        window.page.openAdd("one");
+        const reconnect = control(window, "onlineAccountsAddDialog");
+        tryCompare(reconnect, "opened", true);
+        verify(control(window, "onlineAccountsAccessDisclosure").text.includes("Keep Locally"));
+        reconnect.reject();
+        tryCompare(reconnect, "opened", false);
+        clickPage(window, "onlineAccountsRemove");
+        const remove = control(window, "onlineAccountsRemoveDialog");
+        tryCompare(remove, "opened", true);
+        verify(textChildContaining(remove.contentItem, "Keep Locally") !== null);
+        remove.reject();
+        compare(notesSpy.count, 0);
     }
     function test_webDavSecretsClearOnEveryDismissal_data() {
         return ["reject", "escape", "hide", "outage", "version", "account-loss"].map(tag => ({tag}));

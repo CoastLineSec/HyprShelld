@@ -156,7 +156,7 @@ void TextDocument::acceptNote(const NoteLibrary::Note &note)
 
 void TextDocument::setText(const QString &text)
 {
-    if (text_ == text)
+    if (text_ == text || note_.readOnly)
         return;
     // The shared pad has its own durable copy. It never enters file recovery.
     if (pad_) {
@@ -205,6 +205,7 @@ void TextDocument::accept(const QUrl &url, const QString &text, const QList<quin
                           bool bom, bool crlf, const TextDocument *original, const NoteLibrary::Note &note)
 {
     const bool titleChangedNow = pad_ || note.id != note_.id || note.title != note_.title;
+    const bool syncChangedNow = note_.revision != note.revision;
     note_ = note;
     if (pad_) {
         pad_->disconnect(this);
@@ -233,6 +234,8 @@ void TextDocument::accept(const QUrl &url, const QString &text, const QList<quin
         emit fileUrlChanged();
     if (pathChanged || titleChangedNow)
         emit titleChanged();
+    if (syncChangedNow)
+        emit syncChanged();
     if (contentChanged)
         emit textChanged();
     if (wasModified != modified_)

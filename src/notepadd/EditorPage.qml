@@ -62,7 +62,7 @@ Item {
         }
         // Remote edits replace the baseline so Undo cannot restore a cleared pad.
         function onTextChanged() {
-            if (!page.note.pad || !field.loaded)
+            if ((!page.note.pad && !page.note.noteId) || !field.loaded)
                 return;
             const cursor = field.cursorPosition;
             field.loaded = false;
@@ -164,6 +164,7 @@ Item {
         TextArea {
             id: field
             objectName: "editor" + page.index
+            readOnly: page.note.lockedNote
             property bool loaded: false
             textFormat: TextEdit.PlainText
             wrapMode: (page.codeMode ? page.codeWrap : page.wrap) ? TextEdit.Wrap : TextEdit.NoWrap
@@ -216,7 +217,7 @@ Item {
             onContentHeightChanged: if (page.codeMode) Qt.callLater(gutter.refresh)
             onWrapModeChanged: if (loaded && page.codeMode) Qt.callLater(gutter.refresh)
             Keys.onPressed: event => {
-                if (!page.codeMode || inputMethodComposing || event.modifiers & (Qt.AltModifier | Qt.ControlModifier | Qt.MetaModifier))
+                if (readOnly || !page.codeMode || inputMethodComposing || event.modifiers & (Qt.AltModifier | Qt.ControlModifier | Qt.MetaModifier))
                     return;
                 let key = event.key;
                 if (key === Qt.Key_Tab && event.modifiers & Qt.ShiftModifier)

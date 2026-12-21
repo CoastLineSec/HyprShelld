@@ -20,6 +20,8 @@ const QString name = QStringLiteral("org.hyprshelld.Accounts1");
 const QString path = QStringLiteral("/org/hyprshelld/Accounts1");
 const QString drivePath = path + "/Files";
 const QString driveInterface = QStringLiteral("org.hyprshelld.Accounts.Files1");
+const QString notesPath = path + "/Notes";
+const QString notesInterface = QStringLiteral("org.hyprshelld.Accounts.Notes1");
 // The normalized v8+ account registry is capped at 2 MiB. Accounts1 projects its
 // variable-sized values at most once, then adds bounded state for at most 32
 // accounts and 256 sources. A second registry-sized budget is a conservative
@@ -600,6 +602,7 @@ AccountsClient::AccountsClient(QDBusConnection connection, std::function<bool(co
             driveAccessError_.clear();
             savingDriveAccess_ = false;
             emit driveAccessChanged();
+            clearNotesAccess();
             notice_.clear();
             if (interrupted || active_) error_ = errorMessageFor("service-unavailable");
             emit changed();
@@ -611,6 +614,7 @@ AccountsClient::AccountsClient(QDBusConnection connection, std::function<bool(co
         SLOT(icloudDriveChallengeRequired(QString,QString,QString,QDBusMessage)));
     connection_.connect(name, path, name, QStringLiteral("OperationFinished"), this, SLOT(operationFinished(QString,QString,QString,QDBusMessage)));
     connection_.connect(name, drivePath, driveInterface, "Changed", this, SLOT(refreshDriveAccess()));
+    connection_.connect(name, notesPath, notesInterface, "Changed", this, SLOT(refreshNotesAccess()));
     deadline_.setParent(this);
     deadline_.setObjectName(QStringLiteral("accountOperationDeadline"));
     deadline_.setSingleShot(true);
@@ -635,6 +639,7 @@ AccountsClient::~AccountsClient() { if (!persistentOperation(operation_)) cancel
 void AccountsClient::setActive(bool active) {
     if (active_ == active) return;
     active_ = active;
+    if (!active_) clearNotesAccess();
     if (!active_ && !persistentOperation(operation_)) cancel();
     emit changed();
     if (active_) refresh();
@@ -923,6 +928,7 @@ void AccountsClient::refreshSnapshot(bool preserveError) {
                     available_ = false; storeReady_ = false; serverBusy_ = false;
                     icloudDriveChallenge_.clear(); icloudDriveChallengeHint_.clear();
                     error_ = errorMessageFor("service-unavailable");
+                    clearNotesAccess();
                     emit changed();
                     return;
                 }
@@ -941,6 +947,7 @@ void AccountsClient::refreshSnapshot(bool preserveError) {
             refreshDriveAccess();
             if (storeReady_ && requestId_.isEmpty() && !preserveError) error_.clear();
         }
+        refreshNotesAccess();
         emit changed();
     });
 }
@@ -953,6 +960,7 @@ void AccountsClient::snapshotChanged(const QString &json, const QDBusMessage &me
         icloudDriveChallenge_.clear(); icloudDriveChallengeHint_.clear();
         if (!persistentOperation(operation_)) { cancelRemote(); deadline_.stop(); requestId_.clear(); operation_.clear(); operationProvider_.clear(); }
     }
+    refreshNotesAccess();
     emit changed();
 }
 
@@ -1011,6 +1019,94 @@ void AccountsClient::setDriveVisible(const QString &accountId, const QString &re
             driveAccessError_ = tr("Drive access could not be confirmed. Check the account and try again.");
         emit driveAccessChanged();
         refreshDriveAccess();
+    });
+}
+
+void AccountsClient::clearNotesAccess()
+{
+    ++notesObservation_;
+    savingNotesAccess_ = false;
+    notesAccess_.clear();
+    notesAccessError_.clear();
+    emit notesAccessChanged();
+}
+
+void AccountsClient::setNotesAccountId(const QString &accountId)
+{
+    if (notesAccountId_ == accountId) return;
+    notesAccountId_ = accountId;
+    clearNotesAccess();
+    refreshNotesAccess();
+}
+
+bool AccountsClient::selectedNotesIdentity() const
+{
+    for (const auto &value : accounts_) {
+        const auto row = value.toMap();
+        if (row.value("id").toString() == notesAccountId_)
+            return row.value("provider") == "nextcloud" && !row.value("lastChecked").toString().isEmpty()
+                && !row.value("calendarOnly").toBool()
+                && !row.value("removalPending").toBool();
+    }
+    return false;
+}
+
+void AccountsClient::refreshNotesAccess(bool changeFailed)
+{
+    // Calendar and Email also use AccountsClient. Only Online Accounts selects
+    // an identity for this separate Settings permission.
+    if (notesAccountId_.isEmpty()) return;
+    if (!active_ || !available_ || !storeReady_ || owner_.isEmpty() || !selectedNotesIdentity()) {
+        clearNotesAccess();
+        return;
+    }
+    if (savingNotesAccess_) return;
+    const auto serial = ++notesObservation_;
+    const auto request = QDBusMessage::createMethodCall(owner_, notesPath, notesInterface, "Status");
+    auto *watch = new QDBusPendingCallWatcher(connection_.asyncCall(request, 5000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this, serial, changeFailed](QDBusPendingCallWatcher *call) {
+        const QDBusPendingReply<QByteArray> reply = *call;
+        call->deleteLater();
+        if (serial != notesObservation_) return;
+        const auto data = reply.isError() ? QByteArray{} : reply.value();
+        const auto document = data.size() <= 32768 ? QJsonDocument::fromJson(data) : QJsonDocument{};
+        const auto object = document.object();
+        const auto row = object.value(notesAccountId_).toObject();
+        static const QRegularExpression revision(R"(\A[0-9a-f]{64}\z)");
+        notesAccess_.clear();
+        notesAccessError_.clear();
+        if (object.size() <= 32 && canonicalUuid(notesAccountId_) && row.size() == 2
+            && row.value("enabled").isBool() && revision.match(row.value("revision").toString()).hasMatch())
+            notesAccess_ = row.toVariantMap();
+        else if (!document.isObject() || object.size() > 32 || object.contains(notesAccountId_))
+            notesAccessError_ = tr("Could not check Notes access. Reload accounts to try again.");
+        if (changeFailed)
+            notesAccessError_ = tr("Could not confirm the change to Notes access. Check this account and try again.");
+        emit notesAccessChanged();
+    });
+}
+
+void AccountsClient::setNotesEnabled(const QString &accountId, const QString &revision, bool enabled)
+{
+    if (!canOperate() || savingNotesAccess_ || accountId != notesAccountId_
+        || !hasAccount(accountId, false, "nextcloud") || !selectedNotesIdentity()
+        || revision.isEmpty() || notesAccess_.value("revision").toString() != revision
+        || notesAccess_.value("enabled").toBool() == enabled)
+        return;
+    auto request = QDBusMessage::createMethodCall(owner_, notesPath, notesInterface, "SetEnabled");
+    request << accountId << revision << enabled;
+    const auto serial = ++notesObservation_;
+    savingNotesAccess_ = true;
+    notesAccessError_.clear();
+    notesAccess_.clear();
+    emit notesAccessChanged();
+    auto *watch = new QDBusPendingCallWatcher(connection_.asyncCall(request, 5000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this, serial](QDBusPendingCallWatcher *call) {
+        const QDBusPendingReply<bool> reply = *call;
+        call->deleteLater();
+        if (serial != notesObservation_) return;
+        savingNotesAccess_ = false;
+        refreshNotesAccess(reply.isError() || !reply.value());
     });
 }
 

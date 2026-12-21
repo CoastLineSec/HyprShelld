@@ -440,31 +440,33 @@ bool EditorTabs::openNote(const QString &id)
     if (!hasRoom() || (!library_.available() && !library_.open()))
         return false;
     const auto note = library_.read(id);
-    if (!note)
+    if (!note || note->state == "deleting")
         return false;
     showNote(*note);
     return true;
 }
 
-bool EditorTabs::createNote(const QString &title)
+bool EditorTabs::createNote(const QString &title, const QString &collection)
 {
     clearError();
     if (!hasRoom() || (!library_.available() && !library_.open()))
         return false;
-    const auto note = library_.create(title, {});
+    const auto note = library_.create(title, {}, collection);
     if (!note)
         return false;
     showNote(*note);
     return true;
 }
 
-bool EditorTabs::saveToNotes(const QString &title, const QString &padRevision)
+bool EditorTabs::saveToNotes(const QString &title, const QString &padRevision, const QString &collection)
 {
     clearError();
     auto *doc = current();
-    const bool copy = !doc->fileUrl().isEmpty();
-    if (!doc->noteId().isEmpty() && doc->noteError().isEmpty())
-        return false;
+    const bool copy = !doc->fileUrl().isEmpty() || (!doc->noteId().isEmpty() && doc->noteError().isEmpty());
+    if (doc->pad() && !collection.isEmpty())
+        return fail(tr("Scratch Pad can only be saved on this computer."));
+    if (!doc->noteId().isEmpty() && !doc->noteError().isEmpty() && !collection.isEmpty())
+        return fail(tr("Keep the unsaved version on this computer first."));
     if ((copy || doc->pad()) && !hasRoom())
         return false;
     if (doc->pad()) {
@@ -474,7 +476,7 @@ bool EditorTabs::saveToNotes(const QString &title, const QString &padRevision)
     }
     if (!library_.available() && !library_.open())
         return false;
-    const auto note = library_.create(title, doc->text());
+    const auto note = library_.create(title, doc->text(), collection);
     if (!note)
         return false;
 

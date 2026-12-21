@@ -17,6 +17,17 @@ Page {
     property bool filesEnabled: false
     readonly property var selectedDrive: selectedAccount?.files && driveAccess[selectedAccountId]
     signal driveVisibilityRequested(string accountId, string revision, bool enabled)
+    property var notesAccess: ({})
+    property string notesAccessError: ""
+    property bool savingNotesAccess: false
+    property bool notepaddEnabled: false
+    readonly property bool notesIdentity: selectedAccount?.provider === "nextcloud"
+        && !!selectedAccount.lastChecked && !selectedAccount.calendarOnly && !selectedAccount.removalPending
+    readonly property bool canChangeNotes: notesIdentity && selectedUsable && !savingNotesAccess
+        && !!notesAccess.revision && (notesAccess.enabled
+            || (notepaddEnabled && selectedAccount.status !== "reconnect-required"))
+    readonly property string notesRetention: qsTr("Sync stops. Downloaded notes and offline changes stay on this computer in a disconnected collection. In Notepadd, choose Keep Locally to move them to On This Computer or Remove Copies to delete them from this computer.")
+    signal notesAccessRequested(string accountId, string revision, bool enabled)
     readonly property var contactAccount: contactsDialog.accounts.find(row => row.id === selectedAccountId)
     readonly property bool canLinkContacts: !!contactAccounts && !!selectedAccount
         && contactsDialog.providerIndex(selectedAccount.provider) >= 0
@@ -1425,6 +1436,61 @@ Page {
                         }
 
                         AccountServiceCard {
+                            objectName: "onlineAccountsNotes"
+                            visible: root.notesIdentity && (!!root.notesAccess.revision
+                                || root.savingNotesAccess || root.notesAccessError.length > 0)
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            Layout.preferredWidth: 1
+                            Layout.columnSpan: servicesGrid.columns
+                            title: qsTr("Notes")
+                            iconName: "notes"
+                            statusText: root.savingNotesAccess ? qsTr("Saving…")
+                                : !root.notesAccess.revision ? qsTr("Access unavailable")
+                                : root.notesAccess.enabled ? qsTr("Access allowed") : qsTr("Off")
+                            statusTone: root.notesAccess.enabled ? "positive" : "neutral"
+                            summaryText: !root.notepaddEnabled
+                                ? qsTr("Enable Notepadd under Components to sync notes. You can still turn off access here.")
+                                : root.selectedAccount?.status === "reconnect-required"
+                                ? qsTr("Reconnect this account before enabling Notes again.")
+                                : root.notesAccess.enabled
+                                ? qsTr("Open Notepadd to check sync progress. Scratch Pad and local notes stay on this computer.")
+                                : qsTr("Sync this account’s notes with Notepadd. Your server needs the Nextcloud Notes app. Files access is separate.")
+                            Label {
+                                objectName: "onlineAccountsNotesError"
+                                Layout.fillWidth: true
+                                visible: root.notesAccessError.length > 0
+                                text: root.notesAccessError
+                                textFormat: Text.PlainText
+                                color: ShellTheme.error
+                                wrapMode: Text.Wrap
+                                Accessible.role: Accessible.AlertMessage
+                            }
+                            ShellButton {
+                                objectName: "onlineAccountsNotesChange"
+                                text: root.notesAccess.enabled ? qsTr("Turn off Notes…") : qsTr("Turn on Notes…")
+                                visible: !!root.notesAccess.revision
+                                enabled: root.canChangeNotes
+                                onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
+                                onClicked: if (enabled) {
+                                    notesDialog.accountId = root.selectedAccountId;
+                                    notesDialog.identity = notesDialog.currentIdentity;
+                                    notesDialog.revision = root.notesAccess.revision;
+                                    notesDialog.enableSync = !root.notesAccess.enabled;
+                                    notesDialog.open();
+                                }
+                            }
+                            ShellButton {
+                                objectName: "onlineAccountsNotesReload"
+                                text: qsTr("Reload accounts")
+                                visible: !root.notesAccess.revision && !root.savingNotesAccess
+                                enabled: root.selectedUsable
+                                onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
+                                onClicked: root.refreshRequested()
+                            }
+                        }
+
+                        AccountServiceCard {
                             objectName: "onlineAccountsSecurity"
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
@@ -1993,7 +2059,9 @@ Page {
                         ? qsTr("Connect a personal Microsoft account or a work or school account. Sign-in requests only identity and account labels (openid, profile and email), with offline_access to retain authorization. It does not request Calendar, Mail or Drive permissions. Microsoft handles passwords, passkeys and two-factor authentication in your browser; organization policies may prevent sign-in. The verified connection is saved in your system keyring, which may ask to unlock.")
                         : addDialog.dropbox
                         ? qsTr("Dropbox sign-in requests account identity plus Files metadata, content read and content write access. HyprShelld validates the account and obtains a metadata cursor without listing or transferring files. No mount, synchronization, file browser or Searchd indexing is enabled. Retained authorization is saved in your system keyring.")
-                        : qsTr("Nextcloud issues an app password that may allow broader access to your account. HyprShelld uses it only to verify your identity in this screen; it does not fetch calendars, messages or files. The credential is saved in your system keyring, which may ask to unlock.")
+                        : qsTr("Nextcloud issues an app password that may allow broader access to your account. Sign-in verifies your identity and does not fetch calendars, messages, files or notes. The credential is saved in your system keyring, which may ask to unlock.")
+                            + (addDialog.reconnectId.length > 0 && root.notesAccess.enabled
+                                ? "\n\n" + qsTr("Reconnecting turns off Notes access.") + " " + root.notesRetention : "")
                     color: ShellTheme.onSurface
                     wrapMode: Text.Wrap
                 }
@@ -2376,6 +2444,8 @@ Page {
                         ? qsTr("This removes only HyprShelld's local reference. The Proton Drive CLI stays signed in; its keyring entry, cache and data remain untouched. No remote files are listed, changed or deleted.")
                         : qsTr("This removes HyprShelld's local Bridge connection and retained Bridge-generated password. Proton Mail Bridge stays signed in and running; its cloud session, keyring, cache and messages remain untouched."))
                     : qsTr("This removes the account and its retained credential from this computer. Your provider account, remote data and browser session are unchanged. Provider-side access is not revoked. If the keyring cannot delete the credential, removal stays pending until you retry.")
+                    + (root.accountForId(removeDialog.accountId)?.provider === "nextcloud" && root.notesAccess.enabled
+                        ? "\n\n" + qsTr("Removing the account turns off Notes access.") + " " + root.notesRetention : "")
                     + (root.accountForId(removeDialog.accountId) && root.accountForId(removeDialog.accountId).calendar
                         && !root.providerApi(root.accountForId(removeDialog.accountId).calendar)
                         ? "\n\n" + qsTr("Calendar sharing must pause before removal finishes. Downloaded events and offline changes remain on this computer and can still be accessed by compatible calendar apps. Removal does not erase this cache or undo a request already sent to the provider.") : "")
@@ -2405,6 +2475,80 @@ Page {
                     const id = removeDialog.accountId;
                     removeDialog.close();
                     root.removeRequested(id);
+                }
+            }
+        }
+    }
+
+    SettingsDialog {
+        id: notesDialog
+        objectName: "onlineAccountsNotesDialog"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(520, Math.max(280, parent ? parent.width - 32 : 520))
+        height: Math.min(360, Math.max(280, parent ? parent.height - 32 : 360))
+        modal: true
+        font.family: ShellTheme.fontFamily
+        closePolicy: Popup.CloseOnEscape
+        property string accountId: ""
+        property string revision: ""
+        property string identity: ""
+        property bool enableSync: false
+        readonly property string currentIdentity: root.selectedAccount
+            ? root.selectedAccount.identity + "\n" + root.selectedAccount.server : ""
+        readonly property bool current: root.visible && root.canChangeNotes
+            && accountId === root.selectedAccountId && revision === root.notesAccess.revision
+            && identity === currentIdentity && enableSync !== root.notesAccess.enabled
+        onCurrentChanged: if (!current && visible) close()
+        title: enableSync ? qsTr("Turn on Notes?") : qsTr("Turn off Notes?")
+        onOpened: {
+            notesScroll.contentItem.contentY = 0;
+            notesCancel.forceActiveFocus();
+        }
+        contentItem: SettingsScrollView {
+            id: notesScroll
+            LayoutMirroring.enabled: root.LayoutMirroring.enabled
+            LayoutMirroring.childrenInherit: true
+            clip: true
+            contentWidth: availableWidth
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            Label {
+                objectName: "onlineAccountsNotesDisclosure"
+                width: notesScroll.availableWidth
+                text: notesDialog.identity + "\n\n"
+                    + (notesDialog.enableSync
+                        ? qsTr("Notepadd downloads copies for offline use and can create, edit and delete notes on Nextcloud. Changes sync both ways. Scratch Pad and local notes stay on this computer.\n\nOnline Accounts uses your saved Nextcloud app password, which may allow broader access. This choice leaves Files and other services unchanged.")
+                        : root.notesRetention + "\n\n" + qsTr("Turning off access leaves notes on Nextcloud. Changes already sent may still take effect."))
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: ShellTheme.onSurface
+            }
+        }
+        footer: SettingsDialog.Actions {
+            id: notesActions
+            LayoutMirroring.enabled: root.LayoutMirroring.enabled
+            LayoutMirroring.childrenInherit: true
+            ShellButton {
+                id: notesCancel
+                objectName: "onlineAccountsNotesCancel"
+                text: qsTr("Cancel")
+                width: (notesActions.availableWidth - notesActions.spacing) / 2
+                implicitHeight: 44
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+                onClicked: notesDialog.reject()
+            }
+            ShellButton {
+                objectName: "onlineAccountsNotesConfirm"
+                text: notesDialog.enableSync ? qsTr("Turn on Notes") : qsTr("Turn off Notes")
+                width: (notesActions.availableWidth - notesActions.spacing) / 2
+                implicitHeight: 44
+                enabled: notesDialog.current
+                font.weight: Font.DemiBold
+                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
+                onClicked: {
+                    if (!enabled || !notesDialog.opened) return;
+                    notesDialog.close();
+                    root.notesAccessRequested(notesDialog.accountId, notesDialog.revision, notesDialog.enableSync);
                 }
             }
         }

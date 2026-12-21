@@ -115,6 +115,11 @@ ApplicationWindow {
         ComponentManagerClient.catalogDigest, ComponentManagerClient.components,
         ComponentConfigClient.available, ComponentConfigClient.catalogAvailable,
         ComponentConfigClient.catalogDigest, ComponentConfigClient.snapshot)
+    readonly property var notepaddComponentState: applicationComponentStateFromServices(
+        "io.github.coastlinesec.hyprshelld.notepadd", ComponentManagerClient.available,
+        ComponentManagerClient.catalogDigest, ComponentManagerClient.components,
+        ComponentConfigClient.available, ComponentConfigClient.catalogAvailable,
+        ComponentConfigClient.catalogDigest, ComponentConfigClient.snapshot)
     readonly property var emaildComponentState: applicationComponentStateFromServices(
         root.emaildComponentId, ComponentManagerClient.available,
         ComponentManagerClient.catalogDigest, ComponentManagerClient.components,
@@ -3240,6 +3245,7 @@ ApplicationWindow {
                 }
 
                 OnlineAccountsPage {
+                    id: onlineAccountsPage
                     contactAccounts: root.contactAccounts
                     driveAccess: AccountsClient.driveAccess
                     driveAccessError: AccountsClient.driveAccessError
@@ -3247,6 +3253,18 @@ ApplicationWindow {
                     filesEnabled: root.filesComponentState.available && root.filesComponentState.enabled
                     onDriveVisibilityRequested: (accountId, revision, enabled) =>
                         AccountsClient.setDriveVisible(accountId, revision, enabled)
+                    Binding {
+                        target: AccountsClient
+                        property: "notesAccountId"
+                        value: onlineAccountsPage.visible && onlineAccountsPage.notesIdentity
+                            ? onlineAccountsPage.selectedAccountId : ""
+                    }
+                    notesAccess: AccountsClient.notesAccess
+                    notesAccessError: AccountsClient.notesAccessError
+                    savingNotesAccess: AccountsClient.savingNotesAccess
+                    notepaddEnabled: root.notepaddComponentState.available && root.notepaddComponentState.enabled
+                    onNotesAccessRequested: (accountId, revision, enabled) =>
+                        AccountsClient.setNotesEnabled(accountId, revision, enabled)
                     serviceAvailable: AccountsClient.available
                     emaildComponentAvailable: root.emaildComponentState.available
                     emaildComponentEnabled: root.emaildComponentState.enabled

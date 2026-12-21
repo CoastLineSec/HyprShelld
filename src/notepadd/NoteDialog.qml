@@ -14,6 +14,11 @@ ShellAppDialog {
     property string noteId: ""
     property string revision: ""
     property string failure: ""
+    property var source: null
+    property string destination: ""
+    readonly property var choices: tabs.noteSync.collections.filter(c => !c.disconnected)
+    readonly property bool localOnly: saving && (!!tabs.current.pad || !!tabs.current.noteError)
+    readonly property bool choosing: (creating || saving) && !localOnly && choices.length > 1
     readonly property bool deleting: operation === NoteDialog.Delete
     readonly property bool saving: operation === NoteDialog.Save
     readonly property bool creating: operation === NoteDialog.Create
@@ -29,6 +34,10 @@ ShellAppDialog {
 
     function present(action: int, name: string, id: string, version: string) {
         operation = action;
+        source = saving ? { document: tabs.current, text: tabs.current.text } : null;
+        // Copying a file or a local note never defaults to a network upload.
+        destination = saving || (creating && !choices.some(c => c.id === tabs.library.collection))
+            ? "" : tabs.library.collection;
         noteId = id;
         revision = version;
         input.text = name;
@@ -36,6 +45,7 @@ ShellAppDialog {
         open();
     }
 
+    onClosed: source = null
     onOpened: {
         if (deleting) {
             cancel.forceActiveFocus();
@@ -48,12 +58,18 @@ ShellAppDialog {
     function submit() {
         if (!confirm.enabled)
             return;
+        if (saving && (!source || source.document !== tabs.current || (!tabs.current.pad && source.text !== tabs.current.text))) {
+            failure = qsTr("The source changed. Cancel and review the note before copying it.");
+            return;
+        }
         const name = input.text.trim();
         const ok = deleting ? tabs.deleteNote(noteId, revision)
-            : creating ? tabs.createNote(name)
-            : saving ? tabs.saveToNotes(name, revision)
+            : creating ? tabs.createNote(name, destination)
+            : saving ? tabs.saveToNotes(name, revision, destination)
             : tabs.renameNote(noteId, revision, name);
         if (ok) {
+            if (creating || saving)
+                tabs.noteSync.select(destination);
             accept();
         } else {
             failure = tabs.error || tabs.library.error || qsTr("Could not save this note. Review your changes.");
@@ -64,11 +80,25 @@ ShellAppDialog {
         spacing: 12
         Label {
             Layout.fillWidth: true
-            text: dialog.deleting ? qsTr("Permanently remove “%1” from this computer?").arg(input.text)
-                : qsTr("On This Computer")
+            visible: !dialog.choosing
+            text: dialog.deleting ? (dialog.destination
+                ? qsTr("Delete “%1” on Nextcloud and all synced devices? If offline, deletion waits for sync.").arg(input.text)
+                : qsTr("Permanently remove “%1” from this computer?").arg(input.text))
+                : dialog.destination ? qsTr("Nextcloud") : qsTr("On This Computer")
             textFormat: Text.PlainText
             color: ShellTheme.onSurfaceMuted
             wrapMode: Text.Wrap
+        }
+        ShellComboBox {
+            objectName: "noteDestination"
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            visible: dialog.choosing
+            Accessible.name: qsTr("Save in")
+            model: dialog.choices
+            textRole: "label"
+            currentIndex: dialog.choices.findIndex(c => c.id === dialog.destination)
+            onActivated: index => dialog.destination = model[index].id
         }
         ShellTextField {
             id: input
@@ -83,9 +113,11 @@ ShellAppDialog {
         }
         Label {
             Layout.fillWidth: true
-            visible: dialog.saving && !dialog.failure
+            visible: (dialog.saving || (dialog.creating && !!dialog.destination)) && !dialog.failure
             text: dialog.tabs.current.pad ? qsTr("This clears Scratch Pad on every monitor after saving.")
-                : dialog.tabs.current.fileUrl.toString() ? qsTr("Save an independent copy. Your file and its open tab stay unchanged.")
+                : dialog.destination ? qsTr("This note will upload to the selected Nextcloud account.")
+                : dialog.tabs.current.fileUrl.toString() || dialog.tabs.current.noteId
+                    ? qsTr("Save an independent copy on this computer.")
                 : qsTr("This tab will save changes automatically as a local note.")
             color: ShellTheme.onSurfaceMuted
             wrapMode: Text.Wrap
@@ -108,7 +140,7 @@ ShellAppDialog {
                 text: dialog.deleting ? qsTr("Delete") : dialog.creating ? qsTr("Create")
                     : dialog.saving ? qsTr("Save") : qsTr("Rename")
                 highlighted: !dialog.deleting
-                enabled: dialog.deleting || !!input.text.trim()
+                enabled: (dialog.deleting || !!input.text.trim()) && dialog.choices.some(c => c.id === dialog.destination)
                 onClicked: dialog.submit()
             }
         }
