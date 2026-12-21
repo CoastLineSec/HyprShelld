@@ -58,6 +58,8 @@ qt_add_library(hyprshelld-accounts-core STATIC
     drive_accounts.cpp drive_accounts.h
     note_accounts.cpp note_accounts.h
     nextcloud_notes_provider.cpp nextcloud_notes_provider.h
+    fastmail_notes_provider.cpp fastmail_notes_provider.h
+    fastmail_note_mime.cpp fastmail_note_mime.h
     contact_accounts.cpp contact_accounts.h contact_accounts_service.cpp contact_accounts_service.h
     carddav_provider.cpp carddav_provider.h jmap_contacts.cpp jmap_contacts.h
     google_contacts.cpp google_contacts.h microsoft_contacts.cpp microsoft_contacts.h
@@ -86,7 +88,7 @@ set_target_properties(hyprshelld-accounts-core PROPERTIES POSITION_INDEPENDENT_C
 target_include_directories(hyprshelld-accounts-core PUBLIC "${PROJECT_SOURCE_DIR}/src" PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(hyprshelld-accounts-core PUBLIC Qt6::Core Qt6::DBus Qt6::Network
     hyprshelld-component-core PRIVATE hyprshelld-vcard hyprshelld-application-gate PkgConfig::Secret PkgConfig::ACCOUNTS_EDS
-    PkgConfig::ACCOUNTS_CAMEL PkgConfig::Systemd OpenSSL::Crypto hyprshelld-jwt-cpp)
+    PkgConfig::ACCOUNTS_CAMEL LibXml2::LibXml2 PkgConfig::Systemd OpenSSL::Crypto hyprshelld-jwt-cpp)
 qt_add_dbus_adaptor(accounts_adaptor_sources
     "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Accounts1.xml"
     accounts_service.h HyprShelld::AccountsService accounts1_adaptor Accounts1Adaptor)

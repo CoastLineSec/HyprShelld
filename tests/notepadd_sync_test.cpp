@@ -15,6 +15,22 @@ const QString account = "f1b3aa49-b569-480c-99a5-eb5a73eaafbb";
 const QString key = "0dd9b197-d1a6-42c7-a1b1-b0de1e0a05eb";
 const QJsonArray enabled{QJsonObject{{"id",account},{"label","Work"},{"generation",key}}};
 
+const QString fastId = "e87dbc0a-422b-4a2d-b346-00588370df0d";
+const QJsonArray fastAccounts{QJsonObject{{"id",account},{"label","Fastmail"},{"generation",key},{"provider","fastmail"}}};
+const QByteArray source = QByteArray("Content-Type: multipart/related\r\n\r\n") + QByteArray("ABC\0DEF", 7);
+
+QJsonObject inventory(const QString &tag, const QString &id = fastId)
+{
+    return {{"notes",QJsonArray{QJsonObject{{"id",id},{"etag",tag}}}}};
+}
+
+QJsonObject message(const QString &tag, const QString &text, const QByteArray &raw = source, const QString &id = fastId)
+{
+    return {{"note",QJsonObject{{"id",id},{"etag",tag},{"title","Trip"},{"favorite",false},
+        {"readonly",false},{"content",text},{"images",1},{"html",true},
+        {"original",QString::fromLatin1(raw.toBase64())}}}};
+}
+
 QJsonObject list(const QString &tag = {})
 {
     QJsonArray rows;
@@ -94,6 +110,34 @@ class NotepaddSyncTest final : public QObject {
         QCOMPARE(tabs->current()->text(), "initial");
     }
 
+    void loadFastmail(const QByteArray &raw = source)
+    {
+        accounts(fastAccounts);
+        reply("list",inventory("41:1"));
+        QCOMPARE(request()["etag"].toString(),"41:1");
+        reply("get",message("41:1","Starting text",raw));
+        QVERIFY(!sync->busy());
+        QVERIFY(sync->select(key));
+        QCOMPARE(library->count(),1);
+        QVERIFY(tabs->openNote(firstId(library)));
+        QCOMPARE(tabs->current()->originalImages(),1);
+        QCOMPARE(tabs->current()->text(),"Starting text");
+    }
+
+    void verifyOriginal(const QString &id, const QByteArray &expected)
+    {
+        const auto stored = library->read(id);
+        QVERIFY(stored);
+        const auto path = QUrl::fromLocalFile(home.filePath(QUuid::createUuid().toString()+".eml"));
+        QVERIFY(!library->exportOriginal(id,"stale",path));
+        QVERIFY(library->exportOriginal(id,stored->revision,path));
+        QVERIFY(!library->exportOriginal(id,stored->revision,path));
+        QFile file(path.toLocalFile());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(),expected);
+        QVERIFY(!(file.permissions() & (QFile::ReadGroup | QFile::ReadOther)));
+    }
+
 private slots:
     void init()
     {
@@ -105,6 +149,214 @@ private slots:
     }
 
     void cleanup() { tabs.reset(); }
+
+    void fastmailLocalDraftAndChangedSource()
+    {
+        const auto raw = source + QByteArray(5*1024*1024,'x');
+        loadFastmail(raw);
+        auto *doc = tabs->current();
+        const auto id = doc->noteId();
+        QVERIFY(!library->remove(id,doc->noteRevision()));
+        QSignalSpy uploads(library,&NoteLibrary::pendingChange);
+        doc->setText("Keep this version");
+        QVERIFY(tabs->flushNotes());
+        QVERIFY(uploads.isEmpty());
+        accounts(fastAccounts);
+        reply("list",inventory("41:1"));
+        QVERIFY(requests->isEmpty());
+        restart();
+        accounts(fastAccounts);
+        reply("list",inventory("41:1"));
+        QVERIFY(sync->select(key));
+        QVERIFY(tabs->openNote(id));
+        QCOMPARE(tabs->current()->text(),"Keep this version");
+        verifyOriginal(id,raw);
+        QVERIFY(sync->publish(id,tabs->current()->noteRevision()));
+        accounts(fastAccounts);
+        reply("list",inventory("41:2"));
+        reply("get",message("41:2","From iPhone","Other source"));
+        QVERIFY(requests->isEmpty());
+        QCOMPARE(library->count(),1);
+        QCOMPARE(library->read(firstId(library))->text,"From iPhone");
+        verifyOriginal(firstId(library),"Other source");
+        QVERIFY(sync->select({}));
+        QCOMPARE(library->count(),1);
+        QCOMPARE(library->read(id)->text,"Keep this version");
+        QVERIFY(library->read(id)->title.endsWith("(conflict)"));
+        verifyOriginal(id,raw);
+    }
+
+    void fastmailExportRestrictionsAndRollback()
+    {
+        loadFastmail();
+        const auto id = firstId(library);
+        const auto revision = tabs->current()->noteRevision();
+        const auto link = home.filePath("link");
+        QVERIFY(QFile::link(home.path(), link));
+        for (const auto &path : {link + "/linked.eml", NoteLibrary::directoryPath() + "/export.eml",
+                                 home.filePath("note.txt")}) {
+            QVERIFY(!library->exportOriginal(id,revision,QUrl::fromLocalFile(path)));
+            QVERIFY(!QFile::exists(path));
+        }
+        tabs->current()->setText("Unsaved work");
+        QVERIFY(tabs->flushNotes());
+        sqlite3 *db = nullptr;
+        const auto path = NoteLibrary::directoryPath() + "/notes.sqlite3";
+        QCOMPARE(sqlite3_open(QFile::encodeName(path), &db),SQLITE_OK);
+        QCOMPARE(sqlite3_exec(db, "CREATE TRIGGER stop_fork BEFORE UPDATE OF id ON note_originals"
+                                  " BEGIN SELECT RAISE(ABORT,'storage failure'); END",nullptr,nullptr,nullptr),SQLITE_OK);
+        sqlite3_close(db);
+        QVERIFY(sync->publish(id,tabs->current()->noteRevision()));
+        accounts(fastAccounts);
+        reply("list",inventory("41:1"));
+        QVERIFY(requests->isEmpty());
+        restart();
+        accounts(fastAccounts);
+        reply("list",inventory("41:1"));
+        QVERIFY(sync->select(key));
+        QCOMPARE(library->count(),1);
+        QCOMPARE(library->read(id)->text,"Unsaved work");
+        QCOMPARE(library->read(id)->state,"queued");
+        verifyOriginal(id,source);
+    }
+
+    void fastmailPublishNewTextCopy()
+    {
+        loadFastmail();
+        auto *doc = tabs->current();
+        doc->setText("Edited");
+        QVERIFY(sync->publish(doc->noteId(),doc->noteRevision()));
+        accounts(fastAccounts);
+        reply("list",inventory("41:1"));
+        const auto copy = request()["uuid"].toString();
+        QVERIFY(!QUuid(copy).isNull() && copy != fastId);
+        QCOMPARE(request()["content"].toString(),"Edited");
+        QVERIFY(!request().contains("original"));
+        QVERIFY(!request().contains("id"));
+        QCOMPARE(library->count(),2);
+        const auto restored = firstId(library);
+        QVERIFY(restored != doc->noteId());
+        QCOMPARE(library->read(restored)->text,"Starting text");
+        verifyOriginal(restored,source);
+        reply("create",{{"created",true}});
+        QCOMPARE(doc->syncState(),"uncertain");
+        accounts(fastAccounts);
+        const QJsonArray rows{inventory("41:1")["notes"].toArray().first(),
+                              inventory("41:2",copy)["notes"].toArray().first()};
+        reply("list",{{"notes",rows}});
+        QCOMPARE(request()["id"].toString(),copy);
+        reply("get",message("41:2","Edited","fresh",copy));
+        QVERIFY(requests->isEmpty());
+        QCOMPARE(library->count(),2);
+        QCOMPARE(doc->savedNote().remote,copy);
+        QVERIFY(doc->syncState().isEmpty());
+        QVERIFY(!sync->publish(doc->noteId(),doc->noteRevision()));
+        accounts(fastAccounts);
+        reply("list",{{"notes",rows}});
+        QVERIFY(requests->isEmpty());
+        verifyOriginal(restored,source);
+        verifyOriginal(doc->noteId(),"fresh");
+    }
+
+    void fastmailLostAcknowledgementAndNewerEdits()
+    {
+        accounts(fastAccounts);
+        reply("list",list());
+        QVERIFY(sync->select(key));
+        QVERIFY(tabs->createNote("Trip",key));
+        auto *doc = tabs->current();
+        doc->setText("Published");
+        const auto id = doc->noteId();
+        QVERIFY(sync->publish(id,doc->noteRevision()));
+        accounts(fastAccounts);
+        reply("list",list());
+        const auto copy = request()["uuid"].toString();
+        QVERIFY(!QUuid(copy).isNull());
+        doc->setText("Another change");
+        QVERIFY(tabs->flushNotes());
+        reply("create",{{"error","uncertain"}});
+        restart();
+        accounts(fastAccounts);
+        reply("list",list());
+        QVERIFY(requests->isEmpty());
+        QCOMPARE(library->read(id)->state,"uncertain");
+        QVERIFY(!sync->publish(id,library->read(id)->revision));
+        accounts(fastAccounts);
+        reply("list",inventory("7:5",copy));
+        reply("get",message("7:5","Published","new",copy));
+        QCOMPARE(library->read(id)->collection,QString{});
+        QCOMPARE(library->read(id)->text,"Another change");
+        QVERIFY(sync->select(key));
+        QCOMPARE(library->count(),1);
+        QCOMPARE(library->read(firstId(library))->text,"Published");
+        QVERIFY(requests->isEmpty());
+    }
+
+    void fastmailNoSilentPublishOrDelete()
+    {
+        loadFastmail();
+        auto *doc = tabs->current();
+        const auto id = doc->noteId();
+        doc->setText("New text");
+        QVERIFY(sync->publish(id,doc->noteRevision()));
+        accounts(fastAccounts);
+        doc->setText("Changed while listing");
+        QVERIFY(tabs->flushNotes());
+        reply("list",inventory("41:1"));
+        QVERIFY(requests->isEmpty());
+        QVERIFY(sync->publish(id,doc->noteRevision()));
+        accounts(fastAccounts);
+        reply("list",inventory("41:1"));
+        const auto restored = firstId(library);
+        doc->setText("Typed while uploading");
+        reply("create",{{"error","denied"}});
+        QCOMPARE(doc->savedNote().remote,QString{});
+        QCOMPARE(doc->savedNote().text,"Typed while uploading");
+        QCOMPARE(doc->syncState(),"queued");
+        accounts(fastAccounts);
+        reply("list",inventory("41:1"));
+        QVERIFY(requests->isEmpty());
+        accounts(fastAccounts);
+        reply("list",list());
+        QCOMPARE(library->read(restored)->collection,QString{});
+        QCOMPARE(doc->collection(),key);
+        QCOMPARE(doc->text(),"Typed while uploading");
+        verifyOriginal(restored,source);
+    }
+
+    void fastmailDuplicatesAndAccountBoundaries()
+    {
+        loadFastmail();
+        const auto id = firstId(library);
+        const auto extra = fastId + ":41:2";
+        const QJsonArray rows{inventory("41:1")["notes"].toArray().first(),
+                              inventory("41:2",extra)["notes"].toArray().first()};
+        accounts(fastAccounts);
+        reply("list",{{"notes",rows}});
+        reply("get",message("41:2","Second","other",extra));
+        QCOMPARE(library->count(),2);
+        const auto second = firstId(library);
+        accounts(fastAccounts);
+        reply("list",inventory("41:2"));
+        QVERIFY(requests->isEmpty());
+        QCOMPARE(library->count(),1);
+        QCOMPARE(library->read(id)->collection,QString{});
+        verifyOriginal(id,source);
+        verifyOriginal(second,"other");
+        accounts();
+        QVERIFY(requests->isEmpty()); // A generation cannot change providers.
+        accounts(fastAccounts);
+        reply("list",{{"notes",QJsonArray{inventory("41:2")["notes"].toArray().first(),
+            inventory("41:3",fastId+":41:3")["notes"].toArray().first()}}});
+        reply("get",message("41:4","Mismatched version","bad",fastId+":41:3"));
+        QCOMPARE(library->count(),1);
+        const auto revision = library->read(second)->revision;
+        accounts({});
+        QVERIFY(sync->detach(key,true));
+        QVERIFY(!library->read(second));
+        QVERIFY(!library->exportOriginal(second,revision,QUrl::fromLocalFile(home.filePath("removed.eml"))));
+        verifyOriginal(id,source);
+    }
 
     void migrateAndNeverUploadLocalNotes()
     {

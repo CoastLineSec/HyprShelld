@@ -268,6 +268,7 @@ class ArchPackageContract(unittest.TestCase):
                       "accounts-client", "accounts-dbus", "accounts-eds-module", "credential-vault",
                       "google-crypto", "google-callback", "google-provider",
                       "microsoft-crypto", "microsoft-provider", "fastmail-provider", "dropbox-provider",
+                      "fastmail-note-mime", "fastmail-notes-provider", "fastmail-notes-imap", "fastmail-notes-content",
                       "caldav-provider", "mail-probe", "webdav-provider",
                       "proton-bridge-companion", "proton-drive-companion", "icloud-drive-adapter",
                       "email-credential-lease", "email-consumer-bridge-activation",

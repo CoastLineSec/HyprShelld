@@ -22,13 +22,14 @@ add_test(NAME note-accounts COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     -- "$<TARGET_FILE:hyprshelld-note-accounts-test>")
 set_tests_properties(note-accounts PROPERTIES TIMEOUT 30 ENVIRONMENT "HYPRSHELLD_NOTES_PRIVATE_BUS=1")
 
-foreach(accounts_test IN ITEMS account_store accounts_provider nextcloud_notes_provider accounts_service google_crypto google_callback google_provider microsoft_crypto microsoft_provider fastmail_provider dropbox_provider caldav_provider mail_probe webdav_provider proton_bridge_companion proton_drive_companion icloud_drive_adapter)
+foreach(accounts_test IN ITEMS account_store accounts_provider nextcloud_notes_provider fastmail_note_mime fastmail_notes_provider accounts_service google_crypto google_callback google_provider microsoft_crypto microsoft_provider fastmail_provider dropbox_provider caldav_provider mail_probe webdav_provider proton_bridge_companion proton_drive_companion icloud_drive_adapter)
     string(REPLACE "_" "-" accounts_test_name "${accounts_test}")
     qt_add_executable(hyprshelld-${accounts_test_name}-test ${accounts_test}_test.cpp)
     target_link_libraries(hyprshelld-${accounts_test_name}-test PRIVATE hyprshelld-accounts-core Qt6::Test)
     add_test(NAME ${accounts_test_name} COMMAND hyprshelld-${accounts_test_name}-test)
     set_tests_properties(${accounts_test_name} PROPERTIES TIMEOUT 30)
 endforeach()
+target_link_libraries(hyprshelld-fastmail-notes-provider-test PRIVATE hyprshelld-notepadd-core)
 qt_add_executable(hyprshelld-email-credential-lease-test
     email_credential_lease_test.cpp
     ../src/emaild/email_credential_lease_client.cpp

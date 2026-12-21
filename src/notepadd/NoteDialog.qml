@@ -17,6 +17,7 @@ ShellAppDialog {
     property var source: null
     property string destination: ""
     readonly property var choices: tabs.noteSync.collections.filter(c => !c.disconnected)
+    readonly property bool fastmail: choices.some(c => c.id === destination && c.provider === "fastmail")
     readonly property bool localOnly: saving && (!!tabs.current.pad || !!tabs.current.noteError)
     readonly property bool choosing: (creating || saving) && !localOnly && choices.length > 1
     readonly property bool deleting: operation === NoteDialog.Delete
@@ -81,10 +82,10 @@ ShellAppDialog {
         Label {
             Layout.fillWidth: true
             visible: !dialog.choosing
-            text: dialog.deleting ? (dialog.destination
+            text: dialog.deleting ? (dialog.fastmail ? qsTr("Delete the local draft “%1”?").arg(input.text) : dialog.destination
                 ? qsTr("Delete “%1” on Nextcloud and all synced devices? If offline, deletion waits for sync.").arg(input.text)
                 : qsTr("Permanently remove “%1” from this computer?").arg(input.text))
-                : dialog.destination ? qsTr("Nextcloud") : qsTr("On This Computer")
+                : dialog.fastmail ? qsTr("Fastmail draft") : dialog.destination ? qsTr("Nextcloud") : qsTr("On This Computer")
             textFormat: Text.PlainText
             color: ShellTheme.onSurfaceMuted
             wrapMode: Text.Wrap
@@ -114,7 +115,8 @@ ShellAppDialog {
         Label {
             Layout.fillWidth: true
             visible: (dialog.saving || (dialog.creating && !!dialog.destination)) && !dialog.failure
-            text: dialog.tabs.current.pad ? qsTr("This clears Scratch Pad on every monitor after saving.")
+            text: dialog.fastmail ? qsTr("Drafts stay on this computer until you choose Publish to Fastmail.")
+                : dialog.saving && dialog.tabs.current.pad ? qsTr("This clears Scratch Pad on every monitor after saving.")
                 : dialog.destination ? qsTr("This note will upload to the selected Nextcloud account.")
                 : dialog.tabs.current.fileUrl.toString() || dialog.tabs.current.noteId
                     ? qsTr("Save an independent copy on this computer.")

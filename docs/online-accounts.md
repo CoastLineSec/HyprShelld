@@ -28,8 +28,9 @@ separate address book setup below.
 | Proton | Proton Calendar is not connected. | Link a separately signed-in, official Proton Mail Bridge installation. | Link an existing session in the official Proton Drive CLI. |
 
 Each saved account has separate **Calendar**, **Email** and **Files** service
-cards. Compatible accounts also have a **Contacts** card. Saved Nextcloud
-accounts offer a separate [Notes control](#turn-on-nextcloud-notes).
+cards. Compatible accounts also have a **Contacts** card. Notes access is
+separate for [Nextcloud](#turn-on-nextcloud-notes) and
+[Fastmail](#turn-on-fastmail-notes).
 These cards distinguish what the provider offers from what this build
 implements, what you authorized, whether the connection was checked, and
 whether an application is using it. A successful account sign-in is therefore
@@ -63,8 +64,8 @@ sharing** confirmation. Registered Google and Microsoft connections retain only
 provider API authorization and bounded root metadata, with no sharing control.
 With the qualified CalDAV backend, shared sources are available to
 [Calendard](calendard.md) and compatible same-user EDS calendar clients. An
-Email connection remains a metadata/authentication probe until you separately
-enable it for [Emaild](emaild.md). Emaild creates a private profile without
+Email connection checks the sign-in. [Emaild](emaild.md) and Fastmail Notes
+each require their own opt-in. Emaild creates a private profile without
 requesting folders or messages. Choose [Sync inbox](emaild.md#check-your-inbox)
 in Emaild to load the account's folders and Inbox headers. The [Files application](files.md) browses local folders independently.
 Connecting Email leaves address books alone. You do not need a separate
@@ -77,7 +78,7 @@ HyprShelld cloud account.
 | Contacts | [Contactsd](contactsd.md) syncs saved Google contacts, Microsoft contact folders and selected Fastmail, Nextcloud, iCloud, mailbox.org, Synology and custom CardDAV books. Writable books accept offline edits. | Approve suggestions separately for each Emaild sending profile and address book. |
 | Shared CalDAV calendars | Calendard and compatible Evolution Data Server clients can use the exact managed calendar sources after you enable sharing. | Google and Microsoft provider-API calendars are connected but are not yet published to an event-sync consumer. |
 | Email | Enable Emaild separately. Manual refreshes and optional [scheduled inbox checks](emaild.md#schedule-inbox-checks) support IMAP, Proton Mail Bridge, Gmail API, Graph Mail and Fastmail JMAP. [All Inboxes, All Sent and All Trash](emaild.md#check-your-inbox) combine mail across accounts. [Search synced mail](emaild.md#search-synced-mail) checks saved headers and cached text locally. You can [mark messages as read or unread and manage stars](emaild.md#mark-messages-and-manage-stars) individually or in batches. You can also [archive, move and restore messages](emaild.md#organize-messages). | Emaild loads formatted mail on demand with a plain-text fallback and keeps a bounded [offline copy](emaild.md#read-a-message). Remote content stays blocked. You can [download and save received attachments](emaild.md#download-received-attachments) on demand. [Replies and forwards](emaild.md#reply-or-forward-a-message) stay in the selected account’s local drafts. [Default From addresses](emaild.md#choose-a-from-address) are available for Gmail and Fastmail JMAP. Browser-connected Gmail, Microsoft and Fastmail JMAP accounts can [send a confirmed message](emaild.md#send-a-message) and sync its Sent copy. [Send with SMTP](emaild.md#send-with-smtp) using a verified outgoing email address on IMAP/SMTP or Proton Mail Bridge accounts. |
-| Notes | [Notepadd](notepadd.md#sync-with-nextcloud) keeps an offline copy for each enabled Nextcloud connection. | Choose **Turn on Notes…** for each account. Scratch Pad stays local. |
+| Notes | Notepadd syncs [Nextcloud](notepadd.md#sync-with-nextcloud) notes and can read and publish new [Fastmail](notepadd.md#use-fastmail-notes) notes. | Choose **Turn on Notes…** for each account. Scratch Pad stays local. |
 | Files | The connection check validates only the provider resource or WebDAV root described on its service card. | Enable **Show in Files** separately for each supported drive. The [Files application](files.md) lists folders when you open the drive. |
 | Experimental iCloud Drive | No file access is published. The current adapter validates only its protected service session. | Root discovery, listing, download and every write operation need separate qualification before a Files consumer may offer them. |
 
@@ -296,6 +297,24 @@ Choose **Turn off Notes…** and confirm to stop access. Removing the account
 or replacing its sign-in also ends this connection. An operation already sent
 may still complete. In Notepadd, choose what to do with the disconnected
 collection. Signing in again and turning Notes back on starts a new collection.
+
+### Turn on Fastmail Notes
+
+1. In **Settings → Online Accounts**, select the Fastmail account with a
+   verified [Email connection](#connect-email) using IMAP and a Fastmail
+   Mail app password. To add one, choose **Add account → Fastmail → Email**.
+   Browser sign-in and calendar access alone cannot enable Notes.
+2. Choose **Turn on Notes…** and check the incoming login. The app password
+   can access the whole mailbox. Online Accounts handles the password and
+   limits this integration to the Notes folder. Emaild stays independently
+   controlled.
+3. Confirm **Turn on Notes**. In [Notepadd](notepadd.md#use-fastmail-notes),
+   open **Notes** and select the Fastmail collection. It downloads supported
+   notes for offline use. Publishing a text copy requires a separate action.
+
+Choose **Turn off Notes…** to stop access. Replacing the incoming credential
+or removing the connection also ends the grant. An upload already sent can
+still finish. Choose what to do with the disconnected copies in Notepadd.
 
 ## Connect Apple, Yahoo, Fastmail or custom calendars
 

@@ -9,6 +9,7 @@
 
 namespace HyprShelld::NoteStorage {
 constexpr int maxBytes = 2 * 1024 * 1024;
+constexpr int maxOriginalBytes = 8 * 1024 * 1024;
 
 inline QString newId()
 {

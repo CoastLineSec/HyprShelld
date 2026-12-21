@@ -21,12 +21,21 @@ Page {
     property string notesAccessError: ""
     property bool savingNotesAccess: false
     property bool notepaddEnabled: false
-    readonly property bool notesIdentity: selectedAccount?.provider === "nextcloud"
-        && !!selectedAccount.lastChecked && !selectedAccount.calendarOnly && !selectedAccount.removalPending
+    readonly property bool fastmailNotes: selectedAccount?.provider === "fastmail"
+        && !!selectedAccount.email?.lastChecked && selectedAccount.email.incoming?.protocol === "imap"
+        && selectedAccount.email.incoming.host === "imap.fastmail.com"
+        && selectedAccount.email.incoming.port === 993 && selectedAccount.email.incoming.security === "implicit-tls"
+        && selectedAccount.email.incoming.authentication === "password"
+    readonly property bool notesIdentity: !!selectedAccount?.lastChecked && !selectedAccount.removalPending
+        && (fastmailNotes || (selectedAccount.provider === "nextcloud" && !selectedAccount.calendarOnly))
+    readonly property bool notesReconnect: fastmailNotes
+        ? selectedEmailService?.authorization !== "authorized" : selectedAccount?.status === "reconnect-required"
     readonly property bool canChangeNotes: notesIdentity && selectedUsable && !savingNotesAccess
         && !!notesAccess.revision && (notesAccess.enabled
-            || (notepaddEnabled && selectedAccount.status !== "reconnect-required"))
-    readonly property string notesRetention: qsTr("Sync stops. Downloaded notes and offline changes stay on this computer in a disconnected collection. In Notepadd, choose Keep Locally to move them to On This Computer or Remove Copies to delete them from this computer.")
+            || (notepaddEnabled && !notesReconnect))
+    readonly property string notesRetention: fastmailNotes
+        ? qsTr("Downloaded notes and drafts stay on this computer. In Notepadd, choose Keep Locally or Remove Copies. Your originals stay on Fastmail.")
+        : qsTr("Sync stops. Downloaded notes and offline changes stay on this computer in a disconnected collection. In Notepadd, choose Keep Locally to move them to On This Computer or Remove Copies to delete them from this computer.")
     signal notesAccessRequested(string accountId, string revision, bool enabled)
     readonly property var contactAccount: contactsDialog.accounts.find(row => row.id === selectedAccountId)
     readonly property bool canLinkContacts: !!contactAccounts && !!selectedAccount
@@ -1223,6 +1232,18 @@ Page {
                                 wrapMode: Text.WrapAnywhere
                             }
                             Label {
+                                objectName: "onlineAccountsFastmailNotesHint"
+                                Layout.fillWidth: true
+                                visible: root.selectedAccount?.provider === "fastmail" && root.standardsAvailable
+                                    && (!root.fastmailNotes || !!root.notesAccess.enabled)
+                                text: root.fastmailNotes
+                                    ? qsTr("Replacing or disconnecting this Email connection turns off Notes access. Pausing Emaild leaves Notes available.")
+                                    : qsTr("For Notes, add Fastmail using Email and a mail app password, then turn on Notes for that account. Browser sign-in alone cannot access Notes.")
+                                color: ShellTheme.onSurfaceMuted
+                                font.pixelSize: 12
+                                wrapMode: Text.Wrap
+                            }
+                            Label {
                                 Layout.fillWidth: true
                                 visible: Boolean(root.selectedAccount && root.selectedAccount.email)
                                 text: root.selectedAccount && root.officialCompanion(root.selectedAccount.email)
@@ -1451,8 +1472,14 @@ Page {
                             statusTone: root.notesAccess.enabled ? "positive" : "neutral"
                             summaryText: !root.notepaddEnabled
                                 ? qsTr("Enable Notepadd under Components to sync notes. You can still turn off access here.")
-                                : root.selectedAccount?.status === "reconnect-required"
-                                ? qsTr("Reconnect this account before enabling Notes again.")
+                                : root.notesReconnect
+                                ? root.fastmailNotes
+                                    ? qsTr("Reconnect Email before enabling Fastmail Notes.")
+                                    : qsTr("Reconnect this account before enabling Notes again.")
+                                : root.fastmailNotes
+                                ? root.notesAccess.enabled
+                                    ? qsTr("Open Notepadd to view Fastmail notes and publish new text copies. Originals stay unchanged.")
+                                    : qsTr("Read Fastmail notes offline and publish new text notes from Notepadd. Emaild can stay off.")
                                 : root.notesAccess.enabled
                                 ? qsTr("Open Notepadd to check sync progress. Scratch Pad and local notes stay on this computer.")
                                 : qsTr("Sync this account’s notes with Notepadd. Your server needs the Nextcloud Notes app. Files access is separate.")
@@ -2381,6 +2408,8 @@ Page {
                     ? qsTr("This removes only the saved Calendar authorization and its dedicated keyring credential. It does not delete provider events or remove independent Email or Files access. HyprShelld has not enabled event synchronization for this provider connection. Provider-side authorization may still need to be revoked in your provider's security settings.")
                     : disconnectDialog.kind === "email"
                     ? qsTr("This removes only the saved Email connection and its dedicated keyring credential. It does not delete provider messages, change your mailbox, or remove independent Calendar or Files connections. If Email is the account's only service, the empty local account entry is also removed.")
+                        + (disconnectDialog.accountId === root.selectedAccountId && root.fastmailNotes && root.notesAccess.enabled
+                            ? "\n\n" + qsTr("Disconnecting Email turns off Notes access.") + " " + root.notesRetention : "")
                     : qsTr("This removes only the saved Files connection and its dedicated keyring credential. It does not delete provider files, unmount a filesystem, erase a local cache, or remove independent Calendar or Email connections. If Files is the account's only service, the empty local account entry is also removed.")
                 color: ShellTheme.onSurface
                 wrapMode: Text.Wrap
@@ -2444,7 +2473,7 @@ Page {
                         ? qsTr("This removes only HyprShelld's local reference. The Proton Drive CLI stays signed in; its keyring entry, cache and data remain untouched. No remote files are listed, changed or deleted.")
                         : qsTr("This removes HyprShelld's local Bridge connection and retained Bridge-generated password. Proton Mail Bridge stays signed in and running; its cloud session, keyring, cache and messages remain untouched."))
                     : qsTr("This removes the account and its retained credential from this computer. Your provider account, remote data and browser session are unchanged. Provider-side access is not revoked. If the keyring cannot delete the credential, removal stays pending until you retry.")
-                    + (root.accountForId(removeDialog.accountId)?.provider === "nextcloud" && root.notesAccess.enabled
+                    + (removeDialog.accountId === root.selectedAccountId && root.notesIdentity && root.notesAccess.enabled
                         ? "\n\n" + qsTr("Removing the account turns off Notes access.") + " " + root.notesRetention : "")
                     + (root.accountForId(removeDialog.accountId) && root.accountForId(removeDialog.accountId).calendar
                         && !root.providerApi(root.accountForId(removeDialog.accountId).calendar)
@@ -2494,7 +2523,9 @@ Page {
         property string revision: ""
         property string identity: ""
         property bool enableSync: false
-        readonly property string currentIdentity: root.selectedAccount
+        readonly property string currentIdentity: root.fastmailNotes
+            ? root.selectedAccount.email.incoming.loginName + "\n" + root.selectedAccount.email.incoming.host
+            : root.selectedAccount
             ? root.selectedAccount.identity + "\n" + root.selectedAccount.server : ""
         readonly property bool current: root.visible && root.canChangeNotes
             && accountId === root.selectedAccountId && revision === root.notesAccess.revision
@@ -2516,7 +2547,11 @@ Page {
                 objectName: "onlineAccountsNotesDisclosure"
                 width: notesScroll.availableWidth
                 text: notesDialog.identity + "\n\n"
-                    + (notesDialog.enableSync
+                    + (root.fastmailNotes
+                        ? notesDialog.enableSync
+                            ? qsTr("Online Accounts uses your saved Fastmail mail app password. This password can access your entire mailbox. Notepadd only uses the Notes folder. Emaild stays under your separate control.\n\nNotes download automatically for offline use. Drafts stay local until you publish a new text note or copy. Existing notes on Fastmail stay unchanged.")
+                            : root.notesRetention + "\n\n" + qsTr("Email access stays unchanged. A publication already sent may still finish.")
+                        : notesDialog.enableSync
                         ? qsTr("Notepadd downloads copies for offline use and can create, edit and delete notes on Nextcloud. Changes sync both ways. Scratch Pad and local notes stay on this computer.\n\nOnline Accounts uses your saved Nextcloud app password, which may allow broader access. This choice leaves Files and other services unchanged.")
                         : root.notesRetention + "\n\n" + qsTr("Turning off access leaves notes on Nextcloud. Changes already sent may still take effect."))
                 textFormat: Text.PlainText

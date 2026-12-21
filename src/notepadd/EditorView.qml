@@ -13,6 +13,9 @@ FocusScope {
     readonly property var note: tabs.current
     readonly property var pad: note.pad
     readonly property bool savedNote: !!note.noteId
+    readonly property var noteAccount: savedNote && note.collection
+        ? tabs.noteSync.collections.find(c => c.id === note.collection) : null
+    readonly property bool fastmail: noteAccount?.provider === "fastmail"
     readonly property bool canSaveToNotes: pad ? pad.hasText && !pad.conflict
         : savedNote ? !!note.noteError || tabs.noteSync.collections.length > 1 : !!note.text.length
     property bool notesVisible: false
@@ -26,7 +29,7 @@ FocusScope {
     readonly property bool coding: page?.codeMode ?? false
     readonly property bool dialogOpen: ask.visible || replace.visible || openDialog.visible || saveDialog.visible
         || preferences.visible || confirmPad.visible || padUnsaved.visible || jump.visible || options.visible || noteDialog.visible
-        || detachDialog.visible
+        || detachDialog.visible || originalDialog.visible
     readonly property bool ready: enabled && !dialogOpen && !compactNotes
     readonly property string message: saveWarning || tabs.error || note.error
     property bool wordWrap: true
@@ -327,7 +330,7 @@ FocusScope {
             Label {
                 Layout.fillWidth: true
                 text: detachDialog.remove
-                    ? qsTr("All cached notes for this connection, including unsent changes, will be removed permanently. Nextcloud stays unchanged.")
+                    ? qsTr("All cached notes for this connection, including originals and unsent changes, will be removed permanently. Server copies stay unchanged.")
                     : qsTr("Move the cached notes and pending edits to On This Computer. Pending deletions will be canceled.")
                 wrapMode: Text.Wrap
                 color: ShellTheme.onSurfaceMuted
@@ -358,6 +361,24 @@ FocusScope {
             Qt.callLater(() => root.openFile(file));
         }
         onRejected: root.focusEditor()
+    }
+
+    FileDialog {
+        id: originalDialog
+        objectName: "originalDialog"
+        title: qsTr("Save Original Note")
+        property string noteId: ""
+        property string revision: ""
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "eml"
+        options: FileDialog.DontConfirmOverwrite
+        nameFilters: [qsTr("Original message (*.eml)")]
+        onAccepted: {
+            if (!root.tabs.library.exportOriginal(noteId, revision, selectedFile))
+                root.showNotes(false);
+            else
+                root.focusEditor();
+        }
     }
 
     FileDialog {
@@ -883,6 +904,44 @@ FocusScope {
         }
 
         RowLayout {
+            objectName: "fastmailNoteActions"
+            visible: root.savedNote && (root.fastmail || root.note.originalImages >= 0)
+            Label {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                wrapMode: Text.Wrap
+                color: ShellTheme.onSurfaceMuted
+                font.pixelSize: 12
+                text: root.note.originalImages > 0
+                    ? qsTr("Text view. Images stay in the original.")
+                    : root.fastmail ? qsTr("Edits stay local until you publish a new text note.")
+                    : qsTr("Original Fastmail message available.")
+            }
+            Tool {
+                objectName: "saveOriginal"
+                visible: root.note.originalImages >= 0
+                text: qsTr("Save Original")
+                hint: qsTr("Save the untouched message with formatting and images as a new .eml file")
+                onClicked: {
+                    originalDialog.noteId = root.note.noteId;
+                    originalDialog.revision = root.tabs.prepareNote(root.note.noteId, root.note.noteRevision);
+                    if (originalDialog.revision) {
+                        originalDialog.selectedFile = "";
+                        originalDialog.open();
+                    }
+                }
+            }
+            ShellButton {
+                objectName: "publishFastmail"
+                visible: root.fastmail && !root.noteAccount?.disconnected
+                    && root.note.syncState !== "uncertain" && (root.note.syncState === "queued" || root.note.modified)
+                enabled: !root.tabs.noteSync.busy && !root.note.noteError
+                text: root.note.originalImages >= 0 ? qsTr("Publish Text Copy") : qsTr("Publish to Fastmail")
+                onClicked: root.tabs.noteSync.publish(root.note.noteId, root.note.noteRevision)
+            }
+        }
+
+        RowLayout {
             visible: !!root.tabs.noteSync.notice
             Label {
                 Layout.fillWidth: true
@@ -999,6 +1058,7 @@ FocusScope {
                     : root.tabs.noteSync.collections.some(c => c.id === root.note.collection && c.disconnected) ? qsTr("Disconnected")
                     : root.note.lockedNote ? qsTr("Read-only")
                     : root.note.syncState === "uncertain" ? qsTr("Unconfirmed")
+                    : root.fastmail ? (root.note.syncState === "queued" ? qsTr("Local draft") : qsTr("Fastmail"))
                     : root.note.syncState === "queued" ? qsTr("Pending sync") : qsTr("Nextcloud")
             }
             Status {

@@ -1039,14 +1039,21 @@ void AccountsClient::setNotesAccountId(const QString &accountId)
     refreshNotesAccess();
 }
 
-bool AccountsClient::selectedNotesIdentity() const
+bool AccountsClient::selectedNotesIdentity(bool enabling) const
 {
     for (const auto &value : accounts_) {
         const auto row = value.toMap();
-        if (row.value("id").toString() == notesAccountId_)
-            return row.value("provider") == "nextcloud" && !row.value("lastChecked").toString().isEmpty()
-                && !row.value("calendarOnly").toBool()
-                && !row.value("removalPending").toBool();
+        if (row.value("id").toString() != notesAccountId_) continue;
+        if (row.value("removalPending").toBool() || row.value("lastChecked").toString().isEmpty())
+            return false;
+        if (row.value("provider") == "nextcloud")
+            return !row.value("calendarOnly").toBool();
+        // Only emailProjection supplies a checked IMAP endpoint for Fastmail.
+        // Keep revocation available even when Email needs to reconnect.
+        const auto email = row.value("email").toMap();
+        const auto service = row.value("services").toMap().value("email").toMap();
+        return row.value("provider") == "fastmail" && email.contains("incoming")
+            && (!enabling || service.value("authorization") == "authorized");
     }
     return false;
 }
@@ -1089,7 +1096,7 @@ void AccountsClient::refreshNotesAccess(bool changeFailed)
 void AccountsClient::setNotesEnabled(const QString &accountId, const QString &revision, bool enabled)
 {
     if (!canOperate() || savingNotesAccess_ || accountId != notesAccountId_
-        || !hasAccount(accountId, false, "nextcloud") || !selectedNotesIdentity()
+        || !hasAccount(accountId, false) || !selectedNotesIdentity(enabled)
         || revision.isEmpty() || notesAccess_.value("revision").toString() != revision
         || notesAccess_.value("enabled").toBool() == enabled)
         return;

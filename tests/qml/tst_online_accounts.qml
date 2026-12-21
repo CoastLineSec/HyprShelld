@@ -1948,7 +1948,75 @@ TestCase {
         control(window, "onlineAccountsNotesConfirm").clicked();
         compare(notesSpy.count, 0);
     }
-    function test_notesOnlyForSavedNextcloudIdentityAndReportsUnavailableState() {
+    function test_fastmailNotesRequireCheckedMailPassword() {
+        const window = make();
+        window.page.serviceModelVersion = 6;
+        window.page.notepaddEnabled = true;
+        window.page.notesAccess = {enabled: false, revision: "a".repeat(64)};
+        const card = control(window, "onlineAccountsNotes");
+        const hint = control(window, "onlineAccountsFastmailNotesHint");
+        for (const row of [fastmailAccount(), caldavAccount("fastmail"), registeredAccount("fastmail", "email", true),
+                standardsAccount("fastmail", true)]) {
+            window.page.accounts = [row];
+            verify(!card.visible);
+            verify(hint.visible);
+        }
+        const record = standardsAccount("fastmail", true);
+        record.email.incoming.host = "imap.fastmail.com";
+        record.email.incoming.authentication = "password";
+        record.email.outgoing.host = "smtp.fastmail.com";
+        record.email.incoming.loginName = "notes@example.test";
+        record.services.email.activationState = "off";
+        window.page.accounts = [record];
+        verify(card.visible);
+        verify(!hint.visible);
+        const action = control(window, "onlineAccountsNotesChange");
+        clickPage(window, action.objectName);
+        const dialog = control(window, "onlineAccountsNotesDialog");
+        tryCompare(dialog, "opened", true);
+        const disclosure = control(window, "onlineAccountsNotesDisclosure");
+        for (const phrase of ["notes@example.test", "imap.fastmail.com", "entire mailbox",
+                "app password", "Notes folder", "publish", "stay unchanged"])
+            verify(disclosure.text.includes(phrase), phrase);
+        verify(!disclosure.text.includes("Nextcloud"));
+        tryVerify(() => control(window, "onlineAccountsNotesCancel").activeFocus);
+        const changed = JSON.parse(JSON.stringify(record));
+        changed.email.incoming.loginName = "different@example.test";
+        window.page.accounts = [changed];
+        tryCompare(dialog, "opened", false);
+        compare(notesSpy.count, 0);
+        window.page.accounts = [record];
+        clickPage(window, action.objectName);
+        tryCompare(dialog, "opened", true);
+        const confirm = control(window, "onlineAccountsNotesConfirm");
+        mouseClick(confirm);
+        compare(Array.from(notesSpy.signalArguments[0]), [record.id, "a".repeat(64), true]);
+        tryCompare(dialog, "opened", false);
+        window.page.notesAccess = {enabled: true, revision: "b".repeat(64)};
+        verify(hint.visible);
+        clickPage(window, "onlineAccountsEmailDisconnect");
+        const disconnect = control(window, "onlineAccountsServiceDisconnectDialog");
+        tryCompare(disconnect, "opened", true);
+        verify(textChildContaining(disconnect.contentItem, "turns off Notes") !== null);
+        disconnect.reject();
+        tryCompare(disconnect, "opened", false);
+        const blocked = JSON.parse(JSON.stringify(record));
+        blocked.services.email.authorization = "reconnect-required";
+        window.page.accounts = [blocked];
+        window.page.notepaddEnabled = false;
+        verify(action.enabled);
+        clickPage(window, action.objectName);
+        tryCompare(dialog, "opened", true);
+        for (const phrase of ["Keep Locally", "Remove Copies", "Fastmail", "Email access stays unchanged"])
+            verify(disclosure.text.includes(phrase), phrase);
+        mouseClick(confirm);
+        compare(Array.from(notesSpy.signalArguments[1]), [record.id, "b".repeat(64), false]);
+        window.page.notesAccess = {enabled: false, revision: "c".repeat(64)};
+        window.page.notepaddEnabled = true;
+        verify(!action.enabled);
+        compare(emailConsumerStateSpy.count + emailDisconnectSpy.count + mailConnectSpy.count, 0);
+    }
+    function test_notesRequireEligibleIdentityAndReportUnavailableState() {
         const window = make();
         const card = control(window, "onlineAccountsNotes");
         window.page.notesAccess = {enabled: true, revision: "a".repeat(64)};

@@ -4,6 +4,7 @@
 #include "application/first_party_application_gate.h"
 #include "application/session_bus_peer.h"
 #include "component/strict_json.h"
+#include "fastmail_notes_provider.h"
 #include "nextcloud_notes_provider.h"
 #include "nextcloud_provider.h"
 
@@ -19,6 +20,7 @@
 namespace HyprShelld::Accounts {
 namespace {
 constexpr qsizetype transferLimit = 5 * 1024 * 1024;
+constexpr qsizetype fastmailReplyLimit = 16 * 1024 * 1024;
 const QByteArray denied = R"({"error":"denied"})";
 const QByteArray unavailable = R"({"error":"unavailable"})";
 const QByteArray uncertain = R"({"error":"uncertain"})";
@@ -29,23 +31,57 @@ QString receipt(const QJsonArray &values)
         QJsonDocument(values).toJson(QJsonDocument::Compact), QCryptographicHash::Sha256).toHex());
 }
 
-// A sign-in can replace the primary credential without replacing the account.
-// Neither a replacement nor a separate DAV connection conveys Notes consent.
-QString binding(const AccountSnapshot &snapshot, const AccountRecord &account)
+struct NotesAccess {
+    const AuthorizationGrant *grant = nullptr;
+    QString loginName;
+    QString binding;
+};
+
+// Fastmail IMAP may be a standalone service or attached to another identity.
+// Only its tested incoming credential is eligible. Emaild has separate consent.
+NotesAccess notesAccess(const AccountSnapshot &snapshot, const AccountRecord &account)
 {
-    if (account.providerId != "nextcloud" || account.removalPending || !validAccountId(account.id)
+    if (account.removalPending || !validAccountId(account.id)
         || !validAccountId(account.primaryGrantId) || !account.lastCheckedUtc.isValid()
-        || account.identity.isEmpty() || account.server.isEmpty()
-        || NextcloudProvider::canonicalServer(account.server) != account.server)
+        || account.identity.isEmpty())
         return {};
-    const auto *grant = findGrant(snapshot, account.primaryGrantId);
-    if (!grant || grant->authType != "nextcloud-login" || grant->accountId != account.id
+    const bool fastmail = account.providerId == "fastmail";
+    const auto *mail = fastmail ? findEmailConnection(snapshot, account.id) : nullptr;
+    if (fastmail && (!mail || mail->adapter != "imap-smtp" || !validAccountId(mail->id)
+        || !mail->lastCheckedUtc.isValid() || !mail->email || mail->registered || mail->companion
+        || mail->experimental || (mail->grantIds.size() != 1 && mail->grantIds.size() != 2)))
+        return {};
+    const auto *grant = findGrant(snapshot, fastmail ? mail->grantIds.first() : account.primaryGrantId);
+    if (!grant || !validAccountId(grant->id) || grant->accountId != account.id
         || grant->credential.accountId != account.id || !validCredentialReference(grant->credential)
-        || grant->renewalPending || !grant->clientId.isEmpty() || !grant->grantedScopes.isEmpty()
+        || grant->renewalPending || !grant->clientId.isEmpty() || !grant->grantedScopes.isEmpty())
+        return {};
+    if (fastmail) {
+        const auto &incoming = mail->email->incoming;
+        const auto authority = canonicalMailAuthority(incoming);
+        const bool shared = mail->grantIds.size() == 1;
+        QStringList roles{"incoming"}, audiences{authority};
+        if (shared) {
+            roles.append("outgoing");
+            audiences.append("smtps://smtp.fastmail.com:465");
+        }
+        if (grant->authType != "mail-password" || grant->roles != roles || grant->audiences != audiences
+            || !validStoredMailEndpoint(incoming, "incoming") || !incoming.certificateSha256.isEmpty()
+            || authority != "imaps://imap.fastmail.com:993"
+            || (shared && (canonicalMailAuthority(mail->email->outgoing) != audiences.last()
+                || mail->email->outgoing.loginName != incoming.loginName)))
+            return {};
+        return {grant, incoming.loginName, receipt({account.id, account.providerId, mail->id,
+            authority, incoming.loginName, grant->id, grant->authType, grant->credential.generation})};
+    }
+    // Keep the original Nextcloud receipt so existing opt-ins survive upgrades.
+    if (account.providerId != "nextcloud" || account.server.isEmpty()
+        || NextcloudProvider::canonicalServer(account.server) != account.server
+        || grant->authType != "nextcloud-login"
         || !grant->audiences.isEmpty() || !grant->roles.isEmpty())
         return {};
-    return receipt({account.id, account.providerId, account.server, account.identity,
-                    grant->id, grant->authType, grant->credential.generation});
+    return {grant, {}, receipt({account.id, account.providerId, account.server, account.identity,
+                    grant->id, grant->authType, grant->credential.generation})};
 }
 }
 
@@ -79,7 +115,7 @@ NoteGrants::NoteGrants(const QString &path) : store_(path)
 
 QJsonObject NoteGrants::state(const AccountSnapshot &snapshot, const AccountRecord &account) const
 {
-    const auto hash = binding(snapshot, account);
+    const auto hash = notesAccess(snapshot, account).binding;
     if (!ready_ || hash.isEmpty())
         return {};
     const auto row = grants_.value(account.id).toObject();
@@ -112,7 +148,9 @@ QByteArray NoteGrants::list(const AccountSnapshot &snapshot) const
     QJsonArray rows;
     for (const auto *account : enabled) {
         auto label = account->displayName.trimmed().isEmpty() ? account->identity : account->displayName;
-        if (enabled.size() > 1) {
+        if (account->providerId == "fastmail") {
+            label = notesAccess(snapshot, *account).loginName;
+        } else if (enabled.size() > 1) {
             const auto host = QUrl(account->server).authority(QUrl::FullyEncoded);
             label = account->identity + " · " + host;
             // Separate installations can share a host and username. Keep
@@ -128,7 +166,10 @@ QByteArray NoteGrants::list(const AccountSnapshot &snapshot) const
                 label = account->id + " · " + host.left(512);
         }
         const auto generation = grants_.value(account->id).toObject().value("generation");
-        rows.append(QJsonObject{{"id", account->id}, {"generation", generation}, {"label", label}});
+        QJsonObject row{{"id", account->id}, {"generation", generation}, {"label", label}};
+        if (account->providerId == "fastmail")
+            row.insert("provider", "fastmail");
+        rows.append(row);
     }
     return QJsonDocument(rows).toJson(QJsonDocument::Compact);
 }
@@ -152,7 +193,7 @@ void NoteGrants::reconcile(const AccountSnapshot &snapshot)
     QJsonObject rows;
     for (const auto &account : snapshot.accounts) {
         const auto row = grants_.value(account.id).toObject();
-        if (!row.isEmpty() && row.value("binding") == binding(snapshot, account))
+        if (!row.isEmpty() && row.value("binding") == notesAccess(snapshot, account).binding)
             rows.insert(account.id, row);
     }
     if (rows != grants_)
@@ -171,7 +212,7 @@ bool NoteGrants::setEnabled(const AccountSnapshot &snapshot, const QString &acco
     // Keep a fresh revision even when disabled so replaying the initial
     // opt-in after disconnect cannot silently reauthorize this account.
     auto rows = grants_;
-    rows.insert(accountId, QJsonObject{{"binding", binding(snapshot, *account)}, {"enabled", enabled},
+    rows.insert(accountId, QJsonObject{{"binding", notesAccess(snapshot, *account).binding}, {"enabled", enabled},
         {"generation", QUuid::createUuid().toString(QUuid::WithoutBraces)}});
     return save(rows);
 }
@@ -273,7 +314,7 @@ QByteArray NoteAccountsService::Request(const QString &accountId, const QString 
     if (active_ || cancellation_)
         return R"({"error":"busy"})";
     const auto *account = findAccount(snapshot, accountId);
-    const auto reference = findGrant(snapshot, account->primaryGrantId)->credential;
+    const auto reference = notesAccess(snapshot, *account).grant->credential;
     setDelayedReply(true);
     active_ = Call{message(), accountId, generation, request};
     cancellation_ = makeVaultCancellation();
@@ -298,19 +339,37 @@ void NoteAccountsService::startProvider(VaultResult result)
     if (!active_)
         return;
     if (!authorized() || result.status != VaultStatus::Ready
-        || credential != Credential{credential.loginName, credential.password}
         || credential.password.isEmpty() || !credential.password.isValidUtf8()) {
         finish(unavailable);
         return;
     }
     const auto snapshot = accounts_.credentialLeaseSnapshot();
     const auto *account = findAccount(snapshot, active_->accountId);
-    provider_ = new NextcloudNotesProvider(this);
-    provider_->setAuthorized([this] { return authorized(); });
-    connect(provider_, &NextcloudNotesProvider::finished, this, &NoteAccountsService::finish);
+    const auto access = notesAccess(snapshot, *account);
+    const bool fastmail = account->providerId == "fastmail";
+    Credential expected{fastmail ? access.loginName : credential.loginName, credential.password};
+    if (fastmail) {
+        expected.providerId = "mail-password";
+        expected.authorities = access.grant->audiences;
+    }
+    if (credential != expected) {
+        finish(unavailable);
+        return;
+    }
     deadline_.start(35000);
     auto password = QString::fromUtf8(credential.password);
-    provider_->start(account->server, credential.loginName, password, active_->request);
+    auto start = [this, account, &credential, &password]<typename Provider>(Provider *provider) {
+        provider->setAuthorized([this] { return authorized(); });
+        connect(provider, &Provider::finished, this, &NoteAccountsService::finish);
+        provider->start(account->server, credential.loginName, password, active_->request);
+    };
+    if (fastmail) {
+        fastmail_ = new FastmailNotesProvider(this);
+        start(fastmail_);
+    } else {
+        provider_ = new NextcloudNotesProvider(this);
+        start(provider_);
+    }
     password.fill(QChar{});
 }
 
@@ -322,6 +381,8 @@ void NoteAccountsService::abort()
         cancelVaultOperation(cancellation_);
     if (provider_)
         provider_->cancel();
+    if (fastmail_)
+        fastmail_->cancel();
     if (active_)
         finish({});
 }
@@ -329,7 +390,14 @@ void NoteAccountsService::abort()
 void NoteAccountsService::finish(const QByteArray &response)
 {
     deadline_.stop();
-    const bool submitted = provider_ && provider_->mutationSubmitted();
+    const auto replyLimit = fastmail_ ? fastmailReplyLimit : transferLimit;
+    const bool submitted = (provider_ && provider_->mutationSubmitted())
+        || (fastmail_ && fastmail_->mutationSubmitted());
+    if (fastmail_) {
+        fastmail_->disconnect(this);
+        fastmail_->deleteLater();
+        fastmail_ = nullptr;
+    }
     if (provider_) {
         provider_->disconnect(this);
         provider_->deleteLater();
@@ -342,7 +410,7 @@ void NoteAccountsService::finish(const QByteArray &response)
     auto reply = response;
     if (!authorized())
         reply = submitted ? uncertain : denied;
-    else if (response.isEmpty() || response.size() > transferLimit)
+    else if (response.isEmpty() || response.size() > replyLimit)
         reply = submitted ? uncertain : unavailable;
     bus_.send(active_->message.createReply(QVariant(reply)));
     active_.reset();

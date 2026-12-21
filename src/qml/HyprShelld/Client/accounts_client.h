@@ -142,7 +142,7 @@ private:
     bool acceptSnapshot(const QString &json);
     void refreshSnapshot(bool preserveError);
     void clearNotesAccess();
-    bool selectedNotesIdentity() const;
+    bool selectedNotesIdentity(bool enabling = false) const;
     bool canOperate() const;
     bool hasAccount(const QString &id, bool allowPendingRemoval, const QString &provider = {}) const;
     void beginOperation(const QString &operation, const QString &method, QVariantList args, const QString &provider = {});

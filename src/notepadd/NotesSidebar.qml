@@ -15,6 +15,7 @@ FocusScope {
     readonly property bool multiple: sync.collections.length > 1
     readonly property var selected: sync.collections.find(c => c.id === library.collection)
     readonly property bool disconnected: !!selected?.disconnected
+    readonly property bool fastmail: selected?.provider === "fastmail"
 
     signal openRequested(string noteId)
     signal newRequested()
@@ -254,6 +255,7 @@ FocusScope {
                 required property string preview
                 required property bool pinned
                 required property bool lockedNote
+                required property bool hasOriginal
                 required property string syncState
                 required property string revision
                 required property real updated
@@ -267,7 +269,7 @@ FocusScope {
                 Accessible.name: pinned ? qsTr("Pinned, %1").arg(title) : title
                 Accessible.description: preview
                 onClicked: root.openRequested(noteId)
-                KeyNavigation.tab: pin
+                KeyNavigation.tab: root.fastmail ? rename : pin
                 Keys.onReturnPressed: root.openRequested(noteId)
                 Keys.onEnterPressed: root.openRequested(noteId)
                 Keys.onUpPressed: event => {
@@ -291,7 +293,7 @@ FocusScope {
                         Label {
                             text: row.lockedNote ? qsTr("Read-only")
                                 : row.syncState === "uncertain" ? qsTr("Unconfirmed")
-                                : row.syncState === "queued" ? qsTr("Pending")
+                                : row.syncState === "queued" ? (root.fastmail ? qsTr("Local draft") : qsTr("Pending"))
                                 : Qt.formatDate(new Date(row.updated), Locale.ShortFormat)
                             color: ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.onSurfaceMuted
                             font.pixelSize: 11
@@ -311,7 +313,7 @@ FocusScope {
                         spacing: 2
                         NoteAction {
                             id: pin
-                            visible: row.syncState !== "uncertain"
+                            visible: !root.fastmail && row.syncState !== "uncertain"
                             KeyNavigation.tab: rename
                             objectName: "pinNote" + row.index
                             text: row.pinned ? qsTr("Unpin") : qsTr("Pin")
@@ -330,7 +332,7 @@ FocusScope {
                         }
                         NoteAction {
                             id: remove
-                            visible: row.syncState !== "uncertain"
+                            visible: row.syncState !== "uncertain" && (!root.fastmail || !row.hasOriginal)
                             objectName: "deleteNote" + row.index
                             text: qsTr("Delete")
                             Accessible.name: qsTr("Delete %1").arg(row.title)

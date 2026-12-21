@@ -2,6 +2,8 @@
 #include "notepadd/scratch_pad.h"
 
 #include <QGuiApplication>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
 #include <QQuickStyle>
@@ -291,6 +293,50 @@ private slots:
         QCOMPARE(tabs->library()->count(),3);
         QCOMPARE(tabs->current()->collection(),QString{});
         QVERIFY(!item("noteCollection"));
+    }
+
+    void fastmailTextCopy()
+    {
+        const auto accounts = R"([{"id":"d5c00d45-c181-40e0-aa6f-4bb06cf4a885","generation":"29252794-245c-402f-ae43-c1fb5308ec5a","label":"Fastmail · Studio","provider":"fastmail"}])";
+        const auto list = R"({"notes":[{"id":"935b693b-14ff-4c65-90dc-e9e2aa98a8eb","etag":"21:54"}]})";
+        auto *sync = tabs->noteSync();
+        QSignalSpy calls(sync, &NoteSync::requested);
+        auto reply = [&](const QByteArray &json) {
+            QCOMPARE(calls.size(), 1);
+            sync->complete(calls.takeFirst().at(0).toULongLong(), json);
+        };
+        sync->start();
+        reply(accounts);
+        reply(list);
+        reply(R"({"note":{"id":"935b693b-14ff-4c65-90dc-e9e2aa98a8eb","etag":"21:54","title":"Weekend walks","content":"Cedar Ridge","favorite":false,"readonly":false,"original":"TUlNRQ==","images":1,"html":true}})");
+        QVERIFY(sync->select("29252794-245c-402f-ae43-c1fb5308ec5a"));
+        click("toggleNotes");
+        click("noteRow0");
+        QTRY_VERIFY(item("saveOriginal"));
+        QVERIFY(!item("deleteNote0"));
+        QVERIFY(!item("pinNote0"));
+        QVERIFY(!item("publishFastmail"));
+        tabs->current()->setText("Cedar Ridge\nMeet at the trailhead at 9.");
+        QVERIFY(tabs->flushNotes());
+        QTRY_VERIFY(item("publishFastmail"));
+        capture("fastmail.png");
+        click("publishFastmail");
+        reply(accounts);
+        reply(list);
+        QCOMPARE(calls.size(),1);
+        const auto request = QJsonDocument::fromJson(calls.first().at(3).toByteArray()).object();
+        QCOMPARE(request["op"].toString(),"create");
+        QCOMPARE(request["content"].toString(),tabs->current()->text());
+        reply(R"({"error":"uncertain"})");
+        QTRY_VERIFY(!item("publishFastmail"));
+        QTRY_VERIFY(item("keepUnconfirmed1"));
+        click("keepUnconfirmed1");
+        QCOMPARE(tabs->current()->collection(),QString{});
+        QVERIFY(!item("saveOriginal"));
+        QVERIFY(sync->select("29252794-245c-402f-ae43-c1fb5308ec5a"));
+        click("noteRow0");
+        QCOMPARE(tabs->current()->text(),"Cedar Ridge");
+        QVERIFY(item("saveOriginal"));
     }
 
     void remoteDeletionWhileCopying()

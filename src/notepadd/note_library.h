@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QAbstractListModel>
+#include <QUrl>
 
 #include <optional>
 
@@ -22,6 +23,7 @@ public:
         bool pinned = false;
         QString collection, remote, etag, state;
         bool readOnly = false;
+        int imageCount = -1; // A nonnegative count means an original MIME record is available.
     };
 
     explicit NoteLibrary(QObject *parent = nullptr);
@@ -41,6 +43,7 @@ public:
     bool available() const { return db_ != nullptr; }
     Q_INVOKABLE bool open();
     Q_INVOKABLE void clearError();
+    Q_INVOKABLE bool exportOriginal(const QString &id, const QString &revision, const QUrl &file);
 
     std::optional<Note> read(const QString &id);
     std::optional<Note> create(const QString &title, const QString &text, const QString &collection = {});
@@ -63,11 +66,14 @@ private:
         qint64 updated;
         QString state;
         bool readOnly = false;
+        bool hasOriginal = false;
     };
 
     bool fail(const QString &message);
     bool refresh();
-    std::optional<Note> write(Note note, bool creating, bool fromServer = false);
+    bool beginPublication(Note &draft);
+    std::optional<Note> write(Note note, bool creating, bool fromServer = false,
+                              const QByteArray &original = {});
     void replaceRow(const QString &id, const Row *replacement, const QString &text = {});
 
     sqlite3 *db_ = nullptr;

@@ -51,6 +51,7 @@ class OnlineAccountsCoverage(unittest.TestCase):
             "Google identity and Calendar, Gmail, and Drive grants",
             "Microsoft identity and Graph Calendar, Mail, and Files grants",
             "Fastmail browser identity and JMAP Email",
+            "Fastmail Notes",
             "Dropbox Files",
             "Proton Mail Bridge",
             "Proton Drive CLI",

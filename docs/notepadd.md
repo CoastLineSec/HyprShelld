@@ -134,7 +134,8 @@ to keep a separate file. Reopen the original to review its latest version.
 
 Notes support up to 2 MiB of UTF-8 plain text each. They stay in
 `$XDG_DATA_HOME/hyprshelld/notepadd/notes.sqlite3`, usually under
-`~/.local/share/`. The library includes any offline Nextcloud copies. It is
+`~/.local/share/`. The library includes offline Nextcloud and Fastmail
+copies, including downloaded Fastmail originals. It is
 private to your user account and unencrypted. Turning off draft recovery
 leaves it intact.
 
@@ -184,6 +185,42 @@ editing and sync on the other device before deleting a shared note.
   Computer** and cancels pending deletions. **Remove Copies** permanently
   deletes these copies, including unsent changes. Both choices require
   confirmation and leave the server alone.
+
+## Use Fastmail Notes
+
+1. [Turn on Fastmail Notes](online-accounts.md#turn-on-fastmail-notes)
+   for your Fastmail IMAP account. In **Notes**, select the account above
+   **Search notes**. Choose **Sync** to check for changes now.
+2. Open a note to read its text. **Save Original** exports the downloaded
+   message, including formatting and embedded pictures, as a new `.eml`
+   file. Choose an unused filename. **Save As…** saves the text you see.
+3. Edit a note or choose **New Note**. Notepadd autosaves your work as a
+   **Local draft**. **Publish to Fastmail** adds a new note. **Publish Text
+   Copy** adds your edited text as a separate note and leaves the original
+   on Fastmail. Rename the draft first if you want distinct titles.
+
+Notepadd displays and publishes plain text. Formatting and images stay
+in the original. Use Fastmail to pin or delete server notes. You can delete
+an unpublished new draft locally. Scratch Pad remains local.
+
+If both copies changed, the Fastmail version stays in the account. Look for
+your edits under **On This Computer** with **(conflict)** in the title.
+The local copy keeps its downloaded original. If a previously downloaded
+note disappears from the server list, Notepadd keeps a local copy.
+
+**Unconfirmed** means an upload may have reached Fastmail. Choose **Sync**
+to check for the new note by its identifier. Notepadd never resends it
+automatically. If it stays unconfirmed, choose **Keep Locally** and check
+Fastmail before publishing again.
+
+After disconnecting an account, **Keep Locally** retains the downloaded
+originals and drafts. **Remove Copies** permanently removes them from this
+computer. Neither action removes server notes.
+
+The integration recognizes Apple mail notes with a UUID in the Notes
+mailbox. The limit is 10,000 records, 8 MiB per original message, 2 MiB
+of UTF-8 text and 120 characters per title. Keep the server copy of any
+unsupported note. The local cache is private to your user and unencrypted.
 
 ## Save and close
 

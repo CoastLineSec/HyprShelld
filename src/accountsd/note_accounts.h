@@ -15,6 +15,7 @@ class AccountsService;
 }
 
 namespace HyprShelld::Accounts {
+class FastmailNotesProvider;
 class NextcloudNotesProvider;
 
 class NoteGrants final {
@@ -79,6 +80,7 @@ private:
     std::shared_ptr<GCancellable> cancellation_;
     std::optional<Call> active_;
     NextcloudNotesProvider *provider_ = nullptr;
+    FastmailNotesProvider *fastmail_ = nullptr;
 };
 
 } // namespace HyprShelld::Accounts

@@ -3,6 +3,7 @@
 #include "note_library.h"
 
 #include <QJsonObject>
+#include <QSet>
 #include <QTimer>
 #include <QVariantList>
 
@@ -27,6 +28,7 @@ public:
     Q_INVOKABLE bool select(const QString &key);
     Q_INVOKABLE bool detach(const QString &key, bool remove);
     Q_INVOKABLE bool keepUncertain(const QString &id, const QString &revision);
+    Q_INVOKABLE bool publish(const QString &id, const QString &revision);
     Q_INVOKABLE void sync();
     void start();
     void invalidate();
@@ -44,9 +46,12 @@ private:
     bool loadCollections();
     bool reconcile(const QJsonArray &accounts);
     bool plan(const QJsonArray &notes);
-    bool acceptRemote(Note remote);
+    bool acceptRemote(Note remote, const QByteArray &original = {});
     bool remoteMissing();
-    bool store(Note &note, bool create = false);
+    bool store(Note &note, bool create = false, const QByteArray &original = {});
+    bool fastmail() const { return fastmail_.contains(collection_); }
+    bool advanceFastmail();
+    void published(const QJsonObject &response);
     bool keep(Note &note, bool conflict);
     bool erase(const Note &note);
     void dispatch(const QJsonObject &request);
@@ -60,6 +65,8 @@ private:
     NoteLibrary &library_;
     QVariantList collections_;
     QMap<QString, QString> accounts_, messages_;
+    QSet<QString> fastmail_;
+    QString publishId_, publishRevision_;
     QList<QString> remaining_;
     QList<Task> tasks_;
     QTimer idle_, poll_;

@@ -37,6 +37,40 @@ AccountSnapshot fixture()
     return snapshot;
 }
 
+AccountSnapshot fastmailFixture(bool attached, bool shared)
+{
+    AccountSnapshot snapshot;
+    const auto account = uuid(), incoming = uuid();
+    const auto now = QDateTime::currentDateTimeUtc();
+    const QString login = "mail@example.test";
+    if (attached) {
+        const auto primary = uuid();
+        snapshot.accounts.append({account, "fastmail", "https://api.fastmail.com",
+            "u-primary", "Primary", primary, now});
+        snapshot.grants.append({primary, account, "fastmail-oauth", {account, uuid()},
+            "client-id", {"urn:ietf:params:jmap:core"}});
+    } else {
+        snapshot.accounts.append({account, "fastmail", {}, login, "Home", incoming, now});
+    }
+    ServiceConnection mail{uuid(), account, "email", "imap-smtp", {incoming}, now};
+    mail.email = EmailServiceDetails{{"imap", "imap.fastmail.com", 993, "tls", "PLAIN", login},
+                                    {"smtp", "smtp.fastmail.com", 465, "tls", "LOGIN", login}};
+    snapshot.grants.append({incoming, account, "mail-password", {account, uuid()}, {}, {}, false,
+        {canonicalMailAuthority(mail.email->incoming)}, {"incoming"}});
+    const auto smtp = canonicalMailAuthority(mail.email->outgoing);
+    if (shared) {
+        snapshot.grants.last().roles.append("outgoing");
+        snapshot.grants.last().audiences.append(smtp);
+    } else {
+        const auto outgoing = uuid();
+        mail.grantIds.append(outgoing);
+        snapshot.grants.append({outgoing, account, "mail-password", {account, uuid()}, {}, {}, false,
+            {smtp}, {"outgoing"}});
+    }
+    snapshot.serviceConnections.append(mail);
+    return snapshot;
+}
+
 QString revision(const QByteArray &status, const QString &id)
 {
     return QJsonDocument::fromJson(status).object().value(id).toObject().value("revision").toString();
@@ -55,6 +89,7 @@ public:
     std::atomic<bool> block = true;
     std::atomic<bool> badRead = false;
     CredentialReference expected;
+    VaultResult result{VaultStatus::Locked, {}};
 
     VaultResult read(const CredentialReference &reference, bool prompt, GCancellable *cancel) override
     {
@@ -65,7 +100,7 @@ public:
             release.tryAcquire(1, 8000);
             return {VaultStatus::Ready, {"user", uuid().toUtf8()}};
         }
-        return {VaultStatus::Locked, {}};
+        return result;
     }
 
     VaultStatus ensureReady(bool, GCancellable *) override { return VaultStatus::Failed; }
@@ -216,6 +251,95 @@ private slots:
         QCOMPARE(NoteGrants(path).list(original), "[]");
     }
 
+    void fastmailConsent_data()
+    {
+        QTest::addColumn<bool>("attached");
+        QTest::addColumn<bool>("shared");
+        QTest::newRow("standalone") << false << true;
+        QTest::newRow("split-passwords") << false << false;
+        QTest::newRow("attached-to-browser") << true << true;
+        QTest::newRow("attached-split-passwords") << true << false;
+    }
+
+    void fastmailConsent()
+    {
+        QFETCH(bool, attached);
+        QFETCH(bool, shared);
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath("accounts.json");
+        const auto snapshot = fastmailFixture(attached, shared);
+        const auto id = snapshot.accounts.first().id;
+        QVERIFY(validAccountSnapshot(snapshot));
+        QVERIFY(snapshot.emailConsumerBindings.isEmpty());
+        QCOMPARE(AccountStore(path).save(snapshot), StoreStatus::Ready);
+        NoteGrants grants(path);
+        QCOMPARE(grants.list(snapshot), "[]");
+        const auto initial = revision(grants.status(snapshot), id);
+        QVERIFY(grants.setEnabled(snapshot, id, initial, true));
+        NoteGrants restored(path);
+        const auto list = restored.list(snapshot);
+        const auto row = QJsonDocument::fromJson(list).array().first().toObject();
+        QCOMPARE(row.size(), 4);
+        QCOMPARE(row.value("provider").toString(), "fastmail");
+        QCOMPARE(row.value("label").toString(), "mail@example.test");
+        const auto token = generation(list);
+        QVERIFY(restored.permits(snapshot, id, token));
+        QVERIFY(!list.contains("u-primary"));
+        QVERIFY(!list.contains("imap.fastmail.com"));
+        for (const auto &grant : snapshot.grants)
+            QVERIFY(!list.contains(grant.credential.generation.toUtf8()));
+        auto refreshed = snapshot;
+        refreshed.serviceConnections.first().lastCheckedUtc = QDateTime::currentDateTimeUtc().addDays(1);
+        if (attached) refreshed.grants.first().credential.generation = uuid();
+        if (!shared) refreshed.grants.last().credential.generation = uuid();
+        restored.reconcile(refreshed);
+        QVERIFY(restored.permits(refreshed, id, token));
+        auto changed = snapshot;
+        changed.grants[attached ? 1 : 0].credential.generation = uuid();
+        QVERIFY(!restored.permits(changed, id, token));
+        QCOMPARE(restored.list(changed), "[]");
+        QVERIFY(!restored.setEnabled(changed, id, initial, true));
+        restored.reconcile(changed);
+        QVERIFY(!NoteGrants(path).permits(snapshot, id, token));
+        QCOMPARE(AccountStore(path).load().snapshot, snapshot);
+    }
+
+    void fastmailRejectsWrongServiceOrGrant()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteGrants grants(directory.filePath("accounts.json"));
+        const auto original = fastmailFixture(true, false);
+        const auto id = original.accounts.first().id;
+        const auto initial = revision(grants.status(original), id);
+        QVERIFY(grants.setEnabled(original, id, initial, true));
+        const auto token = generation(grants.list(original));
+        auto rejects = [&](auto mutate) {
+            auto snapshot = original;
+            mutate(snapshot.serviceConnections.first(), snapshot.grants[1]);
+            return grants.status(snapshot) == "{}" && !grants.permits(snapshot, id, token)
+                && !grants.setEnabled(snapshot, id, initial, true);
+        };
+        QVERIFY(rejects([](auto &m, auto &) { m.adapter = "fastmail-jmap-mail"; }));
+        QVERIFY(rejects([](auto &m, auto &) { m.lastCheckedUtc = QDateTime{}; }));
+        QVERIFY(rejects([](auto &m, auto &) { m.email->incoming.host = "imap.example.test"; }));
+        QVERIFY(rejects([](auto &m, auto &) { m.email->incoming.transport = "starttls"; }));
+        QVERIFY(rejects([](auto &m, auto &) { m.email->incoming.port = 143; }));
+        QVERIFY(rejects([](auto &m, auto &) { m.grantIds.swapItemsAt(0, 1); }));
+        QVERIFY(rejects([](auto &, auto &g) { g.authType = "fastmail-oauth"; }));
+        QVERIFY(rejects([](auto &, auto &g) { g.roles = {"outgoing"}; }));
+        QVERIFY(rejects([](auto &, auto &g) { g.audiences = {"imaps://imap.example.test:993"}; }));
+        QVERIFY(rejects([](auto &, auto &g) { g.credential.accountId = uuid(); }));
+        auto disconnected = original;
+        disconnected.serviceConnections.clear();
+        disconnected.grants.resize(1);
+        QVERIFY(validAccountSnapshot(disconnected));
+        QCOMPARE(grants.status(disconnected), "{}");
+        grants.reconcile(disconnected);
+        QVERIFY(!grants.permits(original, id, token));
+    }
+
     void ineligibleAccounts()
     {
         QTemporaryDir directory;
@@ -260,14 +384,22 @@ private slots:
         QVERIFY(grants.list(snapshot).isEmpty());
     }
 
+    void privateBusRevocation_data()
+    {
+        QTest::addColumn<bool>("fastmail");
+        QTest::newRow("nextcloud") << false;
+        QTest::newRow("fastmail-incoming-only") << true;
+    }
+
     void privateBusRevocation()
     {
         if (qEnvironmentVariableIntValue("HYPRSHELLD_NOTES_PRIVATE_BUS") != 1)
             QSKIP("Requires the isolated test bus");
+        QFETCH(bool, fastmail);
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
         const auto path = directory.filePath("accounts.json");
-        const auto snapshot = fixture();
+        const auto snapshot = fastmail ? fastmailFixture(true, false) : fixture();
         const auto id = snapshot.accounts.first().id;
         QCOMPARE(AccountStore(path).save(snapshot), StoreStatus::Ready);
         auto server = QDBusConnection::sessionBus();
@@ -278,7 +410,7 @@ private slots:
         editorPeer = editor.baseService();
         QVERIFY(server.registerService(serviceName));
         auto vault = std::make_shared<Vault>();
-        vault->expected = snapshot.grants.first().credential;
+        vault->expected = snapshot.grants[fastmail ? 1 : 0].credential;
         AccountsService accounts(server, path, vault);
         NoteAccountsService notes(server, path, accounts, vault);
         QVERIFY(server.registerObject(servicePath, &notes,
@@ -315,6 +447,25 @@ private slots:
         QCOMPARE(reply(call(editor, "Request", {id, fresh, request})), R"({"error":"busy"})");
         vault->release.release();
         QTRY_COMPARE(reply(call(editor, "Request", {id, fresh, request})), R"({"error":"unavailable"})");
+        if (fastmail) {
+            // An unsupported operation is rejected locally by the provider
+            // before a socket is created. Wrong secrets must never reach it.
+            const auto invalid = QByteArray(R"({"op":"unsupported"})");
+            auto probe = [&] { return reply(call(editor, "Request", {id, fresh, invalid})); };
+            const auto &mail = *snapshot.serviceConnections.first().email;
+            vault->result = {VaultStatus::Ready, {mail.incoming.loginName, "synthetic", "mail-password"}};
+            auto &credential = vault->result.credential;
+            credential.authorities = {canonicalMailAuthority(mail.outgoing)};
+            QCOMPARE(probe(), R"({"error":"unavailable"})");
+            credential.authorities = {canonicalMailAuthority(mail.incoming)};
+            credential.loginName = "other@example.test";
+            QCOMPARE(probe(), R"({"error":"unavailable"})");
+            credential.loginName = mail.incoming.loginName;
+            credential.providerId = "fastmail-oauth";
+            QCOMPARE(probe(), R"({"error":"unavailable"})");
+            credential.providerId = "mail-password";
+            QCOMPARE(probe(), R"({"error":"invalid"})");
+        }
         const auto count = vault->reads.load();
         vault->block = true;
         auto abandoned = call(editor, "Request", {id, fresh, request});
@@ -330,6 +481,9 @@ private slots:
         QCOMPARE(reply(call(editor, "List")), "[]");
         QCOMPARE(invalidations.size(), 4);
         QCOMPARE(NoteGrants(path).list(snapshot), "[]");
+        server.unregisterObject(servicePath);
+        QVERIFY(editor.unregisterService(notepaddBus));
+        QVERIFY(server.unregisterService(serviceName));
     }
 };
 

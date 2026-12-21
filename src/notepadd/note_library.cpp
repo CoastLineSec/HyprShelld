@@ -2,9 +2,11 @@
 
 #include "state_directory.h"
 #include "note_storage.h"
+#include "text_document.h"
 
 #include <QDateTime>
 #include <QFile>
+#include <QUrl>
 
 #include <sqlite3.h>
 #include <unistd.h>
@@ -13,7 +15,7 @@ namespace HyprShelld {
 using namespace NoteStorage;
 namespace {
 constexpr auto filename = "notes.sqlite3";
-enum Role { Id = Qt::UserRole + 1, Title, Preview, Pinned, Revision, Updated, State, ReadOnly };
+enum Role { Id = Qt::UserRole + 1, Title, Preview, Pinned, Revision, Updated, State, ReadOnly, HasOriginal };
 
 bool migrate(sqlite3 *db)
 {
@@ -21,13 +23,15 @@ bool migrate(sqlite3 *db)
     if (!version.sql || sqlite3_step(version.sql) != SQLITE_ROW)
         return false;
     const int schema = sqlite3_column_int(version.sql, 0);
-    if (schema != 0)
-        return schema == 1;
+    if (schema != 0 && schema != 1)
+        return schema == 2;
     sqlite3_reset(version.sql);
     // Empty collection always means local. Existing notes never enter an
     // account queue, including on an interrupted upgrade.
     Transaction transaction(db);
-    return transaction && sqlite3_exec(db, R"SQL(
+    if (!transaction)
+        return false;
+    if (schema == 0 && sqlite3_exec(db, R"SQL(
         CREATE TABLE collections(id TEXT PRIMARY KEY,account TEXT NOT NULL,label TEXT NOT NULL,
             disconnected INTEGER NOT NULL DEFAULT 0) STRICT;
         ALTER TABLE notes ADD COLUMN collection TEXT NOT NULL DEFAULT '';
@@ -38,7 +42,17 @@ bool migrate(sqlite3 *db)
         ALTER TABLE notes ADD COLUMN readonly INTEGER NOT NULL DEFAULT 0;
         CREATE UNIQUE INDEX notes_remote ON notes(collection,remote) WHERE remote!='';
         CREATE INDEX notes_collection ON notes(collection,pinned,updated);
-        PRAGMA user_version=1;
+    )SQL", nullptr, nullptr, nullptr) != SQLITE_OK)
+        return false;
+    return sqlite3_exec(db, R"SQL(
+        ALTER TABLE collections ADD COLUMN provider TEXT NOT NULL DEFAULT 'nextcloud'
+            CHECK(provider IN ('nextcloud','fastmail'));
+        CREATE TABLE note_originals(
+            id TEXT PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE,
+            images INTEGER NOT NULL CHECK(images>=0), mime BLOB NOT NULL,
+            title TEXT NOT NULL, preview TEXT NOT NULL, body TEXT NOT NULL
+        ) STRICT;
+        PRAGMA user_version=2;
     )SQL", nullptr, nullptr, nullptr) == SQLITE_OK && transaction.commit();
 }
 
@@ -65,7 +79,8 @@ int NoteLibrary::rowCount(const QModelIndex &parent) const
 QHash<int, QByteArray> NoteLibrary::roleNames() const
 {
     return {{Id, "noteId"}, {Title, "title"}, {Preview, "preview"}, {Pinned, "pinned"},
-            {Revision, "revision"}, {Updated, "updated"}, {State, "syncState"}, {ReadOnly, "lockedNote"}};
+            {Revision, "revision"}, {Updated, "updated"}, {State, "syncState"}, {ReadOnly, "lockedNote"},
+            {HasOriginal, "hasOriginal"}};
 }
 
 QVariant NoteLibrary::data(const QModelIndex &index, int role) const
@@ -82,6 +97,7 @@ QVariant NoteLibrary::data(const QModelIndex &index, int role) const
     case Updated: return row.updated;
     case State: return row.state;
     case ReadOnly: return row.readOnly;
+    case HasOriginal: return row.hasOriginal;
     default: return {};
     }
 }
@@ -116,9 +132,10 @@ bool NoteLibrary::open()
     const auto result = sqlite3_open_v2(QFile::encodeName(path + '/' + filename), &db_, flags, nullptr);
     ::close(directory);
     if (result == SQLITE_OK) {
-        sqlite3_limit(db_, SQLITE_LIMIT_LENGTH, maxBytes + 8192);
+        sqlite3_limit(db_, SQLITE_LIMIT_LENGTH, maxOriginalBytes + maxBytes + 8192);
         if (sqlite3_exec(db_, R"SQL(
             PRAGMA trusted_schema=OFF;
+            PRAGMA foreign_keys=ON;
             PRAGMA journal_mode=DELETE;
             PRAGMA synchronous=FULL;
             PRAGMA secure_delete=ON;
@@ -167,6 +184,7 @@ bool NoteLibrary::refresh()
     // one body at a time, without SQL LIKE wildcards or ASCII-only case folding.
     const auto filter = query_.trimmed();
     Statement rows(db_, "SELECT id,title,preview,revision,pinned,updated,CASE WHEN ? THEN body END,state,readonly"
+                        ",EXISTS(SELECT 1 FROM note_originals WHERE id=notes.id)"
                         " FROM notes WHERE collection=? AND state!='deleting' ORDER BY pinned DESC, updated DESC, rowid DESC");
     if (!rows.bind(2, collection_) || sqlite3_bind_int(rows.sql, 1, !filter.isEmpty()) != SQLITE_OK)
         return fail(unavailable());
@@ -176,7 +194,7 @@ bool NoteLibrary::refresh()
     while ((status = sqlite3_step(rows.sql)) == SQLITE_ROW) {
         Row row{rows.text(0), rows.text(1), rows.text(2), rows.text(3),
                 sqlite3_column_int(rows.sql, 4) != 0, sqlite3_column_int64(rows.sql, 5),
-                rows.text(7), sqlite3_column_int(rows.sql, 8) != 0};
+                rows.text(7), sqlite3_column_int(rows.sql, 8) != 0, sqlite3_column_int(rows.sql, 9) != 0};
         if (QUuid::fromString(row.id).isNull() || QUuid::fromString(row.revision).isNull()
             || !validTitle(row.title) || row.preview.size() > 160)
             return fail(unavailable());
@@ -199,7 +217,8 @@ bool NoteLibrary::refresh()
 
 std::optional<NoteLibrary::Note> NoteLibrary::read(const QString &id)
 {
-    Statement row(db_, "SELECT title,body,revision,pinned,updated,collection,remote,etag,state,readonly FROM notes WHERE id=?");
+    Statement row(db_, "SELECT title,body,revision,pinned,updated,collection,remote,etag,state,readonly,"
+                       "COALESCE((SELECT images FROM note_originals WHERE id=notes.id),-1) FROM notes WHERE id=?");
     if (!row.bind(1, id.toUtf8())) {
         fail(unavailable());
         return {};
@@ -212,7 +231,8 @@ std::optional<NoteLibrary::Note> NoteLibrary::read(const QString &id)
         return {};
     }
     Note note{id, row.text(0), row.text(1), row.text(2), sqlite3_column_int(row.sql, 3) != 0,
-              row.text(5), row.text(6), row.text(7), row.text(8), sqlite3_column_int(row.sql, 9) != 0};
+              row.text(5), row.text(6), row.text(7), row.text(8), sqlite3_column_int(row.sql, 9) != 0,
+              sqlite3_column_int(row.sql, 10)};
     if (!validTitle(note.title) || !validText(note.text) || sqlite3_column_bytes(row.sql, 1) > maxBytes
         || QUuid::fromString(note.revision).isNull() || (note.text.isNull() && sqlite3_column_bytes(row.sql, 1))) {
         fail(tr("This note is damaged or contains unsupported text."));
@@ -220,7 +240,7 @@ std::optional<NoteLibrary::Note> NoteLibrary::read(const QString &id)
     }
     // Another session may have changed a closed note since the list was loaded.
     Row fresh{id, note.title, previewOf(note.text), note.revision, note.pinned, sqlite3_column_int64(row.sql, 4),
-              note.state, note.readOnly};
+              note.state, note.readOnly, note.imageCount >= 0};
     if (note.collection == collection_ && note.state != "deleting")
         replaceRow(id, &fresh, note.text);
     clearError();
@@ -237,7 +257,8 @@ std::optional<NoteLibrary::Note> NoteLibrary::update(const Note &note)
     return write(note, false);
 }
 
-std::optional<NoteLibrary::Note> NoteLibrary::write(Note note, bool creating, bool fromServer)
+std::optional<NoteLibrary::Note> NoteLibrary::write(Note note, bool creating, bool fromServer,
+                                                    const QByteArray &original)
 {
     note.title = note.title.trimmed();
     if (!validTitle(note.title)) {
@@ -249,16 +270,33 @@ std::optional<NoteLibrary::Note> NoteLibrary::write(Note note, bool creating, bo
         fail(tr("Notes support plain text up to 2 MiB."));
         return {};
     }
+    bool scheduleUpload = false;
     if (!fromServer && !note.collection.isEmpty()) {
-        if (note.readOnly || note.state == "deleting" || note.text.contains(QChar(0xfeff))) {
-            fail(tr("This text cannot be saved to Nextcloud. Save a local copy instead."));
+        Statement provider(db_, "SELECT provider FROM collections WHERE id=?");
+        if (!provider.bind(1, note.collection) || sqlite3_step(provider.sql) != SQLITE_ROW) {
+            fail(unavailable());
+            return {};
+        }
+        scheduleUpload = provider.text(0) == "nextcloud";
+        if (note.readOnly || note.state == "deleting" || (scheduleUpload && note.text.contains(QChar(0xfeff)))) {
+            fail(tr("This text cannot be saved to this account. Save a local copy instead."));
             return {};
         }
         if (note.state != "uncertain")
             note.state = "queued";
     }
     Row row{note.id, note.title, previewOf(note.text), newId(), note.pinned, QDateTime::currentMSecsSinceEpoch(),
-            note.state, note.readOnly};
+            note.state, note.readOnly, note.imageCount >= 0};
+    // Never expose a new text projection without committing the exact source
+    // that produced it. Local edits leave this separate record untouched.
+    std::optional<Transaction> transaction;
+    if (!original.isEmpty()) {
+        transaction.emplace(db_);
+        if (!*transaction || !fromServer || original.size() > maxOriginalBytes || note.imageCount < 0) {
+            fail(unavailable());
+            return {};
+        }
+    }
     Statement save(db_, creating
         ? "INSERT INTO notes(title,preview,revision,pinned,updated,body,id,collection,remote,etag,state,readonly)"
           " SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE ?8='' OR EXISTS(SELECT 1 FROM collections WHERE id=?8 AND disconnected=0)"
@@ -279,12 +317,58 @@ std::optional<NoteLibrary::Note> NoteLibrary::write(Note note, bool creating, bo
         fail(conflict());
         return {};
     }
+    if (transaction) {
+        Statement source(db_, "INSERT INTO note_originals(id,images,mime,title,preview,body)"
+                              " SELECT id,?,?,title,preview,body FROM notes WHERE id=?"
+                              " ON CONFLICT(id) DO UPDATE SET images=excluded.images,mime=excluded.mime,"
+                              " title=excluded.title,preview=excluded.preview,body=excluded.body");
+        if (!source.bind(3, note.id) || sqlite3_bind_int(source.sql, 1, note.imageCount) != SQLITE_OK
+            || sqlite3_bind_blob(source.sql, 2, original.constData(), original.size(), SQLITE_TRANSIENT) != SQLITE_OK
+            || sqlite3_step(source.sql) != SQLITE_DONE || sqlite3_changes(db_) != 1 || !transaction->commit()) {
+            fail(unavailable());
+            return {};
+        }
+    }
     note.revision = row.revision;
     replaceRow(note.id, note.collection == collection_ && note.state != "deleting" ? &row : nullptr, note.text);
-    if (!fromServer && !note.collection.isEmpty())
+    if (scheduleUpload)
         emit pendingChange();
     clearError();
     return note;
+}
+
+bool NoteLibrary::beginPublication(Note &draft)
+{
+    // Fork the draft and restore its source before any bytes leave the PC.
+    // A crash cannot strand the original behind the new copy's identity.
+    Transaction transaction(db_);
+    const auto uuid = newId(), revision = newId();
+    Statement pending(db_, "UPDATE notes SET remote=?,etag='',revision=?,state='uncertain'"
+                           " WHERE id=? AND revision=? AND collection=? AND state='queued'"
+                           " AND EXISTS(SELECT 1 FROM collections WHERE id=notes.collection"
+                           " AND provider='fastmail' AND disconnected=0)");
+    if (!transaction || !pending.run({uuid, revision, draft.id, draft.revision, draft.collection})
+        || sqlite3_changes(db_) != 1)
+        return fail(conflict());
+    if (!draft.remote.isEmpty()) {
+        const auto restored = newId();
+        Statement restore(db_, "INSERT INTO notes(id,title,preview,revision,pinned,updated,body,collection,remote,etag)"
+                               " SELECT ?,title,preview,?,0,?,body,?,?,? FROM note_originals WHERE id=?");
+        if (!restore.run({restored, newId(), QString::number(QDateTime::currentMSecsSinceEpoch()),
+                          draft.collection, draft.remote, draft.etag, draft.id}) || sqlite3_changes(db_) != 1
+            || !Statement(db_, "UPDATE note_originals SET id=? WHERE id=?").run({restored, draft.id})
+            || sqlite3_changes(db_) != 1)
+            return fail(unavailable());
+    }
+    if (!transaction.commit())
+        return fail(unavailable());
+    draft.remote = uuid;
+    draft.etag.clear();
+    draft.revision = revision;
+    draft.state = "uncertain";
+    draft.imageCount = -1;
+    refresh();
+    return true;
 }
 
 bool NoteLibrary::remove(const QString &id, const QString &revision)
@@ -292,7 +376,8 @@ bool NoteLibrary::remove(const QString &id, const QString &revision)
     const auto note = read(id);
     if (!note || note->revision != revision)
         return fail(conflict());
-    if (note->readOnly || note->state == "uncertain" || note->state == "deleting")
+    if (note->readOnly || note->state == "uncertain" || note->state == "deleting"
+        || (!note->remote.isEmpty() && note->imageCount >= 0))
         return fail(tr("This note cannot be deleted. Review its sync status."));
     const bool remote = !note->remote.isEmpty();
     Statement erase(db_, remote
@@ -310,6 +395,21 @@ bool NoteLibrary::remove(const QString &id, const QString &revision)
     clearError();
     if (remote)
         emit pendingChange();
+    return true;
+}
+
+bool NoteLibrary::exportOriginal(const QString &id, const QString &revision, const QUrl &file)
+{
+    Statement source(db_, "SELECT mime FROM note_originals JOIN notes USING(id) WHERE id=? AND revision=?");
+    if (!source.bind(1, id) || !source.bind(2, revision) || sqlite3_step(source.sql) != SQLITE_ROW)
+        return fail(tr("The original changed or is unavailable. Reopen this note and try again."));
+    const auto *data = static_cast<const char *>(sqlite3_column_blob(source.sql, 0));
+    const int size = sqlite3_column_bytes(source.sql, 0);
+    if (!data || size <= 0 || size > maxOriginalBytes)
+        return fail(unavailable());
+    if (const auto error = TextDocument::saveOriginalMessage(file, {data, size}); !error.isEmpty())
+        return fail(error);
+    clearError();
     return true;
 }
 

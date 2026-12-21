@@ -126,7 +126,41 @@ private:
     QString path;
     QByteArray parent;
 };
+
+QString writeLocal(const Target &target, QByteArrayView bytes, struct stat &written)
+{
+    // Always stage beside the destination. Never truncate the old file as a fallback.
+    QTemporaryFile output(QStringLiteral("/proc/self/fd/%1/.notepadd-XXXXXX").arg(target.directory));
+    if (!output.open() || output.write(bytes.data(), bytes.size()) != bytes.size() || !output.flush()
+        || (target.exists && ::fchmod(output.handle(), target.initial.st_mode & 0777))
+        || ::fsync(output.handle()))
+        return TextDocument::tr("Could not write the file. Check permissions and available space.");
+    const auto temporary = QFile::encodeName(QFileInfo(output.fileName()).fileName());
+    struct stat staged{};
+    if (temporary.isEmpty() || ::fstat(output.handle(), &written)
+        || ::fstatat(target.directory, temporary, &staged, AT_SYMLINK_NOFOLLOW)
+        || !sameFile(written, staged) || !target.current())
+        return changed();
+    if (::renameat2(target.directory, temporary, target.directory, target.name,
+                    target.exists ? 0 : RENAME_NOREPLACE))
+        return TextDocument::tr("Could not put the saved file in place. Check the destination and try again.");
+    output.setAutoRemove(false);
+    if (::fstat(output.handle(), &written))
+        return TextDocument::tr("The file was written, but the saved version could not be verified.");
+    return {};
+}
 } // namespace
+
+QString TextDocument::saveOriginalMessage(const QUrl &file, QByteArrayView bytes)
+{
+    const Target target(file);
+    if (!target.valid || !file.toLocalFile().endsWith(".eml", Qt::CaseInsensitive))
+        return tr("Choose a local .eml file outside the Secret Folder and Notepadd storage, without symbolic links.");
+    if (target.exists)
+        return tr("Choose a new filename. Existing files are never replaced.");
+    struct stat written{};
+    return writeLocal(target, bytes, written);
+}
 
 TextDocument::TextDocument(ScratchPad *pad, QObject *parent)
     : QObject(parent), text_(pad->text()), pad_(pad)
@@ -409,25 +443,9 @@ bool TextDocument::saveAs(const QUrl &url, bool overwrite)
     if (bytes.size() > maxBytes)
         return fail(tooLarge());
 
-    // Always stage beside the destination. Never truncate the old file as a fallback.
-    QTemporaryFile output(QStringLiteral("/proc/self/fd/%1/.notepadd-XXXXXX").arg(target.directory));
-    if (!output.open() || output.write(bytes) != bytes.size() || !output.flush()
-        || (target.exists && ::fchmod(output.handle(), target.initial.st_mode & 0777))
-        || ::fsync(output.handle()))
-        return fail(tr("Could not write the file. Check permissions and available space."));
-    const auto temporary = QFile::encodeName(QFileInfo(output.fileName()).fileName());
-    struct stat written{}, staged{};
-    if (temporary.isEmpty() || ::fstat(output.handle(), &written)
-        || ::fstatat(target.directory, temporary, &staged, AT_SYMLINK_NOFOLLOW)
-        || !sameFile(written, staged) || !target.current())
-        return fail(changed());
-    if (::renameat2(target.directory, temporary, target.directory, target.name,
-                    target.exists ? 0 : RENAME_NOREPLACE))
-        return fail(tr("Could not put the saved file in place. Check the destination and try again."));
-    output.setAutoRemove(false);
-    if (::fstat(output.handle(), &written))
-        return fail(tr("The file was written, but the saved version could not be verified."));
-
+    struct stat written{};
+    if (const auto error = writeLocal(target, bytes, written); !error.isEmpty())
+        return fail(error);
     accept(url, text_, versionOf(written), signature, crlf_);
     return true;
 }

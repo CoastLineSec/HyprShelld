@@ -81,6 +81,9 @@ QJsonObject emailConnection(const QString &provider = "mailbox") {
         outgoingHost = "smtp.mail.me.com";
         outgoingPort = 587;
         outgoingSecurity = "starttls-required";
+    } else if (provider == "fastmail") {
+        incomingHost = "imap.fastmail.com";
+        outgoingHost = "smtp.fastmail.com";
     } else if (provider == "nextcloud") {
         incomingHost = "imap.example.test";
         outgoingHost = "smtp.example.test";
@@ -574,6 +577,58 @@ private slots:
         QTRY_VERIFY(!client.notesAccess().isEmpty());
         client.setActive(false);
         QVERIFY(client.notesAccess().isEmpty());
+        server_.unregisterObject(path + "/Notes");
+    }
+
+    void fastmailNotesRequiresImapAndIndependentConsent()
+    {
+        const QString revision(64, 'd');
+        const QString enabledRevision(64, 'e');
+        const auto status = [](bool enabled, const QString &version) {
+            return encoded({{accountId, QJsonObject{{"enabled", enabled}, {"revision", version}}}}).toUtf8();
+        };
+        service_.current = v3Snapshot({v3Account("fastmail")});
+        service_.notesStatus = status(false, revision);
+        QVERIFY(server_.registerVirtualObject(path + "/Notes", &service_));
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setNotesAccountId(accountId);
+        client.setActive(true);
+        QTRY_VERIFY(client.available());
+        QCOMPARE(service_.notesReads, 0);
+        QVERIFY(client.notesAccess().isEmpty());
+        auto imap = v6EmailAccount("off");
+        imap.insert("provider", "fastmail");
+        imap.insert("email", emailConnection("fastmail"));
+        imap.insert("files", QJsonValue::Null);
+        service_.current = v6Snapshot({imap});
+        QVERIFY(service_.publish(server_));
+        QTRY_COMPARE(client.notesAccess().value("revision").toString(), revision);
+        QVERIFY(service_.notesMutation.isEmpty());
+        service_.acceptNotes = true;
+        service_.notesStatus = status(true, enabledRevision);
+        client.setNotesEnabled(accountId, revision, true);
+        QTRY_VERIFY(client.notesAccess().value("enabled").toBool());
+        QCOMPARE(service_.notesMutation, (QVariantList{accountId, revision, true}));
+        auto services = imap.value("services").toObject();
+        auto email = services.value("email").toObject();
+        email.insert("authorization", "reconnect-required");
+        services.insert("email", email);
+        imap.insert("services", services);
+        service_.current = v6Snapshot({imap});
+        QVERIFY(service_.publish(server_));
+        QTRY_COMPARE(client.accounts().first().toMap().value("services").toMap().value("email")
+            .toMap().value("authorization").toString(), "reconnect-required");
+        QTRY_COMPARE(client.notesAccess().value("revision").toString(), enabledRevision);
+        service_.notesStatus = status(false, revision);
+        client.setNotesEnabled(accountId, enabledRevision, false);
+        QTRY_COMPARE(client.notesAccess().value("revision").toString(), revision);
+        QCOMPARE(service_.notesMutation, (QVariantList{accountId, enabledRevision, false}));
+        client.setNotesEnabled(accountId, revision, true);
+        QVERIFY(!client.savingNotesAccess());
+        service_.current = fastmailSnapshot();
+        QVERIFY(service_.publish(server_));
+        QTRY_VERIFY(client.notesAccess().isEmpty());
+        QVERIFY(!service_.methods.contains("SetEmailConsumerState"));
         server_.unregisterObject(path + "/Notes");
     }
 
