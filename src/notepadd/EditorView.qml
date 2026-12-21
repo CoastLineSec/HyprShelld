@@ -712,6 +712,8 @@ FocusScope {
         visible: root.notesVisible
         library: root.tabs.library
         sync: root.tabs.noteSync
+        backup: root.tabs.backup
+        imagesBusy: localImages.busy
         onDisconnectRequested: (key, label, remove) => {
             detachDialog.key = key;
             detachDialog.label = label;

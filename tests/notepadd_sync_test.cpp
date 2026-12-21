@@ -1,3 +1,4 @@
+#include "accountsd/fastmail_note_mime.h"
 #include "notepadd/editor_tabs.h"
 #include "notepadd/scratch_pad.h"
 
@@ -442,6 +443,64 @@ private slots:
         verifyOriginal(id, source);
         verifyOriginal(remote, "second original");
         QVERIFY(uploads.isEmpty());
+        QVERIFY(requests->isEmpty());
+    }
+
+    void backupIncludesOnlyActiveLocalCopiesAndPreservesOriginals()
+    {
+        const auto raw = Accounts::FastmailNoteMime::encode(fastId, "Trip", "Original itinerary");
+        auto row = Accounts::FastmailNoteMime::decode(raw);
+        QVERIFY(!row.isEmpty());
+        row.insert("id", fastId);
+        row.insert("etag", "41:1");
+        row.insert("favorite", false);
+        row.insert("readonly", false);
+        row.insert("original", QString::fromLatin1(raw.toBase64()));
+        accounts(fastAccounts);
+        reply("list", inventory("41:1"));
+        reply("get", {{"note", row}});
+        QVERIFY(sync->select(key));
+        const auto id = firstId(library);
+        QVERIFY(tabs->openNote(id));
+        accounts({});
+        QVERIFY(sync->detach(key, false));
+        tabs->current()->setText("Revised itinerary");
+        QVERIFY(tabs->flushNotes());
+
+        // The account copy, unpublished draft and deleted note must all stay out.
+        accounts(fastAccounts);
+        reply("list", inventory("41:1"));
+        reply("get", {{"note", row}});
+        QVERIFY(library->create("Unpublished", "Account only", key));
+        const auto discarded = library->create("Discarded", "Deleted");
+        QVERIFY(discarded && library->remove(discarded->id, discarded->revision));
+        QSignalSpy pending(library, &NoteLibrary::pendingChange);
+        auto *backup = tabs->backup();
+        QVERIFY(backup->save(QUrl::fromLocalFile(home.path())));
+        QTRY_VERIFY(!backup->busy());
+        QVERIFY2(backup->error().isEmpty(), qPrintable(backup->error()));
+        const auto file = QUrl::fromLocalFile(home.filePath(backup->filename()));
+        QVERIFY(tabs->deleteNote(id, tabs->current()->noteRevision()));
+        QVERIFY(backup->inspect(file));
+        QTRY_VERIFY(!backup->busy());
+        QVERIFY2(backup->error().isEmpty(), qPrintable(backup->error()));
+        QCOMPARE(backup->entries().size(), 1);
+        const auto entry = backup->entries().first().toMap();
+        QCOMPARE(entry.value("id").toString(), id);
+        QCOMPARE(entry.value("conflict").toString(), "deleted");
+        QVERIFY(backup->restore({id}, false));
+        QTRY_VERIFY(!backup->busy());
+        QVERIFY2(backup->error().isEmpty(), qPrintable(backup->error()));
+        QCOMPARE(library->recentlyDeleted().size(), 2);
+        QCOMPARE(library->count(), 1);
+        const auto restored = library->read(firstId(library));
+        QVERIFY(restored && restored->id != id);
+        QVERIFY(restored->collection.isEmpty() && restored->remote.isEmpty() && restored->state.isEmpty());
+        QCOMPARE(restored->text, "Revised itinerary");
+        verifyOriginal(restored->id, raw);
+        QVERIFY(sync->select(key));
+        QCOMPARE(library->count(), 2);
+        QVERIFY(pending.isEmpty());
         QVERIFY(requests->isEmpty());
     }
 

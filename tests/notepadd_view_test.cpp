@@ -90,6 +90,24 @@ class NotepaddViewTest final : public QObject {
 
     QQuickItem *item(const QString &name) const { return visibleItem(window->contentItem(), name); }
 
+    void chooseFirstFile(QObject *choose, const QString &name)
+    {
+        const auto firstFile = []() -> QQuickItem * {
+            for (auto *w : QGuiApplication::allWindows()) {
+                if (auto *quick = qobject_cast<QQuickWindow *>(w))
+                    if (auto *entry = visibleItem(quick->contentItem(), "fileDialogDelegate0"))
+                        return entry;
+            }
+            return nullptr;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(firstFile(), 1800);
+        auto *entry = firstFile();
+        QCOMPARE(entry->property("fileName").toString(), name);
+        const auto point = entry->mapToScene(entry->boundingRect().center()).toPoint();
+        QTest::mouseDClick(entry->window(), Qt::LeftButton, {}, point, 40);
+        QTRY_VERIFY(!choose->property("visible").toBool());
+    }
+
     void click(const QString &name)
     {
         QTRY_VERIFY2_WITH_TIMEOUT(item(name) && item(name)->isEnabled(), qPrintable(name), 1500);
@@ -304,6 +322,134 @@ private slots:
         QCOMPARE(tabs->rowCount(), 1);
         QVERIFY(tabs->current()->text().isEmpty());
         QVERIFY(tabs->current()->noteId().isEmpty());
+    }
+
+    void portableNoteBackups()
+    {
+        window->resize(1024, 630);
+        click("toggleNotes");
+        auto *library = tabs->library();
+        const auto photo = Accounts::FastmailNoteMime::preview(illustratedNote());
+        QVERIFY(photo && !photo->images.isEmpty());
+        const auto bytes = photo->images.first().bytes;
+        auto trip = library->create("Cedar Ridge", "Walk to the lake before breakfast.");
+        QVERIFY(trip);
+        trip->pinned = true;
+        trip = library->update(*trip);
+        QVERIFY(trip);
+        trip = library->addImages(trip->id, trip->revision,
+            {{QUuid::createUuid().toString(QUuid::WithoutBraces), bytes, "image/png", "Morning light"}});
+        QVERIFY(trip);
+        QVERIFY(library->organize(trip->id, {}, "Trips", {"Travel", "Hike"}));
+        QVERIFY(library->changeLabel(false, {}, "Ideas"));
+        QVERIFY(library->create("Field guides", "Look up birds of the southeast"));
+        QVERIFY(library->create("Packing list", "Thermos, map and camera"));
+        click("noteRow0");
+        click("noteBackups");
+        QTRY_VERIFY(item("createNoteBackup"));
+        capture("backup-dialog.png");
+        QTemporaryDir output(folder.filePath("backup-XXXXXX"));
+        QVERIFY(output.isValid());
+        const auto directory = QUrl::fromLocalFile(output.path());
+        auto *picker = window->findChild<QObject *>("noteBackupDestination");
+        QVERIFY(picker && picker->setProperty("currentFolder", directory));
+        click("createNoteBackup");
+        QTRY_VERIFY(picker->property("visible").toBool());
+        QVERIFY(picker->setProperty("selectedFolder", directory));
+        QTRY_COMPARE(picker->property("selectedFolder").toUrl(), directory);
+        QVERIFY(QMetaObject::invokeMethod(picker, "accept"));
+        window->requestActivate();
+        QTRY_VERIFY(!tabs->backup()->busy());
+        QVERIFY2(tabs->backup()->error().isEmpty(), qPrintable(tabs->backup()->error()));
+        auto name = tabs->backup()->filename();
+        QVERIFY(name.endsWith(".notepadd.zip"));
+        QVERIFY(QFile::exists(output.filePath(name)));
+        capture("backup-created.png");
+        click("closeNoteBackups");
+        const auto fresh = folder.filePath("recovered-library").toUtf8();
+        QVERIFY(qputenv("XDG_DATA_HOME", fresh));
+        restartEditor();
+        window->resize(1024, 630);
+        click("toggleNotes");
+        library = tabs->library();
+        const auto current = library->create("Packing list", "A different list");
+        QVERIFY(current);
+        click("noteBackups");
+        auto *source = window->findChild<QObject *>("noteBackupSource");
+        QVERIFY(source && source->setProperty("currentFolder", directory));
+        click("openNoteBackup");
+        QTRY_VERIFY(source->property("visible").toBool());
+        chooseFirstFile(source, name);
+        window->requestActivate();
+        QTRY_VERIFY(!tabs->backup()->busy());
+        QVERIFY2(tabs->backup()->reviewing(), qPrintable(tabs->backup()->error()));
+        QTRY_VERIFY(item("backupNote0") && item("backupNote2"));
+        QCOMPARE(item("backupCount")->property("text"), "2 of 3 selected");
+        QCOMPARE(item("backupMatch1")->property("text"), "Same title");
+        QVERIFY(!item("backupNote1")->property("checked").toBool());
+        QCOMPARE(library->count(), 1);
+        capture("restore-selection.png");
+        click("selectNoNotes");
+        click("restoreEmptyFolders");
+        QVERIFY(!item("restoreSelectedNotes")->isEnabled());
+        click("selectAllNotes");
+        QCOMPARE(item("backupCount")->property("text"), "3 of 3 selected");
+        click("selectNewNotes");
+        click("backupNote2");
+        QCOMPARE(item("backupCount")->property("text"), "1 of 3 selected");
+        click("backupSearch");
+        for (const auto c : QByteArray("packing"))
+            QTest::keyClick(window, c);
+        QTRY_VERIFY(item("backupTitle0") && item("backupTitle0")->property("text") == "Packing list");
+        click("selectAllNotes");
+        QCOMPARE(item("backupCount")->property("text"), "2 of 3 selected");
+        click("selectNoNotes");
+        QCOMPARE(item("backupCount")->property("text"), "1 of 3 selected");
+        click("backupNote0");
+        QCOMPARE(item("backupCount")->property("text"), "2 of 3 selected");
+        click("backupSearchClear");
+        window->resize(420, 340);
+        for (const QString style : {"fluid", "structured", "precise", "simple"}) {
+            QSignalSpy rendered(window, &QQuickWindow::frameSwapped);
+            window->setProperty("style", style);
+            window->setProperty("mode", style == "structured" || style == "simple" ? "light" : "dark");
+            window->requestUpdate();
+            QTRY_VERIFY_WITH_TIMEOUT(!rendered.isEmpty(), 1500);
+            QTRY_VERIFY(item("backupNotes") && item("backupNotes")->height() >= 42);
+            QTRY_VERIFY(item("restoreSelectedNotes"));
+            const auto *button = item("restoreSelectedNotes");
+            QVERIFY(QRectF({}, window->size()).contains(button->mapRectToScene(button->boundingRect())));
+            capture("backup-" + style + ".png");
+        }
+        click("restoreSelectedNotes");
+        QTRY_VERIFY(!tabs->backup()->busy());
+        QVERIFY2(tabs->backup()->error().isEmpty(), qPrintable(tabs->backup()->error()));
+        QCOMPARE(library->count(), 3);
+        QCOMPARE(library->folders(), QStringList{"Trips"});
+        const auto kept = library->read(current->id);
+        QVERIFY(kept);
+        QCOMPARE(kept->text, "A different list");
+        QTRY_VERIFY(item("backupStatus"));
+        capture("backup-restored.png");
+        QVERIFY(QFile::resize(output.filePath(name), 18));
+        click("openNoteBackup");
+        QTRY_VERIFY(source->property("visible").toBool());
+        chooseFirstFile(source, name);
+        window->requestActivate();
+        QTRY_VERIFY(!tabs->backup()->busy());
+        QVERIFY(!tabs->backup()->reviewing());
+        QVERIFY(!tabs->backup()->error().isEmpty());
+        QCOMPARE(library->count(), 3);
+        QTRY_COMPARE(item("backupStatus")->property("text"), tabs->backup()->error());
+        capture("backup-damaged.png");
+        click("closeNoteBackups");
+        click("noteRow0");
+        QCOMPARE(tabs->current()->noteId(), trip->id);
+        QTRY_VERIFY(item("localImage0"));
+        const auto images = library->localImages(trip->id, tabs->current()->noteRevision());
+        QVERIFY(images && images->size() == 1);
+        QCOMPARE(images->first().bytes, bytes);
+        QCOMPARE(images->first().caption, "Morning light");
     }
 
     void recentlyDeletedNotes()
@@ -609,6 +755,7 @@ private slots:
         choose("noteCollection");
         QCOMPARE(tabs->library()->collection(),key);
         QVERIFY(!item("recentlyDeleted"));
+        QVERIFY(!item("noteBackups"));
         click("noteRow0");
         QCOMPARE(tabs->current()->text(), "Cedar Ridge");
         capture("nextcloud.png");
@@ -864,20 +1011,7 @@ private slots:
         window->requestActivate();
         click("addNoteImages");
         QTRY_VERIFY(choose->property("visible").toBool());
-        const auto firstFile = []() -> QQuickItem * {
-            for (auto *w : QGuiApplication::allWindows()) {
-                if (auto *quick = qobject_cast<QQuickWindow *>(w))
-                    if (auto *entry = visibleItem(quick->contentItem(), "fileDialogDelegate0"))
-                        return entry;
-            }
-            return nullptr;
-        };
-        QTRY_VERIFY_WITH_TIMEOUT(firstFile(), 1800);
-        auto *entry = firstFile();
-        QCOMPARE(entry->property("fileName").toString(), "sunrise.png");
-        const auto point = entry->mapToScene(entry->boundingRect().center()).toPoint();
-        QTest::mouseDClick(entry->window(), Qt::LeftButton, {}, point, 40);
-        QTRY_VERIFY(!choose->property("visible").toBool());
+        chooseFirstFile(choose, "sunrise.png");
         window->requestActivate();
         QTRY_COMPARE(tabs->current()->localImageCount(), 1);
         click("localImage0");

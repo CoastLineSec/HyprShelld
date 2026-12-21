@@ -108,6 +108,9 @@ signals:
 
 private:
     friend class NoteSync;
+    friend class NoteBackup;
+    bool connectStorage();
+    static bool validCaption(const QString &caption);
     struct View {
         QString folder, tag;
         bool pictures = false;

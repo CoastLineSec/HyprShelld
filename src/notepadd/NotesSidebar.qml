@@ -10,13 +10,15 @@ FocusScope {
 
     required property var library
     required property var sync
+    required property var backup
+    required property bool imagesBusy
     required property string currentId
     required property bool canSave
     readonly property bool multiple: sync.collections.length > 1
     readonly property var selected: sync.collections.find(c => c.id === library.collection)
     readonly property bool disconnected: !!selected?.disconnected
     readonly property bool fastmail: selected?.provider === "fastmail"
-    readonly property bool dialogOpen: organization.visible || deleted.visible
+    readonly property bool dialogOpen: organization.visible || deleted.visible || backups.visible || backup.busy
     readonly property string filters: [
         library.folderFilter === "*" ? qsTr("Unfiled") : library.folderFilter,
         library.tagFilter ? "#" + library.tagFilter : "",
@@ -72,6 +74,12 @@ FocusScope {
         library: root.library
         onRestored: id => root.openRequested(id)
         onRejected: if (root.visible) deletedButton.forceActiveFocus()
+    }
+
+    NoteBackupDialog {
+        id: backups
+        backup: root.backup
+        onClosed: if (root.visible) backupButton.forceActiveFocus()
     }
 
     function firstResult(open: bool) {
@@ -433,16 +441,24 @@ FocusScope {
             }
         }
         Item { Layout.fillHeight: true; visible: error.visible }
-        ShellToolButton {
-            id: deletedButton
-            objectName: "recentlyDeleted"
+        RowLayout {
             visible: root.library.available && !root.library.collection
-            Layout.fillWidth: true
-            implicitHeight: 32
-            text: root.library.recentlyDeleted.length
-                ? qsTr("Recently Deleted (%1)").arg(root.library.recentlyDeleted.length)
-                : qsTr("Recently Deleted")
-            onClicked: deleted.present()
+            NoteAction {
+                id: deletedButton
+                objectName: "recentlyDeleted"
+                text: root.library.recentlyDeleted.length
+                    ? qsTr("Recently Deleted (%1)").arg(root.library.recentlyDeleted.length)
+                    : qsTr("Recently Deleted")
+                onClicked: deleted.present()
+            }
+            NoteAction {
+                id: backupButton
+                objectName: "noteBackups"
+                text: qsTr("Backups…")
+                enabled: !root.imagesBusy && !root.backup.busy
+                Accessible.name: qsTr("Back up and restore local notes")
+                onClicked: backups.open()
+            }
         }
     }
 }

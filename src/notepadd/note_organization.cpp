@@ -33,7 +33,6 @@ bool migrate(sqlite3 *db)
     )SQL", nullptr, nullptr, nullptr) == SQLITE_OK;
 }
 
-namespace {
 QString key(const QString &name)
 {
     return name.toCaseFolded().normalized(QString::NormalizationForm_C);
@@ -55,6 +54,7 @@ QString clean(const QString &input, bool tag)
     return name;
 }
 
+namespace {
 QString invalid()
 {
     return NoteLibrary::tr("Use 1 to 48 characters for each folder or tag. Avoid commas, line breaks and the name *.");

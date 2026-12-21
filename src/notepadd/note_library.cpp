@@ -31,17 +31,6 @@ bool supportedImage(const QByteArray &type)
     return type == "image/png" || type == "image/jpeg" || type == "image/webp";
 }
 
-bool validCaption(const QString &caption)
-{
-    if (caption.trimmed().size() > NoteLibrary::maxCaptionLength || !caption.isValidUtf16())
-        return false;
-    for (const auto ch : caption) {
-        if (ch.category() == QChar::Other_Control || ch == QChar::LineSeparator || ch == QChar::ParagraphSeparator)
-            return false;
-    }
-    return true;
-}
-
 bool migrate(sqlite3 *db)
 {
     Statement version(db, "PRAGMA user_version");
@@ -131,6 +120,17 @@ bool migrate(sqlite3 *db)
 
 } // namespace
 
+bool NoteLibrary::validCaption(const QString &caption)
+{
+    if (caption.trimmed().size() > maxCaptionLength || !caption.isValidUtf16())
+        return false;
+    for (const auto ch : caption) {
+        if (ch.category() == QChar::Other_Control || ch == QChar::LineSeparator || ch == QChar::ParagraphSeparator)
+            return false;
+    }
+    return true;
+}
+
 NoteLibrary::NoteLibrary(QObject *parent) : QAbstractListModel(parent)
 {
     expiry_.setSingleShot(true);
@@ -205,10 +205,8 @@ void NoteLibrary::clearError()
     }
 }
 
-bool NoteLibrary::open()
+bool NoteLibrary::connectStorage()
 {
-    if (db_)
-        return refresh() && refreshDeleted();
     const auto path = directoryPath();
     const int directory = openPrivateDatabase(path, filename);
     if (directory < 0)
@@ -225,23 +223,37 @@ bool NoteLibrary::open()
             PRAGMA journal_mode=DELETE;
             PRAGMA synchronous=FULL;
             PRAGMA secure_delete=ON;
-            CREATE TABLE IF NOT EXISTS notes(
-                id TEXT PRIMARY KEY, title TEXT NOT NULL, preview TEXT NOT NULL,
-                revision TEXT NOT NULL, pinned INTEGER NOT NULL CHECK(pinned IN (0,1)),
-                updated INTEGER NOT NULL, body TEXT NOT NULL
-            ) STRICT;
-            CREATE INDEX IF NOT EXISTS notes_order ON notes(pinned, updated);
-        )SQL", nullptr, nullptr, nullptr) == SQLITE_OK && migrate(db_)) {
-            Statement saved(db_, "SELECT sort FROM note_view WHERE id=1");
-            if (saved.sql && sqlite3_step(saved.sql) == SQLITE_ROW) {
-                view_.sort = saved.text(0);
-                sqlite3_reset(saved.sql);
-                if (refresh()) {
-                    refreshDeleted();
-                    emit viewChanged();
-                    emit availableChanged();
-                    return true;
-                }
+        )SQL", nullptr, nullptr, nullptr) == SQLITE_OK)
+            return true;
+    }
+    sqlite3_close(db_);
+    db_ = nullptr;
+    return fail(unavailable());
+}
+
+bool NoteLibrary::open()
+{
+    if (db_)
+        return refresh() && refreshDeleted();
+    if (!connectStorage())
+        return false;
+    if (sqlite3_exec(db_, R"SQL(
+        CREATE TABLE IF NOT EXISTS notes(
+            id TEXT PRIMARY KEY, title TEXT NOT NULL, preview TEXT NOT NULL,
+            revision TEXT NOT NULL, pinned INTEGER NOT NULL CHECK(pinned IN (0,1)),
+            updated INTEGER NOT NULL, body TEXT NOT NULL
+        ) STRICT;
+        CREATE INDEX IF NOT EXISTS notes_order ON notes(pinned, updated);
+    )SQL", nullptr, nullptr, nullptr) == SQLITE_OK && migrate(db_)) {
+        Statement saved(db_, "SELECT sort FROM note_view WHERE id=1");
+        if (saved.sql && sqlite3_step(saved.sql) == SQLITE_ROW) {
+            view_.sort = saved.text(0);
+            sqlite3_reset(saved.sql);
+            if (refresh()) {
+                refreshDeleted();
+                emit viewChanged();
+                emit availableChanged();
+                return true;
             }
         }
     }
@@ -846,9 +858,10 @@ QString NoteLibrary::insertImages(Note &note, const QList<Image> &images)
     for (const auto &image : images) {
         if (!insert.bind(1, note.id) || !insert.bind(2, image.id) || !insert.bind(3, image.mimeType)
             || sqlite3_bind_blob(insert.sql, 4, image.bytes.constData(), image.bytes.size(), SQLITE_TRANSIENT) != SQLITE_OK
-            || sqlite3_step(insert.sql) != SQLITE_DONE || sqlite3_reset(insert.sql) != SQLITE_OK
+            || sqlite3_step(insert.sql) != SQLITE_DONE || sqlite3_changes(db_) != 1
+            || sqlite3_reset(insert.sql) != SQLITE_OK
             || !details.run({image.id, QString::number(note.localImageCount), image.caption.trimmed()})
-            || sqlite3_reset(details.sql) != SQLITE_OK)
+            || sqlite3_changes(db_) != 1 || sqlite3_reset(details.sql) != SQLITE_OK)
             return unavailable();
         ++note.localImageCount;
     }

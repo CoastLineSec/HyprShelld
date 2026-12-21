@@ -3,6 +3,7 @@
 #include "text_document.h"
 #include "draft_store.h"
 #include "note_sync.h"
+#include "note_backup.h"
 
 #include <QAbstractListModel>
 #include <QPoint>
@@ -18,6 +19,7 @@ class EditorTabs final : public QAbstractListModel {
     Q_PROPERTY(QObject *current READ current NOTIFY currentChanged)
     Q_PROPERTY(NoteLibrary *library READ library CONSTANT)
     Q_PROPERTY(NoteSync *noteSync READ noteSync CONSTANT)
+    Q_PROPERTY(NoteBackup *backup READ backup CONSTANT)
     Q_PROPERTY(bool modified READ modified NOTIFY modifiedChanged)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
     Q_PROPERTY(bool recoveryEnabled READ recoveryEnabled NOTIFY recoveryChanged)
@@ -60,6 +62,7 @@ public:
     Q_INVOKABLE void openScratchPad();
     Q_INVOKABLE bool flushScratchPad();
     NoteLibrary *library() { return &library_; }
+    NoteBackup *backup() { return &backup_; }
     NoteSync *noteSync() { return &sync_; }
     Q_INVOKABLE bool createNote(const QString &title, const QString &collection = {});
     Q_INVOKABLE bool saveToNotes(const QString &title, const QString &padRevision = {}, const QString &collection = {});
@@ -88,6 +91,7 @@ signals:
 
 private:
     friend class NoteSync;
+    friend class NoteBackup;
     friend class LocalNoteImages;
     bool hasRoom();
     bool blankTab() const;
@@ -111,6 +115,7 @@ private:
     DraftStore store_;
     NoteLibrary library_;
     NoteSync sync_{*this};
+    NoteBackup backup_{*this};
     QSet<TextDocument *> dirtyNotes_;
     CodePreferences code_;
     QTimer idle_, deadline_;

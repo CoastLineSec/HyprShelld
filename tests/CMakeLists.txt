@@ -4677,7 +4677,8 @@ foreach(check IN ITEMS imap content)
     set_tests_properties(fastmail-notes-${check} PROPERTIES TIMEOUT 15 LABELS "email;notes")
 endforeach()
 
-foreach(feature IN ITEMS indent highlighter image markup preview image_import image_export local_images organization trash)
+foreach(feature IN ITEMS indent highlighter image markup preview image_import image_export local_images
+                         organization trash backup backup_archive backup_file)
     string(REPLACE "_" "-" test_feature "${feature}")
     qt_add_executable(hyprshelld-notepadd-${test_feature}-test notepadd_${feature}_test.cpp)
     target_link_libraries(hyprshelld-notepadd-${test_feature}-test PRIVATE hyprshelld-notepadd-core Qt6::Gui Qt6::Test)
@@ -4687,6 +4688,8 @@ foreach(feature IN ITEMS indent highlighter image markup preview image_import im
 endforeach()
 target_link_libraries(hyprshelld-notepadd-local-images-test PRIVATE Qt6::Quick)
 target_link_libraries(hyprshelld-notepadd-trash-test PRIVATE SQLite3::SQLite3)
+target_link_libraries(hyprshelld-notepadd-backup-archive-test PRIVATE libzip::zip)
+target_link_libraries(hyprshelld-notepadd-backup-test PRIVATE SQLite3::SQLite3 libzip::zip)
 
 qt_add_executable(hyprshelld-scratch-pad-test scratch_pad_test.cpp)
 target_link_libraries(hyprshelld-scratch-pad-test PRIVATE hyprshelld-scratch-pad Qt6::Test)

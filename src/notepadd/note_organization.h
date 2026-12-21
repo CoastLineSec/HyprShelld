@@ -20,6 +20,8 @@ struct Catalog {
 };
 
 bool migrate(sqlite3 *db);
+QString key(const QString &name);
+QString clean(const QString &input, bool tag);
 std::optional<Catalog> load(sqlite3 *db, const QString &collection);
 QString assign(sqlite3 *db, const QString &collection, const QString &noteId, const QString &version,
                const QString &folder, const QStringList &tags);
