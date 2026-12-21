@@ -33,7 +33,7 @@ FocusScope {
     readonly property bool dialogOpen: ask.visible || replace.visible || openDialog.visible || saveDialog.visible
         || preferences.visible || confirmPad.visible || padUnsaved.visible || jump.visible || options.visible || noteDialog.visible
         || detachDialog.visible || originalDialog.visible || originalPreview.visible || imageStrip.dialogOpen || sidebar.dialogOpen
-        || historyDialog.visible || historyOptions.visible
+        || historyDialog.visible || historyOptions.visible || statistics.dialogOpen
     readonly property bool ready: enabled && !dialogOpen && !compactNotes
     readonly property string message: saveWarning || tabs.error || note.error || localImages.error
     property bool wordWrap: true
@@ -288,6 +288,7 @@ FocusScope {
     Shortcut { sequence: "Ctrl+Shift+Tab"; enabled: root.ready; onActivated: root.selectTab((root.tabs.currentIndex + root.tabs.count - 1) % root.tabs.count) }
     Shortcut { sequence: "Ctrl+H"; enabled: root.ready; onActivated: findBar.present(true) }
     Shortcut { sequences: [StandardKey.Find]; enabled: root.ready; onActivated: root.showFind() }
+    Shortcut { sequence: "Ctrl+Shift+I"; enabled: root.ready; onActivated: statistics.open() }
     Shortcut { sequence: "Ctrl+,"; enabled: root.ready; onActivated: preferences.open() }
     Shortcut {
         sequence: "Ctrl+Alt+H"
@@ -560,7 +561,7 @@ FocusScope {
         objectName: "preferencesDialog"
         parent: Overlay.overlay
         anchors.centerIn: parent
-        width: Math.min(416, root.width - 24)
+        width: Math.min(512, root.width - 24)
         modal: true
         focus: true
         closePolicy: Popup.CloseOnEscape
@@ -598,20 +599,31 @@ FocusScope {
                 color: ShellTheme.error
                 wrapMode: Text.Wrap
             }
-            RowLayout {
+            GridLayout {
+                Layout.fillWidth: true
+                columns: preferences.changed ? 3 : preferences.width < 478 ? 2 : 5
                 ShellToolButton {
                     objectName: "codePreferences"
+                    Layout.fillWidth: preferences.width < 478
                     visible: !preferences.changed
                     text: qsTr("Code Mode…")
                     onClicked: { preferences.close(); options.open(); }
                 }
                 ShellToolButton {
                     objectName: "historyPreferences"
+                    Layout.fillWidth: preferences.width < 478
                     visible: !preferences.changed
                     text: qsTr("Note History…")
                     onClicked: { preferences.close(); historyOptions.open(); }
                 }
-                Item { Layout.fillWidth: true }
+                ShellToolButton {
+                    objectName: "statisticsPreferences"
+                    Layout.fillWidth: preferences.width < 478
+                    visible: !preferences.changed
+                    text: qsTr("Statistics…")
+                    onClicked: { preferences.close(); statistics.open(); }
+                }
+                Item { visible: preferences.changed || preferences.width >= 478; Layout.fillWidth: true }
                 ShellButton {
                     objectName: "cancelPreferences"
                     visible: preferences.changed
@@ -620,6 +632,8 @@ FocusScope {
                 }
                 ShellButton {
                     objectName: "applyPreferences"
+                    Layout.fillWidth: !preferences.changed && preferences.width < 478
+                    Layout.alignment: Qt.AlignRight
                     text: !preferences.changed ? qsTr("Done") : recovery.checked ? qsTr("Turn On") : qsTr("Turn Off")
                     highlighted: true
                     onClicked: {
@@ -1128,17 +1142,14 @@ FocusScope {
                 Layout.preferredHeight: 30
                 onClicked: jump.open()
             }
-            Status {
-                visible: root.coding && content.width >= 640
-                text: root.page?.total === 1 ? qsTr("1 line") : qsTr("%1 lines").arg(root.page?.total ?? 1)
+            StatisticsBar {
+                id: statistics
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                tabs: root.tabs
+                editor: root.editor
+                onDismissed: Qt.callLater(root.focusEditor)
             }
-            Status {
-                visible: content.width > (root.coding ? 810 : 560)
-                text: root.editor && root.editor.selectionEnd !== root.editor.selectionStart
-                    ? qsTr("%1 selected").arg(root.editor.selectionEnd - root.editor.selectionStart)
-                    : root.note.text.length === 1 ? qsTr("1 character") : qsTr("%1 characters").arg(root.note.text.length)
-            }
-            Item { Layout.fillWidth: true }
             Status {
                 objectName: "padStatus"
                 visible: !!root.pad
@@ -1193,8 +1204,8 @@ FocusScope {
                 hint: qsTr("Language and indentation")
                 onClicked: options.open()
             }
-            Status { visible: !root.coding || content.width > 570; text: "UTF-8" }
-            Status { visible: !root.coding || content.width > 570; text: root.note.lineEnding }
+            Status { visible: content.width > (root.coding || root.savedNote ? 700 : 555); text: "UTF-8" }
+            Status { visible: content.width > (root.coding || root.savedNote ? 700 : 555); text: root.note.lineEnding }
         }
     }
 }

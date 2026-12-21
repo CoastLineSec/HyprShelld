@@ -19,6 +19,7 @@ QTextDocument *document(QObject *source)
 
 EditorTabs::EditorTabs(QObject *parent) : QAbstractListModel(parent)
 {
+    connect(this, &EditorTabs::currentChanged, this, [this] { statistics_.setDocument(current()); });
     idle_.setInterval(500);
     deadline_.setInterval(3000);
     for (auto *timer : {&idle_, &deadline_}) {
@@ -51,6 +52,8 @@ bool EditorTabs::openStore()
     qint64 selected = 0;
     if (!store_.open(records, recoveryEnabled_, selected))
         return reportRecovery(tr("Cannot open private draft storage. Check permissions or close another session, then retry."));
+    indicators_ = store_.statisticsPreferences();
+    emit statisticsPreferencesChanged();
     code_ = store_.codePreferences();
     emit codePreferencesChanged();
     if (!recoveryEnabled_)
@@ -295,6 +298,26 @@ bool EditorTabs::setCodePreferences(int width, bool spaces, bool automatic)
         return false;
     code_ = prefs;
     emit codePreferencesChanged();
+    return true;
+}
+
+QVariantMap EditorTabs::statisticsPreferences() const
+{
+    return {{"words", indicators_.words}, {"characters", indicators_.characters},
+            {"lines", indicators_.lines}, {"paragraphs", indicators_.paragraphs},
+            {"readingTime", indicators_.readingTime}, {"wordsPerMinute", indicators_.wordsPerMinute}};
+}
+
+bool EditorTabs::setStatisticsPreferences(bool words, bool characters, bool lines,
+                                         bool paragraphs, bool readingTime, int wordsPerMinute)
+{
+    const StatisticsPreferences prefs{words, characters, lines, paragraphs, readingTime, wordsPerMinute};
+    if (indicators_ == prefs)
+        return true;
+    if (!openStore() || !store_.setStatisticsPreferences(prefs))
+        return false;
+    indicators_ = prefs;
+    emit statisticsPreferencesChanged();
     return true;
 }
 

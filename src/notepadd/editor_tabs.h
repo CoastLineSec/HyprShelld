@@ -6,6 +6,7 @@
 #include "note_backup.h"
 #include "note_history.h"
 #include "editor_find.h"
+#include "editor_statistics.h"
 
 #include <QAbstractListModel>
 #include <QPoint>
@@ -24,6 +25,8 @@ class EditorTabs final : public QAbstractListModel {
     Q_PROPERTY(NoteBackup *backup READ backup CONSTANT)
     Q_PROPERTY(NoteHistory *history READ history CONSTANT)
     Q_PROPERTY(EditorFind *finder READ finder CONSTANT)
+    Q_PROPERTY(EditorStatistics *statistics READ statistics CONSTANT)
+    Q_PROPERTY(QVariantMap statisticsPreferences READ statisticsPreferences NOTIFY statisticsPreferencesChanged)
     Q_PROPERTY(bool modified READ modified NOTIFY modifiedChanged)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
     Q_PROPERTY(bool recoveryEnabled READ recoveryEnabled NOTIFY recoveryChanged)
@@ -69,6 +72,10 @@ public:
     NoteBackup *backup() { return &backup_; }
     NoteHistory *history() { return &history_; }
     EditorFind *finder() { return &finder_; }
+    EditorStatistics *statistics() { return &statistics_; }
+    QVariantMap statisticsPreferences() const;
+    Q_INVOKABLE bool setStatisticsPreferences(bool words, bool characters, bool lines,
+                                              bool paragraphs, bool readingTime, int wordsPerMinute);
     NoteSync *noteSync() { return &sync_; }
     Q_INVOKABLE bool createNote(const QString &title, const QString &collection = {});
     Q_INVOKABLE bool saveToNotes(const QString &title, const QString &padRevision = {}, const QString &collection = {});
@@ -94,6 +101,7 @@ signals:
     void errorChanged();
     void recoveryChanged();
     void codePreferencesChanged();
+    void statisticsPreferencesChanged();
 
 private:
     friend class NoteSync;
@@ -125,6 +133,8 @@ private:
     NoteBackup backup_{*this};
     NoteHistory history_{*this};
     EditorFind finder_{*this};
+    EditorStatistics statistics_;
+    StatisticsPreferences indicators_;
     QSet<TextDocument *> dirtyNotes_;
     CodePreferences code_;
     QTimer idle_, deadline_;

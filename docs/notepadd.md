@@ -21,7 +21,8 @@ history. A dot marks each tab with unsaved changes. Hover over a named tab
 to see its location. You can have up to 24 document tabs plus the Scratch Pad.
 
 **Wrap** fits long lines to the window without inserting newlines. The status
-bar shows the cursor position, encoding and line endings.
+bar shows the cursor position and live counts. Wider windows also show the
+encoding and line endings.
 
 | Action | Shortcut |
 | --- | --- |
@@ -37,6 +38,7 @@ bar shows the cursor position, encoding and line endings.
 | Indent / unindent in Code Mode | Tab / Shift+Tab |
 | Save / Save As | Ctrl+S / Ctrl+Shift+S |
 | Undo / redo | Ctrl+Z / Ctrl+Shift+Z |
+| Document statistics | Ctrl+Shift+I |
 | Find | Ctrl+F |
 | Find and Replace | Ctrl+H |
 | Next / previous match | F3 / Shift+F3 |
@@ -44,6 +46,36 @@ bar shows the cursor position, encoding and line endings.
 | Preferences | Ctrl+, |
 | Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab |
 | Close tab / quit | Ctrl+W / Ctrl+Q |
+
+## Check document statistics
+
+Click the counts in the status bar or press **Ctrl+Shift+I**. You can also
+open **Preferences → Statistics…**. The **Document** column covers the
+active tab. Select text in the editor to compare it with the full document
+in the **Selection** column. The status bar follows your selection until
+you clear it. This works in Code Mode, saved notes and Scratch Pad too.
+
+Check the figures you want in the status bar, then choose **Apply**.
+Words and characters start on. You can also show lines, paragraphs and
+estimated reading time. Clear every checkbox to hide the counts. **Defaults**
+followed by **Apply** restores the original indicators and reading speed.
+These choices apply across tabs and persist after restarting Notepadd.
+
+- **Words** use Unicode word boundaries and include segments containing
+  letters or numbers. The count is approximate for languages without spaces.
+- **Characters** follow the editor’s cursor boundaries, including spaces,
+  tabs and line breaks. A letter and its combining accent count as one.
+- **Lines** count hard line breaks plus one. An empty tab has one line.
+  Wrapping does not change the count.
+- **Paragraphs** count groups of nonblank lines. A blank line or a line
+  containing only whitespace separates two paragraphs.
+- **Reading time** estimates how long the words take to read at 200 words
+  per minute by default. Set **Words per minute** from 50 to 1,000 to
+  change the estimate.
+
+Only the text in the editor is counted. Attached pictures and captions
+are excluded. In narrow windows, the status bar may abbreviate counts or
+show **Stats**. The shortcut always opens the full breakdown.
 
 ## Find and replace text
 

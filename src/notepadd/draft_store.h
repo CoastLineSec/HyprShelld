@@ -15,6 +15,19 @@ struct CodePreferences {
     bool operator==(const CodePreferences &) const = default;
 };
 
+struct StatisticsPreferences {
+    static constexpr int minWordsPerMinute = 50;
+    static constexpr int maxWordsPerMinute = 1000;
+
+    bool words = true;
+    bool characters = true;
+    bool lines = false;
+    bool paragraphs = false;
+    bool readingTime = false;
+    int wordsPerMinute = 200;
+    bool operator==(const StatisticsPreferences &) const = default;
+};
+
 // One writer per local user, even if two graphical sessions are running.
 class DraftStore final {
 public:
@@ -30,6 +43,8 @@ public:
     bool isOpen() const { return db_ != nullptr; }
     CodePreferences codePreferences() const;
     bool setCodePreferences(CodePreferences prefs);
+    StatisticsPreferences statisticsPreferences() const;
+    bool setStatisticsPreferences(StatisticsPreferences prefs);
     // Empty values retire individual drafts. Disabling removes all copies
     // in the same transaction as the preference change.
     bool commit(const Records &changes, bool enabled, qint64 selected);

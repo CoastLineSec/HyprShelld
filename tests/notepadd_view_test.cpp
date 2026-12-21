@@ -905,12 +905,14 @@ private slots:
         reply(R"({"note":{"id":"41","etag":"b","content":"Lake trail","title":"Walks","favorite":true,"readonly":true}})");
         QTRY_VERIFY(item("editor0") && item("editor0")->property("readOnly").toBool());
         QCOMPARE(item("editor0")->property("text").toString(),"Lake trail");
+        QTRY_COMPARE(tabs->statistics()->document()["words"], 2);
         QTest::keyClick(window, Qt::Key_H, Qt::ControlModifier);
         QTRY_VERIFY(item("searchField"));
         item("searchField")->setProperty("text", "Lake");
         QTRY_COMPARE(tabs->finder()->count(), 1);
         QVERIFY(!item("replaceField"));
         QVERIFY(!item("findExpand")->isEnabled());
+        QTRY_COMPARE(tabs->statistics()->selection()["words"], 1);
         tabs->finder()->replace("River", true, 0, 4);
         QVERIFY(!tabs->finder()->error().isEmpty());
         QCOMPARE(tabs->current()->text(), "Lake trail");
@@ -1833,6 +1835,12 @@ private slots:
         type("temporary");
         QTRY_VERIFY(item("retryRecovery") && item("documentMessage") && item("draftStatus"));
         QCOMPARE(item("draftStatus")->property("text").toString(), "Unsaved");
+        QTest::keyClick(window, Qt::Key_I, Qt::ControlModifier | Qt::ShiftModifier);
+        click("showWords");
+        click("applyStatistics");
+        QTRY_VERIFY(item("statisticsError"));
+        QVERIFY(tabs->statisticsPreferences()["words"].toBool());
+        click("cancelStatistics");
         QVERIFY(QFile::rename(blocked, blocked + ".old"));
         click("retryRecovery");
         QTRY_VERIFY(!item("retryRecovery"));
@@ -2348,6 +2356,161 @@ private slots:
         QCOMPARE(tabs->current()->text(), "\t\n");
     }
 
+    void documentStatistics()
+    {
+        const QString excerpt = "The creek runs under the bridge.\nA heron waits at the water's edge.";
+        const QString text = "Trail journal\n\n" + excerpt + "\n\nOn the ridge, the first signs of winter.\n";
+        open(file("Trail journal.txt", text.toUtf8()));
+        type("");
+        auto *stats = tabs->statistics();
+        auto *field = item("editor0");
+        QVERIFY(field);
+        const auto label = [this](const QString &name) {
+            auto *control = item(name);
+            return control ? control->property("text").toString() : QString{};
+        };
+        QTRY_COMPARE(stats->document()["words"], 23);
+        QTRY_VERIFY(label("statisticsStatus").contains("23 words"));
+        QCOMPARE(stats->document()["lines"], 7);
+        QCOMPARE(stats->document()["paragraphs"], 3);
+        capture("statistics-status.png");
+        const int start = text.indexOf(excerpt);
+        QVERIFY(QMetaObject::invokeMethod(field, "select", Q_ARG(int, int(start + excerpt.size())), Q_ARG(int, start)));
+        QTRY_VERIFY(label("statisticsStatus").contains("Selected"));
+        QTRY_COMPARE(stats->selection()["words"], 13);
+        QCOMPARE(stats->selection()["characters"], excerpt.size());
+        QCOMPARE(stats->selection()["lines"], 2);
+        QCOMPARE(stats->selection()["paragraphs"], 1);
+        capture("statistics-selected.png");
+        click("statisticsStatus");
+        QTRY_COMPARE(label("document_words"), "23");
+        QCOMPARE(label("selection_words"), "13");
+        QCOMPARE(label("selection_characters"), QString::number(excerpt.size()));
+        QCOMPARE(label("selection_lines"), "2");
+        QCOMPARE(label("selection_paragraphs"), "1");
+        QCOMPARE(label("document_readingTime"), "7 s");
+        QCOMPARE(label("selection_readingTime"), "4 s");
+        for (const QString style : {"fluid", "structured", "precise", "simple"}) {
+            window->setProperty("style", style);
+            window->setProperty("mode", style == "structured" || style == "simple" ? "light" : "dark");
+            QTest::qWait(70);
+            capture("statistics-" + style + ".png");
+            window->resize(420, 340);
+            QTest::qWait(60);
+            for (const auto *name : {"showWords", "document_words", "selection_words", "statisticsDefaults",
+                                     "cancelStatistics", "applyStatistics"}) {
+                auto *control = item(name);
+                QVERIFY2(control, name);
+                QVERIFY2(QRectF({}, window->size()).contains(control->mapRectToScene(control->boundingRect())), name);
+            }
+            if (style == "simple")
+                capture("statistics-compact.png");
+            window->resize(890, 536);
+        }
+        click("showLines");
+        click("showParagraphs");
+        click("showReadingTime");
+        item("readingSpeed")->setProperty("value", 60);
+        QTRY_COMPARE(label("selection_readingTime"), "13 s");
+        click("applyStatistics");
+        QTRY_VERIFY(!item("showWords"));
+        QTRY_VERIFY(label("statisticsStatus").contains("13 s read"));
+        QVERIFY(label("statisticsStatus").contains("2 lines"));
+        QVERIFY(label("statisticsStatus").contains("1 paragraph"));
+        QCOMPARE(field->property("selectedText"), excerpt);
+        capture("statistics-all.png");
+        click("toggleCode");
+        QTRY_COMPARE(stats->selection()["words"], 13);
+        QTest::keyClick(window, Qt::Key_End, Qt::ControlModifier);
+        QTRY_VERIFY(!stats->selected());
+        QCOMPARE(stats->document()["lines"], 7);
+        QVERIFY(!tabs->current()->modified());
+        type("snow");
+        QTRY_COMPARE(stats->document()["words"], 24);
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+        QTRY_COMPARE(stats->document()["words"], 23);
+        QVERIFY(!tabs->current()->modified());
+        restartEditor();
+        QCOMPARE(tabs->statisticsPreferences()["wordsPerMinute"], 60);
+        QVERIFY(tabs->statisticsPreferences()["readingTime"].toBool());
+        QVERIFY(tabs->statisticsPreferences()["paragraphs"].toBool());
+        QVERIFY(tabs->statisticsPreferences()["lines"].toBool());
+    }
+
+    void statisticsPreferences()
+    {
+        type("hello");
+        QTest::keyClick(window, Qt::Key_I, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(item("showWords"));
+        QCOMPARE(item("selection_words")->property("text"), "—");
+        click("showWords");
+        click("showCharacters");
+        click("cancelStatistics");
+        QVERIFY(item("statisticsStatus"));
+        window->resize(420, 340);
+        click("preferences");
+        QTRY_VERIFY(item("statisticsPreferences"));
+        capture("statistics-preferences.png");
+        click("statisticsPreferences");
+        QTRY_VERIFY(item("showWords"));
+        QVERIFY(item("showWords")->property("checked").toBool());
+        click("showWords");
+        click("showCharacters");
+        click("applyStatistics");
+        QTRY_VERIFY(!item("statisticsStatus"));
+        QVERIFY(tabs->flushRecovery());
+        restartEditor();
+        QCOMPARE(tabs->current()->text(), "hello");
+        QVERIFY(!item("statisticsStatus"));
+        QTest::keyClick(window, Qt::Key_I, Qt::ControlModifier | Qt::ShiftModifier);
+        click("statisticsDefaults");
+        click("applyStatistics");
+        QTRY_VERIFY(item("statisticsStatus"));
+        QTRY_VERIFY(item("statisticsStatus")->property("text").toString().contains("1 word"));
+        QCOMPARE(tabs->statisticsPreferences()["wordsPerMinute"], 200);
+        QVERIFY(!tabs->statisticsPreferences()["readingTime"].toBool());
+        QVERIFY(!tabs->statisticsPreferences()["lines"].toBool());
+        QCOMPARE(tabs->current()->text(), "hello");
+    }
+
+    void statisticsReadingTime()
+    {
+        open(file("Time.txt", QByteArray("word ").repeated(201)));
+        auto *stats = tabs->statistics();
+        QTRY_COMPARE(stats->document()["words"], 201);
+        click("statisticsStatus");
+        QTRY_VERIFY(item("document_readingTime"));
+        QCOMPARE(item("document_readingTime")->property("text"), "1 min 1 s");
+        click("readingSpeed");
+        QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+        for (const char digit : QByteArray("201"))
+            QTest::keyClick(window, digit);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(item("readingSpeed")->property("value").toInt(), 201);
+        QCOMPARE(item("document_readingTime")->property("text"), "1 min");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!item("showWords"));
+        QCOMPARE(tabs->statisticsPreferences()["wordsPerMinute"], 200);
+        click("wrap");
+        QCOMPARE(stats->document()["lines"], 1);
+        click("wrap");
+        QCOMPARE(stats->document()["lines"], 1);
+        auto *editor = item("editor0");
+        QVERIFY(editor);
+        QVERIFY(QMetaObject::invokeMethod(editor, "select", Q_ARG(int, 0), Q_ARG(int, 9)));
+        QTRY_COMPARE(stats->selection()["words"], 2);
+        click("newTab");
+        QTRY_COMPARE(stats->document()["words"], 0);
+        QVERIFY(!stats->selected());
+        click("statisticsStatus");
+        QTRY_VERIFY(item("document_readingTime"));
+        QCOMPARE(item("document_readingTime")->property("text"), "0 s");
+        click("cancelStatistics");
+        click("tab0");
+        QTRY_COMPARE(stats->selection()["words"], 2);
+        QTRY_COMPARE(stats->document()["words"], 201);
+    }
+
     void advancedFindAndReplace()
     {
         const QByteArray original = "A weekend on Cedar Ridge\r\n\r\n"
@@ -2509,11 +2672,13 @@ private slots:
         item("replaceField")->setProperty("text", "water");
         click("findReplaceAll");
         QTRY_COMPARE(widget.text(), "water, tea, water");
+        QTRY_COMPARE(tabs->statistics()->document()["characters"], 17);
         QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
         QTRY_COMPARE(widget.text(), "milk, tea, milk");
         widget.edit("updated elsewhere");
         QVERIFY(widget.flush());
         QTRY_COMPARE(tabs->current()->text(), "updated elsewhere");
+        QTRY_COMPARE(tabs->statistics()->document()["words"], 2);
         QTRY_VERIFY(!view->property("finding").toBool());
         QVERIFY(!item("editor0")->property("canUndo").toBool());
     }
@@ -2536,6 +2701,7 @@ private slots:
         item("replaceField")->setProperty("text", "coffee");
         click("findReplaceAll");
         QTRY_COMPARE(tabs->current()->text(), "tea / coffee / tea");
+        QTRY_COMPARE(tabs->statistics()->document()["characters"], 18);
         QTRY_VERIFY(!tabs->current()->modified());
         QCOMPARE(tabs->library()->read(note->id)->text, "tea / coffee / tea");
         QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);

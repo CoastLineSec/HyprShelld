@@ -129,6 +129,47 @@ bool DraftStore::setCodePreferences(CodePreferences prefs)
         && sqlite3_step(row.sql) == SQLITE_DONE;
 }
 
+StatisticsPreferences DraftStore::statisticsPreferences() const
+{
+    Statement row;
+    if (!db_ || !row.prepare(db_, "SELECT words, characters, lines, paragraphs, reading_time, wpm"
+                                 " FROM statistics WHERE id=1")
+        || sqlite3_step(row.sql) != SQLITE_ROW)
+        return {};
+    for (int i = 0; i < 6; ++i) {
+        if (sqlite3_column_type(row.sql, i) != SQLITE_INTEGER)
+            return {};
+        const auto value = sqlite3_column_int64(row.sql, i);
+        if (i < 5 && value != 0 && value != 1)
+            return {};
+    }
+    const auto speed = sqlite3_column_int64(row.sql, 5);
+    if (speed < StatisticsPreferences::minWordsPerMinute || speed > StatisticsPreferences::maxWordsPerMinute)
+        return {};
+    return {sqlite3_column_int(row.sql, 0) != 0, sqlite3_column_int(row.sql, 1) != 0,
+            sqlite3_column_int(row.sql, 2) != 0, sqlite3_column_int(row.sql, 3) != 0,
+            sqlite3_column_int(row.sql, 4) != 0, int(speed)};
+}
+
+bool DraftStore::setStatisticsPreferences(StatisticsPreferences prefs)
+{
+    Statement row;
+    return db_ && prefs.wordsPerMinute >= StatisticsPreferences::minWordsPerMinute
+        && prefs.wordsPerMinute <= StatisticsPreferences::maxWordsPerMinute
+        && sqlite3_exec(db_, "CREATE TABLE IF NOT EXISTS statistics (id INTEGER PRIMARY KEY CHECK(id=1),"
+                             "words INTEGER NOT NULL, characters INTEGER NOT NULL, lines INTEGER NOT NULL,"
+                             "paragraphs INTEGER NOT NULL, reading_time INTEGER NOT NULL, wpm INTEGER NOT NULL) STRICT",
+                        nullptr, nullptr, nullptr) == SQLITE_OK
+        && row.prepare(db_, "INSERT OR REPLACE INTO statistics VALUES(1,?,?,?,?,?,?)")
+        && sqlite3_bind_int(row.sql, 1, prefs.words) == SQLITE_OK
+        && sqlite3_bind_int(row.sql, 2, prefs.characters) == SQLITE_OK
+        && sqlite3_bind_int(row.sql, 3, prefs.lines) == SQLITE_OK
+        && sqlite3_bind_int(row.sql, 4, prefs.paragraphs) == SQLITE_OK
+        && sqlite3_bind_int(row.sql, 5, prefs.readingTime) == SQLITE_OK
+        && sqlite3_bind_int(row.sql, 6, prefs.wordsPerMinute) == SQLITE_OK
+        && sqlite3_step(row.sql) == SQLITE_DONE;
+}
+
 bool DraftStore::commit(const Records &changes, bool enabled, qint64 selected)
 {
     if (!db_ || sqlite3_exec(db_, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) != SQLITE_OK)

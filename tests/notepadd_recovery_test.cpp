@@ -15,6 +15,7 @@
 using HyprShelld::DraftStore;
 using HyprShelld::EditorTabs;
 using HyprShelld::NoteLibrary;
+using HyprShelld::StatisticsPreferences;
 
 namespace {
 const auto untitled = QStringLiteral("One\u00a0more idea — 猫\n\n");
@@ -296,6 +297,82 @@ private slots:
         QVERIFY(tabs.recoveryEnabled());
         QCOMPARE(tabs.rowCount(), 1);
         QCOMPARE(tabs.current()->text(), "only this survives");
+    }
+
+    void statisticsPreferencesSurviveRecoveryChanges()
+    {
+        DraftStore::Records drafts;
+        bool enabled;
+        qint64 selected;
+        const StatisticsPreferences defaults{true, true, false, false, false, 200};
+        const StatisticsPreferences custom{false, true, true, false, true, 50};
+        const StatisticsPreferences hidden{false, false, false, false, false, 1000};
+        {
+            DraftStore store;
+            QVERIFY(!store.setStatisticsPreferences(custom));
+            QVERIFY(store.open(drafts, enabled, selected));
+            QVERIFY(store.commit({{1, "saved draft"}}, true, 1));
+            QVERIFY(store.setCodePreferences({2, false, true}));
+        }
+        {
+            // An existing store with drafts and code settings has no statistics table.
+            DraftStore store;
+            QVERIFY(store.open(drafts, enabled, selected));
+            QCOMPARE(store.statisticsPreferences(), defaults);
+            QVERIFY(store.setStatisticsPreferences(custom));
+            for (int speed : {49, 1001}) {
+                auto invalid = defaults;
+                invalid.wordsPerMinute = speed;
+                QVERIFY(!store.setStatisticsPreferences(invalid));
+            }
+        }
+        {
+            DraftStore store;
+            QVERIFY(store.open(drafts, enabled, selected));
+            QCOMPARE(store.statisticsPreferences(), custom);
+            QCOMPARE(drafts.value(1), "saved draft");
+            QCOMPARE(selected, 1);
+            QVERIFY(store.commit({}, false, 0));
+            QCOMPARE(store.statisticsPreferences(), custom);
+            QVERIFY(store.setStatisticsPreferences(hidden));
+        }
+        {
+            DraftStore store;
+            QVERIFY(store.open(drafts, enabled, selected));
+            QVERIFY(!enabled);
+            QVERIFY(drafts.isEmpty());
+            QCOMPARE(store.statisticsPreferences(), hidden);
+            QCOMPARE(store.codePreferences().width, 2);
+            QVERIFY(store.commit({}, true, 0));
+            QCOMPARE(store.statisticsPreferences(), hidden);
+            QVERIFY(store.setStatisticsPreferences({}));
+            QCOMPARE(store.statisticsPreferences(), defaults);
+        }
+    }
+
+    void statisticsPreferencesRejectFailedAndInvalidWrites()
+    {
+        DraftStore store;
+        DraftStore::Records drafts;
+        bool enabled;
+        qint64 selected;
+        QVERIFY(store.open(drafts, enabled, selected));
+        const StatisticsPreferences custom{true, false, false, true, true, 325};
+        QVERIFY(store.setStatisticsPreferences(custom));
+        sqlite3 *db = nullptr;
+        const auto close = qScopeGuard([&] { sqlite3_close(db); });
+        const auto path = DraftStore::directoryPath() + "/drafts.sqlite3";
+        QCOMPARE(sqlite3_open(QFile::encodeName(path), &db), SQLITE_OK);
+        QCOMPARE(sqlite3_exec(db, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr), SQLITE_OK);
+        QVERIFY(!store.setStatisticsPreferences({}));
+        QCOMPARE(sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr), SQLITE_OK);
+        QCOMPARE(store.statisticsPreferences(), custom);
+        for (const auto *update : {"UPDATE statistics SET wpm=0", "UPDATE statistics SET words=2"}) {
+            QCOMPARE(sqlite3_exec(db, update, nullptr, nullptr, nullptr), SQLITE_OK);
+            QCOMPARE(store.statisticsPreferences(), StatisticsPreferences{});
+            QVERIFY(store.setStatisticsPreferences(custom));
+            QCOMPARE(store.statisticsPreferences(), custom);
+        }
     }
 
     void concurrentSessionKeepsBothEdits()
