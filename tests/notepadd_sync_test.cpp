@@ -392,6 +392,34 @@ private slots:
         verifyOriginal(original, source);
     }
 
+    void historyStartsOnlyAfterKeepingALocalCopy()
+    {
+        loadFastmail();
+        const auto id = firstId(library);
+        auto *history = tabs->history();
+        tabs->current()->setText("Account edit");
+        QVERIFY(tabs->flushNotes());
+        QVERIFY(!history->open());
+        QVERIFY(history->entries().isEmpty());
+        accounts({});
+        QVERIFY(sync->detach(key, false));
+        QVERIFY(history->open());
+        QVERIFY(history->entries().isEmpty());
+        QSignalSpy pending(library, &NoteLibrary::pendingChange);
+        tabs->current()->setText("Local edit");
+        QVERIFY(history->open());
+        QCOMPARE(history->entries().size(), 1);
+        QVERIFY(history->restore());
+        QCOMPARE(tabs->current()->text(), "Account edit");
+        verifyOriginal(id, source);
+        QVERIFY(history->open());
+        QVERIFY(history->restore());
+        QCOMPARE(tabs->current()->text(), "Local edit");
+        verifyOriginal(id, source);
+        QVERIFY(pending.isEmpty());
+        QVERIFY(requests->isEmpty());
+    }
+
     void retainedFastmailOriginalRestoresIndependentlyOfAccount()
     {
         loadFastmail();

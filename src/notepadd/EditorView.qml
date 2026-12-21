@@ -14,6 +14,7 @@ FocusScope {
     readonly property var note: tabs.current
     readonly property var pad: note.pad
     readonly property bool savedNote: !!note.noteId
+    readonly property bool localNote: savedNote && !note.collection && !note.lockedNote
     readonly property bool imageOperationPending: localImages.busy
     readonly property var noteAccount: savedNote && note.collection
         ? tabs.noteSync.collections.find(c => c.id === note.collection) : null
@@ -32,6 +33,7 @@ FocusScope {
     readonly property bool dialogOpen: ask.visible || replace.visible || openDialog.visible || saveDialog.visible
         || preferences.visible || confirmPad.visible || padUnsaved.visible || jump.visible || options.visible || noteDialog.visible
         || detachDialog.visible || originalDialog.visible || originalPreview.visible || imageStrip.dialogOpen || sidebar.dialogOpen
+        || historyDialog.visible || historyOptions.visible
     readonly property bool ready: enabled && !dialogOpen && !compactNotes
     readonly property string message: saveWarning || tabs.error || note.error || localImages.error
     property bool wordWrap: true
@@ -297,6 +299,11 @@ FocusScope {
     Shortcut { sequence: "Ctrl+Shift+Tab"; enabled: root.ready; onActivated: root.selectTab((root.tabs.currentIndex + root.tabs.count - 1) % root.tabs.count) }
     Shortcut { sequences: [StandardKey.Find]; enabled: root.ready; onActivated: root.showFind() }
     Shortcut { sequence: "Ctrl+,"; enabled: root.ready; onActivated: preferences.open() }
+    Shortcut {
+        sequence: "Ctrl+Alt+H"
+        enabled: root.ready && root.localNote && !localImages.busy
+        onActivated: historyDialog.open()
+    }
     Shortcut { sequence: "F9"; enabled: root.ready; autoRepeat: false; onActivated: root.toggleCode() }
     Shortcut { sequence: "Ctrl+G"; enabled: root.ready && root.coding; onActivated: jump.open() }
     Shortcut { sequence: "F3"; enabled: root.ready && root.finding; onActivated: root.find(false) }
@@ -547,6 +554,17 @@ FocusScope {
         }
     }
 
+    NoteHistoryDialog {
+        id: historyDialog
+        history: root.tabs.history
+        onClosed: Qt.callLater(root.focusEditor)
+    }
+    HistoryOptions {
+        id: historyOptions
+        history: root.tabs.history
+        onClosed: Qt.callLater(root.focusEditor)
+    }
+
     ShellAppDialog {
         id: preferences
         objectName: "preferencesDialog"
@@ -596,6 +614,12 @@ FocusScope {
                     visible: !preferences.changed
                     text: qsTr("Code Mode…")
                     onClicked: { preferences.close(); options.open(); }
+                }
+                ShellToolButton {
+                    objectName: "historyPreferences"
+                    visible: !preferences.changed
+                    text: qsTr("Note History…")
+                    onClicked: { preferences.close(); historyOptions.open(); }
                 }
                 Item { Layout.fillWidth: true }
                 ShellButton {
@@ -1139,6 +1163,16 @@ FocusScope {
                 color: ShellTheme.accentText
                 text: root.pad?.error ? qsTr("Check storage")
                     : root.pad?.pending ? qsTr("Saving…") : qsTr("Saved locally")
+            }
+            Tool {
+                objectName: "openNoteHistory"
+                visible: root.localNote
+                enabled: !localImages.busy
+                Layout.preferredHeight: 30
+                font.pixelSize: 12
+                text: qsTr("History")
+                hint: qsTr("Note version history (Ctrl+Alt+H)")
+                onClicked: historyDialog.open()
             }
             Status {
                 objectName: "noteStatus"

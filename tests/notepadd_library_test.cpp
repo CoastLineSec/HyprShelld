@@ -36,6 +36,14 @@ class NotepaddLibraryTest final : public QObject {
     static int downgrade(sqlite3 *db, int version)
     {
         QByteArray sql = R"SQL(
+            DROP TRIGGER version_image_identity;
+            DROP TABLE version_images;
+            DROP TABLE version_blobs;
+            DROP TABLE note_versions;
+            DROP TABLE version_settings;
+        )SQL";
+        if (version < 6)
+            sql += R"SQL(
             DROP INDEX notes_deleted;
             DROP TRIGGER note_folder_restore;
             ALTER TABLE notes DROP COLUMN deleted_at;
@@ -60,7 +68,8 @@ private slots:
     void init()
     {
         QVERIFY(home.isValid());
-        const auto root = home.filePath(QTest::currentTestFunction());
+        const auto root = home.filePath(QString::fromLatin1(QTest::currentTestFunction())
+                                        + QString::fromLatin1(QTest::currentDataTag()));
         QVERIFY(QDir().mkpath(root, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
         for (const auto *name : {"HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR"})
             QVERIFY(qputenv(name, root.toUtf8()));
@@ -204,8 +213,16 @@ private slots:
         QVERIFY(reopened.addImages(replacement->id, replacement->revision, *images));
     }
 
+    void migrateOrganizedLibrary_data()
+    {
+        QTest::addColumn<int>("schema");
+        QTest::newRow("organized") << 5;
+        QTest::newRow("recently deleted") << 6;
+    }
+
     void migrateOrganizedLibrary()
     {
+        QFETCH(int, schema);
         auto image = picture();
         image.caption = "First light";
         std::optional<NoteLibrary::Note> note;
@@ -226,7 +243,7 @@ private slots:
             sqlite3 *db = nullptr;
             const auto close = qScopeGuard([&] { sqlite3_close(db); });
             QCOMPARE(sqlite3_open_v2(QFile::encodeName(database()), &db, SQLITE_OPEN_READWRITE, nullptr), SQLITE_OK);
-            QCOMPARE(downgrade(db, 5), SQLITE_OK);
+            QCOMPARE(downgrade(db, schema), SQLITE_OK);
         }
         QString deletedRevision;
         {
@@ -249,7 +266,7 @@ private slots:
                 QCOMPARE(sqlite3_prepare_v2(db, "SELECT user_version,deleted_at FROM pragma_user_version,notes",
                                             -1, &row, nullptr), SQLITE_OK);
                 QCOMPARE(sqlite3_step(row), SQLITE_ROW);
-                QCOMPARE(sqlite3_column_int(row, 0), 6);
+                QCOMPARE(sqlite3_column_int(row, 0), 7);
                 QCOMPARE(sqlite3_column_type(row, 1), SQLITE_INTEGER);
                 QCOMPARE(sqlite3_column_int64(row, 1), 0);
             }

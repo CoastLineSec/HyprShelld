@@ -2,6 +2,7 @@
 
 #include "state_directory.h"
 #include "note_storage.h"
+#include "note_versions.h"
 #include "text_document.h"
 
 #include <QDateTime>
@@ -37,8 +38,8 @@ bool migrate(sqlite3 *db)
     if (!version.sql || sqlite3_step(version.sql) != SQLITE_ROW)
         return false;
     const int schema = sqlite3_column_int(version.sql, 0);
-    if (schema < 0 || schema >= 6)
-        return schema == 6;
+    if (schema < 0 || schema >= 7)
+        return schema == 7;
     sqlite3_reset(version.sql);
     // Empty collection always means local. Existing notes never enter an
     // account queue, including on an interrupted upgrade.
@@ -102,7 +103,7 @@ bool migrate(sqlite3 *db)
         return false;
     // Keep the entire note under its existing ID until final deletion. A
     // folder may have been removed or renamed while the note was in the bin.
-    return sqlite3_exec(db, R"SQL(
+    if (schema < 6 && sqlite3_exec(db, R"SQL(
         ALTER TABLE notes ADD COLUMN deleted_at INTEGER NOT NULL DEFAULT 0
             CHECK(deleted_at=0 OR (deleted_at>0 AND collection='' AND remote='' AND state='' AND readonly=0));
         CREATE INDEX notes_deleted ON notes(deleted_at) WHERE deleted_at>0;
@@ -114,8 +115,11 @@ bool migrate(sqlite3 *db)
             INSERT INTO note_labels(note,folder_key,folder,tags,version) VALUES(NEW.id,'','','',NEW.revision)
                 ON CONFLICT(note) DO UPDATE SET version=NEW.revision;
         END;
-        PRAGMA user_version=6;
-    )SQL", nullptr, nullptr, nullptr) == SQLITE_OK && transaction.commit();
+    )SQL", nullptr, nullptr, nullptr) != SQLITE_OK)
+        return false;
+    return NoteVersions::migrate(db)
+        && sqlite3_exec(db, "PRAGMA user_version=7", nullptr, nullptr, nullptr) == SQLITE_OK
+        && transaction.commit();
 }
 
 } // namespace
@@ -136,6 +140,22 @@ NoteLibrary::NoteLibrary(QObject *parent) : QAbstractListModel(parent)
     expiry_.setSingleShot(true);
     expiry_.setTimerType(Qt::PreciseTimer);
     connect(&expiry_, &QTimer::timeout, this, &NoteLibrary::refreshDeleted);
+    historyExpiry_.setSingleShot(true);
+    connect(&historyExpiry_, &QTimer::timeout, this, &NoteLibrary::pruneHistory);
+}
+
+void NoteLibrary::pruneHistory()
+{
+    const auto error = tr("Could not clean up note history. Check storage and try again.");
+    const bool success = [this] {
+        Transaction transaction(db_);
+        return transaction && NoteVersions::prune(db_) && transaction.commit();
+    }();
+    historyExpiry_.start(success ? 3600000 : 60000);
+    if (!success)
+        fail(error);
+    else if (error_ == error)
+        clearError();
 }
 
 NoteLibrary::~NoteLibrary()
@@ -251,6 +271,7 @@ bool NoteLibrary::open()
             sqlite3_reset(saved.sql);
             if (refresh()) {
                 refreshDeleted();
+                pruneHistory();
                 emit viewChanged();
                 emit availableChanged();
                 return true;
@@ -522,11 +543,33 @@ std::optional<NoteLibrary::Note> NoteLibrary::write(Note note, bool creating, bo
         && ((!view_.folder.isEmpty() && view_.folder != "*") || !view_.tag.isEmpty());
     // Never expose a new text projection without committing the exact source
     // that produced it. Local edits leave this separate record untouched.
+    const bool localEdit = !creating && !fromServer && note.collection.isEmpty();
     std::optional<Transaction> transaction;
-    if (!original.isEmpty() || inherit) {
+    if (!original.isEmpty() || inherit || localEdit) {
         transaction.emplace(db_);
         if (!*transaction || (!original.isEmpty() && (!fromServer || original.size() > maxOriginalBytes || note.imageCount < 0))) {
             fail(unavailable());
+            return {};
+        }
+    }
+    if (localEdit) {
+        // A pin or a repeated save changes the revision, but not the content.
+        Statement before(db_, "SELECT title<>? OR body<>? FROM notes WHERE id=? AND revision=?"
+                              " AND collection='' AND deleted_at=0 AND readonly=0");
+        if (!before.bind(1, note.title) || !before.bind(2, body) || !before.bind(3, note.id)
+            || !before.bind(4, note.revision)) {
+            transaction.reset();
+            fail(unavailable());
+            return {};
+        }
+        const auto status = sqlite3_step(before.sql);
+        const bool changed = status == SQLITE_ROW && sqlite3_column_int(before.sql, 0);
+        sqlite3_reset(before.sql);
+        if (status != SQLITE_ROW || (changed && !NoteVersions::capture(db_, note.id, note.revision))) {
+            transaction.reset();
+            if (status == SQLITE_DONE)
+                refresh();
+            fail(status == SQLITE_DONE ? conflict() : unavailable());
             return {};
         }
     }
@@ -543,32 +586,40 @@ std::optional<NoteLibrary::Note> NoteLibrary::write(Note note, bool creating, bo
         || !save.bind(10, note.etag) || !save.bind(11, note.state) || sqlite3_bind_int(save.sql, 12, note.readOnly) != SQLITE_OK
         || (!creating && (!save.bind(13, note.revision) || sqlite3_bind_int(save.sql, 14, fromServer) != SQLITE_OK))
         || sqlite3_step(save.sql) != SQLITE_DONE) {
+        transaction.reset();
         fail(unavailable());
         return {};
     }
     if (sqlite3_changes(db_) != 1) {
+        transaction.reset();
         refresh();
         fail(conflict());
         return {};
     }
     if (inherit) {
         const auto error = NoteOrganization::inherit(db_, note.id, view_.folder, view_.tag);
-        if (!error.isEmpty() || !transaction->commit()) {
+        if (!error.isEmpty()) {
             transaction.reset();
-            fail(error.isEmpty() ? unavailable() : error);
+            fail(error);
             return {};
         }
-    } else if (transaction) {
+    } else if (!original.isEmpty()) {
         Statement source(db_, "INSERT INTO note_originals(id,images,mime,title,preview,body)"
                               " SELECT id,?,?,title,preview,body FROM notes WHERE id=?"
                               " ON CONFLICT(id) DO UPDATE SET images=excluded.images,mime=excluded.mime,"
                               " title=excluded.title,preview=excluded.preview,body=excluded.body");
         if (!source.bind(3, note.id) || sqlite3_bind_int(source.sql, 1, note.imageCount) != SQLITE_OK
             || sqlite3_bind_blob(source.sql, 2, original.constData(), original.size(), SQLITE_TRANSIENT) != SQLITE_OK
-            || sqlite3_step(source.sql) != SQLITE_DONE || sqlite3_changes(db_) != 1 || !transaction->commit()) {
+            || sqlite3_step(source.sql) != SQLITE_DONE || sqlite3_changes(db_) != 1) {
+            transaction.reset();
             fail(unavailable());
             return {};
         }
+    }
+    if (transaction && !transaction->commit()) {
+        transaction.reset();
+        fail(unavailable());
+        return {};
     }
     note.revision = revision;
     if (inherit || (fromServer && note.collection.isEmpty()))
@@ -788,7 +839,7 @@ QString NoteLibrary::writeImages(Note &note, const ImageChange &change)
                         " WHERE id=? AND revision=? AND collection='' AND readonly=0"
                         " AND state='' AND remote='' AND deleted_at=0");
     const auto next = newId();
-    if (!transaction || !touch.bind(1, next)
+    if (!transaction || !NoteVersions::capture(db_, note.id, note.revision) || !touch.bind(1, next)
         || sqlite3_bind_int64(touch.sql, 2, QDateTime::currentMSecsSinceEpoch()) != SQLITE_OK
         || !touch.bind(3, note.id) || !touch.bind(4, note.revision)
         || sqlite3_step(touch.sql) != SQLITE_DONE)

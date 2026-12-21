@@ -324,6 +324,146 @@ private slots:
         QVERIFY(tabs->current()->noteId().isEmpty());
     }
 
+    void noteVersionHistory()
+    {
+        window->resize(1024, 630);
+        QVERIFY(!item("openNoteHistory"));
+        click("toggleNotes");
+        auto *library = tabs->library();
+        auto note = library->create("Cedar Ridge", "Saturday morning\nMeet at the bridge at 8.\nBring a trail map.\n\nWalk to the lake.");
+        QVERIFY(note);
+        const auto photo = Accounts::FastmailNoteMime::preview(illustratedNote());
+        QVERIFY(photo && !photo->images.isEmpty());
+        const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        note = library->addImages(note->id, note->revision,
+            {{id, photo->images.first().bytes, "image/png", "At the lake"}});
+        QVERIFY(note);
+        note = library->setImageCaption(note->id, note->revision, id, "Morning light");
+        QVERIFY(note);
+        click("noteRow0");
+        click("toggleNotes");
+        QTRY_VERIFY(item("localImage0"));
+        auto *doc = tabs->current();
+        const QString latest = "Saturday morning\nMeet at the station at 9.\nBring a trail map.\nPack water and binoculars.\n\nWalk to the lake.";
+        doc->setText(latest);
+        click("openNoteHistory");
+        QTRY_VERIFY(item("historyChanges"));
+        QVERIFY(!doc->modified());
+        QCOMPARE(tabs->history()->entries().size(), 3);
+        QCOMPARE(tabs->history()->comparison().value("added"), 2);
+        QCOMPARE(tabs->history()->comparison().value("removed"), 1);
+        capture("compare-versions.png");
+        click("historyOlder");
+        QCOMPARE(item("historyVersion")->property("currentIndex"), 1);
+        QTRY_VERIFY(item("historyText0"));
+        QVERIFY(item("historyText0")->property("text").toString().contains("At the lake"));
+        capture("compare-pictures.png");
+        click("historyNewer");
+        click("restoreNoteVersion");
+        capture("confirm-restore.png");
+        click("closeNoteHistory");
+        QCOMPARE(doc->text(), latest);
+        click("historyOlder");
+        click("restoreNoteVersion");
+        click("restoreNoteVersion");
+        QTRY_VERIFY(!view->property("dialogOpen").toBool());
+        QCOMPARE(doc->text(), note->text);
+        QCOMPARE(item("editor0")->property("text"), note->text);
+        QTRY_VERIFY(item("localImage0"));
+        click("localImage0");
+        QTRY_VERIFY(item("viewCaption"));
+        QCOMPARE(item("viewCaption")->property("text"), "At the lake");
+        click("closeNoteImage");
+        QTRY_VERIFY(item("editor0")->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_H, Qt::ControlModifier | Qt::AltModifier);
+        QTRY_VERIFY(item("historyChanges"));
+        window->resize(420, 340);
+        for (const QString style : {"fluid", "structured", "precise", "simple"}) {
+            QSignalSpy rendered(window, &QQuickWindow::frameSwapped);
+            window->setProperty("style", style);
+            window->setProperty("mode", style == "structured" || style == "simple" ? "light" : "dark");
+            window->requestUpdate();
+            QTRY_VERIFY_WITH_TIMEOUT(!rendered.isEmpty(), 1500);
+            QTRY_VERIFY(item("historyChanges") && item("historyChanges")->height() >= 40);
+            const auto *button = item("restoreNoteVersion");
+            QVERIFY(button && QRectF({}, window->size()).contains(button->mapRectToScene(button->boundingRect())));
+            capture("history-" + style + ".png");
+        }
+        click("restoreNoteVersion");
+        click("restoreNoteVersion");
+        QTRY_COMPARE(doc->text(), latest);
+        QTRY_VERIFY(item("editor0"));
+        QCOMPARE(item("editor0")->property("text"), latest);
+        QVERIFY(!doc->modified());
+        window->resize(1024, 630);
+        capture("version-restored.png");
+    }
+
+    void noteHistorySettings()
+    {
+        window->resize(960, 600);
+        click("toggleNotes");
+        auto *library = tabs->library();
+        const auto initial = library->create("Ideas", "Version one");
+        QVERIFY(initial);
+        click("noteRow0");
+        click("toggleNotes");
+        click("openNoteHistory");
+        QTRY_VERIFY(item("historyStatus"));
+        QVERIFY(!item("restoreNoteVersion"));
+        click("closeNoteHistory");
+        auto *doc = tabs->current();
+        doc->setText("Version two");
+        QVERIFY(tabs->flushNotes());
+        doc->setText("Version three");
+        QVERIFY(tabs->flushNotes());
+        click("preferences");
+        click("historyPreferences");
+        QTRY_VERIFY(item("historyDays"));
+        QCOMPARE(item("historyDays")->property("value"), 30);
+        QCOMPARE(item("historyCount")->property("value"), 100);
+        QCOMPARE(item("historyStorage")->property("value"), 128);
+        capture("history-preferences.png");
+        item("historyCount")->setProperty("value", 1);
+        item("historyDays")->setProperty("value", 7);
+        item("historyStorage")->setProperty("value", 64);
+        click("applyHistoryOptions");
+        QTRY_VERIFY(item("historyWarning"));
+        capture("history-limits.png");
+        click("cancelHistoryOptions");
+        click("cancelHistoryOptions");
+        click("openNoteHistory");
+        QTRY_COMPARE(tabs->history()->entries().size(), 2);
+        click("closeNoteHistory");
+        click("preferences");
+        click("historyPreferences");
+        QTRY_VERIFY(item("historyCount"));
+        item("historyCount")->setProperty("value", 1);
+        click("applyHistoryOptions");
+        click("applyHistoryOptions");
+        click("openNoteHistory");
+        QTRY_COMPARE(tabs->history()->entries().size(), 1);
+        click("closeNoteHistory");
+        window->resize(420, 340);
+        click("preferences");
+        click("historyPreferences");
+        QTRY_VERIFY(item("historyCount"));
+        QCOMPARE(item("historyCount")->property("value"), 1);
+        click("historyDefaults");
+        QCOMPARE(item("historyCount")->property("value"), 100);
+        click("automaticHistory");
+        click("applyHistoryOptions");
+        QTRY_VERIFY(item("historyWarning"));
+        capture("disable-history.png");
+        click("applyHistoryOptions");
+        click("openNoteHistory");
+        QTRY_VERIFY(item("historyStatus"));
+        QVERIFY(!tabs->history()->settings().value("enabled").toBool());
+        QVERIFY(tabs->history()->entries().isEmpty());
+        QCOMPARE(doc->text(), "Version three");
+        click("closeNoteHistory");
+    }
+
     void portableNoteBackups()
     {
         window->resize(1024, 630);
@@ -1193,7 +1333,12 @@ private slots:
         QGuiApplication::clipboard()->setMimeData(mime);
         click("pasteNoteImage");
         QGuiApplication::clipboard()->clear();
-        QTRY_VERIFY(item("localImage0"));
+        // The delegate exists before asynchronous thumbnail decoding and
+        // the compact layout have finished. Measure the rendered target.
+        QTRY_VERIFY(item("localImage0") && item("localImage0")->isEnabled());
+        QSignalSpy rendered(window, &QQuickWindow::frameSwapped);
+        window->requestUpdate();
+        QTRY_VERIFY_WITH_TIMEOUT(!rendered.isEmpty(), 1500);
         auto *gallery = item("localImageList");
         QVERIFY(gallery && gallery->width() < gallery->property("contentWidth").toReal());
         auto *doc = tabs->current();

@@ -36,6 +36,8 @@ public:
     static constexpr int maxTotalImageBytes = 32 * 1024 * 1024;
     static constexpr int maxCaptionLength = 240;
 
+    static bool validCaption(const QString &caption);
+
     struct Image {
         QString id;
         QByteArray bytes, mimeType;
@@ -109,8 +111,9 @@ signals:
 private:
     friend class NoteSync;
     friend class NoteBackup;
+    friend class NoteHistory;
+    void pruneHistory();
     bool connectStorage();
-    static bool validCaption(const QString &caption);
     struct View {
         QString folder, tag;
         bool pictures = false;
@@ -150,7 +153,7 @@ private:
                               const QByteArray &original = {});
 
     sqlite3 *db_ = nullptr;
-    QTimer expiry_;
+    QTimer expiry_, historyExpiry_;
     QVariantList deleted_;
     QList<Row> rows_;
     NoteOrganization::Catalog catalog_;

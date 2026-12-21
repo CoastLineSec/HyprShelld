@@ -139,6 +139,56 @@ copies, including downloaded Fastmail originals. It is
 private to your user account and unencrypted. Turning off draft recovery
 leaves it intact.
 
+### Compare and restore earlier versions
+
+Open a saved note under **On This Computer**. Choose **History** in the
+status bar or press **Ctrl+Alt+H**. Notepadd saves pending note edits
+before opening history. If a save fails, resolve the conflict first.
+
+1. Pick a timestamp or use **Older** and **Newer**. The most recent
+   version appears first. Each version shows when Notepadd saved it
+   to history.
+2. Compare the earlier version (−) with the current note (+). The
+   comparison shows changed lines with context, title changes, and
+   picture additions, removals, moves and captions. Large changes
+   may show a summary. Restoring uses the full version.
+3. Choose **Restore Version…**, then **Restore**. Your current title,
+   text and pictures become the newest history entry. To undo the
+   restore, open **History** again and restore that entry. While you
+   review a version, a change in another window can make it unavailable.
+   Reopen the note and check its history again.
+
+Notepadd keeps the previous content whenever a save changes a local
+note's title, text or pictures. A restore keeps its current pin, folder,
+tags and any retained original Fastmail message. Changing the pin or
+organizing a note alone does not create another version. History stays
+in the local, unencrypted note database. It excludes active account
+collections, Scratch Pad, ordinary files and drafts. A note you
+**Keep Locally** starts building history with its next local edit.
+
+### Set history limits
+
+Open **Preferences → Note History…** to see how much history uses and
+adjust the limits. History is on by default.
+
+| Limit | Default | Range |
+| --- | --- | --- |
+| Keep for (days) | 30 | 1–365 |
+| Versions per note | 100 | 1–500 |
+| All history (MiB) | 128 | 64–2,048 |
+
+The oldest versions go first when a limit is reached. The storage limit
+counts saved history data across all local notes. Versions share unchanged
+pictures. The database file also contains the current notes, indexes and
+space SQLite can reuse. **Defaults** resets the controls. Applying shorter
+limits or switching off **Keep previous versions** asks for confirmation.
+Switching it off permanently removes all versions and keeps current notes.
+
+Expired versions disappear from history. Notepadd cleans them up when
+the library opens, during version saves and hourly while open. A note
+in **Recently Deleted** keeps its remaining history subject to those
+limits. Permanent deletion removes it too.
+
 ### Back up and restore local notes
 
 1. Choose **Notes → On This Computer → Backups…**.
@@ -155,7 +205,7 @@ note under **On This Computer**, even ones hidden by filters. It keeps
 picture order and captions, folders, tags, pins and modification times.
 Copies you chose to **Keep Locally** can also include the original
 Fastmail message. Account collections, Recently Deleted, Scratch Pad,
-ordinary files and unsaved drafts stay out.
+ordinary files, unsaved drafts and version history stay out.
 
 To recover notes, choose **Backups… → Open Backup…** and select the file.
 Notepadd checks the archive, checksums and contents before showing the

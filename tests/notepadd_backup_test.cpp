@@ -168,6 +168,45 @@ private slots:
         QVERIFY(images->first().id != second.id && images->last().id != first.id);
     }
 
+    void portableBackupLeavesHistoryOnThisComputer()
+    {
+        QUrl file;
+        QString id;
+        {
+            EditorTabs tabs;
+            QVERIFY(tabs.library()->open());
+            const auto first = tabs.library()->create("Earlier title", "Earlier private text");
+            QVERIFY(first && tabs.openNote(first->id));
+            id = first->id;
+            tabs.current()->setText("Current text");
+            QVERIFY(tabs.renameNote(id, first->revision, "Latest"));
+            QVERIFY(tabs.history()->open());
+            QVERIFY(!tabs.history()->entries().isEmpty());
+            auto &backup = *tabs.backup();
+            QVERIFY(backup.save(QUrl::fromLocalFile(root)));
+            QTRY_VERIFY(!backup.busy());
+            QVERIFY2(backup.error().isEmpty(), qPrintable(backup.error()));
+            file = QUrl::fromLocalFile(root + "/" + backup.filename());
+            QFile archive(file.toLocalFile());
+            QVERIFY(archive.open(QIODevice::ReadOnly));
+            const auto data = archive.readAll();
+            QVERIFY(data.contains("Current text"));
+            QVERIFY(!data.contains("Earlier title"));
+            QVERIFY(!data.contains("Earlier private text"));
+        }
+        QVERIFY(qputenv("XDG_DATA_HOME", (root + "/fresh").toUtf8()));
+        EditorTabs recovered;
+        QVERIFY(recovered.library()->open());
+        QVERIFY(recovered.backup()->inspect(file));
+        QTRY_VERIFY(!recovered.backup()->busy());
+        QVERIFY(recovered.backup()->restore({id}, false));
+        QTRY_VERIFY(!recovered.backup()->busy());
+        QVERIFY(recovered.openNote(id));
+        QCOMPARE(recovered.current()->text(), "Current text");
+        QVERIFY(recovered.history()->open());
+        QVERIFY(recovered.history()->entries().isEmpty());
+    }
+
     void emptyFoldersWithoutNotes()
     {
         EditorTabs tabs;

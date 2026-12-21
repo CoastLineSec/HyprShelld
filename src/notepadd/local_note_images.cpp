@@ -25,11 +25,19 @@ void LocalNoteImages::setTabs(EditorTabs *tabs)
 {
     if (tabs_ == tabs)
         return;
-    if (tabs_)
+    if (tabs_) {
         disconnect(tabs_, nullptr, this, nullptr);
+        disconnect(tabs_->history(), nullptr, this, nullptr);
+    }
     tabs_ = tabs;
-    if (tabs_)
+    if (tabs_) {
         connect(tabs_, &EditorTabs::currentChanged, this, &LocalNoteImages::select);
+        connect(tabs_->history(), &NoteHistory::picturesReplaced, this, [this] {
+            // A restore can replace pictures without changing their count.
+            currentId_.clear();
+            refresh();
+        });
+    }
     select();
     emit tabsChanged();
 }
