@@ -135,6 +135,123 @@ private slots:
         QVERIFY(doc.firstBlock().layout()->formats().isEmpty());
     }
 
+    void transientMatches()
+    {
+        QTextDocument doc;
+        const QString source = QStringLiteral("🌲 North\nSouth\nWest");
+        doc.setPlainText(source);
+        QTextCursor cursor(&doc);
+        cursor.insertText("!");
+        doc.undo();
+        doc.setModified(false);
+        cursor.setPosition(3);
+        cursor.setPosition(8, QTextCursor::KeepAnchor);
+        const QColor tint(218, 179, 43, 110);
+        CodeHighlighter::showMatches(&doc, {{0, 0}, {3, 11}, {13, 13}, {15, 19}}, tint);
+        for (int i = 0; i < source.size(); ++i) {
+            if (source[i] == u'\n')
+                continue;
+            const auto background = formatAt(doc, i).background();
+            if ((i >= 3 && i < 11) || i >= 15)
+                QCOMPARE(background.color(), tint);
+            else
+                QCOMPARE(background.style(), Qt::NoBrush);
+        }
+        CodeHighlighter::showMatches(&doc, {{0, 2}}, Qt::yellow);
+        QCOMPARE(formatAt(doc, 0).background().color(), QColor(Qt::yellow));
+        QCOMPARE(formatAt(doc, 4).background().style(), Qt::NoBrush);
+        CodeHighlighter::showMatches(&doc, {}, {});
+        QVERIFY(!doc.findChild<CodeHighlighter *>());
+        QCOMPARE(cursor.selectedText(), "North");
+        QCOMPARE(doc.toPlainText(), source);
+        QVERIFY(!doc.isModified());
+        QVERIFY(!doc.isUndoAvailable());
+        QVERIFY(doc.isRedoAvailable());
+        for (auto block = doc.begin(); block.isValid(); block = block.next())
+            QVERIFY(block.layout()->formats().isEmpty());
+        doc.redo();
+        QCOMPARE(doc.toPlainText(), "!" + source);
+    }
+
+    void matchesSurviveCodeMode()
+    {
+        QTextDocument doc;
+        const QString source = QStringLiteral("def test():\n    return '()'\n");
+        doc.setPlainText(source);
+        const int quote = source.indexOf(u'\'');
+        const QList<QPoint> hits{{0, 8}, {quote, quote + 4}};
+        const QColor tint(38, 133, 255, 88);
+        CodeHighlighter::showMatches(&doc, hits, tint);
+        auto *syntax = doc.findChild<CodeHighlighter *>();
+        QVERIFY(syntax);
+        QCOMPARE(formatAt(doc, 0).background().color(), tint);
+        QCOMPARE(syntax->configure({}, "Python", true), "Python");
+        const auto token = formatAt(doc, 0).foreground();
+        QVERIFY(token.style() != Qt::NoBrush);
+        QCOMPARE(formatAt(doc, 0).background().color(), tint);
+        QCOMPARE(formatAt(doc, quote).background().color(), tint);
+        syntax->setCursorPosition(quote + 1);
+        QVERIFY(!formatAt(doc, quote + 1).fontUnderline());
+        syntax->setCursorPosition(8);
+        QVERIFY(formatAt(doc, 8).fontUnderline());
+        QCOMPARE(formatAt(doc, 0).background().color(), tint);
+        CodeHighlighter::showMatches(&doc, {}, {});
+        QCOMPARE(formatAt(doc, 0).foreground(), token);
+        QVERIFY(formatAt(doc, 0).background().color() != tint);
+        QVERIFY(formatAt(doc, 8).fontUnderline());
+        CodeHighlighter::showMatches(&doc, hits, tint);
+        CodeHighlighter::disableSyntax(&doc);
+        QCOMPARE(formatAt(doc, 0).foreground().style(), Qt::NoBrush);
+        QCOMPARE(formatAt(doc, 0).background().color(), tint);
+        QVERIFY(!formatAt(doc, 8).fontUnderline());
+        CodeHighlighter::showMatches(&doc, {}, {});
+        QVERIFY(!doc.findChild<CodeHighlighter *>());
+        QVERIFY(!doc.isUndoAvailable());
+    }
+
+    void changedMatchesAndShiftedLines()
+    {
+        QTextDocument doc;
+        const QString source = QStringLiteral("def test():\n    return True\n");
+        doc.setPlainText(source);
+        CodeHighlighter syntax(&doc);
+        QCOMPARE(syntax.configure({}, "Python", true), "Python");
+        const auto token = formatAt(doc, 0).foreground();
+        const int keyword = source.indexOf("return");
+        const QColor tint(38, 133, 255, 88);
+        CodeHighlighter::showMatches(&doc, {{0, 3}, {4, 8}}, tint);
+        QCOMPARE(formatAt(doc, 0).background().color(), tint);
+        QCOMPARE(formatAt(doc, 4).background().color(), tint);
+        CodeHighlighter::showMatches(&doc, {{keyword, keyword + 6}}, tint);
+        QVERIFY(formatAt(doc, 0).background().color() != tint);
+        QVERIFY(formatAt(doc, 4).background().color() != tint);
+        QCOMPARE(formatAt(doc, keyword).background().color(), tint);
+        QTextCursor cursor(&doc);
+        const QString prefix = QStringLiteral("# comment preceding the match\n");
+        cursor.insertText(prefix);
+        CodeHighlighter::showMatches(&doc, {}, {});
+        QCOMPARE(formatAt(doc, prefix.size()).foreground(), token);
+        QVERIFY(formatAt(doc, prefix.size() + keyword).background().color() != tint);
+        doc.undo();
+        QCOMPARE(doc.toPlainText(), source);
+        QVERIFY(!doc.isUndoAvailable());
+    }
+
+    void boundedMatchHighlighting()
+    {
+        constexpr int count = CodeHighlighter::maxHighlights;
+        QTextDocument doc;
+        doc.setPlainText(QString((count + 1) * 2, u'x'));
+        QList<QPoint> matches;
+        for (int i = 0; i <= count; ++i)
+            matches.append({2 * i, 2 * i + 1});
+        CodeHighlighter::showMatches(&doc, matches, Qt::cyan);
+        QCOMPARE(doc.firstBlock().layout()->formats().size(), count);
+        QCOMPARE(formatAt(doc, count * 2).background().style(), Qt::NoBrush);
+        CodeHighlighter::showMatches(&doc, {}, {});
+        QVERIFY(doc.firstBlock().layout()->formats().isEmpty());
+    }
+
     void malformedAndLongInput()
     {
         QTextDocument doc;

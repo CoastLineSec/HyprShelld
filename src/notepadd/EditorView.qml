@@ -37,8 +37,8 @@ FocusScope {
     readonly property bool ready: enabled && !dialogOpen && !compactNotes
     readonly property string message: saveWarning || tabs.error || note.error || localImages.error
     property bool wordWrap: true
-    property bool finding: false
-    property bool notFound: false
+    readonly property bool finding: findBar.opened
+    readonly property bool compactFind: finding && height < 420
     property url destination
     enum CloseMode { None, Tab, Window }
     property int closeMode: EditorView.None
@@ -247,33 +247,22 @@ FocusScope {
         finishSave(tabs.saveAs(destination, overwrite, saveRevision));
     }
 
-    function showFind() {
-        finding = true;
-        if (editor.selectedText.length && !editor.selectedText.includes("\n"))
-            query.text = editor.selectedText;
-        query.forceActiveFocus();
-        query.selectAll();
-    }
+    function showFind() { findBar.present(false); }
+    function find(backwards) { findBar.navigate(backwards); }
 
-    function find(backwards) {
-        if (!editor || !query.text.length)
-            return;
-        const s = note.text;
-        const term = query.text;
-        let hit = backwards ? (editor.selectionStart > 0 ? s.lastIndexOf(term, editor.selectionStart - 1) : -1)
-                            : s.indexOf(term, editor.selectionEnd);
-        if (hit < 0)
-            hit = backwards ? s.lastIndexOf(term) : s.indexOf(term);
-        notFound = hit < 0;
-        if (hit >= 0)
-            editor.select(hit, hit + term.length);
+    onDialogOpenChanged: if (dialogOpen && finding) findBar.dismiss(false)
+    onCompactNotesChanged: if (compactNotes && finding) findBar.dismiss(false)
+
+    Connections {
+        target: root.page
+        function onBaselineReplaced() { findBar.dismiss(false); }
     }
 
     Component.onCompleted: Qt.callLater(focusEditor)
     Connections {
         target: root.tabs
         function onCurrentChanged() {
-            root.notFound = false;
+            findBar.dismiss(false);
             tabList.positionViewAtIndex(root.tabs.currentIndex, ListView.Contain);
             Qt.callLater(root.focusEditor);
         }
@@ -297,6 +286,7 @@ FocusScope {
     Shortcut { sequence: "Ctrl+Q"; enabled: root.enabled && !root.dialogOpen; onActivated: { if (root.requestClose()) root.closeRequested(); } }
     Shortcut { sequence: "Ctrl+Tab"; enabled: root.ready; onActivated: root.selectTab((root.tabs.currentIndex + 1) % root.tabs.count) }
     Shortcut { sequence: "Ctrl+Shift+Tab"; enabled: root.ready; onActivated: root.selectTab((root.tabs.currentIndex + root.tabs.count - 1) % root.tabs.count) }
+    Shortcut { sequence: "Ctrl+H"; enabled: root.ready; onActivated: findBar.present(true) }
     Shortcut { sequences: [StandardKey.Find]; enabled: root.ready; onActivated: root.showFind() }
     Shortcut { sequence: "Ctrl+,"; enabled: root.ready; onActivated: preferences.open() }
     Shortcut {
@@ -308,7 +298,7 @@ FocusScope {
     Shortcut { sequence: "Ctrl+G"; enabled: root.ready && root.coding; onActivated: jump.open() }
     Shortcut { sequence: "F3"; enabled: root.ready && root.finding; onActivated: root.find(false) }
     Shortcut { sequence: "Shift+F3"; enabled: root.ready && root.finding; onActivated: root.find(true) }
-    Shortcut { sequence: "Escape"; enabled: root.ready && root.finding && !sidebar.activeFocus; onActivated: { root.finding = false; root.focusEditor(); } }
+    Shortcut { sequence: "Escape"; enabled: root.ready && root.finding && !sidebar.activeFocus; onActivated: findBar.dismiss(true); }
 
     OriginalDialog {
         id: originalPreview
@@ -775,6 +765,7 @@ FocusScope {
 
         RowLayout {
             Layout.fillWidth: true
+            visible: !root.compactFind
             spacing: 3
             Tool { objectName: "open"; text: qsTr("Open"); hint: qsTr("Open file (Ctrl+O)"); onClicked: openDialog.open() }
             ShellButton {
@@ -844,7 +835,7 @@ FocusScope {
                 text: qsTr("Find")
                 hint: qsTr("Find (Ctrl+F)")
                 checked: root.finding
-                onClicked: { if (root.finding) { root.finding = false; root.focusEditor(); } else root.showFind(); }
+                onClicked: { if (root.finding) findBar.dismiss(true); else root.showFind(); }
             }
             Tool {
                 objectName: "preferences"
@@ -944,25 +935,16 @@ FocusScope {
             Tool { objectName: "newTab"; text: "+"; font.pixelSize: 22; hint: qsTr("New tab (Ctrl+N)"); onClicked: root.tabs.newTab() }
         }
 
-        RowLayout {
-            visible: root.finding
-            ShellSearchField {
-                id: query
-                objectName: "searchField"
-                Layout.fillWidth: true
-                placeholderText: qsTr("Find in this document")
-                onAccepted: root.find(false)
-                onTextChanged: root.notFound = false
-            }
-            Label { visible: root.notFound && content.width > 550; text: qsTr("No matches"); color: ShellTheme.onSurfaceMuted }
-            Tool { text: "↑"; hint: qsTr("Previous match (Shift+F3)"); onClicked: root.find(true) }
-            Tool { text: "↓"; hint: qsTr("Next match (F3)"); onClicked: root.find(false) }
-            Tool { text: "×"; hint: qsTr("Close Find (Esc)"); onClicked: { root.finding = false; root.focusEditor(); } }
+        FindBar {
+            id: findBar
+            Layout.fillWidth: true
+            editor: root.editor
+            finder: root.tabs.finder
         }
 
         RowLayout {
             objectName: "fastmailNoteActions"
-            visible: root.savedNote && (root.fastmail || root.note.originalImages >= 0)
+            visible: !root.compactFind && root.savedNote && (root.fastmail || root.note.originalImages >= 0)
             Layout.fillWidth: true
             spacing: 4
             Label {
@@ -1124,7 +1106,7 @@ FocusScope {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.margins: 4
-                visible: localImages.available && !localImages.dragging
+                visible: localImages.available && !localImages.dragging && (!root.finding || parent.height >= 140)
                 compact: parent.height < 210
                 images: localImages
                 onReturnToEditor: Qt.callLater(root.focusEditor)

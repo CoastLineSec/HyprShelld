@@ -308,11 +308,11 @@ QString EditorTabs::setSyntax(QObject *source, bool enabled, const QUrl &url, co
     auto *doc = document(source);
     if (!doc)
         return {};
-    auto *syntax = doc->findChild<CodeHighlighter *>(Qt::FindDirectChildrenOnly);
     if (!enabled) {
-        delete syntax;
+        CodeHighlighter::disableSyntax(doc);
         return {};
     }
+    auto *syntax = doc->findChild<CodeHighlighter *>(Qt::FindDirectChildrenOnly);
     if (!syntax)
         syntax = new CodeHighlighter(doc);
     return syntax->configure(url, choice, dark);

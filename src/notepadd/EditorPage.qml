@@ -22,6 +22,8 @@ Item {
     readonly property bool dark: !ShellTheme.isLight
     clip: true
 
+    signal baselineReplaced()
+
     function focusEditor() { field.forceActiveFocus(); }
 
     function configure() {
@@ -66,7 +68,10 @@ Item {
             if ((!page.note.pad && !page.note.noteId) || !field.loaded)
                 return;
             const cursor = field.cursorPosition;
+            // Clearing highlights may notify TextArea while it still contains
+            // the old text. Suppress that echo along with the baseline change.
             field.loaded = false;
+            page.baselineReplaced();
             field.text = page.note.text;
             field.cursorPosition = Math.min(cursor, field.length);
             field.loaded = true;
@@ -178,8 +183,8 @@ Item {
             placeholderTextColor: ShellTheme.onSurfaceMuted
             font.family: "monospace"
             font.pixelSize: 16
-            topPadding: 22
-            bottomPadding: 24
+            topPadding: page.height < 132 ? 6 : 22
+            bottomPadding: page.height < 132 ? 6 : 24
             leftPadding: page.codeMode ? 14 : page.width > 600 ? 30 : 16
             rightPadding: leftPadding
             background: null

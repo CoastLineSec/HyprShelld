@@ -215,6 +215,24 @@ void TextDocument::acceptNote(const NoteLibrary::Note &note)
     accept({}, note.text, {}, false, false, nullptr, note);
 }
 
+QString TextDocument::replacementError(const QString &value) const
+{
+    if (lockedNote())
+        return tr("This note is read-only.");
+    // QTextCursor treats these two noncharacters as internal frame markers.
+    if (!plainText(value) || value.contains(QChar(0xfdd0)) || value.contains(QChar(0xfdd1)))
+        return tr("The replacement contains unsupported characters.");
+    // A replacement must still fit when the original file encoding is restored.
+    auto bytes = value.toUtf8().size();
+    if (!pad_ && note_.id.isEmpty()) {
+        if (crlf_)
+            bytes += value.count(u'\n');
+        if (bom_ || value.startsWith(QChar::ByteOrderMark))
+            bytes += 3;
+    }
+    return bytes > maxBytes ? tooLarge() : QString{};
+}
+
 void TextDocument::setText(const QString &text)
 {
     if (text_ == text || note_.readOnly)

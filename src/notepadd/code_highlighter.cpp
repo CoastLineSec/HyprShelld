@@ -89,6 +89,75 @@ CodeHighlighter::CodeHighlighter(QTextDocument *document) : SyntaxHighlighter(do
 {
 }
 
+void CodeHighlighter::showMatches(QTextDocument *document, const QList<QPoint> &matches, const QColor &background)
+{
+    if (!document)
+        return;
+    auto *syntax = document->findChild<CodeHighlighter *>(Qt::FindDirectChildrenOnly);
+    if (matches.isEmpty()) {
+        if (!syntax || syntax->hits_.isEmpty())
+            return;
+        if (!syntax->code_) {
+            delete syntax;
+            return;
+        }
+    } else if (!syntax) {
+        syntax = new CodeHighlighter(document);
+        syntax->code_ = false;
+    }
+
+    // Both layers must share one highlighter. A second QSyntaxHighlighter
+    // would replace the block formats installed by the first one.
+    const auto next = matches.mid(0, maxHighlights);
+    const bool unchanged = document->revision() == syntax->paintRevision_;
+    if (unchanged && syntax->background_ == background && syntax->hits_ == next)
+        return;
+    const auto previous = syntax->hits_;
+    syntax->hits_ = next;
+    syntax->background_ = background;
+    if (!syntax->code_ || (!previous.isEmpty() && !unchanged)) {
+        // A text edit can shift old highlights away from their saved offsets.
+        syntax->rehighlight();
+    } else {
+        // A search in an unchanged source file need only rerun the grammar
+        // on lines that gained or lost a match. Notify the editor once.
+        QTextCursor cursor(document);
+        cursor.beginEditBlock();
+        for (const auto &hits : {previous, syntax->hits_}) {
+            int through = 0;
+            for (const auto &hit : hits) {
+                if (hit.y() <= through || hit.x() >= hit.y())
+                    continue;
+                auto block = document->findBlock(qMax(through, hit.x()));
+                while (block.isValid() && block.position() < hit.y()) {
+                    syntax->rehighlightBlock(block);
+                    through = block.position() + block.length();
+                    block = block.next();
+                }
+            }
+        }
+        cursor.endEditBlock();
+    }
+    syntax->paintRevision_ = document->revision();
+}
+
+void CodeHighlighter::disableSyntax(QTextDocument *document)
+{
+    auto *syntax = document->findChild<CodeHighlighter *>(Qt::FindDirectChildrenOnly);
+    if (!syntax || !syntax->code_)
+        return;
+    if (syntax->hits_.isEmpty()) {
+        delete syntax;
+        return;
+    }
+    syntax->code_ = false;
+    syntax->match_ = {};
+    if (syntax->definition().isValid())
+        syntax->setDefinition({});
+    else
+        syntax->rehighlight();
+}
+
 QStringList CodeHighlighter::languages()
 {
     static const QStringList languages = [] {
@@ -104,6 +173,7 @@ QStringList CodeHighlighter::languages()
 
 QString CodeHighlighter::configure(const QUrl &file, const QString &choice, bool dark)
 {
+    code_ = true;
     Definition def;
     if (choice.isEmpty() && !file.fileName().isEmpty())
         def = repository().definitionForFileName(file.fileName());
@@ -126,6 +196,8 @@ QString CodeHighlighter::configure(const QUrl &file, const QString &choice, bool
 
 void CodeHighlighter::setCursorPosition(int position)
 {
+    if (!code_)
+        return;
     auto pair = findPair(document(), position);
     if (pair.anchor() == match_.anchor() && pair.position() == match_.position())
         return;
@@ -147,7 +219,29 @@ void CodeHighlighter::setCursorPosition(int position)
 
 void CodeHighlighter::highlightBlock(const QString &text)
 {
-    SyntaxHighlighter::highlightBlock(text.size() > maxLine ? QString{} : text);
+    if (code_)
+        SyntaxHighlighter::highlightBlock(text.size() > maxLine ? QString{} : text);
+    const int base = currentBlock().position();
+    const auto first = std::upper_bound(hits_.cbegin(), hits_.cend(), base,
+        [](int start, const QPoint &range) { return start < range.y(); });
+    for (auto hit = first; hit != hits_.cend() && hit->x() < base + text.size(); ++hit) {
+        int start = qMax(0, hit->x() - base);
+        const int end = qMin<int>(text.size(), hit->y() - base);
+        // Keep token colors and the grammar's comment and string markers.
+        while (start < end) {
+            auto style = format(start);
+            int next = start + 1;
+            if (code_) {
+                while (next < end && format(next) == style)
+                    ++next;
+            } else {
+                next = end;
+            }
+            style.setBackground(background_);
+            setFormat(start, next - start, style);
+            start = next;
+        }
+    }
     if (!match_.hasSelection())
         return;
     for (int position : {match_.anchor(), match_.position()}) {

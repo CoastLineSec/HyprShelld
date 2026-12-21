@@ -5,6 +5,7 @@
 #include "note_sync.h"
 #include "note_backup.h"
 #include "note_history.h"
+#include "editor_find.h"
 
 #include <QAbstractListModel>
 #include <QPoint>
@@ -22,6 +23,7 @@ class EditorTabs final : public QAbstractListModel {
     Q_PROPERTY(NoteSync *noteSync READ noteSync CONSTANT)
     Q_PROPERTY(NoteBackup *backup READ backup CONSTANT)
     Q_PROPERTY(NoteHistory *history READ history CONSTANT)
+    Q_PROPERTY(EditorFind *finder READ finder CONSTANT)
     Q_PROPERTY(bool modified READ modified NOTIFY modifiedChanged)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
     Q_PROPERTY(bool recoveryEnabled READ recoveryEnabled NOTIFY recoveryChanged)
@@ -66,6 +68,7 @@ public:
     NoteLibrary *library() { return &library_; }
     NoteBackup *backup() { return &backup_; }
     NoteHistory *history() { return &history_; }
+    EditorFind *finder() { return &finder_; }
     NoteSync *noteSync() { return &sync_; }
     Q_INVOKABLE bool createNote(const QString &title, const QString &collection = {});
     Q_INVOKABLE bool saveToNotes(const QString &title, const QString &padRevision = {}, const QString &collection = {});
@@ -121,6 +124,7 @@ private:
     NoteSync sync_{*this};
     NoteBackup backup_{*this};
     NoteHistory history_{*this};
+    EditorFind finder_{*this};
     QSet<TextDocument *> dirtyNotes_;
     CodePreferences code_;
     QTimer idle_, deadline_;

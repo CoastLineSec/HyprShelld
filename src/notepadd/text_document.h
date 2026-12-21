@@ -37,6 +37,7 @@ public:
     TextDocument(ScratchPad *pad, QObject *parent);
 
     QString text() const { return text_; }
+    QString replacementError(const QString &text) const;
     void setText(const QString &text);
     bool modified() const { return modified_; }
     bool recovered() const { return recovered_; }

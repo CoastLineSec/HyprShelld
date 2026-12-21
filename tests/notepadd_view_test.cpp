@@ -905,6 +905,17 @@ private slots:
         reply(R"({"note":{"id":"41","etag":"b","content":"Lake trail","title":"Walks","favorite":true,"readonly":true}})");
         QTRY_VERIFY(item("editor0") && item("editor0")->property("readOnly").toBool());
         QCOMPARE(item("editor0")->property("text").toString(),"Lake trail");
+        QTest::keyClick(window, Qt::Key_H, Qt::ControlModifier);
+        QTRY_VERIFY(item("searchField"));
+        item("searchField")->setProperty("text", "Lake");
+        QTRY_COMPARE(tabs->finder()->count(), 1);
+        QVERIFY(!item("replaceField"));
+        QVERIFY(!item("findExpand")->isEnabled());
+        tabs->finder()->replace("River", true, 0, 4);
+        QVERIFY(!tabs->finder()->error().isEmpty());
+        QCOMPARE(tabs->current()->text(), "Lake trail");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!view->property("finding").toBool());
         QVERIFY(!item("deleteNote0"));
         click("saveToNotes");
         submitNote("local copy");
@@ -2335,6 +2346,201 @@ private slots:
         QCOMPARE(tabs->tabWidth(), 4);
         QVERIFY(tabs->indentSpaces() && tabs->autoIndent());
         QCOMPARE(tabs->current()->text(), "\t\n");
+    }
+
+    void advancedFindAndReplace()
+    {
+        const QByteArray original = "A weekend on Cedar Ridge\r\n\r\n"
+            "Follow the blue trail to the first lookout.\r\n"
+            "Take the side trail beyond the old mill.\r\n"
+            "Pause at the trailhead to check the map.\r\n\r\n"
+            "Trail notes\r\n\r\n"
+            "The lakeside trail is quiet in the evening.\r\n"
+            "Return by the ridge trail before dusk.\r\n";
+        const auto path = file("Cedar Ridge.txt", original);
+        open(path);
+        auto *f = tabs->finder();
+        QTest::keyClick(window, Qt::Key_H, Qt::ControlModifier);
+        QTRY_VERIFY(item("replaceField") && item("searchField")->hasActiveFocus());
+        item("searchField")->setProperty("text", "trail");
+        QTRY_COMPARE(f->count(), 5);
+        click("findCase");
+        QTRY_COMPARE(f->count(), 6);
+        click("findWords");
+        QTRY_COMPARE(f->count(), 5);
+        QCOMPARE(f->current(), 1);
+        QTest::keyClick(window, Qt::Key_F3, Qt::ShiftModifier);
+        QTRY_COMPARE(f->current(), 5);
+        QTest::keyClick(window, Qt::Key_F3);
+        QTRY_COMPARE(f->current(), 1);
+        item("replaceField")->setProperty("text", "path");
+        click("findReplace");
+        QTRY_COMPARE(f->count(), 4);
+        QCOMPARE(f->current(), 1);
+        const auto first = tabs->current()->text();
+        QVERIFY(first.contains("blue path"));
+        QVERIFY(first.contains("side trail"));
+        for (const QString style : {"fluid", "structured", "precise", "simple"}) {
+            window->setProperty("style", style);
+            window->setProperty("mode", style == "structured" || style == "simple" ? "light" : "dark");
+            capture("find-" + style + ".png");
+            window->resize(420, 340);
+            QTest::qWait(50);
+            auto *editor = item("editor0");
+            QVERIFY(editor);
+            auto *viewport = item("editorScroll");
+            QVERIFY(viewport);
+            const auto cursorVisible = [&] {
+                const auto rect = editor->property("cursorRectangle").toRectF();
+                return viewport->boundingRect().contains(editor->mapRectToItem(viewport, rect));
+            };
+            QTRY_VERIFY(cursorVisible());
+            if (style == "simple")
+                capture("find-compact.png");
+            for (const auto *name : {"searchField", "findCase", "findRegex", "findWords", "findSelection",
+                                     "findExpand", "replaceField", "findReplace", "findReplaceAll", "page"}) {
+                // The editor itself scrolls beyond its visible page.
+                auto *control = qstrcmp(name, "page") == 0 ? view->property("page").value<QQuickItem *>() : item(name);
+                QVERIFY2(control, name);
+                QVERIFY2(control->height() > 0 && control->width() > 0, name);
+                QVERIFY2(QRectF({}, window->size()).contains(control->mapRectToScene(control->boundingRect())), name);
+            }
+            window->resize(890, 536);
+        }
+        click("findReplaceAll");
+        QTRY_COMPARE(f->replaced(), 4);
+        QTRY_VERIFY(!f->busy());
+        QCOMPARE(f->count(), 0);
+        auto *doc = tabs->current();
+        QCOMPARE(doc->text().count("path"), 5);
+        QVERIFY(doc->text().contains("trailhead"));
+        QTRY_VERIFY(item("editor0")->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+        QTRY_COMPARE(doc->text(), first);
+        QTRY_COMPARE(f->count(), 4);
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(doc->text().count("path"), 5);
+        QCOMPARE(read(path), original);
+        QTest::keyClick(window, Qt::Key_S, Qt::ControlModifier);
+        QTRY_COMPARE(read(path), QString(doc->text()).replace("\n", "\r\n").toUtf8());
+        QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
+        QTRY_VERIFY(!view->property("finding").toBool());
+        QCOMPARE(f->count(), 0);
+    }
+
+    void selectionAndRegex()
+    {
+        const QString block = "    walk(12)\n    rest(5)\n    walk(30)";
+        const QString original = "walk(15)\n\ndef morning():\n" + block + "\n\nwalk(10)\n";
+        open(file("routes.py", original.toUtf8()));
+        type("");
+        QTest::keyClick(window, Qt::Key_F9);
+        auto *editor = item("editor0");
+        QVERIFY(editor);
+        const int from = original.indexOf(block);
+        QVERIFY(QMetaObject::invokeMethod(editor, "select", Q_ARG(int, from), Q_ARG(int, int(from + block.size()))));
+        QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier);
+        QTRY_VERIFY(item("findSelection") && item("findSelection")->property("checked").toBool());
+        click("findRegex");
+        click("findExpand");
+        auto *f = tabs->finder();
+        item("searchField")->setProperty("text", "walk(");
+        QTRY_VERIFY(!f->error().isEmpty());
+        QVERIFY(!item("findReplaceAll")->isEnabled());
+        capture("find-error.png");
+        item("searchField")->setProperty("text", "walk\\((\\d+)\\)");
+        QTRY_COMPARE(f->count(), 2);
+        click("findSelection");
+        QTRY_COMPARE(f->count(), 4);
+        click("findSelection");
+        QTRY_COMPARE(f->count(), 2);
+        QTest::keyClick(window, Qt::Key_F3);
+        item("replaceField")->setProperty("text", "hike($1)");
+        capture("find-selection.png");
+        click("findReplaceAll");
+        QTRY_VERIFY(!f->busy());
+        QCOMPARE(f->replaced(), 2);
+        QCOMPARE(tabs->current()->text(), QString(original).replace(block, QString(block).replace("walk", "hike")));
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+        QTRY_COMPARE(tabs->current()->text(), original);
+        QTRY_COMPARE(f->count(), 2);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!view->property("finding").toBool());
+        QVERIFY(view->property("coding").toBool());
+    }
+
+    void findAcrossPages()
+    {
+        const auto text = QByteArray("marker\n") + QByteArray("another line\n").repeated(2000)
+            + QByteArray(180, 'x') + " marker\n";
+        open(file("large.py", text));
+        click("toggleCode");
+        click("find");
+        item("searchField")->setProperty("text", "marker");
+        QTRY_COMPARE(tabs->finder()->count(), 2);
+        QTest::keyClick(window, Qt::Key_F3);
+        QTRY_COMPARE(tabs->finder()->current(), 2);
+        QTRY_VERIFY(item("lineNumber2002"));
+        auto *editor = item("editor0");
+        auto *viewport = item("editorScroll");
+        QVERIFY(editor && viewport);
+        const auto cursorVisible = [&] {
+            const auto rect = editor->property("cursorRectangle").toRectF();
+            return viewport->boundingRect().contains(editor->mapRectToItem(viewport, rect));
+        };
+        QTRY_VERIFY(cursorVisible());
+        QTest::keyClick(window, Qt::Key_F3);
+        QTRY_COMPARE(tabs->finder()->current(), 1);
+        QTRY_VERIFY(item("lineNumber1"));
+        QTRY_VERIFY(cursorVisible());
+        QVERIFY(!tabs->current()->modified());
+    }
+
+    void findInScratchPad()
+    {
+        ScratchPad widget;
+        widget.edit("milk, tea, milk");
+        QVERIFY(widget.flush());
+        click("openScratchPad");
+        QTest::keyClick(window, Qt::Key_H, Qt::ControlModifier);
+        QTRY_VERIFY(item("replaceField"));
+        item("searchField")->setProperty("text", "milk");
+        QTRY_COMPARE(tabs->finder()->count(), 2);
+        item("replaceField")->setProperty("text", "water");
+        click("findReplaceAll");
+        QTRY_COMPARE(widget.text(), "water, tea, water");
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+        QTRY_COMPARE(widget.text(), "milk, tea, milk");
+        widget.edit("updated elsewhere");
+        QVERIFY(widget.flush());
+        QTRY_COMPARE(tabs->current()->text(), "updated elsewhere");
+        QTRY_VERIFY(!view->property("finding").toBool());
+        QVERIFY(!item("editor0")->property("canUndo").toBool());
+    }
+
+    void findInLocalNote()
+    {
+        QVERIFY(tabs->library()->open());
+        const auto note = tabs->library()->create("Menu", "tea / tea / tea");
+        QVERIFY(note && tabs->openNote(note->id));
+        type("");
+        auto *editor = item("editor0");
+        QVERIFY(editor);
+        QVERIFY(QMetaObject::invokeMethod(editor, "select", Q_ARG(int, 6), Q_ARG(int, 9)));
+        QTest::keyClick(window, Qt::Key_H, Qt::ControlModifier);
+        QTRY_VERIFY(item("searchField"));
+        QCOMPARE(item("searchField")->property("text"), "tea");
+        QTRY_COMPARE(tabs->finder()->count(), 3);
+        click("findSelection");
+        QTRY_COMPARE(tabs->finder()->count(), 1);
+        item("replaceField")->setProperty("text", "coffee");
+        click("findReplaceAll");
+        QTRY_COMPARE(tabs->current()->text(), "tea / coffee / tea");
+        QTRY_VERIFY(!tabs->current()->modified());
+        QCOMPARE(tabs->library()->read(note->id)->text, "tea / coffee / tea");
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+        QTRY_VERIFY(!tabs->current()->modified());
+        QCOMPARE(tabs->library()->read(note->id)->text, note->text);
     }
 
     void stylesAndFind()
