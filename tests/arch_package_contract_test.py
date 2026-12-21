@@ -237,7 +237,8 @@ class ArchPackageContract(unittest.TestCase):
         for check in ("files-view", "files-model", "files-opener",
                       "notepadd-document", "notepadd-view", "notepadd-launch",
                       "notepadd-image", "notepadd-markup", "notepadd-preview",
-                      "notepadd-image-import", "notepadd-image-export", "notepadd-local-images"):
+                      "notepadd-image-import", "notepadd-image-export", "notepadd-local-images",
+                      "notepadd-organization"):
             self.assertIn(f"|{check}|", recipe)
         for check in ("quickshell-version", "quickshell-qt-compatibility", "quickshell-launcher-ipc",
                       "hyprland-configuration", "compositor-service",

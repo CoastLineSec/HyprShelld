@@ -1,5 +1,7 @@
 #pragma once
 
+#include "note_organization.h"
+
 #include <QAbstractListModel>
 #include <QByteArray>
 #include <QList>
@@ -18,6 +20,12 @@ class NoteLibrary final : public QAbstractListModel {
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
     Q_PROPERTY(bool available READ available NOTIFY availableChanged)
     Q_PROPERTY(QString collection READ collection NOTIFY collectionChanged)
+    Q_PROPERTY(QStringList folders READ folders NOTIFY labelsChanged)
+    Q_PROPERTY(QStringList tags READ tags NOTIFY labelsChanged)
+    Q_PROPERTY(QString folderFilter READ folderFilter NOTIFY viewChanged)
+    Q_PROPERTY(QString tagFilter READ tagFilter NOTIFY viewChanged)
+    Q_PROPERTY(bool picturesOnly READ picturesOnly NOTIFY viewChanged)
+    Q_PROPERTY(QString sortOrder READ sortOrder NOTIFY viewChanged)
 
 public:
     static constexpr int maxImages = 16;
@@ -51,11 +59,20 @@ public:
 
     QString query() const { return query_; }
     QString collection() const { return collection_; }
+    QStringList folders() const { return catalog_.folders; }
+    QStringList tags() const { return catalog_.tags; }
+    QString folderFilter() const { return view_.folder; }
+    QString tagFilter() const { return view_.tag; }
+    bool picturesOnly() const { return view_.pictures; }
+    QString sortOrder() const { return view_.sort; }
     bool select(const QString &collection);
     void setQuery(const QString &query);
     QString error() const { return error_; }
     bool available() const { return db_ != nullptr; }
     Q_INVOKABLE bool open();
+    Q_INVOKABLE bool setView(const QString &folder, const QString &tag, bool pictures, const QString &sort);
+    Q_INVOKABLE bool organize(const QString &id, const QString &version, const QString &folder, const QStringList &tags);
+    Q_INVOKABLE bool changeLabel(bool tag, const QString &oldName, const QString &newName);
     Q_INVOKABLE void clearError();
     Q_INVOKABLE bool exportOriginal(const QString &id, const QString &revision, const QUrl &file);
 
@@ -77,33 +94,52 @@ signals:
     void errorChanged();
     void availableChanged();
     void collectionChanged();
+    void labelsChanged();
+    void viewChanged();
     void pendingChange();
 
 private:
     friend class NoteSync;
+    struct View {
+        QString folder, tag;
+        bool pictures = false;
+        QString sort = QStringLiteral("recent");
+        bool operator==(const View &) const = default;
+    };
     struct Row {
         QString id, title, preview, revision;
         bool pinned;
         qint64 updated;
         QString state;
         bool readOnly = false;
-        bool hasOriginal = false;
+        int originalImages = -1;
         int localImageCount = 0;
+        qint64 sequence = 0;
+        QString matchedCaption{};
+        int pictureCount() const { return localImageCount + qMax(0, originalImages); }
     };
 
     bool fail(const QString &message);
     bool refresh();
+    bool refresh(View view, const QString &collection, const QString &query);
+    std::optional<QList<Row>> listing(const QString &collection, const NoteOrganization::Catalog &catalog,
+                                      const View &view, const QString &query, const QString &id = {}) const;
+    static bool precedes(const Row &left, const Row &right, const QString &sort);
+    void updateRow(const QString &id);
+    void removeRowForNote(const QString &id);
+    void replaceRow(const QString &id, const Row *replacement);
     bool beginPublication(Note &draft);
     struct ImageChange;
     std::optional<Note> changeImages(const QString &id, const QString &revision, const ImageChange &change);
-    QString writeImages(Note &note, const ImageChange &change, qint64 &updated);
+    QString writeImages(Note &note, const ImageChange &change);
     QString insertImages(Note &note, const QList<Image> &images);
     std::optional<Note> write(Note note, bool creating, bool fromServer = false,
                               const QByteArray &original = {});
-    void replaceRow(const QString &id, const Row *replacement, const QString &text = {});
 
     sqlite3 *db_ = nullptr;
     QList<Row> rows_;
+    NoteOrganization::Catalog catalog_;
+    View view_;
     QString query_, error_, collection_;
 };
 

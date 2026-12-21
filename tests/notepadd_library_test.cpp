@@ -170,6 +170,56 @@ private slots:
         QVERIFY(reopened.addImages(replacement->id, replacement->revision, *images));
     }
 
+    void migrateCaptionedLibrary()
+    {
+        const auto first = picture(), second = picture("second");
+        std::optional<NoteLibrary::Note> note;
+        {
+            NoteLibrary old;
+            QVERIFY(old.open());
+            note = old.create("Trail", "journal");
+            QVERIFY(note);
+            note = old.addImages(note->id, note->revision, {first, second});
+            QVERIFY(note);
+            note = old.setImageCaption(note->id, note->revision, second.id, "North summit");
+            QVERIFY(note);
+            note = old.moveImage(note->id, note->revision, second.id, 0);
+            QVERIFY(note);
+        }
+        {
+            sqlite3 *db = nullptr;
+            const auto close = qScopeGuard([&] { sqlite3_close(db); });
+            QCOMPARE(sqlite3_open_v2(QFile::encodeName(database()), &db, SQLITE_OPEN_READWRITE, nullptr), SQLITE_OK);
+            QCOMPARE(sqlite3_exec(db, R"SQL(
+                DROP TRIGGER note_folder_cleanup;
+                DROP TRIGGER note_folder_retention;
+                DROP TABLE note_labels;
+                DROP TABLE note_folders;
+                DROP TABLE note_view;
+                PRAGMA user_version=4;
+                CREATE TRIGGER protect_notes BEFORE UPDATE ON notes
+                    BEGIN SELECT RAISE(ABORT,'rewrote note'); END;
+            )SQL", nullptr, nullptr, nullptr), SQLITE_OK);
+        }
+        NoteLibrary library;
+        QVERIFY(library.open());
+        QCOMPARE(library.sortOrder(), "recent");
+        QVERIFY(library.setView("*", {}, true, "title"));
+        library.setQuery("summit");
+        QCOMPARE(library.count(), 1);
+        QCOMPARE(role(library, 0, "matchedCaption"), "North summit");
+        QVERIFY(library.organize(note->id, {}, "Walks", {"Day trips"}));
+        QCOMPARE(library.count(), 0);
+        QVERIFY(library.setView("Walks", "Day trips", true, "title"));
+        QCOMPARE(library.count(), 1);
+        QCOMPARE(role(library, 0, "revision"), note->revision);
+        const auto images = library.localImages(note->id, note->revision);
+        QVERIFY(images && images->size() == 2);
+        QCOMPARE(images->first().caption, "North summit");
+        QCOMPARE(images->first().bytes, second.bytes);
+        QCOMPARE(images->last().bytes, first.bytes);
+    }
+
     void migrateImageOrderAndCaptions()
     {
         const auto first = picture(), second = picture("2"), third = picture("3");
@@ -193,6 +243,11 @@ private slots:
             const auto close = qScopeGuard([&] { sqlite3_close(db); });
             QCOMPARE(sqlite3_open_v2(QFile::encodeName(database()), &db, SQLITE_OPEN_READWRITE, nullptr), SQLITE_OK);
             QCOMPARE(sqlite3_exec(db, R"SQL(
+                DROP TRIGGER note_folder_cleanup;
+                DROP TRIGGER note_folder_retention;
+                DROP TABLE note_labels;
+                DROP TABLE note_folders;
+                DROP TABLE note_view;
                 DROP TABLE note_image_details;
                 PRAGMA user_version=3;
                 INSERT INTO note_originals(id,images,mime,title,preview,body)
@@ -389,6 +444,11 @@ private slots:
             const auto close = qScopeGuard([&] { sqlite3_close(db); });
             QCOMPARE(sqlite3_open_v2(QFile::encodeName(database()), &db, SQLITE_OPEN_READWRITE, nullptr), SQLITE_OK);
             QCOMPARE(sqlite3_exec(db, R"SQL(
+                DROP TRIGGER note_folder_cleanup;
+                DROP TRIGGER note_folder_retention;
+                DROP TABLE note_labels;
+                DROP TABLE note_folders;
+                DROP TABLE note_view;
                 DROP TABLE note_image_details;
                 DROP TABLE note_images;
                 PRAGMA user_version=2;

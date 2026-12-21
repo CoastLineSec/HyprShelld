@@ -31,7 +31,7 @@ FocusScope {
     readonly property bool coding: page?.codeMode ?? false
     readonly property bool dialogOpen: ask.visible || replace.visible || openDialog.visible || saveDialog.visible
         || preferences.visible || confirmPad.visible || padUnsaved.visible || jump.visible || options.visible || noteDialog.visible
-        || detachDialog.visible || originalDialog.visible || originalPreview.visible || imageStrip.dialogOpen
+        || detachDialog.visible || originalDialog.visible || originalPreview.visible || imageStrip.dialogOpen || sidebar.dialogOpen
     readonly property bool ready: enabled && !dialogOpen && !compactNotes
     readonly property string message: saveWarning || tabs.error || note.error || localImages.error
     property bool wordWrap: true
@@ -311,6 +311,8 @@ FocusScope {
         onAccepted: {
             if (creating || saving) {
                 sidebar.resetSearch();
+                if (tabs.library.picturesOnly)
+                    tabs.library.setView(tabs.library.folderFilter, tabs.library.tagFilter, false, tabs.library.sortOrder);
                 if (root.compactNotes)
                     root.hideNotes();
             }

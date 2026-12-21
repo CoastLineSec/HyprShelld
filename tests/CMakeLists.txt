@@ -4677,7 +4677,7 @@ foreach(check IN ITEMS imap content)
     set_tests_properties(fastmail-notes-${check} PROPERTIES TIMEOUT 15 LABELS "email;notes")
 endforeach()
 
-foreach(feature IN ITEMS indent highlighter image markup preview image_import image_export local_images)
+foreach(feature IN ITEMS indent highlighter image markup preview image_import image_export local_images organization)
     string(REPLACE "_" "-" test_feature "${feature}")
     qt_add_executable(hyprshelld-notepadd-${test_feature}-test notepadd_${feature}_test.cpp)
     target_link_libraries(hyprshelld-notepadd-${test_feature}-test PRIVATE hyprshelld-notepadd-core Qt6::Gui Qt6::Test)

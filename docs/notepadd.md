@@ -112,12 +112,12 @@ Wait for **Saved locally** or press **Ctrl+S** before shutting down.
 Closing a tab leaves the note in the sidebar. On narrow windows, opening
 a note returns you to the editor.
 
-- **Search notes** looks for a phrase in titles and saved text, ignoring
-  capitalization. Press **Enter** to open the first match. **Ctrl+F**
-  still searches just the active tab.
-- **Pin** keeps a note above unpinned notes. The most recently updated
-  notes appear first in each group. **Rename** changes the title without
-  changing the text. Notes can share a title.
+- **Search notes** looks through the selected collection. Press **Enter**
+  to open the first match. **Ctrl+F** still searches just the active tab.
+- **Organize** assigns a folder and tags. **Filters** narrows the list
+  and changes its order.
+- **Pin** keeps a note above unpinned notes in every sort order. **Rename**
+  changes the title without changing the text. Notes can share a title.
 - **Delete** asks for confirmation, then removes the note and closes
   its tab. This cannot be undone.
 
@@ -138,6 +138,39 @@ Notes support up to 2 MiB of UTF-8 plain text each. They stay in
 copies, including downloaded Fastmail originals. It is
 private to your user account and unencrypted. Turning off draft recovery
 leaves it intact.
+
+### File notes and find them again
+
+Choose **Organize** on a note, pick a folder or choose **New**, then
+choose **Save**. Each note can belong to one folder. Choose **Unfiled**
+to take it out. Use **Tags** for topics that overlap folders. Type
+`Travel, Hike` or choose **Add existing tag…**. The leading `#` is optional.
+Duplicate tags count once. You can use up to 16 tags per note and up to
+48 characters per name. Avoid commas, line breaks and the name `*`.
+
+Folders and tags stay on this computer, separately for **On This Computer**
+and each account. Organizing a Nextcloud or Fastmail note leaves the
+provider copy unchanged, even for read-only notes. **Keep Locally** brings
+the folder and tags along with each retained note.
+
+- Use **Search notes** to find a phrase in a title, saved text, folder,
+  tag or saved picture caption. Capitalization is ignored. For example,
+  search for `#Hike` or `sunrise`. When only a caption matches, the result
+  shows that caption. Search does not read text inside pictures.
+- In **Filters**, combine a folder, a tag and **With pictures only**, then
+  choose **Apply**. This works alongside the search field. The picture
+  filter includes embedded pictures in downloaded Fastmail originals.
+- **Sort** orders notes by their last update (newest or oldest first)
+  or by title (A–Z or Z–A). Notepadd remembers the order across collections
+  and restarts. Filters clear when you switch collections or restart.
+- **Clear** below the search field removes the filters and keeps the search
+  and sort order. **Filters → Reset → Apply** also restores newest first.
+- Creating a note in the filtered collection gives it the selected folder
+  and tag. The search and picture filter clear so you can see your new note.
+- To rename or remove a folder or tag throughout the collection, select it
+  in **Filters** and choose **Edit** beside it. Confirming **Remove** keeps
+  every note. Empty folders remain available until removed. Tags disappear
+  when the last note using them is untagged.
 
 ### Add pictures to a local note
 

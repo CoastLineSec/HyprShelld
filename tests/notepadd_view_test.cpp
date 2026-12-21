@@ -305,6 +305,157 @@ private slots:
         QVERIFY(tabs->current()->noteId().isEmpty());
     }
 
+    void organizeAndSearchNotes()
+    {
+        QCOMPARE(QGuiApplication::platformName(), "offscreen");
+        window->resize(1024, 630);
+        auto *library = tabs->library();
+        click("toggleNotes");
+        QVERIFY(library->create("Packing list", "Trail map, water, camera"));
+        QVERIFY(library->create("Reading list", "Field guides"));
+        click("newNote");
+        submitNote("Cedar Ridge");
+        auto *doc = tabs->current();
+        doc->setText("Saturday morning\n\nWe took the north trail to the lookout.\nThe boardwalk was still damp from last night.");
+        QVERIFY(tabs->flushNotes());
+        const auto original = Accounts::FastmailNoteMime::preview(illustratedNote());
+        QVERIFY(original && !original->images.isEmpty());
+        QGuiApplication::clipboard()->setImage(QImage::fromData(original->images.first().bytes));
+        click("pasteNoteImage");
+        QGuiApplication::clipboard()->clear();
+        click("localImage0");
+        click("editImageCaption");
+        QTRY_VERIFY(item("captionInput"));
+        item("captionInput")->setProperty("text", "Sunrise over the lake");
+        click("saveCaption");
+        click("closeNoteImage");
+        click("pinNote0");
+        click("organizeNote0");
+        click("newNoteFolder");
+        QTRY_VERIFY(item("noteLabelName"));
+        item("noteLabelName")->setProperty("text", "Trips");
+        click("confirmNoteLabel");
+        QTRY_VERIFY_WITH_TIMEOUT(!item("noteLabelName"), 1000);
+        QCOMPARE(library->folders(), QStringList{"Trips"});
+        QVERIFY(item("noteTags"));
+        item("noteTags")->setProperty("text", "Travel, #Hike, HIKE");
+        click("applyOrganization");
+        QTRY_VERIFY(item("noteLabels0"));
+        QCOMPARE(item("noteLabels0")->property("text").toString(), "Trips  ·  #Travel  ·  #Hike");
+        capture("organized-notes.png");
+        click("organizeNote0");
+        QTRY_VERIFY(item("addNoteTag"));
+        QCOMPARE(item("noteTags")->property("text"), "Travel, Hike");
+        capture("file-note.png");
+        item("noteTags")->setProperty("text", "Do not save");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!item("noteTags"));
+        QCOMPARE(library->tags(), (QStringList{"Hike", "Travel"}));
+        click("filterNotes");
+        auto choose = [&](const QString &name, int index) {
+            QTRY_VERIFY(item(name));
+            auto *combo = item(name);
+            combo->forceActiveFocus();
+            for (int step = 0; step < index; ++step)
+                QTest::keyClick(window, Qt::Key_Down);
+            QCOMPARE(combo->property("currentIndex").toInt(), index);
+        };
+        choose("noteFolder", 2);
+        choose("noteTagFilter", 1);
+        choose("noteSort", 2);
+        click("notesWithPictures");
+        capture("filters.png");
+        click("applyOrganization");
+        QCOMPARE(library->folderFilter(), "Trips");
+        QCOMPARE(library->tagFilter(), "Hike");
+        QCOMPARE(library->sortOrder(), "title");
+        QVERIFY(library->picturesOnly());
+        QCOMPARE(library->count(), 1);
+        QTRY_VERIFY(item("notesSearch") && item("notesSearch")->hasActiveFocus());
+        for (const auto c : QByteArray("sunrise"))
+            QTest::keyClick(window, c);
+        QTRY_VERIFY(item("noteRow0") && item("noteRow0")->property("matchedCaption") == "Sunrise over the lake");
+        capture("caption-search.png");
+        click("clearNoteFilters");
+        QCOMPARE(library->count(), 1);
+        QVERIFY(!library->picturesOnly());
+        QCOMPARE(library->sortOrder(), "title");
+        restartEditor();
+        click("toggleNotes");
+        auto *restored = tabs->library();
+        QCOMPARE(restored->sortOrder(), "title");
+        QCOMPARE(restored->count(), 3);
+        QTRY_VERIFY(item("noteRow0") && item("noteRow0")->property("title") == "Cedar Ridge");
+        QTRY_VERIFY(item("noteRow1") && item("noteRow1")->property("title") == "Packing list");
+        click("filterNotes");
+        click("resetNoteFilters");
+        click("applyOrganization");
+        QCOMPARE(restored->sortOrder(), "recent");
+    }
+
+    void manageNoteLabels()
+    {
+        window->resize(420, 340);
+        click("toggleNotes");
+        click("filterNotes");
+        click("newNoteFolder");
+        QTRY_VERIFY(item("noteLabelName"));
+        item("noteLabelName")->setProperty("text", "A,B");
+        click("confirmNoteLabel");
+        QTRY_VERIFY(item("noteLabelMessage") && item("noteLabelMessage")->property("text").toString().contains("commas"));
+        item("noteLabelName")->setProperty("text", "Walks");
+        click("confirmNoteLabel");
+        click("applyOrganization");
+        auto *library = tabs->library();
+        QCOMPARE(library->folderFilter(), "Walks");
+        QCOMPARE(library->count(), 0);
+        click("newNote");
+        submitNote("Riverside");
+        const auto id = tabs->current()->noteId();
+        QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(item("noteLabels0"));
+        QCOMPARE(item("noteLabels0")->property("text"), "Walks");
+        click("organizeNote0");
+        QTRY_VERIFY(item("noteTags"));
+        item("noteTags")->setProperty("text", "Nature");
+        click("applyOrganization");
+        click("filterNotes");
+        QTRY_VERIFY(item("noteTagFilter"));
+        item("noteTagFilter")->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Down);
+        click("editNoteTag");
+        QTRY_VERIFY(item("noteLabelName"));
+        item("noteLabelName")->setProperty("text", "#Outdoors");
+        click("confirmNoteLabel");
+        QCOMPARE(library->tags(), QStringList{"Outdoors"});
+        for (const QString style : {"fluid", "structured", "precise", "simple"}) {
+            window->setProperty("style", style);
+            window->setProperty("mode", style == "structured" || style == "simple" ? "light" : "dark");
+            capture("filters-" + style + ".png");
+            for (const auto *name : {"noteFolder", "noteTagFilter", "noteSort", "notesWithPictures", "applyOrganization"}) {
+                auto *control = item(name);
+                QVERIFY(control);
+                QVERIFY(QRectF({}, window->size()).contains(control->mapRectToScene(control->boundingRect())));
+            }
+        }
+        click("editNoteFolder");
+        click("removeNoteLabel");
+        capture("remove-folder.png");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!item("confirmNoteLabel"));
+        QCOMPARE(library->folders(), QStringList{"Walks"});
+        click("editNoteFolder");
+        click("removeNoteLabel");
+        click("confirmNoteLabel");
+        click("applyOrganization");
+        QVERIFY(library->folders().isEmpty());
+        QVERIFY(library->folderFilter().isEmpty());
+        QCOMPARE(library->tagFilter(), "Outdoors");
+        QCOMPARE(library->count(), 1);
+        QVERIFY(library->read(id));
+        QTRY_VERIFY(item("noteLabels0") && item("noteLabels0")->property("text") == "#Outdoors");
+    }
+
     void accountNotesAndRetention()
     {
         const QString key = "29252794-245c-402f-ae43-c1fb5308ec5a";

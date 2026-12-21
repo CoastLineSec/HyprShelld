@@ -76,6 +76,11 @@ class NotepaddSyncTest final : public QObject {
             QJsonDocument::fromJson(requests->first().at(3).toByteArray()).object();
     }
 
+    QVariant field(const char *role, int row = 0) const
+    {
+        return library->data(library->index(row), library->roleNames().key(role, -1));
+    }
+
     void reply(const QString &op, const QJsonObject &data, const QString &owner = account,
                const QString &generation = key)
     {
@@ -149,6 +154,213 @@ private slots:
     }
 
     void cleanup() { tabs.reset(); }
+
+    void labelsAreLocalToEachAccount()
+    {
+        const QString other = "45fe676a-790e-4e42-9727-0b409e57c31c";
+        const QString personal = "4feab41b-c51c-4483-b456-451aa2e4bf79";
+        const QJsonArray both{enabled.first(), QJsonObject{{"id", other}, {"label", "Personal"},
+                                                          {"generation", personal}}};
+        accounts(both);
+        reply("list", list("first"));
+        reply("get", note("first", "work", true));
+        reply("list", list("first"), other, personal);
+        reply("get", note("first", "home"), other, personal);
+        QVERIFY(sync->select(key));
+        const auto work = firstId(library);
+        const auto revision = field("revision").toString();
+        QVERIFY(field("lockedNote").toBool());
+        QVERIFY(field("labelVersion").toString().isEmpty());
+        QSignalSpy pending(library, &NoteLibrary::pendingChange);
+        QVERIFY(library->changeLabel(false, {}, "Trips"));
+        QVERIFY(library->organize(work, {}, "Trips", {"flight"}));
+        const auto version = field("labelVersion").toString();
+        QVERIFY(!version.isEmpty());
+        QCOMPARE(field("revision").toString(), revision);
+        QVERIFY(library->setView("Trips", "flight", false, "title-desc"));
+        QCOMPARE(firstId(library), work);
+
+        // Both accounts used note 125. Neither labels nor filters cross collections.
+        QVERIFY(sync->select(personal));
+        const auto homeId = firstId(library);
+        QVERIFY(!homeId.isEmpty() && homeId != work);
+        QVERIFY(library->folders().isEmpty());
+        QVERIFY(library->tags().isEmpty());
+        QVERIFY(library->folderFilter().isEmpty());
+        QVERIFY(library->tagFilter().isEmpty());
+        QVERIFY(library->changeLabel(false, {}, "Trips"));
+        QVERIFY(library->organize(homeId, {}, "Trips", {"flight"}));
+        QVERIFY(library->changeLabel(false, "Trips", "Holidays"));
+        QVERIFY(library->changeLabel(true, "flight", "tickets"));
+        QCOMPARE(field("folderName").toString(), "Holidays");
+        QCOMPARE(field("noteTags").toStringList(), QStringList{"tickets"});
+        QVERIFY(sync->select(key));
+        QCOMPARE(library->folders(), QStringList{"Trips"});
+        QCOMPARE(library->tags(), QStringList{"flight"});
+        QCOMPARE(field("labelVersion").toString(), version);
+        QCOMPARE(field("revision").toString(), revision);
+        QVERIFY(pending.isEmpty());
+        accounts(both);
+        reply("list", list("first"));
+        reply("list", list("first"), other, personal);
+        QVERIFY(requests->isEmpty());
+    }
+
+    void labelEditDuringUploadSurvivesAcknowledgement()
+    {
+        import();
+        const auto id = firstId(library);
+        QVERIFY(library->changeLabel(false, {}, "Receipts"));
+        QVERIFY(library->organize(id, {}, "Receipts", {"pending"}));
+        const auto version = field("labelVersion").toString();
+        QVERIFY(!version.isEmpty());
+        tabs->current()->setText("Paid");
+        QVERIFY(tabs->flushNotes());
+        const auto revision = tabs->current()->noteRevision();
+        accounts();
+        reply("list", list("first"));
+        const QJsonObject update{{"op", "update"}, {"id", "125"}, {"etag", "first"},
+                                 {"title", "Trip"}, {"content", "Paid"}, {"favorite", false}};
+        QCOMPARE(request(), update);
+        QSignalSpy pending(library, &NoteLibrary::pendingChange);
+        QVERIFY(library->organize(id, version, "Receipts", {"private"}));
+        const auto changed = field("labelVersion").toString();
+        QVERIFY(!changed.isEmpty() && changed != version);
+        QCOMPARE(field("revision").toString(), revision);
+        reply("update", note("second", "Paid"));
+        QVERIFY(tabs->current()->syncState().isEmpty());
+        QCOMPARE(field("labelVersion").toString(), changed);
+        QCOMPARE(field("noteTags").toStringList(), QStringList{"private"});
+
+        QVERIFY(library->setView("Receipts", "private", false, "oldest"));
+        accounts();
+        reply("list", list("third"));
+        QCOMPARE(request(), (QJsonObject{{"op", "get"}, {"id", "125"}}));
+        reply("get", note("third", "Paid on another device"));
+        QCOMPARE(firstId(library), id);
+        QCOMPARE(tabs->current()->text(), "Paid on another device");
+        QCOMPARE(field("labelVersion").toString(), changed);
+        QVERIFY(pending.isEmpty());
+        QVERIFY(requests->isEmpty());
+
+        restart();
+        accounts();
+        reply("list", list("third"));
+        QVERIFY(sync->select(key));
+        QCOMPARE(library->sortOrder(), "oldest");
+        QVERIFY(library->folderFilter().isEmpty() && library->tagFilter().isEmpty());
+        QCOMPARE(field("folderName").toString(), "Receipts");
+        QCOMPARE(field("noteTags").toStringList(), QStringList{"private"});
+        QVERIFY(requests->isEmpty());
+    }
+
+    void conflictKeepsLabelsWithTheOriginalLocalId()
+    {
+        import();
+        const auto id = firstId(library);
+        QVERIFY(library->changeLabel(false, {}, "Work"));
+        QVERIFY(library->organize(id, {}, "Work", {"draft"}));
+        tabs->current()->setText("offline");
+        QVERIFY(tabs->flushNotes());
+        accounts();
+        reply("list", list("second"));
+        reply("get", note("second", "remote"));
+        QCOMPARE(library->count(), 1);
+        QVERIFY(firstId(library) != id);
+        QVERIFY(field("folderName").toString().isEmpty());
+        QVERIFY(field("noteTags").toStringList().isEmpty());
+        QVERIFY(field("labelVersion").toString().isEmpty());
+        QVERIFY(library->tags().isEmpty());
+        QVERIFY(sync->select({}));
+        QVERIFY(library->setView("Work", "draft", false, "recent"));
+        QCOMPARE(firstId(library), id);
+        QCOMPARE(tabs->current()->text(), "offline");
+        QCOMPARE(field("folderName").toString(), "Work");
+        QCOMPARE(field("noteTags").toStringList(), QStringList{"draft"});
+        QVERIFY(requests->isEmpty());
+    }
+
+    void syncRespectsTheActiveFilterAndPinnedOrder()
+    {
+        import();
+        const auto trip = firstId(library);
+        QVERIFY(library->organize(trip, {}, {}, {"work"}));
+        QVERIFY(library->setView({}, "work", false, "title"));
+        const auto refresh = [&](const QString &tag, bool pinned) {
+            const QJsonArray rows{list("first")["notes"].toArray().first(),
+                                  QJsonObject{{"id", "126"}, {"etag", tag}}};
+            auto agenda = note(tag, "Meeting")["note"].toObject();
+            agenda["id"] = "126";
+            agenda["title"] = "Agenda";
+            agenda["favorite"] = pinned;
+            accounts();
+            reply("list", {{"notes", rows}});
+            QCOMPARE(request()["id"].toString(), "126");
+            reply("get", {{"note", agenda}});
+            QVERIFY(requests->isEmpty());
+        };
+        refresh("v1", false);
+        // Receiving a new account note in a filtered view must not assign that tag to it.
+        QCOMPARE(library->count(), 1);
+        QCOMPARE(firstId(library), trip);
+        QVERIFY(library->setView({}, {}, false, "title"));
+        QCOMPARE(library->count(), 2);
+        QCOMPARE(field("title").toString(), "Agenda");
+        QVERIFY(field("noteTags").toStringList().isEmpty());
+        QVERIFY(library->setView({}, {}, false, "title-desc"));
+        QCOMPARE(firstId(library), trip);
+        refresh("v2", true);
+        QCOMPARE(field("title").toString(), "Agenda");
+        QVERIFY(field("pinned").toBool());
+        refresh("v3", false);
+        QCOMPARE(firstId(library), trip);
+    }
+
+    void pictureFilterIncludesRetainedFastmailImagesOnly()
+    {
+        loadFastmail();
+        const auto photo = firstId(library);
+        const QString other = "ba295dec-f8d0-41f1-8c82-19d6b7b03d20";
+        const auto rows = QJsonArray{inventory("41:1")["notes"].toArray().first(),
+                                     inventory("41:2", other)["notes"].toArray().first()};
+        auto plain = message("41:2", "No images", "text-only MIME", other)["note"].toObject();
+        plain["title"] = "Agenda";
+        plain["images"] = 0;
+        accounts(fastAccounts);
+        reply("list", {{"notes", rows}});
+        reply("get", {{"note", plain}});
+        QVERIFY(library->setView({}, {}, false, "title"));
+        QCOMPARE(library->count(), 2);
+        const auto agenda = firstId(library);
+        QVERIFY(agenda != photo);
+        QVERIFY(field("hasOriginal").toBool());
+        QCOMPARE(field("pictureCount").toInt(), 0);
+        QCOMPARE(field("pictureCount", 1).toInt(), 1);
+        QCOMPARE(field("localImageCount", 1).toInt(), 0);
+        QVERIFY(library->setView({}, {}, true, "title-desc"));
+        QCOMPARE(library->count(), 1);
+        QCOMPARE(firstId(library), photo);
+        QVERIFY(library->changeLabel(false, {}, "Trips"));
+        QVERIFY(library->organize(photo, {}, "Trips", {"photos"}));
+        QVERIFY(library->setView("Trips", "photos", true, "title-desc"));
+        QCOMPARE(firstId(library), photo);
+
+        accounts({});
+        QVERIFY(sync->detach(key, false));
+        QVERIFY(library->collection().isEmpty());
+        QVERIFY(!library->picturesOnly());
+        QVERIFY(library->folderFilter().isEmpty() && library->tagFilter().isEmpty());
+        QCOMPARE(library->count(), 2);
+        QVERIFY(library->setView({}, {}, true, "recent"));
+        QCOMPARE(library->count(), 1);
+        QCOMPARE(firstId(library), photo);
+        QCOMPARE(field("pictureCount").toInt(), 1);
+        QCOMPARE(field("folderName").toString(), "Trips");
+        QCOMPARE(field("noteTags").toStringList(), QStringList{"photos"});
+        verifyOriginal(photo, source);
+        verifyOriginal(agenda, "text-only MIME");
+        QVERIFY(requests->isEmpty());
+    }
 
     void fastmailLocalDraftAndChangedSource()
     {
@@ -547,15 +759,45 @@ private slots:
         QCOMPARE(library->count(),0);
     }
 
+    void changedRemoteNoteRestoresLabelsAfterPendingDeletion()
+    {
+        import();
+        const auto id = firstId(library);
+        QVERIFY(library->changeLabel(false, {}, "Trips"));
+        QVERIFY(library->organize(id, {}, "Trips", {"flight"}));
+        const auto version = field("labelVersion").toString();
+        QVERIFY(!version.isEmpty());
+        QVERIFY(library->setView("Trips", {}, false, "title"));
+        QVERIFY(tabs->deleteNote(id, tabs->current()->noteRevision()));
+        QCOMPARE(library->count(), 0);
+        QVERIFY(library->tags().isEmpty());
+
+        accounts();
+        reply("list", list("second"));
+        reply("get", note("second", "Changed elsewhere"));
+        QCOMPARE(library->folderFilter(), "Trips");
+        QCOMPARE(library->count(), 1);
+        QCOMPARE(firstId(library), id);
+        QCOMPARE(field("folderName").toString(), "Trips");
+        QCOMPARE(field("noteTags").toStringList(), QStringList{"flight"});
+        QCOMPARE(field("labelVersion").toString(), version);
+        QCOMPARE(library->tags(), QStringList{"flight"});
+        QVERIFY(requests->isEmpty());
+    }
+
     void refusedDeletionDoesNotRetry()
     {
         import();
         const auto id = tabs->current()->noteId();
+        QVERIFY(library->organize(id, {}, {}, {"flight"}));
         QVERIFY(tabs->deleteNote(id, tabs->current()->savedNote().revision));
+        QVERIFY(library->tags().isEmpty());
         accounts();
         reply("list",list("first"));
         reply("delete",{{"error","readonly"}});
         QCOMPARE(library->count(),1);
+        QCOMPARE(library->tags(), QStringList{"flight"});
+        QCOMPARE(field("noteTags").toStringList(), QStringList{"flight"});
         reply("get",note("first","initial",true));
         QVERIFY(library->read(id)->readOnly);
         accounts();

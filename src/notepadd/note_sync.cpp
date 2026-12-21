@@ -473,7 +473,7 @@ bool NoteSync::erase(const Note &note)
     Statement remove(library_.db_, "DELETE FROM notes WHERE id=? AND revision=?");
     if (!remove.run({note.id, note.revision}) || sqlite3_changes(library_.db_) != 1)
         return false;
-    library_.replaceRow(note.id, nullptr);
+    library_.removeRowForNote(note.id);
     if (doc) {
         if (tabs_.rowCount() == 1)
             tabs_.newTab();
@@ -527,13 +527,17 @@ bool NoteSync::acceptRemote(Note remote, const QByteArray &original)
         if (!keep(*local, true))
             return false;
         return store(remote, true, original);
-    } else if (local->state == "deleting") {
-        warn(tr("Nextcloud changed a note pending deletion. The server version was kept."));
     }
     remote.id = local->id;
     remote.revision = local->revision;
     if (!store(remote, false, original))
         return false;
+    if (local->state == "deleting") {
+        // Pending deletions are absent from the active folder and tag catalog.
+        if (library_.collection() == collection_ && !library_.refresh())
+            return false;
+        warn(tr("Nextcloud changed a note pending deletion. The server version was kept."));
+    }
     if (fastmail() && local->state == "uncertain")
         warn(tr("New text note saved to Fastmail."));
     return true;
@@ -579,7 +583,7 @@ void NoteSync::complete(quint64 token, const QByteArray &reply)
             if (!local || local->revision != sent_.revision)
                 return finish(problem(error));
             local->state.clear();
-            if (!store(*local))
+            if (!store(*local) || (library_.collection() == collection_ && !library_.refresh()))
                 return finish(unavailable());
             warn(tr("Nextcloud refused deletion. The note was restored."));
         }

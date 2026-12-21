@@ -16,6 +16,12 @@ FocusScope {
     readonly property var selected: sync.collections.find(c => c.id === library.collection)
     readonly property bool disconnected: !!selected?.disconnected
     readonly property bool fastmail: selected?.provider === "fastmail"
+    readonly property bool dialogOpen: organization.visible
+    readonly property string filters: [
+        library.folderFilter === "*" ? qsTr("Unfiled") : library.folderFilter,
+        library.tagFilter ? "#" + library.tagFilter : "",
+        library.picturesOnly ? qsTr("With pictures") : ""
+    ].filter(s => !!s).join("  ·  ")
 
     signal openRequested(string noteId)
     signal newRequested()
@@ -27,7 +33,7 @@ FocusScope {
     signal disconnectRequested(string key, string name, bool remove)
 
     objectName: "notesSidebar"
-    implicitWidth: 260
+    implicitWidth: 270
     Keys.onEscapePressed: root.dismissRequested()
 
     function focusSearch() {
@@ -55,6 +61,12 @@ FocusScope {
         onTriggered: root.applySearch()
     }
 
+    NoteOrganizationDialog {
+        id: organization
+        library: root.library
+        onClosed: if (root.visible) Qt.callLater(root.focusSearch)
+    }
+
     function firstResult(open: bool) {
         applySearch();
         if (!notes.visible || !notes.count)
@@ -72,7 +84,7 @@ FocusScope {
     component NoteAction: ShellToolButton {
         Layout.fillWidth: true
         implicitHeight: 30
-        horizontalPadding: 6
+        horizontalPadding: 3
         font.pixelSize: 12
         Keys.onReturnPressed: click()
         Keys.onEnterPressed: click()
@@ -182,22 +194,58 @@ FocusScope {
             }
         }
 
-        ShellSearchField {
-            id: search
-            objectName: "notesSearch"
-            Layout.fillWidth: true
-            enabled: root.library.available
-            placeholderText: qsTr("Search notes")
-            Accessible.name: placeholderText
-            text: root.library.query
-            onTextEdited: {
-                if (text.length)
-                    searchDelay.restart();
-                else
-                    root.applySearch();
+        RowLayout {
+            spacing: 4
+            ShellSearchField {
+                id: search
+                objectName: "notesSearch"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                enabled: root.library.available
+                placeholderText: qsTr("Search notes")
+                Accessible.name: placeholderText
+                text: root.library.query
+                onTextEdited: {
+                    if (text.length)
+                        searchDelay.restart();
+                    else
+                        root.applySearch();
+                }
+                onAccepted: root.firstResult(true)
+                Keys.onDownPressed: root.firstResult(false)
             }
-            onAccepted: root.firstResult(true)
-            Keys.onDownPressed: root.firstResult(false)
+            ShellToolButton {
+                objectName: "filterNotes"
+                text: qsTr("Filters")
+                checked: !!root.filters || root.library.sortOrder !== "recent"
+                enabled: root.library.available
+                Accessible.name: qsTr("Sort and filter notes")
+                onClicked: {
+                    root.applySearch();
+                    organization.browse();
+                }
+            }
+        }
+
+        RowLayout {
+            visible: !!root.filters
+            Label {
+                objectName: "activeNoteFilters"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                text: root.filters
+                textFormat: Text.PlainText
+                font.pixelSize: 12
+                color: ShellTheme.accentText
+                elide: Text.ElideRight
+            }
+            NoteAction {
+                Layout.fillWidth: false
+                objectName: "clearNoteFilters"
+                text: qsTr("Clear")
+                Accessible.name: qsTr("Clear folder, tag and picture filters")
+                onClicked: root.library.setView("", "", false, root.library.sortOrder)
+            }
         }
 
         Label {
@@ -225,7 +273,8 @@ FocusScope {
             Layout.fillWidth: true
             Layout.topMargin: 12
             visible: !error.visible && !root.library.count
-            text: root.library.query.trim().length ? qsTr("No matching notes. Try another search.")
+            text: root.filters ? qsTr("No matching notes. Adjust the filters or search.")
+                : root.library.query.trim().length ? qsTr("No matching notes. Try another search.")
                 : qsTr("Create a note or save a copy of your current text here.")
             wrapMode: Text.Wrap
             horizontalAlignment: Text.AlignHCenter
@@ -256,7 +305,13 @@ FocusScope {
                 required property bool pinned
                 required property bool lockedNote
                 required property bool hasOriginal
-                required property int localImageCount
+                required property int pictureCount
+                required property string matchedCaption
+                required property string folderName
+                required property var noteTags
+                required property string labelVersion
+                readonly property bool editable: !lockedNote && !root.disconnected
+                readonly property string labels: [folderName, ...noteTags.map(tag => "#" + tag)].filter(s => !!s).join("  ·  ")
                 required property string syncState
                 required property string revision
                 required property real updated
@@ -268,9 +323,9 @@ FocusScope {
                 selectedOption: noteId === root.currentId
                 Accessible.selected: selectedOption
                 Accessible.name: pinned ? qsTr("Pinned, %1").arg(title) : title
-                Accessible.description: preview
+                Accessible.description: [labels, matchedCaption || preview].join(" ")
                 onClicked: root.openRequested(noteId)
-                KeyNavigation.tab: root.fastmail ? rename : pin
+                KeyNavigation.tab: pin.visible ? pin : rename.visible ? rename : organize
                 Keys.onReturnPressed: root.openRequested(noteId)
                 Keys.onEnterPressed: root.openRequested(noteId)
                 Keys.onUpPressed: event => {
@@ -303,20 +358,31 @@ FocusScope {
                     Label {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
-                        text: row.localImageCount ? (row.localImageCount === 1 ? qsTr("1 image")
-                            : qsTr("%1 images").arg(row.localImageCount)) + (row.preview ? " · " + row.preview : "")
+                        text: row.matchedCaption ? qsTr("Caption · %1").arg(row.matchedCaption)
+                            : row.pictureCount ? (row.pictureCount === 1 ? qsTr("1 image")
+                            : qsTr("%1 images").arg(row.pictureCount)) + (row.preview ? " · " + row.preview : "")
                             : row.preview || qsTr("Empty note")
                         textFormat: Text.PlainText
                         elide: Text.ElideRight
                         color: ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.onSurfaceMuted
                         font.pixelSize: 13
                     }
+                    Label {
+                        objectName: "noteLabels" + row.index
+                        visible: !!row.labels
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        text: row.labels
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        color: ShellTheme.accentText
+                        font.pixelSize: 12
+                    }
                     RowLayout {
-                        visible: !row.lockedNote && !root.disconnected
                         spacing: 2
                         NoteAction {
                             id: pin
-                            visible: !root.fastmail && row.syncState !== "uncertain"
+                            visible: row.editable && !root.fastmail && row.syncState !== "uncertain"
                             KeyNavigation.tab: rename
                             objectName: "pinNote" + row.index
                             text: row.pinned ? qsTr("Unpin") : qsTr("Pin")
@@ -326,16 +392,23 @@ FocusScope {
                         }
                         NoteAction {
                             id: rename
-                            visible: row.syncState !== "uncertain"
-                            KeyNavigation.tab: remove
+                            visible: row.editable && row.syncState !== "uncertain"
+                            KeyNavigation.tab: organize
                             objectName: "renameNote" + row.index
                             text: qsTr("Rename")
                             Accessible.name: qsTr("Rename %1").arg(row.title)
                             onClicked: root.renameRequested(row.noteId, row.title, row.revision)
                         }
                         NoteAction {
+                            id: organize
+                            objectName: "organizeNote" + row.index
+                            text: qsTr("Organize")
+                            Accessible.name: qsTr("Organize %1").arg(row.title)
+                            onClicked: organization.fileNote(row.noteId, row.labelVersion, row.title, row.folderName, row.noteTags)
+                        }
+                        NoteAction {
                             id: remove
-                            visible: row.syncState !== "uncertain" && (!root.fastmail || !row.hasOriginal)
+                            visible: row.editable && row.syncState !== "uncertain" && (!root.fastmail || !row.hasOriginal)
                             objectName: "deleteNote" + row.index
                             text: qsTr("Delete")
                             Accessible.name: qsTr("Delete %1").arg(row.title)
@@ -343,7 +416,7 @@ FocusScope {
                         }
                         NoteAction {
                             objectName: "keepUnconfirmed" + row.index
-                            visible: row.syncState === "uncertain"
+                            visible: row.editable && row.syncState === "uncertain"
                             enabled: !root.sync.busy
                             text: qsTr("Keep Locally")
                             onClicked: if (root.sync.keepUncertain(row.noteId, row.revision)) root.sync.select("")

@@ -9,6 +9,7 @@
 #include <QMap>
 #include <QUrl>
 
+#include <algorithm>
 #include <sqlite3.h>
 #include <unistd.h>
 
@@ -16,7 +17,8 @@ namespace HyprShelld {
 using namespace NoteStorage;
 namespace {
 constexpr auto filename = "notes.sqlite3";
-enum Role { Id = Qt::UserRole + 1, Title, Preview, Pinned, Revision, Updated, State, ReadOnly, HasOriginal, LocalImageCount };
+enum Role { Id = Qt::UserRole + 1, Title, Preview, Pinned, Revision, Updated, State, ReadOnly,
+            HasOriginal, LocalImageCount, FolderName, Tags, LabelVersion, PictureCount, MatchedCaption };
 
 bool validImageId(const QString &id)
 {
@@ -46,8 +48,8 @@ bool migrate(sqlite3 *db)
     if (!version.sql || sqlite3_step(version.sql) != SQLITE_ROW)
         return false;
     const int schema = sqlite3_column_int(version.sql, 0);
-    if (schema < 0 || schema >= 4)
-        return schema == 4;
+    if (schema < 0 || schema >= 5)
+        return schema == 5;
     sqlite3_reset(version.sql);
     // Empty collection always means local. Existing notes never enter an
     // account queue, including on an interrupted upgrade.
@@ -91,7 +93,7 @@ bool migrate(sqlite3 *db)
     )SQL", nullptr, nullptr, nullptr) != SQLITE_OK)
         return false;
     // Keep order and captions separate so a move never rewrites image BLOBs.
-    return sqlite3_exec(db, R"SQL(
+    if (schema < 4 && sqlite3_exec(db, R"SQL(
         CREATE TABLE note_image_details(
             image TEXT PRIMARY KEY REFERENCES note_images(id) ON DELETE CASCADE,
             ordinal INTEGER NOT NULL CHECK(ordinal BETWEEN 0 AND 15),
@@ -99,7 +101,15 @@ bool migrate(sqlite3 *db)
         ) STRICT;
         INSERT INTO note_image_details(image,ordinal)
             SELECT id,row_number() OVER (PARTITION BY note ORDER BY position)-1 FROM note_images;
-        PRAGMA user_version=4;
+    )SQL", nullptr, nullptr, nullptr) != SQLITE_OK)
+        return false;
+    return NoteOrganization::migrate(db) && sqlite3_exec(db, R"SQL(
+        CREATE TABLE note_view(
+            id INTEGER PRIMARY KEY CHECK(id=1),
+            sort TEXT NOT NULL CHECK(sort IN ('recent','oldest','title','title-desc'))
+        ) STRICT;
+        INSERT INTO note_view VALUES(1,'recent');
+        PRAGMA user_version=5;
     )SQL", nullptr, nullptr, nullptr) == SQLITE_OK && transaction.commit();
 }
 
@@ -127,7 +137,9 @@ QHash<int, QByteArray> NoteLibrary::roleNames() const
 {
     return {{Id, "noteId"}, {Title, "title"}, {Preview, "preview"}, {Pinned, "pinned"},
             {Revision, "revision"}, {Updated, "updated"}, {State, "syncState"}, {ReadOnly, "lockedNote"},
-            {HasOriginal, "hasOriginal"}, {LocalImageCount, "localImageCount"}};
+            {HasOriginal, "hasOriginal"}, {LocalImageCount, "localImageCount"},
+            {FolderName, "folderName"}, {Tags, "noteTags"}, {LabelVersion, "labelVersion"},
+            {PictureCount, "pictureCount"}, {MatchedCaption, "matchedCaption"}};
 }
 
 QVariant NoteLibrary::data(const QModelIndex &index, int role) const
@@ -144,8 +156,13 @@ QVariant NoteLibrary::data(const QModelIndex &index, int role) const
     case Updated: return row.updated;
     case State: return row.state;
     case ReadOnly: return row.readOnly;
-    case HasOriginal: return row.hasOriginal;
+    case HasOriginal: return row.originalImages >= 0;
     case LocalImageCount: return row.localImageCount;
+    case FolderName: return catalog_.byNote.value(row.id).folder;
+    case Tags: return catalog_.byNote.value(row.id).tags;
+    case LabelVersion: return catalog_.byNote.value(row.id).version;
+    case PictureCount: return row.pictureCount();
+    case MatchedCaption: return row.matchedCaption;
     default: return {};
     }
 }
@@ -193,9 +210,17 @@ bool NoteLibrary::open()
                 updated INTEGER NOT NULL, body TEXT NOT NULL
             ) STRICT;
             CREATE INDEX IF NOT EXISTS notes_order ON notes(pinned, updated);
-        )SQL", nullptr, nullptr, nullptr) == SQLITE_OK && migrate(db_) && refresh()) {
-            emit availableChanged();
-            return true;
+        )SQL", nullptr, nullptr, nullptr) == SQLITE_OK && migrate(db_)) {
+            Statement saved(db_, "SELECT sort FROM note_view WHERE id=1");
+            if (saved.sql && sqlite3_step(saved.sql) == SQLITE_ROW) {
+                view_.sort = saved.text(0);
+                sqlite3_reset(saved.sql);
+                if (refresh()) {
+                    emit viewChanged();
+                    emit availableChanged();
+                    return true;
+                }
+            }
         }
     }
     sqlite3_close(db_);
@@ -205,62 +230,186 @@ bool NoteLibrary::open()
 
 bool NoteLibrary::select(const QString &collection)
 {
-    const auto previous = collection_;
-    collection_ = collection;
-    if (!refresh()) {
-        collection_ = previous;
-        return false;
-    }
-    if (previous != collection)
-        emit collectionChanged();
-    return true;
+    if (collection == collection_)
+        return refresh();
+    View reset;
+    reset.sort = view_.sort;
+    return refresh(reset, collection, {});
 }
 
 void NoteLibrary::setQuery(const QString &query)
 {
-    if (query_ == query)
+    if (query == query_)
         return;
-    query_ = query;
     if (db_)
-        refresh();
-    emit queryChanged();
+        refresh(view_, collection_, query);
+    else {
+        query_ = query;
+        emit queryChanged();
+    }
 }
 
-bool NoteLibrary::refresh()
+bool NoteLibrary::setView(const QString &folder, const QString &tag, bool pictures, const QString &sort)
 {
-    // Keep only small summaries in the model. A literal Unicode search inspects
-    // one body at a time, without SQL LIKE wildcards or ASCII-only case folding.
-    const auto filter = query_.trimmed();
-    Statement rows(db_, "SELECT id,title,preview,revision,pinned,updated,CASE WHEN ? THEN body END,state,readonly"
-                        ",EXISTS(SELECT 1 FROM note_originals WHERE id=notes.id)"
-                        ",(SELECT count(*) FROM note_images WHERE note=notes.id)"
-                        " FROM notes WHERE collection=? AND state!='deleting' ORDER BY pinned DESC, updated DESC, rowid DESC");
-    if (!rows.bind(2, collection_) || sqlite3_bind_int(rows.sql, 1, !filter.isEmpty()) != SQLITE_OK)
-        return fail(unavailable());
+    if (!db_ || (sort != "recent" && sort != "oldest" && sort != "title" && sort != "title-desc"))
+        return fail(tr("Choose an available sort order."));
+    if ((!folder.isEmpty() && folder != "*" && !folders().contains(folder))
+        || (!tag.isEmpty() && !tags().contains(tag)))
+        return fail(tr("This folder or tag has changed. Review the filters and try again."));
+    return refresh({folder, tag, pictures, sort}, collection_, query_);
+}
 
+bool NoteLibrary::organize(const QString &id, const QString &version, const QString &folder,
+                           const QStringList &tags)
+{
+    if (!db_)
+        return fail(unavailable());
+    const auto error = NoteOrganization::assign(db_, collection_, id, version, folder, tags);
+    if (!error.isEmpty())
+        return fail(error);
+    return refresh();
+}
+
+bool NoteLibrary::changeLabel(bool tag, const QString &oldName, const QString &newName)
+{
+    if (!db_)
+        return fail(unavailable());
+    const auto error = NoteOrganization::changeLabel(db_, collection_, tag, oldName, newName);
+    if (!error.isEmpty())
+        return fail(error);
+    auto next = view_;
+    auto &active = tag ? next.tag : next.folder;
+    if (!oldName.isEmpty() && oldName == active) {
+        active = newName.trimmed().normalized(QString::NormalizationForm_C);
+        if (tag && active.startsWith('#'))
+            active = active.mid(1).trimmed();
+    }
+    return refresh(next, collection_, query_);
+}
+
+bool NoteLibrary::precedes(const Row &left, const Row &right, const QString &sort)
+{
+    if (left.pinned != right.pinned)
+        return left.pinned;
+    if (sort == "title" || sort == "title-desc") {
+        const int cmp = left.title.compare(right.title, Qt::CaseInsensitive);
+        if (cmp)
+            return sort == "title" ? cmp < 0 : cmp > 0;
+    }
+    if (left.updated != right.updated)
+        return sort == "oldest" ? left.updated < right.updated : left.updated > right.updated;
+    return sort == "oldest" ? left.sequence < right.sequence : left.sequence > right.sequence;
+}
+
+std::optional<QList<NoteLibrary::Row>> NoteLibrary::listing(const QString &collection,
+    const NoteOrganization::Catalog &catalog, const View &view, const QString &query, const QString &id) const
+{
+    // Full searches and incremental autosaves share one predicate. Read one body at
+    // a time and search captions directly without loading image or message bytes.
+    const auto filter = query.trimmed();
+    QByteArray sql = "SELECT id,title,preview,revision,pinned,updated,CASE WHEN ? THEN body END,state,readonly,"
+                     "coalesce((SELECT images FROM note_originals WHERE id=notes.id),-1),"
+                     "(SELECT count(*) FROM note_images WHERE note=notes.id),rowid"
+                     " FROM notes WHERE collection=? AND state!='deleting'";
+    if (!id.isEmpty())
+        sql += " AND id=?";
+    Statement rows(db_, sql.constData());
+    if (!rows.bind(2, collection) || sqlite3_bind_int(rows.sql, 1, !filter.isEmpty()) != SQLITE_OK
+        || (!id.isEmpty() && !rows.bind(3, id)))
+        return {};
+    std::optional<Statement> captions;
     QList<Row> results;
     int status;
     while ((status = sqlite3_step(rows.sql)) == SQLITE_ROW) {
         Row row{rows.text(0), rows.text(1), rows.text(2), rows.text(3),
                 sqlite3_column_int(rows.sql, 4) != 0, sqlite3_column_int64(rows.sql, 5),
-                rows.text(7), sqlite3_column_int(rows.sql, 8) != 0, sqlite3_column_int(rows.sql, 9) != 0,
-                sqlite3_column_int(rows.sql, 10)};
+                rows.text(7), sqlite3_column_int(rows.sql, 8) != 0, sqlite3_column_int(rows.sql, 9),
+                sqlite3_column_int(rows.sql, 10), sqlite3_column_int64(rows.sql, 11)};
         if (QUuid::fromString(row.id).isNull() || QUuid::fromString(row.revision).isNull()
             || !validTitle(row.title) || row.preview.size() > 160)
-            return fail(unavailable());
-        if (filter.isEmpty() || row.title.contains(filter, Qt::CaseInsensitive)
-            || rows.text(6).contains(filter, Qt::CaseInsensitive))
-            results.append(std::move(row));
+            return {};
+        const auto labels = catalog.byNote.value(row.id);
+        if ((view.pictures && !row.pictureCount()) || (!view.tag.isEmpty() && !labels.tags.contains(view.tag))
+            || (!view.folder.isEmpty() && (view.folder == "*" ? !labels.folder.isEmpty() : labels.folder != view.folder)))
+            continue;
+        if (!filter.isEmpty()) {
+            const auto matches = [&](const QString &value) { return value.contains(filter, Qt::CaseInsensitive); };
+            const bool match = matches(row.title) || matches(labels.folder)
+                || std::any_of(labels.tags.cbegin(), labels.tags.cend(), [&](const QString &tag) {
+                    return matches('#' + tag);
+                }) || matches(rows.text(6));
+            if (!match && row.localImageCount) {
+                if (!captions)
+                    captions.emplace(db_, "SELECT d.caption FROM note_images i JOIN note_image_details d"
+                                          " ON i.id=d.image WHERE i.note=? ORDER BY d.ordinal");
+                if (!captions->bind(1, row.id))
+                    return {};
+                int step;
+                while ((step = sqlite3_step(captions->sql)) == SQLITE_ROW) {
+                    const auto caption = captions->text(0);
+                    if (matches(caption)) {
+                        row.matchedCaption = caption;
+                        break;
+                    }
+                }
+                if ((step != SQLITE_DONE && step != SQLITE_ROW) || sqlite3_reset(captions->sql) != SQLITE_OK)
+                    return {};
+            }
+            if (!match && row.matchedCaption.isEmpty())
+                continue;
+        }
+        results.append(std::move(row));
     }
     if (status != SQLITE_DONE)
+        return {};
+    return results;
+}
+
+bool NoteLibrary::refresh()
+{
+    return refresh(view_, collection_, query_);
+}
+
+bool NoteLibrary::refresh(View view, const QString &collection, const QString &query)
+{
+    auto catalog = NoteOrganization::load(db_, collection);
+    if (!catalog)
+        return fail(unavailable());
+    if (view.folder != "*" && !catalog->folders.contains(view.folder))
+        view.folder.clear();
+    if (!catalog->tags.contains(view.tag))
+        view.tag.clear();
+    auto results = listing(collection, *catalog, view, query);
+    if (!results)
+        return fail(unavailable());
+    std::sort(results->begin(), results->end(), [&](const Row &a, const Row &b) {
+        return precedes(a, b, view.sort);
+    });
+    if (view.sort != view_.sort && !Statement(db_, "UPDATE note_view SET sort=? WHERE id=1").run({view.sort}))
         return fail(unavailable());
 
+    const bool newCollection = collection_ != collection;
+    const bool newQuery = query_ != query;
+    const bool newView = view_ != view;
+    const bool newLabels = catalog->folders != catalog_.folders || catalog->tags != catalog_.tags;
     const int previous = count();
     beginResetModel();
-    rows_ = std::move(results);
+    catalog_ = std::move(*catalog);
+    view_ = std::move(view);
+    collection_ = collection;
+    query_ = query;
+    rows_ = std::move(*results);
     endResetModel();
     if (previous != count())
         emit countChanged();
+    if (newCollection)
+        emit collectionChanged();
+    if (newView)
+        emit viewChanged();
+    if (newQuery)
+        emit queryChanged();
+    if (newLabels)
+        emit labelsChanged();
     clearError();
     return true;
 }
@@ -277,7 +426,7 @@ std::optional<NoteLibrary::Note> NoteLibrary::read(const QString &id)
     const int status = sqlite3_step(row.sql);
     if (status != SQLITE_ROW) {
         if (status == SQLITE_DONE)
-            replaceRow(id, nullptr);
+            removeRowForNote(id);
         fail(status == SQLITE_DONE ? tr("This note no longer exists.") : unavailable());
         return {};
     }
@@ -290,10 +439,8 @@ std::optional<NoteLibrary::Note> NoteLibrary::read(const QString &id)
         return {};
     }
     // Another session may have changed a closed note since the list was loaded.
-    Row fresh{id, note.title, previewOf(note.text), note.revision, note.pinned, sqlite3_column_int64(row.sql, 4),
-              note.state, note.readOnly, note.imageCount >= 0, note.localImageCount};
     if (note.collection == collection_ && note.state != "deleting")
-        replaceRow(id, &fresh, note.text);
+        updateRow(id);
     clearError();
     return note;
 }
@@ -336,14 +483,15 @@ std::optional<NoteLibrary::Note> NoteLibrary::write(Note note, bool creating, bo
         if (note.state != "uncertain")
             note.state = "queued";
     }
-    Row row{note.id, note.title, previewOf(note.text), newId(), note.pinned, QDateTime::currentMSecsSinceEpoch(),
-            note.state, note.readOnly, note.imageCount >= 0, note.localImageCount};
+    const auto revision = newId();
+    const bool inherit = creating && !fromServer && note.collection == collection_
+        && ((!view_.folder.isEmpty() && view_.folder != "*") || !view_.tag.isEmpty());
     // Never expose a new text projection without committing the exact source
     // that produced it. Local edits leave this separate record untouched.
     std::optional<Transaction> transaction;
-    if (!original.isEmpty()) {
+    if (!original.isEmpty() || inherit) {
         transaction.emplace(db_);
-        if (!*transaction || !fromServer || original.size() > maxOriginalBytes || note.imageCount < 0) {
+        if (!*transaction || (!original.isEmpty() && (!fromServer || original.size() > maxOriginalBytes || note.imageCount < 0))) {
             fail(unavailable());
             return {};
         }
@@ -353,9 +501,9 @@ std::optional<NoteLibrary::Note> NoteLibrary::write(Note note, bool creating, bo
           " SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE ?8='' OR EXISTS(SELECT 1 FROM collections WHERE id=?8 AND disconnected=0)"
         : "UPDATE notes SET title=?,preview=?,revision=?,pinned=?,updated=?,body=?,collection=?8,remote=?9,"
           "etag=?10,state=?11,readonly=?12 WHERE id=?7 AND revision=?13 AND (?14 OR (collection=?8 AND readonly=0 AND state!='deleting'))");
-    if (!save.bind(1, row.title.toUtf8()) || !save.bind(2, row.preview.toUtf8()) || !save.bind(3, row.revision.toUtf8())
-        || sqlite3_bind_int(save.sql, 4, row.pinned) != SQLITE_OK
-        || sqlite3_bind_int64(save.sql, 5, row.updated) != SQLITE_OK || !save.bind(6, body)
+    if (!save.bind(1, note.title) || !save.bind(2, previewOf(note.text)) || !save.bind(3, revision)
+        || sqlite3_bind_int(save.sql, 4, note.pinned) != SQLITE_OK
+        || sqlite3_bind_int64(save.sql, 5, QDateTime::currentMSecsSinceEpoch()) != SQLITE_OK || !save.bind(6, body)
         || !save.bind(7, note.id) || !save.bind(8, note.collection) || !save.bind(9, note.remote)
         || !save.bind(10, note.etag) || !save.bind(11, note.state) || sqlite3_bind_int(save.sql, 12, note.readOnly) != SQLITE_OK
         || (!creating && (!save.bind(13, note.revision) || sqlite3_bind_int(save.sql, 14, fromServer) != SQLITE_OK))
@@ -368,7 +516,14 @@ std::optional<NoteLibrary::Note> NoteLibrary::write(Note note, bool creating, bo
         fail(conflict());
         return {};
     }
-    if (transaction) {
+    if (inherit) {
+        const auto error = NoteOrganization::inherit(db_, note.id, view_.folder, view_.tag);
+        if (!error.isEmpty() || !transaction->commit()) {
+            transaction.reset();
+            fail(error.isEmpty() ? unavailable() : error);
+            return {};
+        }
+    } else if (transaction) {
         Statement source(db_, "INSERT INTO note_originals(id,images,mime,title,preview,body)"
                               " SELECT id,?,?,title,preview,body FROM notes WHERE id=?"
                               " ON CONFLICT(id) DO UPDATE SET images=excluded.images,mime=excluded.mime,"
@@ -380,8 +535,13 @@ std::optional<NoteLibrary::Note> NoteLibrary::write(Note note, bool creating, bo
             return {};
         }
     }
-    note.revision = row.revision;
-    replaceRow(note.id, note.collection == collection_ && note.state != "deleting" ? &row : nullptr, note.text);
+    note.revision = revision;
+    if (inherit || (fromServer && note.collection.isEmpty()))
+        refresh();
+    else if (note.collection == collection_ && note.state != "deleting")
+        updateRow(note.id);
+    else
+        removeRowForNote(note.id);
     if (scheduleUpload)
         emit pendingChange();
     clearError();
@@ -442,7 +602,7 @@ bool NoteLibrary::remove(const QString &id, const QString &revision)
         refresh();
         return fail(conflict());
     }
-    replaceRow(id, nullptr);
+    removeRowForNote(id);
     clearError();
     if (remote)
         emit pendingChange();
@@ -569,8 +729,7 @@ std::optional<NoteLibrary::Note> NoteLibrary::changeImages(const QString &id, co
     }
     // Error handlers can read the library synchronously. Finish the transaction
     // before notifying them, so they cannot see a partially inserted batch.
-    qint64 updated = 0;
-    if (const auto error = writeImages(*note, change, updated); !error.isEmpty()) {
+    if (const auto error = writeImages(*note, change); !error.isEmpty()) {
         fail(error);
         return {};
     }
@@ -579,31 +738,26 @@ std::optional<NoteLibrary::Note> NoteLibrary::changeImages(const QString &id, co
         clearError();
         return note;
     }
-    Row row{id, note->title, previewOf(note->text), note->revision, note->pinned, updated,
-            note->state, note->readOnly, note->imageCount >= 0, note->localImageCount};
     if (collection_.isEmpty())
-        replaceRow(id, &row, note->text);
+        updateRow(id);
     clearError();
     return note;
 }
 
-QString NoteLibrary::writeImages(Note &note, const ImageChange &change, qint64 &updated)
+QString NoteLibrary::writeImages(Note &note, const ImageChange &change)
 {
     Transaction transaction(db_);
     Statement touch(db_, "UPDATE notes SET revision=?,updated=max(updated+1,?)"
                         " WHERE id=? AND revision=? AND collection='' AND readonly=0"
-                        " AND state='' AND remote='' RETURNING updated");
+                        " AND state='' AND remote=''");
     const auto next = newId();
     if (!transaction || !touch.bind(1, next)
         || sqlite3_bind_int64(touch.sql, 2, QDateTime::currentMSecsSinceEpoch()) != SQLITE_OK
-        || !touch.bind(3, note.id) || !touch.bind(4, note.revision))
+        || !touch.bind(3, note.id) || !touch.bind(4, note.revision)
+        || sqlite3_step(touch.sql) != SQLITE_DONE)
         return unavailable();
-    const int status = sqlite3_step(touch.sql);
-    if (status != SQLITE_ROW)
-        return status == SQLITE_DONE ? conflict() : unavailable();
-    updated = sqlite3_column_int64(touch.sql, 0);
-    if (sqlite3_step(touch.sql) != SQLITE_DONE)
-        return unavailable();
+    if (sqlite3_changes(db_) != 1)
+        return conflict();
     if (change.kind == ImageChange::Add) {
         if (const auto error = insertImages(note, change.images); !error.isEmpty())
             return error;
@@ -701,13 +855,27 @@ bool NoteLibrary::exportOriginal(const QString &id, const QString &revision, con
     return true;
 }
 
-void NoteLibrary::replaceRow(const QString &id, const Row *replacement, const QString &text)
+void NoteLibrary::updateRow(const QString &id)
 {
-    const auto filter = query_.trimmed();
-    if (replacement && !filter.isEmpty() && !replacement->title.contains(filter, Qt::CaseInsensitive)
-        && !text.contains(filter, Qt::CaseInsensitive))
-        replacement = nullptr;
+    const auto rows = listing(collection_, catalog_, view_, query_, id);
+    if (!rows) {
+        fail(unavailable());
+        return;
+    }
+    replaceRow(id, rows->isEmpty() ? nullptr : &rows->first());
+}
 
+void NoteLibrary::removeRowForNote(const QString &id)
+{
+    // A deleted or detached note may have been the last user of a tag.
+    if (catalog_.byNote.contains(id))
+        refresh();
+    else
+        replaceRow(id, nullptr);
+}
+
+void NoteLibrary::replaceRow(const QString &id, const Row *replacement)
+{
     // An autosave only changes one entry, even with an active body search.
     int old = -1;
     int next = 0;
@@ -717,7 +885,7 @@ void NoteLibrary::replaceRow(const QString &id, const Row *replacement, const QS
             if (replacement && replacement->revision == row.revision)
                 return;
             old = i;
-        } else if (replacement && (row.pinned != replacement->pinned ? row.pinned : row.updated > replacement->updated)) {
+        } else if (replacement && precedes(row, *replacement, view_.sort)) {
             ++next;
         }
     }
