@@ -1,4 +1,5 @@
 #include "editor_tabs.h"
+#include "note_preview.h"
 #include "note_accounts_client.h"
 #include "application/first_party_application_lifecycle.h"
 #include "application/session_bus_peer.h"
@@ -199,6 +200,7 @@ int main(int argc, char **argv)
     application.setApplicationDisplayName("Notepadd");
     application.setOrganizationName("CoastLineSec");
     QQuickStyle::setStyle("Basic");
+    registerNotePreviewTypes();
     auto bus = QDBusConnection::sessionBus();
     ApplicationAvailabilityObserver authority(app, bus);
     NotepaddLifecycle lifecycle(&authority);

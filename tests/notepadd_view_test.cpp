@@ -1,9 +1,13 @@
 #include "notepadd/editor_tabs.h"
+#include "notepadd/note_preview.h"
 #include "notepadd/scratch_pad.h"
+#include "accountsd/fastmail_note_mime.h"
 
+#include <QBuffer>
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPainter>
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
 #include <QQuickStyle>
@@ -14,6 +18,48 @@
 using namespace HyprShelld;
 
 namespace {
+QByteArray illustratedNote()
+{
+    QImage photo(1100, 390, QImage::Format_RGB32);
+    QPainter painter(&photo);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    QLinearGradient sky(0, 0, 0, 310);
+    sky.setColorAt(0, QColor("#9994ca"));
+    sky.setColorAt(0.55, QColor("#f5aba0"));
+    sky.setColorAt(1, QColor("#ffdda1"));
+    painter.fillRect(photo.rect(), sky);
+    painter.setBrush(QColor("#ffefb5"));
+    painter.drawEllipse(QPoint(745, 158), 85, 85);
+    painter.setBrush(QColor("#a56d90"));
+    painter.drawPolygon(QPolygon{{0,100},{138,178},{256,123},{291,137},{398,79},{514,164},
+                                {586,145},{772,248},{1010,95},{1100,125},{1100,390},{0,390}});
+    painter.setBrush(QColor("#514c79"));
+    painter.drawPolygon(QPolygon{{0,205},{170,110},{300,175},{354,155},{614,282},
+                                {776,215},{850,200},{1100,65},{1100,390},{0,390}});
+    painter.fillRect(0, 281, 1100, 109, QColor("#edb1a3"));
+    painter.setBrush(QColor("#232f53"));
+    painter.drawPolygon(QPolygon{{0,157},{307,236},{495,288},{204,313},{504,390},{0,390}});
+    painter.drawPolygon(QPolygon{{1100,170},{995,211},{715,310},{951,320},{830,390},{1100,390}});
+    painter.end();
+    QBuffer bytes;
+    bytes.open(QIODevice::WriteOnly);
+    if (!photo.save(&bytes, "PNG"))
+        return {};
+    return "X-Uniform-Type-Identifier: com.apple.mail-note\r\n"
+           "X-Universally-Unique-Identifier: 935b693b-14ff-4c65-90dc-e9e2aa98a8eb\r\n"
+           "Subject: Weekend walks\r\nMIME-Version: 1.0\r\n"
+           "Content-Type: multipart/related; boundary=note\r\n\r\n"
+           "--note\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n"
+           "<div><b>Cedar Ridge</b> &nbsp; &middot; &nbsp; <i>Saturday at sunrise</i></div>"
+           "<div>Take the north trail past the lookout and follow the creek.</div>"
+           "<object type='application/x-apple-msg-attachment' data='cid:sunrise'></object>"
+           "<div><b>Pack for the trail</b></div><ul><li>Water and a warm layer</li>"
+           "<li>Camera and spare batteries</li></ul>"
+           "\r\n--note\r\nContent-Type: image/png\r\nContent-ID: <sunrise>\r\n"
+           "Content-Transfer-Encoding: base64\r\n\r\n" + bytes.data().toBase64() + "\r\n--note--\r\n";
+}
+
 QQuickItem *visibleItem(QQuickItem *root, const QString &name)
 {
     if (!root || !root->isVisible())
@@ -295,6 +341,98 @@ private slots:
         QVERIFY(!item("noteCollection"));
     }
 
+    void fastmailOriginalPreview()
+    {
+        const auto raw = illustratedNote();
+        auto note = Accounts::FastmailNoteMime::decode(raw);
+        QCOMPARE(note["images"].toInt(), 1);
+        note.insert("original", QString::fromLatin1(raw.toBase64()));
+        note.insert("favorite", false);
+        note.insert("readonly", false);
+        note.insert("id", "935b693b-14ff-4c65-90dc-e9e2aa98a8eb");
+        note.insert("etag", "21:54");
+        auto *sync = tabs->noteSync();
+        QSignalSpy calls(sync, &NoteSync::requested);
+        auto reply = [&](const QByteArray &json) {
+            QCOMPARE(calls.size(), 1);
+            sync->complete(calls.takeFirst().at(0).toULongLong(), json);
+        };
+        sync->start();
+        reply(R"([{"id":"d5c00d45-c181-40e0-aa6f-4bb06cf4a885","generation":"29252794-245c-402f-ae43-c1fb5308ec5a","label":"Fastmail · Studio","provider":"fastmail"}])");
+        reply(R"({"notes":[{"id":"935b693b-14ff-4c65-90dc-e9e2aa98a8eb","etag":"21:54"}]})");
+        reply(QJsonDocument(QJsonObject{{"note", note}}).toJson());
+        QVERIFY(sync->select("29252794-245c-402f-ae43-c1fb5308ec5a"));
+        window->resize(1024, 700);
+        click("toggleNotes");
+        click("noteRow0");
+        auto *doc = tabs->current();
+        const auto originalText = doc->text();
+        const auto revision = doc->noteRevision();
+        QVERIFY(originalText.contains("Cedar Ridge"));
+        click("viewOriginal");
+        QTRY_VERIFY(item("previewPicture"));
+        QCOMPARE(item("previewTitle")->property("text"), "Weekend walks");
+        QVERIFY(item("previewText") && item("previewText")->property("readOnly").toBool());
+        QCOMPARE(item("previewPicture")->property("picture").value<QImage>().size(), QSize(1100, 390));
+        QVERIFY(item("previewPicture")->height() > 100);
+        QVERIFY(!item("previewPlaceholder"));
+        capture("fastmail-preview.png");
+        item("previewText")->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_X);
+        QTest::keyClick(window, Qt::Key_F9);
+        QVERIFY(!view->property("coding").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!item("previewPicture"));
+        QCOMPARE(doc->text(), originalText);
+        QCOMPARE(doc->noteRevision(), revision);
+        auto *editor = item("editor" + QString::number(tabs->currentIndex()));
+        QVERIFY(editor);
+        QTRY_VERIFY(editor->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_End, Qt::ControlModifier);
+        type(" draft");
+        const auto draft = doc->text();
+        QVERIFY(draft.endsWith(" draft"));
+        QTest::keyClick(window, Qt::Key_Left, Qt::ShiftModifier);
+        QCOMPARE(editor->property("selectedText").toString(), "t");
+        click("viewOriginal");
+        QVERIFY(tabs->flushNotes());
+        QTRY_VERIFY(item("previewPicture"));
+        QCOMPARE(item("backToText")->property("text"), "Back to Draft");
+        for (const QString style : {"fluid", "structured", "precise", "simple"}) {
+            window->setProperty("style", style);
+            window->setProperty("mode", style == "structured" || style == "simple" ? "light" : "dark");
+            window->resize(420, 340);
+            QTest::qWait(35);
+            auto *back = item("backToText");
+            QVERIFY(back && QRectF({}, window->size()).contains(back->mapRectToScene(back->boundingRect())));
+            back->forceActiveFocus();
+            QTest::keyClick(window, Qt::Key_PageDown);
+            QTRY_VERIFY(item("previewScroll")->property("contentY").toReal() > 0);
+            if (style == "simple")
+                capture("compact-preview.png");
+        }
+        click("backToText");
+        QTRY_VERIFY(editor->hasActiveFocus());
+        QCOMPARE(doc->text(), draft);
+        QCOMPARE(editor->property("selectedText").toString(), "t");
+        for (const auto *name : {"viewOriginal", "saveOriginal", "publishFastmail"}) {
+            auto *button = item(name);
+            QVERIFY2(button && QRectF({}, window->size()).contains(button->mapRectToScene(button->boundingRect())), name);
+        }
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+        QTRY_COMPARE(doc->text(), originalText);
+        QVERIFY(tabs->flushNotes());
+        const auto path = QUrl::fromLocalFile(folder.filePath("Previewed.eml"));
+        QVERIFY(tabs->library()->exportOriginal(doc->noteId(), doc->noteRevision(), path));
+        QCOMPARE(read(path), raw);
+        QVERIFY(calls.isEmpty());
+        click("viewOriginal");
+        tabs->newTab();
+        QTRY_VERIFY(!view->property("dialogOpen").toBool());
+        QVERIFY(!item("previewPicture"));
+    }
+
     void fastmailTextCopy()
     {
         const auto accounts = R"([{"id":"d5c00d45-c181-40e0-aa6f-4bb06cf4a885","generation":"29252794-245c-402f-ae43-c1fb5308ec5a","label":"Fastmail · Studio","provider":"fastmail"}])";
@@ -313,6 +451,10 @@ private slots:
         click("toggleNotes");
         click("noteRow0");
         QTRY_VERIFY(item("saveOriginal"));
+        click("viewOriginal");
+        QTRY_VERIFY(item("previewNotice") && item("previewNotice")->property("text").toString().contains("Save Original"));
+        click("backToText");
+        QCOMPARE(tabs->current()->text(), "Cedar Ridge");
         QVERIFY(!item("deleteNote0"));
         QVERIFY(!item("pinNote0"));
         QVERIFY(!item("publishFastmail"));
@@ -1154,6 +1296,7 @@ int main(int argc, char **argv)
     qputenv("XDG_DATA_HOME", home + "/data");
     QGuiApplication app(argc, argv);
     QQuickStyle::setStyle("Basic");
+    registerNotePreviewTypes();
     NotepaddViewTest test;
     return QTest::qExec(&test, argc, argv);
 }

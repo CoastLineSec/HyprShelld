@@ -398,16 +398,26 @@ bool NoteLibrary::remove(const QString &id, const QString &revision)
     return true;
 }
 
-bool NoteLibrary::exportOriginal(const QString &id, const QString &revision, const QUrl &file)
+QByteArray NoteLibrary::originalMessage(const QString &id, const QString &revision) const
 {
+    if (!db_)
+        return {};
     Statement source(db_, "SELECT mime FROM note_originals JOIN notes USING(id) WHERE id=? AND revision=?");
     if (!source.bind(1, id) || !source.bind(2, revision) || sqlite3_step(source.sql) != SQLITE_ROW)
-        return fail(tr("The original changed or is unavailable. Reopen this note and try again."));
+        return {};
     const auto *data = static_cast<const char *>(sqlite3_column_blob(source.sql, 0));
     const int size = sqlite3_column_bytes(source.sql, 0);
     if (!data || size <= 0 || size > maxOriginalBytes)
-        return fail(unavailable());
-    if (const auto error = TextDocument::saveOriginalMessage(file, {data, size}); !error.isEmpty())
+        return {};
+    return {data, size};
+}
+
+bool NoteLibrary::exportOriginal(const QString &id, const QString &revision, const QUrl &file)
+{
+    const auto bytes = originalMessage(id, revision);
+    if (bytes.isEmpty())
+        return fail(tr("The original changed or is unavailable. Reopen this note and try again."));
+    if (const auto error = TextDocument::saveOriginalMessage(file, bytes); !error.isEmpty())
         return fail(error);
     clearError();
     return true;

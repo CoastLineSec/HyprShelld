@@ -29,7 +29,7 @@ FocusScope {
     readonly property bool coding: page?.codeMode ?? false
     readonly property bool dialogOpen: ask.visible || replace.visible || openDialog.visible || saveDialog.visible
         || preferences.visible || confirmPad.visible || padUnsaved.visible || jump.visible || options.visible || noteDialog.visible
-        || detachDialog.visible || originalDialog.visible
+        || detachDialog.visible || originalDialog.visible || originalPreview.visible
     readonly property bool ready: enabled && !dialogOpen && !compactNotes
     readonly property string message: saveWarning || tabs.error || note.error
     property bool wordWrap: true
@@ -291,6 +291,17 @@ FocusScope {
     Shortcut { sequence: "F3"; enabled: root.ready && root.finding; onActivated: root.find(false) }
     Shortcut { sequence: "Shift+F3"; enabled: root.ready && root.finding; onActivated: root.find(true) }
     Shortcut { sequence: "Escape"; enabled: root.ready && root.finding && !sidebar.activeFocus; onActivated: { root.finding = false; root.focusEditor(); } }
+
+    OriginalDialog {
+        id: originalPreview
+        tabs: root.tabs
+        onClosed: {
+            if (root.compactNotes)
+                root.hideNotes();
+            else
+                Qt.callLater(root.focusEditor);
+        }
+    }
 
     NoteDialog {
         id: noteDialog
@@ -906,16 +917,25 @@ FocusScope {
         RowLayout {
             objectName: "fastmailNoteActions"
             visible: root.savedNote && (root.fastmail || root.note.originalImages >= 0)
+            Layout.fillWidth: true
+            spacing: 4
             Label {
+                visible: root.note.originalImages < 0 || content.width >= (publish.visible ? 550 : 395)
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 wrapMode: Text.Wrap
                 color: ShellTheme.onSurfaceMuted
                 font.pixelSize: 12
-                text: root.note.originalImages > 0
-                    ? qsTr("Text view. Images stay in the original.")
-                    : root.fastmail ? qsTr("Edits stay local until you publish a new text note.")
-                    : qsTr("Original Fastmail message available.")
+                text: root.note.originalImages >= 0 ? qsTr("Text edits keep the original intact.")
+                    : qsTr("Edits stay local until you publish a new text note.")
+            }
+            Tool {
+                objectName: "viewOriginal"
+                focusPolicy: Qt.TabFocus
+                visible: root.note.originalImages >= 0
+                text: qsTr("View Original")
+                hint: qsTr("Preview the downloaded note with formatting and embedded images")
+                onClicked: originalPreview.open()
             }
             Tool {
                 objectName: "saveOriginal"
@@ -932,6 +952,7 @@ FocusScope {
                 }
             }
             ShellButton {
+                id: publish
                 objectName: "publishFastmail"
                 visible: root.fastmail && !root.noteAccount?.disconnected
                     && root.note.syncState !== "uncertain" && (root.note.syncState === "queued" || root.note.modified)

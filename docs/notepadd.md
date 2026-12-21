@@ -191,17 +191,32 @@ editing and sync on the other device before deleting a shared note.
 1. [Turn on Fastmail Notes](online-accounts.md#turn-on-fastmail-notes)
    for your Fastmail IMAP account. In **Notes**, select the account above
    **Search notes**. Choose **Sync** to check for changes now.
-2. Open a note to read its text. **Save Original** exports the downloaded
-   message, including formatting and embedded pictures, as a new `.eml`
-   file. Choose an unused filename. **Save As…** saves the text you see.
-3. Edit a note or choose **New Note**. Notepadd autosaves your work as a
+2. Open a downloaded note and choose **View Original** to read it with
+   formatting and embedded pictures. This works offline, including for
+   local copies that still have their original. Press **Esc** or choose
+   **Back to Text** or **Back to Draft** to continue editing.
+3. Use **Save Original** to keep the complete downloaded message, including
+   formatting and attachments, as a new `.eml` file. Choose an unused
+   filename. **Save As…** saves plain text.
+4. Edit a note or choose **New Note**. Notepadd autosaves your work as a
    **Local draft**. **Publish to Fastmail** adds a new note. **Publish Text
    Copy** adds your edited text as a separate note and leaves the original
    on Fastmail. Rename the draft first if you want distinct titles.
 
-Notepadd displays and publishes plain text. Formatting and images stay
-in the original. Use Fastmail to pin or delete server notes. You can delete
-an unpublished new draft locally. Scratch Pad remains local.
+The preview is read-only. It shows the downloaded version even while you
+edit a separate text draft. You can select and copy text. Headings, lists,
+bold, italics and other common formatting are supported. Layout and colors
+can differ from the original. Links are inactive and remote images stay
+blocked.
+
+Static PNG and JPEG pictures appear in the note. Some static WebP images
+also work when Qt has WebP support. Pictures without a position in the
+text appear below it. An unavailable picture or a note too complex to
+preview can still be kept with **Save Original**. Edits and publication
+are text only.
+
+Use Fastmail to pin or delete server notes. You can delete an unpublished
+new draft locally. Scratch Pad remains local.
 
 If both copies changed, the Fastmail version stays in the account. Look for
 your edits under **On This Computer** with **(conflict)** in the title.

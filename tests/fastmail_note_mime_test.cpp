@@ -64,6 +64,9 @@ private slots:
                                  "caf=E9\r\nsecond=\r\n line";
     QCOMPARE(decode(plain).value("content").toString(), "café\nsecond line");
     QCOMPARE(decode(plain).value("html").toBool(), false);
+    const auto textSource = preview(plain);
+    QVERIFY(textSource && !textSource->html && textSource->images.isEmpty());
+    QCOMPARE(textSource->body, "café\nsecond line");
 
     const auto rich =
         headers +
@@ -99,10 +102,71 @@ private slots:
         {"title", "Example"}, {"content", "Original Web edit"}, {"html", true}, {"images", 1}};
     QCOMPARE(identity(original), id);
     QCOMPARE(decode(original), expected);
+    const auto source = preview(original);
+    QVERIFY(source && source->html);
+    QCOMPARE(source->title, "Example");
+    QCOMPARE(source->body,
+             "<div>Original <b>Web edit</b><object type='application/x-apple-msg-attachment' "
+             "data='cid:picture'></object></div>");
+    QCOMPARE(source->images.size(), 1);
+    QCOMPARE(source->images.first().cid, "picture");
+    QCOMPARE(source->images.first().mimeType, "image/png");
+    QCOMPARE(source->images.first().bytes, QByteArray::fromHex("89504e470d0a1a0a"));
     QCOMPARE(original, copy);
     QVERIFY(
         decode(QByteArray(original).replace("start=\"<body>\"", "start=\"<missing>\"")).isEmpty());
     QVERIFY(decode(original.first(original.lastIndexOf("--outer--"))).isEmpty());
+    QVERIFY(!preview(original.first(original.lastIndexOf("--outer--"))));
+  }
+
+  void scopedPreviewResources() {
+    const auto raw =
+        headers +
+        "Content-Type: multipart/alternative; boundary=a\r\n\r\n"
+        "--a\r\nContent-Type: multipart/related; boundary=b\r\n\r\n"
+        "--b\r\nContent-Type: text/html\r\n\r\n<b>Old</b>\r\n"
+        "--b\r\nContent-Type: image/png\r\nContent-ID: <PHOTO>\r\n\r\nold\r\n--b--\r\n"
+        "--a\r\nContent-Type: multipart/related; boundary=c\r\n\r\n"
+        "--c\r\nContent-Type: text/html; charset=iso-8859-1\r\n"
+        "Content-Transfer-Encoding: quoted-printable\r\n\r\n"
+        "<i>Caf=E9</i><img src=3D'cid:PHOTO'>\r\n"
+        "--c\r\nContent-Type: IMAGE/JPEG; name=\"photo.jpg\"\r\n"
+        "Content-Disposition: attachment; filename=\"photo.jpg\"\r\nContent-ID: <PHOTO>\r\n"
+        "Content-Transfer-Encoding: quoted-printable\r\n\r\n=FF=D8=00=FF=D9\r\n"
+        "--c\r\nContent-Type: image/png\r\nContent-Disposition: inline\r\n\r\nunlinked\r\n"
+        "--c\r\nContent-Type: image/png\r\nContent-Disposition: attachment\r\n\r\nignored\r\n"
+        "--c\r\nContent-Type: image/png\r\nContent-ID: <bad id>\r\n\r\nignored\r\n"
+        "--c\r\nContent-Type: image/png\r\nContent-Transfer-Encoding: base64\r\n\r\n???\r\n"
+        "--c--\r\n--a--\r\n";
+    const auto source = preview(raw);
+    QVERIFY(source && source->html);
+    QCOMPARE(source->body, "<i>Café</i><img src='cid:PHOTO'>");
+    QCOMPARE(source->images.size(), 2);
+    QCOMPARE(source->images.at(0).cid, "PHOTO");
+    QCOMPARE(source->images.at(0).mimeType, "image/jpeg");
+    QCOMPARE(source->images.at(0).bytes, QByteArray::fromHex("ffd800ffd9"));
+    QVERIFY(source->images.at(1).cid.isEmpty());
+    QCOMPARE(source->images.at(1).bytes, "unlinked");
+    QCOMPARE(decode(raw).value("images").toInt(), 6);
+  }
+
+  void ambiguousAndExcessImages() {
+    QByteArray raw = headers +
+                     "Content-Type: multipart/mixed; boundary=a\r\n\r\n"
+                     "--a\r\nContent-Type: text/plain\r\n\r\nText\r\n"
+                     "--a\r\nContent-Type: image/png\r\nContent-Disposition: attachment\r\n"
+                     "Content-ID: <file>\r\n\r\nignore\r\n";
+    for (int i = 0; i < 19; ++i)
+      raw += "--a\r\nContent-Type: image/png\r\nContent-ID: <id" + QByteArray::number(i) +
+             ">\r\n\r\nphoto\r\n";
+    raw += "--a\r\nContent-Type: image/png\r\nContent-ID: id0\r\n\r\nduplicate\r\n--a--\r\n";
+    const auto source = preview(raw);
+    QVERIFY(source && !source->html);
+    QCOMPARE(source->images.size(), 16);
+    QCOMPARE(source->images.first().cid, "id1");
+    QCOMPARE(source->images.last().cid, "id16");
+    QCOMPARE(decode(raw).value("images").toInt(), 21);
+    QVERIFY(!preview(raw + QByteArray(8 * 1024 * 1024, 'x')));
   }
 
   void malformedAndOversized() {
@@ -138,6 +202,10 @@ private slots:
     const QJsonObject expected{
         {"title", "Example"}, {"content", "visible"}, {"html", false}, {"images", 1}};
     QCOMPARE(decode(mixed), expected);
+    const auto source = preview(mixed);
+    QVERIFY(source);
+    QCOMPARE(source->images.size(), 1);
+    QCOMPARE(source->images.first().bytes, QByteArray("a\0b", 3));
 
     QByteArray nested = first;
     for (int i = 0; i < 15; ++i) {

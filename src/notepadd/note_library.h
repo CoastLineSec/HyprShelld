@@ -45,6 +45,7 @@ public:
     Q_INVOKABLE void clearError();
     Q_INVOKABLE bool exportOriginal(const QString &id, const QString &revision, const QUrl &file);
 
+    QByteArray originalMessage(const QString &id, const QString &revision) const;
     std::optional<Note> read(const QString &id);
     std::optional<Note> create(const QString &title, const QString &text, const QString &collection = {});
     std::optional<Note> update(const Note &note);

@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <utility>
 
 namespace HyprShelld::Accounts::FastmailNoteMime {
 namespace {
@@ -19,6 +20,7 @@ namespace {
 constexpr qsizetype maxMessage = 8 * 1024 * 1024;
 constexpr qsizetype maxContent = 2 * 1024 * 1024;
 constexpr qsizetype maxHeaders = 64 * 1024;
+constexpr qsizetype maxPreviewImages = 16;
 
 using Parser = std::unique_ptr<CamelMimeParser, decltype(&g_object_unref)>;
 using String = std::unique_ptr<gchar, decltype(&g_free)>;
@@ -199,12 +201,48 @@ bool decodeTransfer(QByteArray &bytes, const QByteArray &encoding) {
   return !state;
 }
 
+QString contentId(QByteArrayView value) {
+  if (value.startsWith('<') && value.endsWith('>'))
+    value = value.sliced(1, value.size() - 2);
+  if (value.isEmpty() || value.size() > 255 || !std::ranges::all_of(value, [](char c) {
+        return c >= '!' && c <= '~' && c != '<' && c != '>' && c != ':' && c != '/' && c != '\\';
+      }))
+    return {};
+  return QString::fromLatin1(value);
+}
+
+struct ImagePart {
+  PreviewImage image;
+  QByteArray encoding;
+};
+
 struct Body {
   QByteArray bytes, charset, encoding;
   bool html = false;
   bool present = false;
+  QList<ImagePart> images;
 
-  bool read(QString &text) {
+  QList<PreviewImage> extractImages() {
+    // Count before applying the limit. An ambiguous reference must never
+    // resolve just because its other candidate was beyond the preview limit.
+    QHash<QString, int> counts;
+    for (const auto &part : std::as_const(images))
+      if (!part.image.cid.isEmpty())
+        ++counts[part.image.cid];
+    QList<PreviewImage> result;
+    for (auto &part : images) {
+      auto &image = part.image;
+      if (counts.value(image.cid) > 1 || !decodeTransfer(image.bytes, part.encoding) ||
+          image.bytes.isEmpty())
+        continue;
+      result.append(std::move(image));
+      if (result.size() == maxPreviewImages)
+        break;
+    }
+    return result;
+  }
+
+  bool read(QString &text, bool forPreview) {
     if (!present || !decodeTransfer(bytes, encoding))
       return false;
     if (charset.isEmpty())
@@ -221,7 +259,7 @@ struct Body {
       return false;
     QByteArray data = QByteArray::fromRawData(utf8.get(), length);
     data.replace("\r\n", "\n").replace('\r', '\n');
-    if (html)
+    if (html && !forPreview)
       return readHtml(data, text);
     text = QString::fromUtf8(data);
     return true;
@@ -231,10 +269,12 @@ struct Body {
 struct Message {
   CamelMimeParser *parser;
   QByteArrayView source;
+  bool forPreview;
   int images = 0;
   int parts = 0;
 
-  bool read(CamelMimeParserState state, const Headers &headers, Body &body, int depth) {
+  bool read(CamelMimeParserState state, const Headers &headers, Body &body, int depth,
+            bool inRelated = false) {
     if (++parts > 128 || depth > 12)
       return false;
     const bool attachment = headers.value("content-disposition").toLower().startsWith("attachment");
@@ -250,9 +290,12 @@ struct Message {
           (!alternative && !related && !camel_content_type_is(type, "multipart", "mixed")))
         return false;
       bool first = true;
+      QList<ImagePart> resources;
       for (;;) {
         state = camel_mime_parser_step(parser, nullptr, nullptr);
         if (state == CAMEL_MIME_PARSER_STATE_MULTIPART_END) {
+          if (!alternative && body.present)
+            body.images = std::move(resources);
           // Camel also emits MULTIPART_END for a truncated message.
           const auto offset = camel_mime_parser_tell_start_boundary(parser);
           return offset >= 0 && offset < source.size() &&
@@ -262,13 +305,19 @@ struct Message {
         Body candidate;
         if ((state != CAMEL_MIME_PARSER_STATE_HEADER &&
              state != CAMEL_MIME_PARSER_STATE_MULTIPART) ||
-            !readHeaders(parser, child, source) || !read(state, child, candidate, depth + 1))
+            !readHeaders(parser, child, source) ||
+            !read(state, child, candidate, depth + 1, related))
           return false;
         // Never join alternatives or let a text attachment replace the note.
         const bool root =
             !related || (start.isEmpty() ? first : start == child.value("content-id"));
-        if (!attachment && candidate.present && root &&
-            (!body.present || (alternative && candidate.html)))
+        const bool selected = !attachment && candidate.present && root &&
+                              (!body.present || (alternative && candidate.html));
+        // Alternatives carry their own resources. Only the chosen branch
+        // can contribute its images, including nested multipart/related.
+        if (!alternative && !attachment && (selected || !candidate.present))
+          resources.append(std::move(candidate.images));
+        if (selected)
           body = std::move(candidate);
         first = false;
       }
@@ -280,16 +329,24 @@ struct Message {
     body.present = !attachment && (body.html || camel_content_type_is(type, "text", "plain"));
     body.encoding = headers.value("content-transfer-encoding").toLower();
     body.charset = camel_content_type_param(type, "charset");
+    const auto cid = contentId(headers.value("content-id"));
+    // Some Apple Notes resources use attachment disposition inside a
+    // related group. A Content-ID distinguishes these from ordinary files.
+    const bool capture = forPreview && image && (!attachment || (inRelated && !cid.isEmpty())) &&
+                         (!headers.contains("content-id") || !cid.isEmpty());
+    const auto mime = capture ? "image/" + QByteArray(type->subtype).toLower() : QByteArray{};
     char *data = nullptr;
     gsize size = 0;
     bool nonempty = false;
     while ((state = camel_mime_parser_step(parser, &data, &size)) == CAMEL_MIME_PARSER_STATE_BODY) {
       nonempty |= size != 0;
-      if (body.present)
+      if (body.present || capture)
         body.bytes.append(data, size);
     }
     if (image && nonempty)
       ++images;
+    if (capture && nonempty)
+      body.images.append(ImagePart{{cid, mime, std::move(body.bytes)}, body.encoding});
     return state == CAMEL_MIME_PARSER_STATE_BODY_END;
   }
 };
@@ -314,7 +371,9 @@ QString identity(const QByteArray &headers) {
   return noteId(fields);
 }
 
-QJsonObject decode(const QByteArray &raw) {
+namespace {
+
+std::optional<PreviewSource> parse(const QByteArray &raw, bool forPreview) {
   if (raw.isEmpty() || raw.size() > maxMessage)
     return {};
   const auto parser = parserFor(raw);
@@ -325,15 +384,36 @@ QJsonObject decode(const QByteArray &raw) {
     return {};
   const String subject(camel_header_decode_string(headers.value("subject").constData(), "UTF-8"),
                        g_free);
-  const auto title = QString::fromUtf8(subject.get());
-  Message message{parser.get(), raw};
+  PreviewSource source;
+  source.title = QString::fromUtf8(subject.get());
+  Message message{parser.get(), raw, forPreview};
   Body body;
-  QString text;
-  if (!validTitle(title) || !message.read(state, headers, body, 0) ||
+  if (!validTitle(source.title) || !message.read(state, headers, body, 0) ||
       camel_mime_parser_step(parser.get(), nullptr, nullptr) != CAMEL_MIME_PARSER_STATE_EOF ||
-      !body.read(text) || !validContent(text))
+      !body.read(source.body, forPreview) ||
+      ((!forPreview || !body.html) && !validContent(source.body)))
     return {};
-  return {{"title", title}, {"content", text}, {"images", message.images}, {"html", body.html}};
+  source.html = body.html;
+  source.imageParts = message.images;
+  if (forPreview)
+    source.images = body.extractImages();
+  return source;
+}
+
+} // namespace
+
+QJsonObject decode(const QByteArray &raw) {
+  const auto source = parse(raw, false);
+  if (!source)
+    return {};
+  return {{"title", source->title},
+          {"content", source->body},
+          {"images", source->imageParts},
+          {"html", source->html}};
+}
+
+std::optional<PreviewSource> preview(const QByteArray &raw) {
+  return parse(raw, true);
 }
 
 QByteArray encode(const QString &uuid, const QString &title, const QString &content) {

@@ -310,7 +310,8 @@ collection. Signing in again and turning Notes back on starts a new collection.
    controlled.
 3. Confirm **Turn on Notes**. In [Notepadd](notepadd.md#use-fastmail-notes),
    open **Notes** and select the Fastmail collection. It downloads supported
-   notes for offline use. Publishing a text copy requires a separate action.
+   notes for offline use. Choose **View Original** to see formatting and
+   embedded pictures. Publishing a text copy requires a separate action.
 
 Choose **Turn off Notes…** to stop access. Replacing the incoming credential
 or removing the connection also ends the grant. An upload already sent can

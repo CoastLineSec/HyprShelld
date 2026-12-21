@@ -197,15 +197,15 @@ and Custom/WebDAV roots.
 | Field | Qualified behavior |
 | --- | --- |
 | Dependency / protocol | Qt TLS and IMAP, Camel MIME parsing and passive HTML extraction with libxml2 |
-| Operations | List and read Apple mail notes from the verified Notes folder. Explicit publication appends a new text note. Existing messages and flags are left alone. |
+| Operations | List and read Apple mail notes from the verified Notes folder. Notepadd previews formatting and embedded images from the local message. Explicit publication appends a new text note. Existing messages and flags are left alone. |
 | Credential owner / type | Online Accounts reads the tested incoming Mail app password from Secret Service. Notepadd receives only note data. |
 | Endpoint trust | Certificate and hostname verification for `imap.fastmail.com:993` over TLS 1.2 or newer. No server override in requests. |
 | Identity / scopes | Separate Notes opt-in bound to the exact account, incoming service, login and credential generation. The app password can access the entire mailbox. Browser sign-in alone is insufficient. |
 | Renewal / reconnect | Replacing the incoming grant requires new consent. Each generation has a separate local collection. |
 | Pause / removal | Turning off Notes cancels pending requests. An APPEND already submitted can complete. Keep or remove downloaded copies separately in Notepadd. |
-| Automated evidence | `note-accounts`, `accounts-client`, `qml-online-accounts-basic`, `fastmail-note-mime`, `fastmail-notes-provider`, `notepadd-sync` and `notepadd-view` |
+| Automated evidence | `note-accounts`, `accounts-client`, `qml-online-accounts-basic`, `fastmail-note-mime`, `fastmail-notes-provider`, `notepadd-sync`, `notepadd-image`, `notepadd-markup`, `notepadd-preview` and `notepadd-view` |
 | Live evidence | **Pending authorized live check** for native publication and subsequent Apple Notes display. Read-only IMAP observations confirmed sample note headers, formatting and image parts. |
-| Limits | Only UUID-bearing Apple mail notes, up to 10,000 candidates and 8 MiB per MIME record. No remote deletion, pinning, automatic merge or replay of unconfirmed uploads. |
+| Limits | Only UUID-bearing Apple mail notes, up to 10,000 candidates and 8 MiB per MIME record. Preview accepts up to 2 MiB of source text and 16 embedded image parts, with at most 8,388,608 rendered pixels across the note. No remote deletion, pinning, automatic merge or replay of unconfirmed uploads. |
 
 ### Dropbox Files
 

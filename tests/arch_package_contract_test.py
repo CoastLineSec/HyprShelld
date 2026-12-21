@@ -235,7 +235,8 @@ class ArchPackageContract(unittest.TestCase):
                       "qml-notification-center-basic", "qml-audio-osd-basic", "qml-audio-widget-basic", "qml-audio-settings-basic", "qml-playback-mixer-basic", "qml-microphone-widget-basic", "network-client", "networkd-links", "nm-wifi", "iwd-wifi", "qml-network-ip-page-basic", "network-ip-client", "networkd-profile", "nm-ip-fields", "qml-network-widget-basic", "firewall-client", "qml-firewall-settings-basic", "tray-dbus", "tray-client", "qml-system-tray-basic"):
             self.assertIn(f"|{check}|", recipe)
         for check in ("files-view", "files-model", "files-opener",
-                      "notepadd-document", "notepadd-view", "notepadd-launch"):
+                      "notepadd-document", "notepadd-view", "notepadd-launch",
+                      "notepadd-image", "notepadd-markup", "notepadd-preview"):
             self.assertIn(f"|{check}|", recipe)
         for check in ("quickshell-version", "quickshell-qt-compatibility", "quickshell-launcher-ipc",
                       "hyprland-configuration", "compositor-service",
