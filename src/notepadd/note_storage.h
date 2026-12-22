@@ -1,6 +1,7 @@
 #pragma once
 
 #include "note_library.h"
+#include "plain_text.h"
 
 #include <QStringDecoder>
 #include <QUuid>
@@ -39,13 +40,7 @@ inline bool validTitle(const QString &title)
 
 inline bool validText(const QString &text)
 {
-    if (text.size() > maxBytes || !text.isValidUtf16())
-        return false;
-    for (const auto ch : text) {
-        if (ch == QChar::ParagraphSeparator || (ch.category() == QChar::Other_Control && ch != u'\n' && ch != u'\t'))
-            return false;
-    }
-    return true;
+    return text.size() <= maxBytes && plainText(text);
 }
 
 inline QString previewOf(const QString &text)

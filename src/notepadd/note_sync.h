@@ -42,10 +42,14 @@ signals:
 
 private:
     using Note = NoteLibrary::Note;
-    struct Task { QString id, remote, etag; };
+    struct Cached { QString id, remote, etag, state, revision; };
+    struct Task { QString id, remote, etag, revision; };
     bool loadCollections();
     bool reconcile(const QJsonArray &accounts);
+    bool snapshot();
     bool plan(const QJsonArray &notes);
+    bool superseded(const Note &note);
+    void revisit(const Note &note);
     bool acceptRemote(Note remote, const QByteArray &original = {});
     bool remoteMissing();
     bool store(Note &note, bool create = false, const QByteArray &original = {});
@@ -68,6 +72,7 @@ private:
     QSet<QString> fastmail_;
     QString publishId_, publishRevision_;
     QList<QString> remaining_;
+    QList<Cached> cached_;
     QList<Task> tasks_;
     QTimer idle_, poll_;
     QString collection_, op_, notice_;

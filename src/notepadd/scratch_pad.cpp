@@ -2,6 +2,7 @@
 
 #include "files/local_filesystem.h"
 #include "files/secret_paths.h"
+#include "plain_text.h"
 #include "state_directory.h"
 
 #include <QCoreApplication>
@@ -11,6 +12,7 @@
 #include <QTemporaryFile>
 #include <QUuid>
 
+#include <algorithm>
 #include <fcntl.h>
 #include <linux/openat2.h>
 #include <sys/file.h>
@@ -26,6 +28,12 @@ constexpr auto signature = QByteArrayView("HSP1");
 constexpr qsizetype versionSize = 16;
 constexpr qsizetype checksumSize = 32;
 constexpr qsizetype headerSize = signature.size() + versionSize + checksumSize;
+
+bool supportedText(const QString &value)
+{
+    return value.isValidUtf16() && !value.contains(QChar::Null)
+        && std::none_of(value.cbegin(), value.cend(), frameMarker);
+}
 
 QString padDirectory()
 {
@@ -114,7 +122,7 @@ private:
             QStringConverter::Flag::Stateless | QStringConverter::Flag::ConvertInitialBom);
         text = decoder.decode(content);
         revision = QString::fromLatin1(token.toHex());
-        return !decoder.hasError();
+        return !decoder.hasError() && supportedText(text);
     }
 
     int fd = -1;
@@ -239,8 +247,11 @@ bool ScratchPad::sync(Action action)
     const bool staleClear = action == Action::Clear && revision_ != pad.revision;
     if (!staleClear && (action == Action::Write || action == Action::Clear)) {
         const auto value = action == Action::Clear ? QString{} : text_;
-        if (value.size() > maxText || !value.isValidUtf16() || value.toUtf8().size() > maxText
-            || value.contains(QChar::Null)) {
+        if (!supportedText(value)) {
+            setError(tr("Remove unsupported characters before saving the Scratch Pad."));
+            return false;
+        }
+        if (value.size() > maxText || value.toUtf8().size() > maxText) {
             setError(tr("The Scratch Pad holds up to 2 MiB of text. Shorten the note and retry."));
             return false;
         }

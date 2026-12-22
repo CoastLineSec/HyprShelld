@@ -1,4 +1,5 @@
 #include "find_pattern.h"
+#include "plain_text.h"
 
 #include <QCoreApplication>
 #include <QDeadlineTimer>
@@ -218,12 +219,8 @@ Replacement replace(const Query &query, const QString &replacement, int index, c
         return {{}, tr("Choose a match.")};
     if (replacement.size() > maxBytes || (query.regex && replacement.size() > maxPattern))
         return {{}, tr("Use a shorter replacement.")};
-    if (!replacement.isValidUtf16())
-        return {{}, invalidReplacement()};
-    for (const auto ch : replacement) {
-        if (ch == QChar::ParagraphSeparator || (ch.category() == QChar::Other_Control && ch != u'\t' && ch != u'\n'))
-            return {{}, invalidReplacement()};
-    }
+    if (!plainText(replacement))
+        return {{}, tr("The replacement contains unsupported characters.")};
     QList<Part> parts;
     if (query.regex) {
         if (!parse(replacement, parts))

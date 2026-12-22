@@ -628,6 +628,8 @@ private slots:
             QVERIFY(!library.create(title, "text"));
         QVERIFY(!library.create("invalid", QChar(0)));
         QVERIFY(!library.create("invalid", QChar(0xd800)));
+        for (auto marker : {QChar(0xfdd0), QChar(0xfdd1)})
+            QVERIFY(!library.create("invalid", marker));
         const auto note = library.create(QString(120, 'b'), QString(1024 * 1024, QChar(0x00e9)));
         QVERIFY(note);
         auto large = *note;

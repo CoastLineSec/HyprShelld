@@ -309,6 +309,17 @@ private slots:
         for (qsizetype length = 0; length < bytes.size(); ++length)
             QVERIFY(!other.restoreDraft(bytes.first(length)));
         QVERIFY(!other.restoreDraft(bytes + "extra"));
+        for (auto marker : {QChar(0xfdd0), QChar(0xfdd1)}) {
+            const QString text = QStringLiteral("un") + marker + QStringLiteral("ed");
+            auto legacy = bytes;
+            const auto body = text.toUtf8();
+            QCOMPARE(body.size(), 7);
+            legacy.replace(bytes.size() - body.size(), body.size(), body);
+            QVERIFY(!other.restoreDraft(legacy));
+            doc.setText(text);
+            QVERIFY(doc.draft().isEmpty());
+            QVERIFY(!doc.save());
+        }
         QVERIFY(!other.restoreDraft(QByteArray(bytes).replace(0, 1, "\xff")));
         QVERIFY(!other.restoreDraft(QByteArray(bytes).replace(bytes.size() - 1, 1, "\xff")));
         QVERIFY(!other.restoreDraft(QByteArray(TextDocument::maxDraftBytes + 1, 'x')));
@@ -341,6 +352,8 @@ private slots:
         QTest::newRow("binary controls") << QByteArray("abc\x01");
         QTest::newRow("mixed endings") << QByteArray("abc\r\ndef\n");
         QTest::newRow("bare CR") << QByteArray("abc\rdef");
+        QTest::newRow("opening frame marker") << QByteArray::fromHex("61efb79062");
+        QTest::newRow("closing frame marker") << QByteArray::fromHex("61efb79162");
         QTest::newRow("literal paragraph separator") << QStringLiteral("abc\u2029def").toUtf8();
         QTest::newRow("large") << QByteArray(2 * 1024 * 1024 + 1, 'x');
     }
@@ -363,6 +376,45 @@ private slots:
         QCOMPARE(readFile(path), data);
     }
 
+    void replacementTracksOriginalFile()
+    {
+        QTemporaryDir dir;
+        const auto path = dir.filePath("note");
+        const auto url = QUrl::fromLocalFile(path);
+        TextDocument doc;
+        doc.setText("draft");
+        QVERIFY(put(path, "old"));
+        QVERIFY(!doc.saveAs(url, true));
+        QVERIFY(doc.prepareReplacement(url));
+        doc.cancelReplacement();
+        QVERIFY(!doc.saveAs(url, true));
+        QCOMPARE(readFile(path), "old");
+
+        QVERIFY(doc.prepareReplacement(url));
+        QVERIFY(put(path, "someone else edited this"));
+        QVERIFY(!doc.saveAs(url, true));
+        QCOMPARE(readFile(path), "someone else edited this");
+        QVERIFY(doc.prepareReplacement(url));
+        QVERIFY(QFile::remove(path));
+        QVERIFY(!doc.saveAs(url, true));
+        QVERIFY(!QFileInfo::exists(path));
+
+        QVERIFY(put(path, "same length"));
+        QVERIFY(doc.prepareReplacement(url));
+        QVERIFY(QFile::rename(path, dir.filePath("moved")));
+        QVERIFY(put(path, "new version"));
+        QVERIFY(!doc.saveAs(url, true));
+        QCOMPARE(readFile(path), "new version");
+        QCOMPARE(doc.text(), "draft");
+        QVERIFY(doc.modified() && doc.fileUrl().isEmpty());
+        QVERIFY(doc.prepareReplacement(url));
+        QVERIFY(doc.saveAs(url, true));
+        QCOMPARE(readFile(path), "draft");
+        doc.setText("another change");
+        QVERIFY(doc.save());
+        QCOMPARE(readFile(path), "another change");
+    }
+
     void protectsDestination()
     {
         QTemporaryDir dir;
@@ -375,6 +427,7 @@ private slots:
         QCOMPARE(readFile(path), QByteArray("original"));
         QVERIFY(doc.modified());
         QVERIFY(doc.fileUrl().isEmpty());
+        QVERIFY(doc.prepareReplacement(url));
         QVERIFY2(doc.saveAs(url, true), qPrintable(doc.error()));
         QVERIFY(doc.error().isEmpty());
         QCOMPARE(readFile(path), QByteArray("updated"));

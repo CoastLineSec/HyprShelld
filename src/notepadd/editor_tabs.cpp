@@ -732,11 +732,6 @@ bool EditorTabs::openFile(const QUrl &url)
     return true;
 }
 
-bool EditorTabs::exists(const QUrl &url) const
-{
-    return url.isLocalFile() && QFileInfo::exists(url.toLocalFile());
-}
-
 bool EditorTabs::saveAs(const QUrl &url, bool overwrite, const QString &padRevision)
 {
     clearError();

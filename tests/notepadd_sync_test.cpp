@@ -103,6 +103,24 @@ class NotepaddSyncTest final : public QObject {
         sync->complete(call.at(0).toULongLong(), QJsonDocument(rows).toJson());
     }
 
+    void syncElsewhere(const QJsonArray &accounts, const QJsonObject &listing, const QJsonObject &newer)
+    {
+        EditorTabs second;
+        auto *client = second.noteSync();
+        QSignalSpy calls(client, &NoteSync::requested);
+        client->start();
+        const auto answer = [&](const QString &op, const QJsonDocument &response) {
+            QCOMPARE(calls.size(), 1);
+            const auto call = calls.takeFirst();
+            QCOMPARE(QJsonDocument::fromJson(call.at(3).toByteArray()).object()["op"].toString(), op);
+            client->complete(call.at(0).toULongLong(), response.toJson());
+        };
+        answer({}, QJsonDocument(accounts));
+        answer("list", QJsonDocument(listing));
+        answer("get", QJsonDocument(newer));
+        QVERIFY(!client->busy() && calls.isEmpty());
+    }
+
     void import(bool locked = false)
     {
         accounts();
@@ -148,7 +166,8 @@ private slots:
     void init()
     {
         QVERIFY(home.isValid());
-        const auto root = home.filePath(QTest::currentTestFunction());
+        const auto root = home.filePath(QString::fromLatin1(QTest::currentTestFunction()) + "-"
+                                        + QString::fromLatin1(QTest::currentDataTag()));
         for (const auto *name : {"XDG_DATA_HOME","XDG_STATE_HOME","HOME","XDG_RUNTIME_DIR"})
             QVERIFY(qputenv(name, root.toUtf8()));
         restart();
@@ -824,6 +843,87 @@ private slots:
         QVERIFY(sync->detach(key, false));
         QCOMPARE(tabs->current()->collection(), "");
         QCOMPARE(tabs->current()->text(), "pending");
+    }
+
+    void delayedNextcloudReply_data()
+    {
+        QTest::addColumn<QString>("action");
+        for (const auto name : {"get", "missing", "update", "delete"})
+            QTest::newRow(name) << QString::fromLatin1(name);
+    }
+
+    void delayedNextcloudReply()
+    {
+        QFETCH(QString, action);
+        import();
+        const auto id = firstId(library);
+        if (action == "update") {
+            tabs->current()->setText("edited");
+            QVERIFY(tabs->flushNotes());
+        } else if (action == "delete") {
+            QVERIFY(tabs->deleteNote(id, tabs->current()->noteRevision()));
+        }
+        accounts();
+        reply("list", action == "missing" ? list() : list(action == "get" ? "second" : "first"));
+        QCOMPARE(request()["op"].toString(), action == "missing" ? "get" : action);
+
+        // A second session sharing the cache has already synced a later version.
+        const QString body = action == "update" ? "edited" : "fresh";
+        syncElsewhere(enabled, list("third"), note("third", body));
+        const auto current = library->read(id);
+        QVERIFY(current && current->etag == "third");
+        if (action == "missing")
+            reply("get", {{"error", "missing"}});
+        else if (action == "delete")
+            reply("delete", {{"deleted", true}});
+        else
+            reply(action, note("second", action == "update" ? body : "stale"));
+        QVERIFY(!sync->busy() && requests->isEmpty());
+        const auto after = library->read(id);
+        QVERIFY(after);
+        QCOMPARE(after->revision, current->revision);
+        QCOMPARE(after->text, body);
+        QCOMPARE(after->etag, "third");
+        QVERIFY(after->state.isEmpty());
+        QCOMPARE(sync->status(), "Up to date");
+        if (action != "delete")
+            QCOMPARE(tabs->current()->savedNote().etag, "third");
+        accounts();
+        reply("list", list("third"));
+        QVERIFY(requests->isEmpty());
+    }
+
+    void delayedFastmailReply_data()
+    {
+        QTest::addColumn<bool>("missing");
+        QTest::newRow("late inventory") << true;
+        QTest::newRow("late message") << false;
+    }
+
+    void delayedFastmailReply()
+    {
+        QFETCH(bool, missing);
+        loadFastmail();
+        const auto id = firstId(library);
+        accounts(fastAccounts);
+        if (!missing)
+            reply("list", inventory("41:2"));
+
+        syncElsewhere(fastAccounts, inventory("41:3"), message("41:3", "New version", "New original"));
+        if (missing)
+            reply("list", list());
+        else
+            reply("get", message("41:2", "Old version", "Old original"));
+
+        QVERIFY(!sync->busy() && requests->isEmpty());
+        QCOMPARE(library->count(), 1);
+        QCOMPARE(firstId(library), id);
+        QCOMPARE(tabs->current()->text(), "New version");
+        QCOMPARE(tabs->current()->savedNote().etag, "41:3");
+        QCOMPARE(tabs->current()->collection(), key);
+        verifyOriginal(id, "New original");
+        QVERIFY(sync->select({}));
+        QCOMPARE(library->count(), 0);
     }
 
     void offlineEditsAndLateAck()

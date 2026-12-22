@@ -2155,6 +2155,39 @@ private slots:
         QCOMPARE(tabs->current()->text(), "from bar");
     }
 
+    void changedDestination_data()
+    {
+        QTest::addColumn<bool>("pad");
+        QTest::newRow("file") << false;
+        QTest::newRow("Scratch Pad") << true;
+    }
+
+    void changedDestination()
+    {
+        QFETCH(bool, pad);
+        const auto path = file("replace.txt", "old");
+        if (pad)
+            click("openScratchPad");
+        type("keep me");
+        QVERIFY(QMetaObject::invokeMethod(view, "captureFileSource"));
+        QVERIFY(QMetaObject::invokeMethod(view, "chooseDestination", Q_ARG(QUrl, path)));
+        QTRY_VERIFY(item("confirmReplace"));
+        QCOMPARE(file("replace.txt", "edited elsewhere"), path);
+        click("confirmReplace");
+        QCOMPARE(read(path), "edited elsewhere");
+        QCOMPARE(tabs->current()->text(), "keep me");
+        QVERIFY(!tabs->current()->error().isEmpty());
+        if (pad) {
+            ScratchPad widget;
+            QCOMPARE(widget.text(), "keep me");
+        } else {
+            QVERIFY(tabs->modified());
+            QVERIFY(tabs->flushRecovery());
+            restartEditor();
+            QCOMPARE(tabs->current()->text(), "keep me");
+        }
+    }
+
     void overwriteNeedsConfirmation()
     {
         const auto path = file("replace.txt", "old");

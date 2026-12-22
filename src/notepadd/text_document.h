@@ -70,6 +70,8 @@ public:
 
     Q_INVOKABLE bool open(const QUrl &url);
     Q_INVOKABLE bool save();
+    Q_INVOKABLE bool prepareReplacement(const QUrl &url);
+    Q_INVOKABLE void cancelReplacement();
     Q_INVOKABLE bool saveAs(const QUrl &url, bool overwrite = false);
     Q_INVOKABLE void newDocument();
     Q_INVOKABLE void clearError();
@@ -99,6 +101,8 @@ private:
     QUrl fileUrl_;
     QString error_;
     QList<quint64> version_;
+    QUrl replacementUrl_;
+    QList<quint64> replacementVersion_;
     bool modified_ = false;
     bool recovered_ = false;
     bool originalChanged_ = false;

@@ -1,6 +1,8 @@
 #include "text_document.h"
 
 #include "draft_store.h"
+#include "note_local_file.h"
+#include "plain_text.h"
 #include "scratch_pad.h"
 #include "files/local_filesystem.h"
 #include "files/secret_paths.h"
@@ -42,18 +44,6 @@ QString tooLarge()
 QString unsupported()
 {
     return TextDocument::tr("Choose a local file outside the Secret Folder and Notepadd storage, without symbolic links.");
-}
-
-bool plainText(const QString &text)
-{
-    if (!text.isValidUtf16())
-        return false;
-    for (const auto ch : text) {
-        if (ch == QChar::ParagraphSeparator || (ch.category() == QChar::Other_Control
-            && ch != u'\n' && ch != u'\t'))
-            return false;
-    }
-    return true;
 }
 
 QList<quint64> versionOf(const struct stat &file)
@@ -141,11 +131,21 @@ QString writeLocal(const Target &target, QByteArrayView bytes, struct stat &writ
         || ::fstatat(target.directory, temporary, &staged, AT_SYMLINK_NOFOLLOW)
         || !sameFile(written, staged) || !target.current())
         return changed();
-    if (::renameat2(target.directory, temporary, target.directory, target.name,
-                    target.exists ? 0 : RENAME_NOREPLACE))
-        return TextDocument::tr("Could not put the saved file in place. Check the destination and try again.");
+    const int folder = ::openat(target.directory, ".", O_DIRECTORY | O_CLOEXEC | O_RDONLY);
+    if (folder < 0)
+        return TextDocument::tr("Cannot sync this folder. Choose a different location.");
     output.setAutoRemove(false);
-    if (::fstat(output.handle(), &written))
+    const NoteLocalFile::Entry staging{temporary, staged};
+    const auto cleanup = qScopeGuard([&] {
+        if (staging.present(folder))
+            ::unlinkat(folder, temporary, 0);
+        ::close(folder);
+    });
+    const auto error = NoteLocalFile::publish(folder, staging, target.name, target.exists ? &target.initial : nullptr);
+    if (!error.isEmpty())
+        return error;
+    const NoteLocalFile::Entry published{target.name, staged};
+    if (::fstat(output.handle(), &written) || !published.present(folder))
         return TextDocument::tr("The file was written, but the saved version could not be verified.");
     return {};
 }
@@ -219,8 +219,7 @@ QString TextDocument::replacementError(const QString &value) const
 {
     if (lockedNote())
         return tr("This note is read-only.");
-    // QTextCursor treats these two noncharacters as internal frame markers.
-    if (!plainText(value) || value.contains(QChar(0xfdd0)) || value.contains(QChar(0xfdd1)))
+    if (!plainText(value))
         return tr("The replacement contains unsupported characters.");
     // A replacement must still fit when the original file encoding is restored.
     auto bytes = value.toUtf8().size();
@@ -448,16 +447,38 @@ bool TextDocument::open(const QUrl &url)
     return true;
 }
 
+bool TextDocument::prepareReplacement(const QUrl &url)
+{
+    cancelReplacement();
+    const Target target(url);
+    if (!target.valid || !target.exists || url == fileUrl_)
+        return false;
+    replacementUrl_ = url;
+    replacementVersion_ = versionOf(target.initial);
+    return true;
+}
+
+void TextDocument::cancelReplacement()
+{
+    replacementUrl_.clear();
+    replacementVersion_.clear();
+}
+
 bool TextDocument::save()
 {
     if (fileUrl_.isEmpty())
         return fail(tr("Choose a file name with Save As."));
-    return saveAs(fileUrl_, true);
+    return saveAs(fileUrl_);
 }
 
 bool TextDocument::saveAs(const QUrl &url, bool overwrite)
 {
     const Target target(url);
+    const bool confirmed = overwrite && url == replacementUrl_ && target.exists
+        && replacementVersion_ == versionOf(target.initial);
+    cancelReplacement();
+    if (overwrite && !confirmed)
+        return fail(tr("The destination changed. Review it and choose Save As again."));
     if (!target.valid)
         return fail(unsupported());
     // A second path to the same file must not bypass the revision check.

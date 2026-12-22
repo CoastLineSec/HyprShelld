@@ -27,6 +27,8 @@ private slots:
         query = {"aaaaa", "aa"};
         QCOMPARE(search(query, running).matches, QList<QPoint>({{0,2}, {2,4}}));
         QCOMPARE(replace(query, "aaa", -1, running).text, "aaaaaaa");
+        for (auto marker : {QChar(0xfdd0), QChar(0xfdd1)})
+            QVERIFY(!replace(query, marker, -1, running).error.isEmpty());
     }
 
     void wordEdgesAndUnicode()

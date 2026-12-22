@@ -3,7 +3,7 @@ pkg_check_modules(MD4C REQUIRED IMPORTED_TARGET md4c>=0.5)
 pkg_check_modules(PCRE2_16 REQUIRED IMPORTED_TARGET GLOBAL libpcre2-16>=10.47)
 
 qt_add_library(hyprshelld-notepadd-core STATIC
-    text_document.cpp text_document.h editor_tabs.cpp editor_tabs.h
+    text_document.cpp text_document.h plain_text.h editor_tabs.cpp editor_tabs.h
     editor_spelling.cpp editor_spelling.h editor_spacing.cpp editor_spacing.h
     editor_find.cpp editor_find.h find_pattern.cpp find_pattern.h
     markdown.cpp markdown.h

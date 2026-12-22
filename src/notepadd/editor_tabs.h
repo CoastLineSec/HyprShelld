@@ -102,7 +102,6 @@ public:
     Q_INVOKABLE bool openFile(const QUrl &url);
     Q_INVOKABLE bool closeTab(int index, bool discard = false);
     Q_INVOKABLE bool saveAs(const QUrl &url, bool overwrite, const QString &padRevision = {});
-    Q_INVOKABLE bool exists(const QUrl &url) const;
     Q_INVOKABLE void clearError();
     Q_INVOKABLE void updateText(int index, QObject *source);
     Q_INVOKABLE QPoint cursorLocation(QObject *source, int position) const;

@@ -225,6 +225,7 @@ FocusScope {
     }
 
     function cancelClose() {
+        saveSource?.document?.cancelReplacement();
         saveSource = null;
         closeMode = EditorView.None;
         Qt.callLater(focusEditor);
@@ -264,7 +265,7 @@ FocusScope {
 
     function chooseDestination(url: url) {
         destination = url;
-        if (tabs.exists(url) && url.toString() !== note.fileUrl.toString())
+        if (note.prepareReplacement(url))
             replace.open();
         else
             saveFile(false);
@@ -274,6 +275,7 @@ FocusScope {
         const source = saveSource;
         saveSource = null;
         if (!source || note !== source.document || (!pad && note.text !== source.text)) {
+            source?.document?.cancelReplacement();
             saveWarning = qsTr("The source changed. Review the note and choose Save As again.");
             cancelClose();
             return;

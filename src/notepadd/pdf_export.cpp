@@ -22,23 +22,6 @@ struct Destination {
     struct stat original{};
 };
 
-namespace {
-
-bool unchanged(int folder, const QByteArray &name, const struct stat &expected, bool exchanged = false)
-{
-    struct stat now{};
-    if (::fstatat(folder, name, &now, AT_SYMLINK_NOFOLLOW))
-        return false;
-    // Exchanging names changes ctime even when the contents stayed the same.
-    return NoteLocalFile::same(now, expected) && now.st_size == expected.st_size
-        && now.st_nlink == expected.st_nlink && now.st_mode == expected.st_mode
-        && now.st_mtim.tv_sec == expected.st_mtim.tv_sec && now.st_mtim.tv_nsec == expected.st_mtim.tv_nsec
-        && (exchanged || (now.st_ctim.tv_sec == expected.st_ctim.tv_sec
-                          && now.st_ctim.tv_nsec == expected.st_ctim.tv_nsec));
-}
-
-} // namespace
-
 Target inspect(const QUrl &file, const QList<QUrl> &sources, QString &error)
 {
     error = NoteLibrary::tr("Choose a local PDF outside the Secret Folder and Notepadd storage, without symbolic links.");
@@ -101,7 +84,7 @@ bool save(const Target &target, const QByteArray &pdf, bool overwrite, QString &
     const auto parent = target.url.adjusted(QUrl::RemoveFilename);
     const auto current = [&] {
         return NoteLocalFile::stillSelected(parent, folder) && NoteLocalFile::allowed(target.url.toLocalFile())
-            && (!target.exists || unchanged(folder, dest.name, dest.original));
+            && (!target.exists || NoteLocalFile::unchanged(folder, dest.name, dest.original));
     };
     if (target.exists != bool(dest.original.st_mode) || !current())
         return false;
@@ -120,42 +103,10 @@ bool save(const Target &target, const QByteArray &pdf, bool overwrite, QString &
         error = failed;
         return false;
     }
-    if (!current() || !staging.present(folder))
+    if (!current())
         return false;
-    if (!target.exists) {
-        if (::renameat2(folder, staging.name, folder, dest.name, RENAME_NOREPLACE)) {
-            if (errno != EEXIST)
-                error = failed;
-            return false;
-        }
-    } else {
-        // Preserve the actual occupant until we know the confirmed version was exchanged.
-        const auto exchange = [&] { return ::renameat2(folder, staging.name, folder, dest.name, RENAME_EXCHANGE); };
-        if (exchange()) {
-            error = failed;
-            return false;
-        }
-        if (!unchanged(folder, staging.name, dest.original, true)) {
-            const NoteLocalFile::Entry published{dest.name, staging.created};
-            if (!published.present(folder) || exchange()) {
-                error = NoteLibrary::tr("The destination changed. Check the folder for a recovery copy named %1.")
-                            .arg(QString::fromLatin1(staging.name));
-            }
-            return false;
-        }
-        if (::unlinkat(folder, staging.name, 0)) {
-            error = NoteLibrary::tr("The PDF was saved. The previous file remains in the folder as %1.")
-                        .arg(QString::fromLatin1(staging.name));
-            return false;
-        }
-    }
-    cleanup.dismiss();
-    if (::fsync(folder)) {
-        error = NoteLibrary::tr("The PDF was saved but could not be synced to disk.");
-        return false;
-    }
-    error.clear();
-    return true;
+    error = NoteLocalFile::publish(folder, staging, dest.name, target.exists ? &dest.original : nullptr);
+    return error.isEmpty();
 }
 
 } // namespace HyprShelld::PdfExport

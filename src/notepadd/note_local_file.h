@@ -9,6 +9,8 @@
 #include <QFile>
 #include <QScopeGuard>
 
+#include <cerrno>
+#include <cstdio>
 #include <fcntl.h>
 #include <linux/openat2.h>
 #include <sys/stat.h>
@@ -78,6 +80,52 @@ struct Entry {
         return !::fstatat(folder, name.constData(), &st, AT_SYMLINK_NOFOLLOW) && same(st, created);
     }
 };
+
+inline bool unchanged(int folder, const QByteArray &name, const struct stat &expected, bool exchanged = false)
+{
+    struct stat now{};
+    if (::fstatat(folder, name, &now, AT_SYMLINK_NOFOLLOW))
+        return false;
+    // Exchanging names changes ctime even when the contents stayed the same.
+    return same(now, expected) && now.st_size == expected.st_size
+        && now.st_nlink == expected.st_nlink && now.st_mode == expected.st_mode
+        && now.st_mtim.tv_sec == expected.st_mtim.tv_sec && now.st_mtim.tv_nsec == expected.st_mtim.tv_nsec
+        && (exchanged || (now.st_ctim.tv_sec == expected.st_ctim.tv_sec
+                          && now.st_ctim.tv_nsec == expected.st_ctim.tv_nsec));
+}
+
+// Publish the staged file only over the confirmed version. If a different
+// file wins the race, put it back and keep any unverified occupant intact.
+inline QString publish(int folder, const Entry &staged, const QByteArray &name, const struct stat *original)
+{
+    const auto changed = NoteLibrary::tr("The destination changed. Choose the file again.");
+    const auto failed = NoteLibrary::tr("Could not save the file. Check permissions and available space.");
+    if (!staged.present(folder))
+        return changed;
+    if (!original) {
+        if (::renameat2(folder, staged.name, folder, name, RENAME_NOREPLACE))
+            return errno == EEXIST ? changed : failed;
+    } else {
+        if (!unchanged(folder, name, *original))
+            return changed;
+        const auto exchange = [&] { return ::renameat2(folder, staged.name, folder, name, RENAME_EXCHANGE); };
+        if (exchange())
+            return failed;
+        if (!unchanged(folder, staged.name, *original, true)) {
+            const Entry published{name, staged.created};
+            if (!published.present(folder) || exchange())
+                return NoteLibrary::tr("The destination changed. Check the folder for a recovery copy named %1.")
+                    .arg(QString::fromLatin1(staged.name));
+            return changed;
+        }
+        if (::unlinkat(folder, staged.name, 0))
+            return NoteLibrary::tr("The file was saved. The previous file remains in the folder as %1.")
+                .arg(QString::fromLatin1(staged.name));
+    }
+    if (::fsync(folder))
+        return NoteLibrary::tr("The file was written but could not be synced to disk.");
+    return {};
+}
 
 inline bool writePrivate(int folder, Entry &entry, const QByteArray &bytes)
 {

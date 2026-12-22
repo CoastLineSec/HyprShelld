@@ -707,7 +707,10 @@ If the text changes while previewing, reopen the preview. For output over
 **Save** asks for a destination the first time you save a new tab.
 **Save As…** writes a copy and switches the tab to that location. Confirm
 before replacing an existing file. If another tab already has that file
-open, choose a different destination.
+open, choose a different destination. If the destination changed or was
+removed while the confirmation was open, Notepadd leaves your edits in
+the tab and asks you to review the destination again. This also applies
+when you save the Scratch Pad.
 
 If another program changed or removed the original file, your edits stay
 in the tab. Use **Save As…** to keep them in a separate file, then close
@@ -757,6 +760,8 @@ For sensitive work, turn off recovery before typing.
 Use local UTF-8 text files up to 2 MiB with either LF or CRLF line endings.
 Saving preserves the original line endings, final newline and UTF-8 signature
 when present. Files with mixed line endings, binary characters, or other
-encodings cannot be opened. Symbolic links, network locations and the Files
+encodings cannot be opened. The editor also rejects the reserved text frame
+markers U+FDD0 and U+FDD1 to prevent them from becoming line breaks.
+Symbolic links, network locations and the Files
 Secret Folder are excluded. Use **Save As…** for read-only files and files
 with multiple hard links.

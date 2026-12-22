@@ -7,6 +7,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 
+#include <utility>
+
 namespace HyprShelld {
 using namespace NoteStorage;
 namespace {
@@ -82,6 +84,7 @@ void NoteSync::invalidate()
     accounts_.clear();
     publishId_.clear();
     messages_.clear();
+    cached_.clear();
     tasks_.clear();
     remaining_.clear();
     sent_ = {};
@@ -227,6 +230,7 @@ void NoteSync::dispatch(const QJsonObject &request)
 
 void NoteSync::nextAccount()
 {
+    cached_.clear();
     tasks_.clear();
     sent_ = {};
     if (remaining_.isEmpty()) {
@@ -240,6 +244,8 @@ void NoteSync::nextAccount()
     }
     collection_ = remaining_.takeFirst();
     emit statusChanged();
+    if (!snapshot())
+        return finish(unavailable());
     dispatch({{"op", "list"}});
 }
 
@@ -248,6 +254,19 @@ void NoteSync::finish(const QString &error)
     if (!error.isEmpty())
         messages_.insert(collection_, error);
     nextAccount();
+}
+
+bool NoteSync::snapshot()
+{
+    // Pair each listing with the revisions present when we requested it.
+    // In particular, a late Fastmail listing cannot declare a newer copy missing.
+    Statement rows(library_.db_, "SELECT id,remote,etag,state,revision FROM notes WHERE collection=?");
+    if (!rows.bind(1, collection_))
+        return false;
+    int status;
+    while ((status = sqlite3_step(rows.sql)) == SQLITE_ROW)
+        cached_.append({rows.text(0), rows.text(1), rows.text(2), rows.text(3), rows.text(4)});
+    return status == SQLITE_DONE;
 }
 
 bool NoteSync::plan(const QJsonArray &rows)
@@ -266,36 +285,44 @@ bool NoteSync::plan(const QJsonArray &rows)
     if (fastmail()) {
         // A surviving duplicate can become the first UID for its UUID. Match
         // its exact mailbox revision before assigning a new primary record.
-        Statement duplicates(library_.db_, "SELECT remote,etag FROM notes WHERE collection=? AND length(remote)>36");
-        if (!duplicates.bind(1, collection_))
-            return false;
-        int rc;
-        while ((rc = sqlite3_step(duplicates.sql)) == SQLITE_ROW) {
-            const auto id = duplicates.text(0), tag = duplicates.text(1);
-            const auto primary = id.left(36);
-            if (validFastmail(id, tag) && remote.value(primary) == tag)
-                remote.insert(id, remote.take(primary));
+        for (const auto &note : std::as_const(cached_)) {
+            const auto primary = note.remote.left(36);
+            if (note.remote.size() > 36 && validFastmail(note.remote, note.etag) && remote.value(primary) == note.etag)
+                remote.insert(note.remote, remote.take(primary));
         }
-        if (rc != SQLITE_DONE)
-            return false;
     }
-    Statement cached(library_.db_, "SELECT id,remote,etag,state FROM notes WHERE collection=?");
-    if (!cached.bind(1, collection_))
-        return false;
-    int status;
-    while ((status = sqlite3_step(cached.sql)) == SQLITE_ROW) {
-        const auto id = cached.text(0), server = cached.text(1), tag = cached.text(2), state = cached.text(3);
-        if (state == "uncertain" && !(fastmail() && remote.contains(server))) {
+    for (const auto &note : std::as_const(cached_)) {
+        if (note.state == "uncertain" && !(fastmail() && remote.contains(note.remote))) {
             messages_[collection_] = problem("uncertain");
             continue;
         }
-        const auto current = remote.take(server);
-        if (!state.isEmpty() || current != tag)
-            tasks_.append({id, server, current});
+        const auto current = remote.take(note.remote);
+        if (!note.state.isEmpty() || current != note.etag)
+            tasks_.append({note.id, note.remote, current, note.revision});
     }
+    cached_.clear();
     for (const auto &[id, tag] : remote.asKeyValueRange())
-        tasks_.append({{}, id, tag});
-    return status == SQLITE_DONE;
+        tasks_.append({{}, id, tag, {}});
+    return true;
+}
+
+void NoteSync::revisit(const Note &note)
+{
+    repeat_ = true;
+    if (auto *doc = tabs_.noteTab(note.id); doc && !doc->modified() && note.state != "deleting")
+        doc->acceptNote(note);
+}
+
+bool NoteSync::superseded(const Note &note)
+{
+    // A user edit on the same base still needs conflict or upload handling.
+    // A different base, or a revision already accepted by another session,
+    // makes this reply obsolete.
+    if (note.etag == sent_.etag && (note.revision == sent_.revision
+        || (op_ != "delete" && !note.state.isEmpty())))
+        return false;
+    revisit(note);
+    return true;
 }
 
 void NoteSync::advance()
@@ -308,6 +335,10 @@ void NoteSync::advance()
             if (!current || current->collection != collection_ || current->remote != task_.remote
                 || (current->state == "uncertain" && !fastmail()))
                 continue;
+            if (current->revision != task_.revision) {
+                revisit(*current);
+                continue;
+            }
             sent_ = *current;
         }
         if (fastmail()) {
@@ -489,6 +520,8 @@ bool NoteSync::remoteMissing()
     auto local = library_.read(task_.id);
     if (!local || local->collection != collection_ || local->remote != task_.remote)
         return false;
+    if (superseded(*local))
+        return true;
     if (local->state == "queued") {
         if (!keep(*local, false))
             return false;
@@ -508,6 +541,8 @@ bool NoteSync::acceptRemote(Note remote, const QByteArray &original)
     auto local = library_.read(task_.id);
     if (!local || local->collection != collection_ || local->remote != task_.remote)
         return false;
+    if (superseded(*local))
+        return true;
     if (op_ == "create" || op_ == "update") {
         if (local->revision != sent_.revision) {
             // A newer edit (or deletion) arrived during the upload. Attach
@@ -585,6 +620,7 @@ void NoteSync::complete(quint64 token, const QByteArray &reply)
             local->state.clear();
             if (!store(*local) || (library_.collection() == collection_ && !library_.refresh()))
                 return finish(unavailable());
+            sent_ = *local;
             warn(tr("Nextcloud refused deletion. The note was restored."));
         }
         dispatch({{"op", "get"}, {"id", task_.remote}});
@@ -604,7 +640,7 @@ void NoteSync::complete(quint64 token, const QByteArray &reply)
         if (error != "invalid")
             return finish(problem(error));
     } else if (op_ == "delete") {
-        ok = response["deleted"].toBool() && erase(sent_);
+        ok = response["deleted"].toBool() && remoteMissing();
     } else {
         const auto row = response["note"].toObject();
         Note note;

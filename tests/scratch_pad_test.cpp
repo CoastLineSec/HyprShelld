@@ -141,6 +141,26 @@ private slots:
         QVERIFY(data.readAll().endsWith("savex"));
     }
 
+    void rejectsFrameMarkersWithoutChangingSavedPad()
+    {
+        ScratchPad pad;
+        pad.edit(sample);
+        QVERIFY(pad.flush());
+        const auto revision = pad.revision();
+        for (auto marker : {QChar(0xfdd0), QChar(0xfdd1)}) {
+            pad.edit(sample + marker);
+            QVERIFY(!pad.flush());
+            QVERIFY(pad.pending());
+            QVERIFY(!pad.error().isEmpty());
+            ScratchPad other;
+            QCOMPARE(other.revision(), revision);
+            QCOMPARE(other.text(), sample);
+        }
+        pad.reload();
+        QCOMPARE(pad.text(), sample);
+        QVERIFY(!pad.pending());
+    }
+
     void sizeLimitAndDelayedWriteOnClose()
     {
         {
