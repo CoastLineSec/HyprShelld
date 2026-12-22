@@ -10,6 +10,7 @@
 #include <QTextBlock>
 #include <QTextDocument>
 #include <QTextLayout>
+#include <QTextList>
 
 #include <limits>
 #include <optional>
@@ -199,19 +200,86 @@ private:
                 QTextCursor(block).mergeBlockFormat(format);
         }
         doc.setLayoutEnabled(true);
-        const int count = doc.pageCount();
-        if (count > maxPages) {
-            error = tr("This document exceeds %1 pages. Try a smaller selection.").arg(maxPages);
+        if (!splitPages(doc, error))
             return 0;
-        }
         if (doc.size().width() > pdf_.width() + 1) {
             error = tr("Some content is too wide for this page. Try landscape or smaller margins.");
             return 0;
         }
-        return count;
+        // Hide blocks on adjacent sheets while painting. Clipping alone can
+        // still emit text outside the print area in a PDF.
+        const int count = doc.pageCount();
+        sheets_.resize(count);
+        for (auto block = doc.begin(); block.isValid(); block = block.next()) {
+            auto *layout = block.layout();
+            if (!layout->lineCount())
+                continue;
+            const auto y = doc.documentLayout()->blockBoundingRect(block).top()
+                + layout->lineAt(0).rect().center().y();
+            sheets_[qBound(0, int(y / doc.pageSize().height()), count - 1)].append(block);
+            block.setVisible(false);
+        }
+        // A trailing paragraph margin can alone push Qt's document
+        // height onto one more sheet.
+        while (sheets_.size() > 1 && sheets_.last().isEmpty())
+            sheets_.removeLast();
+        return sheets_.size();
     }
 
-    int drawMarkdown(QPainter &painter, int count) const
+    bool splitPages(QTextDocument &doc, QString &error) const
+    {
+        // Qt draws adjacent lines outside the paper clip when one block spans
+        // sheets. Some PDF readers copy that hidden text. Split only the
+        // print document, at the visual line breaks Qt has already chosen.
+        for (int pass = 0; ; ++pass) {
+            if (doc.pageCount() > maxPages) {
+                error = tr("This document exceeds %1 pages. Try a smaller selection.").arg(maxPages);
+                return false;
+            }
+            QList<int> breaks;
+            for (auto block = doc.begin(); block.isValid(); block = block.next()) {
+                if (cancel_.load())
+                    return false;
+                const auto *layout = block.layout();
+                if (layout->lineCount() < 2)
+                    continue;
+                const auto top = doc.documentLayout()->blockBoundingRect(block).top();
+                const auto sheet = [&](int i) {
+                    return int((top + layout->lineAt(i).y()) / doc.pageSize().height());
+                };
+                for (int i = 1; i < layout->lineCount(); ++i)
+                    if (sheet(i) > sheet(i - 1) && layout->lineAt(i).textStart() > 0)
+                        breaks.append(block.position() + layout->lineAt(i).textStart());
+            }
+            if (breaks.isEmpty())
+                return true;
+            // Table and list layout can move following blocks. Bound reflow.
+            if (pass == 4) {
+                error = tr("Could not fit the formatted text. Try changing the paper size or print the source.");
+                return false;
+            }
+            doc.setLayoutEnabled(false);
+            QTextCursor cursor(&doc);
+            cursor.beginEditBlock();
+            for (auto it = breaks.crbegin(); it != breaks.crend(); ++it) {
+                cursor.setPosition(*it);
+                auto before = cursor.blockFormat();
+                auto after = before;
+                before.setBottomMargin(0);
+                after.setTopMargin(0);
+                if (auto *list = cursor.currentList()) {
+                    after.setObjectIndex(-1);
+                    after.setIndent(list->format().indent());
+                }
+                cursor.setBlockFormat(before);
+                cursor.insertBlock(after);
+            }
+            cursor.endEditBlock();
+            doc.setLayoutEnabled(true);
+        }
+    }
+
+    int drawMarkdown(QPainter &painter, int count)
     {
         QAbstractTextDocumentLayout::PaintContext context;
         context.palette.setColor(QPalette::Text, ink);
@@ -224,7 +292,11 @@ private:
             painter.save();
             painter.translate(0, top_ - context.clip.top());
             painter.setClipRect(context.clip);
+            for (auto &block : sheets_[i])
+                block.setVisible(true);
             markdown_->documentLayout()->draw(&painter, context);
+            for (auto &block : sheets_[i])
+                block.setVisible(false);
             painter.restore();
         }
         return count;
@@ -265,6 +337,7 @@ private:
     QFont font_, label_{"sans-serif"}, numbers_{"monospace"};
     QTextOption options_;
     std::optional<PrintDocument> markdown_;
+    QList<QList<QTextBlock>> sheets_;
     qreal top_, bottom_, gutter_ = 0;
 };
 

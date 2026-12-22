@@ -192,7 +192,47 @@ private slots:
                                      "Stop79", "First marker", "Last marker"})
             QVERIFY2(combined.contains(expected), expected);
         QCOMPARE(combined.count("Point"), 80);
+        QCOMPARE(combined.count(u'x'), 13009);
         QVERIFY(render(job, true, error).isEmpty());
+    }
+
+    void splitBlocks_data()
+    {
+        QTest::addColumn<QString>("markup");
+        QTest::newRow("paragraph") << QString("<p><b>%1</b></p>");
+        QTest::newRow("list") << QString("<ol><li>%1</li><li>End</li></ol>");
+        QTest::newRow("code") << QString("<pre style='white-space:pre-wrap'>%1</pre>");
+        QTest::newRow("table") << QString("<table width='100%' border='1'><tr><td>%1</td><td>June</td></tr></table>");
+    }
+
+    void splitBlocks()
+    {
+        QFETCH(QString, markup);
+        auto job = sample();
+        job.size = 30;
+        job.spacing = 172;
+        job.markdownHtml = "<p>Start</p>" + markup.arg(QString(8138, u'x')) + "<p>Finish</p>";
+        QString error;
+        const auto pdf = render(job, false, error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        std::unique_ptr<poppler::document> doc(poppler::document::load_from_raw_data(pdf.data(), pdf.size()));
+        QVERIFY(doc && doc->pages() >= 3);
+        QString all;
+        for (int i = 0; i < doc->pages(); ++i) {
+            std::unique_ptr<poppler::page> sheet(doc->create_page(i));
+            QVERIFY(sheet);
+            const auto body = text(*sheet);
+            QVERIFY(body.contains(job.header) && body.contains(job.footer));
+            QVERIFY(body.contains('x') || body.contains("Finish") || body.contains("End"));
+            all += body;
+        }
+        QCOMPARE(all.count(u'x'), 8138);
+        QCOMPARE(all.count("Start"), 1);
+        QCOMPARE(all.count("Finish"), 1);
+        if (markup.contains("<ol>")) {
+            QCOMPARE(all.count("1."), 1);
+            QCOMPARE(all.count("2."), 1);
+        }
     }
 
     void cancellationAndLimits()
