@@ -6,6 +6,7 @@
 #include "note_backup.h"
 #include "note_history.h"
 #include "editor_find.h"
+#include "editor_spelling.h"
 #include "editor_statistics.h"
 
 #include <QAbstractListModel>
@@ -25,6 +26,7 @@ class EditorTabs final : public QAbstractListModel {
     Q_PROPERTY(NoteBackup *backup READ backup CONSTANT)
     Q_PROPERTY(NoteHistory *history READ history CONSTANT)
     Q_PROPERTY(EditorFind *finder READ finder CONSTANT)
+    Q_PROPERTY(EditorSpelling *spelling READ spelling CONSTANT)
     Q_PROPERTY(EditorStatistics *statistics READ statistics CONSTANT)
     Q_PROPERTY(QVariantMap statisticsPreferences READ statisticsPreferences NOTIFY statisticsPreferencesChanged)
     Q_PROPERTY(bool modified READ modified NOTIFY modifiedChanged)
@@ -72,6 +74,7 @@ public:
     NoteBackup *backup() { return &backup_; }
     NoteHistory *history() { return &history_; }
     EditorFind *finder() { return &finder_; }
+    EditorSpelling *spelling() { return &spelling_; }
     EditorStatistics *statistics() { return &statistics_; }
     QVariantMap statisticsPreferences() const;
     Q_INVOKABLE bool setStatisticsPreferences(bool words, bool characters, bool lines,
@@ -105,6 +108,7 @@ signals:
 
 private:
     friend class NoteSync;
+    friend class EditorSpelling;
     friend class NoteBackup;
     friend class NoteHistory;
     friend class LocalNoteImages;
@@ -133,6 +137,7 @@ private:
     NoteBackup backup_{*this};
     NoteHistory history_{*this};
     EditorFind finder_{*this};
+    EditorSpelling spelling_{*this};
     EditorStatistics statistics_;
     StatisticsPreferences indicators_;
     QSet<TextDocument *> dirtyNotes_;

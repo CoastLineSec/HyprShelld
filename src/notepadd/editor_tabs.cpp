@@ -52,6 +52,7 @@ bool EditorTabs::openStore()
     qint64 selected = 0;
     if (!store_.open(records, recoveryEnabled_, selected))
         return reportRecovery(tr("Cannot open private draft storage. Check permissions or close another session, then retry."));
+    spelling_.load(store_.spellingPreferences());
     indicators_ = store_.statisticsPreferences();
     emit statisticsPreferencesChanged();
     code_ = store_.codePreferences();
@@ -256,6 +257,8 @@ int EditorTabs::nextModified(int start) const
 
 void EditorTabs::updateText(int index, QObject *source)
 {
+    if (spelling_.formatting())
+        return;
     auto *doc = document(source);
     auto *note = documents_.value(index);
     if (!note || !doc)

@@ -252,6 +252,97 @@ private slots:
         QVERIFY(doc.firstBlock().layout()->formats().isEmpty());
     }
 
+    void spellingAndFindAreIndependent()
+    {
+        QTextDocument doc;
+        const QString source = QStringLiteral("🌲 trale\nsecond trale");
+        doc.setPlainText(source);
+        QTextCursor cursor(&doc);
+        cursor.insertText("!");
+        doc.undo();
+        doc.setModified(false);
+        cursor.setPosition(8);
+        cursor.setPosition(3, QTextCursor::KeepAnchor);
+        const int last = source.lastIndexOf("trale");
+        const QList<QPoint> mistakes{{3, 8}, {last, last + 5}};
+        const QColor tint(38, 133, 255, 88);
+        CodeHighlighter::showSpelling(&doc, mistakes, Qt::red);
+        CodeHighlighter::showMatches(&doc, {{4, 6}, {last - 2, last + 3}}, tint);
+        QCOMPARE(doc.findChildren<CodeHighlighter *>().size(), 1);
+        for (int i = 0; i < source.size(); ++i) {
+            const auto format = formatAt(doc, i);
+            const bool underlined = (i >= 3 && i < 8) || i >= last;
+            QCOMPARE(format.fontUnderline(), underlined);
+            if (underlined)
+                QCOMPARE(format.underlineColor(), QColor(Qt::red));
+            if ((i >= 4 && i < 6) || (i >= last - 2 && i < last + 3))
+                QCOMPARE(format.background().color(), tint);
+            else
+                QCOMPARE(format.background().style(), Qt::NoBrush);
+        }
+        CodeHighlighter::showSpelling(&doc, mistakes, Qt::magenta);
+        QCOMPARE(formatAt(doc, 4).underlineColor(), QColor(Qt::magenta));
+        QCOMPARE(formatAt(doc, 4).background().color(), tint);
+        QSignalSpy changes(&doc, &QTextDocument::contentsChanged);
+        CodeHighlighter::showSpelling(&doc, mistakes, Qt::magenta);
+        QCOMPARE(changes.size(), 0);
+        CodeHighlighter::showMatches(&doc, {}, {});
+        QCOMPARE(formatAt(doc, 4).background().style(), Qt::NoBrush);
+        QVERIFY(formatAt(doc, 4).fontUnderline());
+        CodeHighlighter::showMatches(&doc, {{4, 6}}, tint);
+        CodeHighlighter::showSpelling(&doc, {}, {});
+        QVERIFY(!formatAt(doc, 4).fontUnderline());
+        QCOMPARE(formatAt(doc, 4).background().color(), tint);
+        CodeHighlighter::showMatches(&doc, {}, {});
+        QVERIFY(!doc.findChild<CodeHighlighter *>());
+        QCOMPARE(cursor.position(), 3);
+        QCOMPARE(cursor.selectedText(), "trale");
+        QCOMPARE(doc.toPlainText(), source);
+        QVERIFY(!doc.isModified());
+        QVERIFY(!doc.isUndoAvailable());
+        QVERIFY(doc.isRedoAvailable());
+        doc.redo();
+        QCOMPARE(doc.toPlainText(), "!" + source);
+    }
+
+    void spellingAcrossEditsAndCodeMode()
+    {
+        QTextDocument doc;
+        const QString source = QStringLiteral("def f():\n    return 'trale ()'\n");
+        doc.setPlainText(source);
+        const int start = source.indexOf("trale");
+        const int bracket = source.indexOf(u'(');
+        auto *syntax = new CodeHighlighter(&doc);
+        QCOMPARE(syntax->configure({}, "Python", true), "Python");
+        const auto token = formatAt(doc, start);
+        syntax->setCursorPosition(bracket);
+        CodeHighlighter::showSpelling(&doc, {{start, start + 5}}, Qt::red);
+        QCOMPARE(formatAt(doc, start).foreground(), token.foreground());
+        QVERIFY(formatAt(doc, start).hasProperty(QTextFormat::UserProperty));
+        QVERIFY(formatAt(doc, start).fontUnderline());
+        QVERIFY(formatAt(doc, bracket).fontUnderline());
+        syntax->setCursorPosition(source.lastIndexOf(u'('));
+        QVERIFY(!formatAt(doc, source.lastIndexOf(u'(')).fontUnderline());
+        CodeHighlighter::disableSyntax(&doc);
+        QVERIFY(formatAt(doc, start).fontUnderline());
+        QCOMPARE(formatAt(doc, start).foreground().style(), Qt::NoBrush);
+        QTextCursor cursor(&doc);
+        cursor.insertText("header\n");
+        CodeHighlighter::showMatches(&doc, {{0, 6}}, Qt::cyan);
+        CodeHighlighter::showSpelling(&doc, {{start + 7, start + 12}}, Qt::red);
+        QVERIFY(!formatAt(doc, start).fontUnderline());
+        QVERIFY(formatAt(doc, start + 7).fontUnderline());
+        doc.undo();
+        CodeHighlighter::showSpelling(&doc, {{start, start + 5}}, Qt::red);
+        CodeHighlighter::showMatches(&doc, {}, {});
+        QVERIFY(formatAt(doc, start).fontUnderline());
+        QVERIFY(!formatAt(doc, start + 7).fontUnderline());
+        CodeHighlighter::showSpelling(&doc, {}, {});
+        QVERIFY(!doc.findChild<CodeHighlighter *>());
+        QCOMPARE(doc.toPlainText(), source);
+        QVERIFY(!doc.isUndoAvailable());
+    }
+
     void malformedAndLongInput()
     {
         QTextDocument doc;

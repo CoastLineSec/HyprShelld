@@ -28,6 +28,13 @@ struct StatisticsPreferences {
     bool operator==(const StatisticsPreferences &) const = default;
 };
 
+struct SpellingPreferences {
+    bool enabled = true;
+    bool codeMode = false;
+    QString language; // Empty selects a dictionary automatically.
+    bool operator==(const SpellingPreferences &) const = default;
+};
+
 // One writer per local user, even if two graphical sessions are running.
 class DraftStore final {
 public:
@@ -45,6 +52,8 @@ public:
     bool setCodePreferences(CodePreferences prefs);
     StatisticsPreferences statisticsPreferences() const;
     bool setStatisticsPreferences(StatisticsPreferences prefs);
+    SpellingPreferences spellingPreferences() const;
+    bool setSpellingPreferences(const SpellingPreferences &prefs);
     // Empty values retire individual drafts. Disabling removes all copies
     // in the same transaction as the preference change.
     bool commit(const Records &changes, bool enabled, qint64 selected);

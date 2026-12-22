@@ -15,6 +15,7 @@ public:
     explicit CodeHighlighter(QTextDocument *document);
     static constexpr int maxHighlights = 5000;
     static void showMatches(QTextDocument *document, const QList<QPoint> &matches, const QColor &background);
+    static void showSpelling(QTextDocument *document, const QList<QPoint> &ranges, const QColor &color);
     static void disableSyntax(QTextDocument *document);
     static QStringList languages();
     QString configure(const QUrl &file, const QString &choice, bool dark);
@@ -25,9 +26,16 @@ protected:
     void applyFormat(int offset, int length, const KSyntaxHighlighting::Format &style) override;
 
 private:
+    struct Overlay {
+        QList<QPoint> ranges;
+        QColor color;
+    };
+    enum class Layer { Find, Spelling };
+    static void updateOverlay(QTextDocument *document, Layer layer, const QList<QPoint> &ranges, const QColor &color);
+    void paintOverlay(Layer layer, int length);
+
     QTextCursor match_;
-    QList<QPoint> hits_;
-    QColor background_;
+    Overlay find_, spelling_;
     int paintRevision_ = -1;
     bool code_ = true;
 };

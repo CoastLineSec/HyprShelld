@@ -1,4 +1,4 @@
-#include "spelling_dictionary.h"
+#include "spelling/spelling_dictionary.h"
 #include "email_spelling.h"
 
 #include <QDir>

@@ -23,6 +23,7 @@ Item {
     clip: true
 
     signal baselineReplaced()
+    signal spellingRequested(point position)
 
     function focusEditor() { field.forceActiveFocus(); }
 
@@ -222,7 +223,37 @@ Item {
             onCursorPositionChanged: positionTimer.restart()
             onContentHeightChanged: if (page.codeMode) Qt.callLater(gutter.refresh)
             onWrapModeChanged: if (loaded && page.codeMode) Qt.callLater(gutter.refresh)
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.RightButton
+                onPressed: mouse => {
+                    let pos = field.positionAt(mouse.x, mouse.y);
+                    const rect = field.positionToRectangle(pos);
+                    // positionAt returns the nearest caret, which can be just past
+                    // the word when the click lands on its last letter.
+                    if (pos > 0) {
+                        const previous = field.positionToRectangle(pos - 1);
+                        if (previous.y === rect.y && ((previous.x <= mouse.x && mouse.x < rect.x)
+                                || (previous.x >= mouse.x && mouse.x > rect.x)))
+                            --pos;
+                    }
+                    if (field.inputMethodComposing || mouse.y < rect.y || mouse.y > rect.y + rect.height
+                            || mouse.x < field.leftPadding || !page.tabs.spelling.inspect(pos)) {
+                        mouse.accepted = false;
+                        return;
+                    }
+                    page.spellingRequested(Qt.point(mouse.x, rect.y + rect.height + 2));
+                }
+            }
             Keys.onPressed: event => {
+                if (!inputMethodComposing && (event.key === Qt.Key_Menu ||
+                       (event.key === Qt.Key_F10 && event.modifiers === Qt.ShiftModifier))) {
+                    if (page.tabs.spelling.inspect(cursorPosition) || (cursorPosition > 0 && page.tabs.spelling.inspect(cursorPosition - 1))) {
+                        event.accepted = true;
+                        page.spellingRequested(Qt.point(cursorRectangle.x, cursorRectangle.y + cursorRectangle.height));
+                    }
+                    return;
+                }
                 if (!readOnly && activeFocus && !inputMethodComposing && event.matches(StandardKey.Paste)
                         && page.images.available && page.images.paste()) {
                     event.accepted = true;

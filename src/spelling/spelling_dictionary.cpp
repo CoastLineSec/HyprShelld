@@ -1,5 +1,6 @@
 #include "spelling_dictionary.h"
 
+#include <QHash>
 #include <QRegularExpression>
 
 #include <enchant.h>
@@ -11,6 +12,8 @@ using namespace Qt::StringLiterals;
 
 constexpr int maxFieldLength = 65536;
 constexpr int maxIssues = 128;
+constexpr int maxDocumentLength = 2 * 1024 * 1024;
+constexpr int maxDocumentIssues = 5000;
 constexpr int maxWordLength = 64;
 constexpr int maxSuggestions = 5;
 
@@ -25,6 +28,17 @@ bool validWord(const QString &word)
 QByteArray dictionaryWord(const QString &word)
 {
     return word.normalized(QString::NormalizationForm_C).replace(u'’', u'\'').toUtf8();
+}
+
+QStringView boundedField(QStringView field, qsizetype limit, bool &truncated)
+{
+    truncated = field.size() > limit;
+    if (!truncated)
+        return field;
+    // Stop at a token boundary so a partial address or word cannot be flagged.
+    while (limit > 0 && !field[limit].isSpace() && !field[limit - 1].isSpace())
+        --limit;
+    return field.left(limit);
 }
 
 void collectLanguage(const char *tag, const char *, const char *, const char *, void *data)
@@ -81,15 +95,7 @@ QVariantList SpellingDictionary::check(const QString &text, bool &truncated, boo
     if (failed)
         return {};
 
-    auto field = QStringView(text);
-    if (field.size() > maxFieldLength) {
-        truncated = true;
-        // Stop at a token boundary so a partial address or word cannot be flagged.
-        qsizetype end = maxFieldLength;
-        while (end > 0 && !field[end].isSpace() && !field[end - 1].isSpace())
-            --end;
-        field = field.left(end);
-    }
+    const auto field = boundedField(text, maxFieldLength, truncated);
     if (!field.isValidUtf16()) {
         failed = true;
         return {};
@@ -128,6 +134,77 @@ QVariantList SpellingDictionary::check(const QString &text, bool &truncated, boo
             // QML edits the original UTF-16 string, not the normalized UTF-8 lookup.
             issues.append(QVariantMap{{u"start"_s, int(part.capturedStart(1) + match.capturedStart())},
                                        {u"length"_s, int(word.size())}, {u"word"_s, word}});
+        }
+    }
+    return issues;
+}
+
+QList<QPoint> SpellingDictionary::checkDocument(const QString &text, const QSet<QString> &ignored,
+                                                const std::atomic_bool &cancel, bool &truncated, bool &failed) const
+{
+    truncated = failed = false;
+    if (cancel.load(std::memory_order_relaxed))
+        return {};
+    const auto field = boundedField(text, maxDocumentLength, truncated);
+    if (!dictionary_ || !field.isValidUtf16()) {
+        failed = true;
+        return {};
+    }
+
+    // Keep only views into this snapshot. Neither note text nor a previous
+    // personal dictionary decision should survive a scan.
+    QHash<QStringView, bool> incorrect;
+    for (const auto &word : ignored)
+        incorrect.insert(word, false);
+    QList<QPoint> issues;
+    static const QRegularExpression identifier(uR"([@_\p{N}]|://|[\p{L}\p{M}]\.\p{L}|(?i:mailto|data):)"_s);
+    for (qsizetype offset = 0; offset < field.size();) {
+        if (cancel.load(std::memory_order_relaxed))
+            return {};
+        if (field[offset].isSpace()) {
+            ++offset;
+            continue;
+        }
+        const auto start = offset;
+        while (offset < field.size() && !field[offset].isSpace())
+            ++offset;
+        // Reject an entire link or address before splitting it into words.
+        // A Markdown link label still contains ordinary, editable prose.
+        auto chunk = field.sliced(start, offset - start);
+        if (const auto hit = incorrect.constFind(chunk); hit != incorrect.cend() && !hit.value())
+            continue;
+        if (const auto link = chunk.indexOf(u"]("); link >= 0)
+            chunk = chunk.left(link);
+        if (identifier.matchView(chunk).hasMatch())
+            continue;
+        auto words = wordPattern.globalMatchView(chunk);
+        while (words.hasNext()) {
+            if (cancel.load(std::memory_order_relaxed))
+                return {};
+            const auto match = words.next();
+            const auto word = match.capturedView();
+            if (word.size() > maxWordLength)
+                continue;
+            const auto known = incorrect.constFind(word);
+            if (known == incorrect.cend()) {
+                const auto bytes = dictionaryWord(word.toString());
+                const int result = enchant_dict_check(dictionary_, bytes.constData(), bytes.size());
+                if (result < 0) {
+                    failed = true;
+                    return {};
+                }
+                if (incorrect.size() < 16384)
+                    incorrect.insert(word, result != 0);
+                if (!result)
+                    continue;
+            } else if (!known.value()) {
+                continue;
+            }
+            if (issues.size() == maxDocumentIssues) {
+                truncated = true;
+                return issues;
+            }
+            issues.append(QPoint(start + match.capturedStart(), start + match.capturedEnd()));
         }
     }
     return issues;

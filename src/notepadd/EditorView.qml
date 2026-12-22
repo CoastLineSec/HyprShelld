@@ -30,12 +30,13 @@ FocusScope {
     readonly property var page: pages.count > tabs.currentIndex ? pages.itemAt(tabs.currentIndex) : null
     readonly property var editor: page?.editor ?? null
     readonly property bool coding: page?.codeMode ?? false
+    readonly property bool spellingOpen: spellingMenu.visible || spellingOptions.visible
     readonly property bool dialogOpen: ask.visible || replace.visible || openDialog.visible || saveDialog.visible
         || preferences.visible || confirmPad.visible || padUnsaved.visible || jump.visible || options.visible || noteDialog.visible
         || detachDialog.visible || originalDialog.visible || originalPreview.visible || imageStrip.dialogOpen || sidebar.dialogOpen
-        || historyDialog.visible || historyOptions.visible || statistics.dialogOpen
+        || historyDialog.visible || historyOptions.visible || statistics.dialogOpen || spellingOpen
     readonly property bool ready: enabled && !dialogOpen && !compactNotes
-    readonly property string message: saveWarning || tabs.error || note.error || localImages.error
+    readonly property string message: saveWarning || tabs.error || note.error || localImages.error || tabs.spelling.error
     property bool wordWrap: true
     readonly property bool finding: findBar.opened
     readonly property bool compactFind: finding && height < 420
@@ -250,7 +251,14 @@ FocusScope {
     function showFind() { findBar.present(false); }
     function find(backwards) { findBar.navigate(backwards); }
 
-    onDialogOpenChanged: if (dialogOpen && finding) findBar.dismiss(false)
+    readonly property color spellingColor: ShellTheme.error
+    function attachSpelling() {
+        tabs.spelling.attach(editor?.textDocument ?? null, coding, spellingColor);
+    }
+    onEditorChanged: Qt.callLater(attachSpelling)
+    onCodingChanged: Qt.callLater(attachSpelling)
+    onSpellingColorChanged: Qt.callLater(attachSpelling)
+    onDialogOpenChanged: if (dialogOpen && finding && !spellingMenu.visible) findBar.dismiss(false)
     onCompactNotesChanged: if (compactNotes && finding) findBar.dismiss(false)
 
     Connections {
@@ -262,6 +270,7 @@ FocusScope {
     Connections {
         target: root.tabs
         function onCurrentChanged() {
+            Qt.callLater(root.attachSpelling);
             findBar.dismiss(false);
             tabList.positionViewAtIndex(root.tabs.currentIndex, ListView.Contain);
             Qt.callLater(root.focusEditor);
@@ -295,6 +304,7 @@ FocusScope {
         enabled: root.ready && root.localNote && !localImages.busy
         onActivated: historyDialog.open()
     }
+    Shortcut { sequence: "F7"; enabled: root.ready; autoRepeat: false; onActivated: spellingOptions.open() }
     Shortcut { sequence: "F9"; enabled: root.ready; autoRepeat: false; onActivated: root.toggleCode() }
     Shortcut { sequence: "Ctrl+G"; enabled: root.ready && root.coding; onActivated: jump.open() }
     Shortcut { sequence: "F3"; enabled: root.ready && root.finding; onActivated: root.find(false) }
@@ -550,6 +560,29 @@ FocusScope {
         history: root.tabs.history
         onClosed: Qt.callLater(root.focusEditor)
     }
+    SpellingOptions {
+        id: spellingOptions
+        spelling: root.tabs.spelling
+        onClosed: Qt.callLater(root.focusEditor)
+    }
+
+    SpellingMenu {
+        id: spellingMenu
+        editor: root.editor
+        spelling: root.tabs.spelling
+        onOptionsRequested: spellingOptions.open()
+    }
+
+    Connections {
+        target: root.tabs.spelling
+        function onCorrected(position) {
+            if (root.editor) {
+                root.editor.cursorPosition = position;
+                root.focusEditor();
+            }
+        }
+    }
+
     HistoryOptions {
         id: historyOptions
         history: root.tabs.history
@@ -561,7 +594,7 @@ FocusScope {
         objectName: "preferencesDialog"
         parent: Overlay.overlay
         anchors.centerIn: parent
-        width: Math.min(512, root.width - 24)
+        width: Math.min(432, root.width - 24)
         modal: true
         focus: true
         closePolicy: Popup.CloseOnEscape
@@ -574,7 +607,7 @@ FocusScope {
         }
         onClosed: Qt.callLater(root.focusEditor)
         contentItem: ColumnLayout {
-            spacing: 12
+            spacing: 8
             ShellSwitch {
                 id: recovery
                 objectName: "recoverDrafts"
@@ -601,29 +634,36 @@ FocusScope {
             }
             GridLayout {
                 Layout.fillWidth: true
-                columns: preferences.changed ? 3 : preferences.width < 478 ? 2 : 5
+                columns: preferences.changed ? 3 : 2
                 ShellToolButton {
                     objectName: "codePreferences"
-                    Layout.fillWidth: preferences.width < 478
+                    Layout.fillWidth: true
                     visible: !preferences.changed
                     text: qsTr("Code Mode…")
                     onClicked: { preferences.close(); options.open(); }
                 }
                 ShellToolButton {
                     objectName: "historyPreferences"
-                    Layout.fillWidth: preferences.width < 478
+                    Layout.fillWidth: true
                     visible: !preferences.changed
                     text: qsTr("Note History…")
                     onClicked: { preferences.close(); historyOptions.open(); }
                 }
                 ShellToolButton {
                     objectName: "statisticsPreferences"
-                    Layout.fillWidth: preferences.width < 478
+                    Layout.fillWidth: true
                     visible: !preferences.changed
                     text: qsTr("Statistics…")
                     onClicked: { preferences.close(); statistics.open(); }
                 }
-                Item { visible: preferences.changed || preferences.width >= 478; Layout.fillWidth: true }
+                ShellToolButton {
+                    objectName: "spellingPreferences"
+                    Layout.fillWidth: true
+                    visible: !preferences.changed
+                    text: qsTr("Spelling…")
+                    onClicked: { preferences.close(); spellingOptions.open(); }
+                }
+                Item { Layout.fillWidth: true }
                 ShellButton {
                     objectName: "cancelPreferences"
                     visible: preferences.changed
@@ -632,7 +672,7 @@ FocusScope {
                 }
                 ShellButton {
                     objectName: "applyPreferences"
-                    Layout.fillWidth: !preferences.changed && preferences.width < 478
+                    Layout.fillWidth: false
                     Layout.alignment: Qt.AlignRight
                     text: !preferences.changed ? qsTr("Done") : recovery.checked ? qsTr("Turn On") : qsTr("Turn Off")
                     highlighted: true
@@ -1047,7 +1087,7 @@ FocusScope {
                 visible: root.message.length > 0
                 text: "×"
                 hint: qsTr("Dismiss")
-                onClicked: { root.saveWarning = ""; root.tabs.clearError(); localImages.clearError(); }
+                onClicked: { root.saveWarning = ""; root.tabs.clearError(); localImages.clearError(); root.tabs.spelling.clearError(); }
             }
             Tool {
                 objectName: "retryRecovery"
@@ -1091,6 +1131,7 @@ FocusScope {
                         tabs: root.tabs
                         wrap: root.wordWrap
                         images: localImages
+                        onSpellingRequested: position => spellingMenu.present(position)
                     }
                 }
             }

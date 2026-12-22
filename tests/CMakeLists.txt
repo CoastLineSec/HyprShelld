@@ -4678,7 +4678,8 @@ foreach(check IN ITEMS imap content)
 endforeach()
 
 foreach(feature IN ITEMS indent highlighter image markup preview image_import image_export local_images
-                         organization trash backup backup_archive backup_file diff versions history pattern find statistics editor_statistics)
+                         organization trash backup backup_archive backup_file diff versions history pattern find statistics editor_statistics
+                         dictionary spelling)
     string(REPLACE "_" "-" test_feature "${feature}")
     qt_add_executable(hyprshelld-notepadd-${test_feature}-test notepadd_${feature}_test.cpp)
     target_link_libraries(hyprshelld-notepadd-${test_feature}-test PRIVATE hyprshelld-notepadd-core Qt6::Gui Qt6::Test)
@@ -4686,6 +4687,7 @@ foreach(feature IN ITEMS indent highlighter image markup preview image_import im
     set_tests_properties(notepadd-${test_feature} PROPERTIES TIMEOUT 30
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=generic;QT_FATAL_WARNINGS=1")
 endforeach()
+target_link_libraries(hyprshelld-notepadd-dictionary-test PRIVATE hyprshelld-spelling)
 target_link_libraries(hyprshelld-notepadd-local-images-test PRIVATE Qt6::Quick)
 target_link_libraries(hyprshelld-notepadd-trash-test PRIVATE SQLite3::SQLite3)
 target_link_libraries(hyprshelld-notepadd-history-test PRIVATE SQLite3::SQLite3)
@@ -4724,5 +4726,5 @@ add_dependencies(hyprshelld-notepadd-view-test hyprshelld-notepadd)
 add_test(NAME notepadd-view COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
     -- "$<TARGET_FILE:hyprshelld-notepadd-view-test>")
-set_tests_properties(notepadd-view PROPERTIES TIMEOUT 75 ENVIRONMENT
+set_tests_properties(notepadd-view PROPERTIES TIMEOUT 100 ENVIRONMENT
     "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=generic;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=Basic;QT_FATAL_WARNINGS=1;QTEST_DISABLE_STACK_DUMP=1")

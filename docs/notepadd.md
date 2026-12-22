@@ -39,6 +39,8 @@ encoding and line endings.
 | Save / Save As | Ctrl+S / Ctrl+Shift+S |
 | Undo / redo | Ctrl+Z / Ctrl+Shift+Z |
 | Document statistics | Ctrl+Shift+I |
+| Spelling settings | F7 |
+| Suggestions for the word at the cursor | Shift+F10 or Menu |
 | Find | Ctrl+F |
 | Find and Replace | Ctrl+H |
 | Next / previous match | F3 / Shift+F3 |
@@ -46,6 +48,39 @@ encoding and line endings.
 | Preferences | Ctrl+, |
 | Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab |
 | Close tab / quit | Ctrl+W / Ctrl+Q |
+
+## Check spelling
+
+Notepadd checks the active tab locally as you type. It underlines unfamiliar
+words and leaves the text unchanged until you choose a correction. The checker
+skips web links, email addresses and identifiers containing numbers or underscores.
+
+1. Right-click an underlined word, or put the cursor in it and press
+   **Shift+F10** or the **Menu** key.
+2. Choose a suggestion to replace that occurrence. Press **Ctrl+Z** to undo.
+   Read-only notes cannot be corrected.
+3. For a word you want to keep, choose **Ignore in This Tab** to skip that
+   spelling until you close the tab or change languages. Use **Check ignored
+   words again** in Spelling to clear this tab's list.
+4. To keep a word across restarts, choose **Add to Dictionary…** and confirm
+   with **Add**. This saves the word to the selected language's personal
+   dictionary on this computer. Other apps using the same dictionary can
+   recognize it too.
+
+Press **F7** or open **Preferences → Spelling…**. **Check spelling as I type**
+is on by default. **Also check in Code Mode** is off by default. Choose
+**Apply** to save changes or **Defaults** followed by **Apply** to restore
+the original settings. Resetting preferences keeps your personal dictionary.
+
+**Automatic** looks for a local dictionary matching the system language.
+Choose a specific installed language if the automatic choice is unavailable
+or you write in a different language. On Arch Linux, for example, install
+`hunspell` and `hunspell-en_us` for US English, then restart Notepadd.
+The language and checking preferences are independent of Emaild.
+
+For responsiveness, Notepadd skips words longer than 64 UTF-16 units and
+marks up to 5,000 spelling issues at once. If Spelling reports a partial
+check, correct or ignore marked words to reveal more.
 
 ## Check document statistics
 

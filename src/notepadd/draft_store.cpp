@@ -4,6 +4,7 @@
 #include "state_directory.h"
 
 #include <QCryptographicHash>
+#include <QRegularExpression>
 #include <QScopeGuard>
 
 #include <sqlite3.h>
@@ -17,6 +18,12 @@ constexpr auto filename = "drafts.sqlite3";
 QByteArray checksum(const QByteArray &data)
 {
     return QCryptographicHash::hash(data, QCryptographicHash::Sha256);
+}
+
+bool validDictionaryTag(const QString &language)
+{
+    static const QRegularExpression tag(QStringLiteral(R"(\A[A-Za-z][A-Za-z0-9_-]{0,63}\z)"));
+    return language.isEmpty() || (language.size() <= 64 && tag.match(language).hasMatch());
 }
 
 struct Statement {
@@ -167,6 +174,36 @@ bool DraftStore::setStatisticsPreferences(StatisticsPreferences prefs)
         && sqlite3_bind_int(row.sql, 4, prefs.paragraphs) == SQLITE_OK
         && sqlite3_bind_int(row.sql, 5, prefs.readingTime) == SQLITE_OK
         && sqlite3_bind_int(row.sql, 6, prefs.wordsPerMinute) == SQLITE_OK
+        && sqlite3_step(row.sql) == SQLITE_DONE;
+}
+
+SpellingPreferences DraftStore::spellingPreferences() const
+{
+    Statement row;
+    if (!db_ || !row.prepare(db_, "SELECT enabled, code_mode, language FROM spelling"
+                                 " WHERE id=1 AND enabled IN (0,1) AND code_mode IN (0,1)")
+        || sqlite3_step(row.sql) != SQLITE_ROW || sqlite3_column_type(row.sql, 2) != SQLITE_TEXT
+        || sqlite3_column_bytes(row.sql, 2) > 64)
+        return {};
+    const auto language = QString::fromLatin1(row.bytes(2));
+    if (!validDictionaryTag(language))
+        return {};
+    return {sqlite3_column_int(row.sql, 0) != 0, sqlite3_column_int(row.sql, 1) != 0, language};
+}
+
+bool DraftStore::setSpellingPreferences(const SpellingPreferences &prefs)
+{
+    if (!db_ || !validDictionaryTag(prefs.language))
+        return false;
+    const auto language = prefs.language.toUtf8();
+    Statement row;
+    return sqlite3_exec(db_, "CREATE TABLE IF NOT EXISTS spelling (id INTEGER PRIMARY KEY CHECK(id=1),"
+                             "enabled INTEGER NOT NULL, code_mode INTEGER NOT NULL, language TEXT NOT NULL) STRICT",
+                        nullptr, nullptr, nullptr) == SQLITE_OK
+        && row.prepare(db_, "INSERT OR REPLACE INTO spelling VALUES(1,?,?,?)")
+        && sqlite3_bind_int(row.sql, 1, prefs.enabled) == SQLITE_OK
+        && sqlite3_bind_int(row.sql, 2, prefs.codeMode) == SQLITE_OK
+        && sqlite3_bind_text(row.sql, 3, language.constData(), language.size(), SQLITE_TRANSIENT) == SQLITE_OK
         && sqlite3_step(row.sql) == SQLITE_DONE;
 }
 

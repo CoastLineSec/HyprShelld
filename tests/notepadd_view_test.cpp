@@ -241,6 +241,17 @@ class NotepaddViewTest final : public QObject {
     }
 
 private slots:
+    void initTestCase()
+    {
+        const auto directory = qEnvironmentVariable("ENCHANT_CONFIG_DIR") + "/hunspell";
+        QVERIFY(QDir().mkpath(directory));
+        QFile aff(directory + "/zz_ZZ.aff"), dic(directory + "/zz_ZZ.dic");
+        QVERIFY(aff.open(QIODevice::WriteOnly) && dic.open(QIODevice::WriteOnly));
+        QVERIFY(aff.write("SET UTF-8\nTRY abcdefghijklmnopqrstuvwxyz\n") > 0);
+        QVERIFY(dic.write("18\ntrail\njournal\nthe\nmorning\nlight\nwas\nbeautiful\nwe\ntook\nbeside\nriver\n"
+                          "contact\nmap\nhello\nworld\nridge\npath\ntrips\n") > 0);
+    }
+
     void init()
     {
         QVERIFY(folder.isValid());
@@ -1841,6 +1852,13 @@ private slots:
         QTRY_VERIFY(item("statisticsError"));
         QVERIFY(tabs->statisticsPreferences()["words"].toBool());
         click("cancelStatistics");
+        QTRY_VERIFY(tabs->spelling()->ready());
+        QTest::keyClick(window, Qt::Key_F7);
+        click("checkSpelling");
+        click("applySpelling");
+        QTRY_VERIFY(item("spellingFailure"));
+        QVERIFY(tabs->spelling()->enabled());
+        click("cancelSpelling");
         QVERIFY(QFile::rename(blocked, blocked + ".old"));
         click("retryRecovery");
         QTRY_VERIFY(!item("retryRecovery"));
@@ -2356,6 +2374,152 @@ private slots:
         QCOMPARE(tabs->current()->text(), "\t\n");
     }
 
+    void spellingSuggestions()
+    {
+        const auto text = QByteArray("Trail journal\n\nThe morning light was beautiful.\n"
+            "We took the traill beside the river.\n\n"
+            "Contact   fieldnotes@example.test\nMap       https://example.test/traill\n");
+        open(file("Field notes.txt", text));
+        auto *s = tabs->spelling();
+        QTRY_VERIFY(s->ready());
+        const int language = s->languages().indexOf("zz_ZZ");
+        QVERIFY(language >= 0);
+        QTest::keyClick(window, Qt::Key_F7);
+        QTRY_VERIFY(item("spellingLanguage"));
+        QVERIFY(item("checkSpelling")->property("checked").toBool());
+        QVERIFY(!item("spellCodeMode")->property("checked").toBool());
+        item("spellingLanguage")->setProperty("currentIndex", language + 1);
+        click("applySpelling");
+        QTRY_COMPARE(s->dictionary(), "zz_ZZ");
+        QTRY_COMPARE(s->count(), 1);
+        auto *field = item("editor0");
+        QVERIFY(field);
+        QVERIFY(!field->property("canUndo").toBool());
+        const int index = text.indexOf("traill") + 6;
+        QRectF caret;
+        QVERIFY(QMetaObject::invokeMethod(field, "positionToRectangle", Q_RETURN_ARG(QRectF, caret), Q_ARG(int, index)));
+        const auto point = field->mapToScene(caret.center()).toPoint() - QPoint(2, 0);
+        capture("spelling-live.png");
+        QTest::mouseClick(window, Qt::RightButton, {}, point);
+        QTRY_COMPARE_WITH_TIMEOUT(s->word(), "traill", 1200);
+        QTRY_VERIFY_WITH_TIMEOUT(item("spellingSuggestion0"), 1200);
+        QCOMPARE(item("spellingSuggestion0")->property("text"), "trail");
+        for (const QString style : {"fluid", "structured", "precise", "simple"}) {
+            window->setProperty("style", style);
+            window->setProperty("mode", style == "structured" || style == "simple" ? "light" : "dark");
+            QTest::qWait(70);
+            capture("spelling-" + style + ".png");
+        }
+        click("spellingSuggestion0");
+        QTRY_VERIFY(!item("spellingSuggestion0"));
+        QTRY_COMPARE(s->count(), 0);
+        QCOMPARE(tabs->current()->text(), QString::fromUtf8(text).replace("the traill", "the trail"));
+        QTRY_VERIFY(field->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+        QTRY_COMPARE(s->count(), 1);
+        QCOMPARE(tabs->current()->text(), QString::fromUtf8(text));
+        QVERIFY(!tabs->current()->modified());
+        field->setProperty("cursorPosition", index);
+        QTest::keyClick(window, Qt::Key_F10, Qt::ShiftModifier);
+        click("ignoreSpelling");
+        QTRY_VERIFY(!s->checking());
+        QCOMPARE(s->count(), 0);
+        QCOMPARE(s->ignored(), 1);
+        click("preferences");
+        click("spellingPreferences");
+        click("resetSpellingIgnored");
+        click("cancelSpelling");
+        QTRY_COMPARE(s->count(), 1);
+        QVERIFY(!tabs->current()->modified());
+    }
+
+    void spellingMissingLanguage()
+    {
+        auto *s = tabs->spelling();
+        s->load({true, false, "zz_MISSING"});
+        QTest::keyClick(window, Qt::Key_F7);
+        QTRY_VERIFY(s->ready());
+        QTRY_VERIFY(item("spellingNotice"));
+        QVERIFY(s->dictionary().isEmpty());
+        QVERIFY(!s->checking());
+        auto *language = item("spellingLanguage");
+        QVERIFY(language);
+        QCOMPARE(language->property("count").toInt(), s->languages().size() + 2);
+        QVERIFY(language->property("currentText").toString().contains("zz_MISSING"));
+        const int index = s->languages().indexOf("zz_ZZ");
+        QVERIFY(index >= 0);
+        language->setProperty("currentIndex", index + 1);
+        click("applySpelling");
+        QTRY_COMPARE(s->dictionary(), "zz_ZZ");
+        type("helllo");
+        QTRY_COMPARE(s->count(), 1);
+    }
+
+    void spellingDictionaryAndModes()
+    {
+        const auto path = file("Trips.py", "hello world\nridgepathh");
+        open(path);
+        auto *s = tabs->spelling();
+        QTRY_VERIFY(s->ready());
+        QVERIFY(s->configure(true, false, "zz_ZZ"));
+        QTRY_COMPARE(s->count(), 1);
+        click("toggleCode");
+        QTRY_COMPARE(s->count(), 0);
+        QVERIFY(!s->checking());
+        QTest::keyClick(window, Qt::Key_F7);
+        QTRY_VERIFY(item("spellCodeMode"));
+        auto *language = item("spellingLanguage");
+        QVERIFY(language);
+        const auto current = language->property("currentIndex");
+        language->setProperty("currentIndex", 0);
+        capture("spelling-options.png");
+        language->setProperty("currentIndex", current);
+        click("spellCodeMode");
+        click("applySpelling");
+        QTRY_COMPARE(s->count(), 1);
+        auto *field = item("editor0");
+        QVERIFY(field);
+        field->setProperty("cursorPosition", 15);
+        QTest::keyClick(window, Qt::Key_F10, Qt::ShiftModifier);
+        click("addSpelling");
+        QTRY_VERIFY(item("confirmSpellingAdd"));
+        capture("spelling-add.png");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!item("confirmSpellingAdd"));
+        QCOMPARE(s->count(), 1);
+        QTRY_VERIFY(field->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_F10, Qt::ShiftModifier);
+        click("addSpelling");
+        click("confirmSpellingAdd");
+        QTRY_COMPARE(s->count(), 0);
+        QTRY_VERIFY(!s->checking());
+        QVERIFY(s->error().isEmpty());
+        QVERIFY(!tabs->current()->modified());
+        restartEditor();
+        open(path);
+        s = tabs->spelling();
+        QTRY_COMPARE(s->dictionary(), "zz_ZZ");
+        QVERIFY(s->codeMode());
+        QTRY_VERIFY(!s->checking());
+        QCOMPARE(s->count(), 0);
+        type("traill ");
+        QTRY_COMPARE(s->count(), 1);
+        window->resize(420, 340);
+        click("preferences");
+        QTRY_VERIFY(item("spellingPreferences"));
+        capture("spelling-preferences.png");
+        click("spellingPreferences");
+        QTRY_VERIFY(item("spellingDefaults"));
+        capture("spelling-compact.png");
+        click("spellingDefaults");
+        click("checkSpelling");
+        click("applySpelling");
+        QTRY_VERIFY(s->ready() && !s->checking());
+        QCOMPARE(s->count(), 0);
+        QVERIFY(!s->enabled() && !s->codeMode());
+        QVERIFY(s->language().isEmpty());
+    }
+
     void documentStatistics()
     {
         const QString excerpt = "The creek runs under the bridge.\nA heron waits at the water's edge.";
@@ -2762,6 +2926,7 @@ int main(int argc, char **argv)
     const auto home = temp.path().toUtf8();
     qputenv("HOME", home);
     qputenv("XDG_CONFIG_HOME", home + "/config");
+    qputenv("ENCHANT_CONFIG_DIR", home + "/config/enchant");
     qputenv("XDG_CACHE_HOME", home + "/cache");
     qputenv("XDG_DATA_HOME", home + "/data");
     QGuiApplication app(argc, argv);

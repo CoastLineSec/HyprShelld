@@ -91,39 +91,51 @@ CodeHighlighter::CodeHighlighter(QTextDocument *document) : SyntaxHighlighter(do
 
 void CodeHighlighter::showMatches(QTextDocument *document, const QList<QPoint> &matches, const QColor &background)
 {
+    updateOverlay(document, Layer::Find, matches, background);
+}
+
+void CodeHighlighter::showSpelling(QTextDocument *document, const QList<QPoint> &ranges, const QColor &color)
+{
+    updateOverlay(document, Layer::Spelling, ranges, color);
+}
+
+void CodeHighlighter::updateOverlay(QTextDocument *document, Layer layer, const QList<QPoint> &ranges,
+                                    const QColor &color)
+{
     if (!document)
         return;
     auto *syntax = document->findChild<CodeHighlighter *>(Qt::FindDirectChildrenOnly);
-    if (matches.isEmpty()) {
-        if (!syntax || syntax->hits_.isEmpty())
+    if (!syntax) {
+        if (ranges.isEmpty())
             return;
-        if (!syntax->code_) {
-            delete syntax;
-            return;
-        }
-    } else if (!syntax) {
         syntax = new CodeHighlighter(document);
         syntax->code_ = false;
     }
 
-    // Both layers must share one highlighter. A second QSyntaxHighlighter
+    // All layers must share one highlighter. A second QSyntaxHighlighter
     // would replace the block formats installed by the first one.
-    const auto next = matches.mid(0, maxHighlights);
-    const bool unchanged = document->revision() == syntax->paintRevision_;
-    if (unchanged && syntax->background_ == background && syntax->hits_ == next)
+    auto &overlay = layer == Layer::Find ? syntax->find_ : syntax->spelling_;
+    if (overlay.ranges.isEmpty() && ranges.isEmpty())
         return;
-    const auto previous = syntax->hits_;
-    syntax->hits_ = next;
-    syntax->background_ = background;
-    if (!syntax->code_ || (!previous.isEmpty() && !unchanged)) {
+    const auto next = ranges.mid(0, maxHighlights);
+    const bool unchanged = document->revision() == syntax->paintRevision_;
+    if (unchanged && overlay.color == color && overlay.ranges == next)
+        return;
+    const bool first = syntax->find_.ranges.isEmpty() && syntax->spelling_.ranges.isEmpty();
+    const auto previous = overlay.ranges;
+    overlay = {next, color};
+    if (!syntax->code_ && syntax->find_.ranges.isEmpty() && syntax->spelling_.ranges.isEmpty()) {
+        delete syntax;
+        return;
+    }
+    if (!unchanged && (!first || !syntax->code_)) {
         // A text edit can shift old highlights away from their saved offsets.
         syntax->rehighlight();
     } else {
-        // A search in an unchanged source file need only rerun the grammar
-        // on lines that gained or lost a match. Notify the editor once.
+        // Only repaint blocks that gained or lost marks. Notify the editor once.
         QTextCursor cursor(document);
         cursor.beginEditBlock();
-        for (const auto &hits : {previous, syntax->hits_}) {
+        for (const auto &hits : {previous, next}) {
             int through = 0;
             for (const auto &hit : hits) {
                 if (hit.y() <= through || hit.x() >= hit.y())
@@ -146,7 +158,7 @@ void CodeHighlighter::disableSyntax(QTextDocument *document)
     auto *syntax = document->findChild<CodeHighlighter *>(Qt::FindDirectChildrenOnly);
     if (!syntax || !syntax->code_)
         return;
-    if (syntax->hits_.isEmpty()) {
+    if (syntax->find_.ranges.isEmpty() && syntax->spelling_.ranges.isEmpty()) {
         delete syntax;
         return;
     }
@@ -217,31 +229,43 @@ void CodeHighlighter::setCursorPosition(int position)
         rehighlightBlock(line);
 }
 
-void CodeHighlighter::highlightBlock(const QString &text)
+void CodeHighlighter::paintOverlay(Layer layer, int length)
 {
-    if (code_)
-        SyntaxHighlighter::highlightBlock(text.size() > maxLine ? QString{} : text);
+    const auto &overlay = layer == Layer::Find ? find_ : spelling_;
     const int base = currentBlock().position();
-    const auto first = std::upper_bound(hits_.cbegin(), hits_.cend(), base,
+    const auto first = std::upper_bound(overlay.ranges.cbegin(), overlay.ranges.cend(), base,
         [](int start, const QPoint &range) { return start < range.y(); });
-    for (auto hit = first; hit != hits_.cend() && hit->x() < base + text.size(); ++hit) {
+    for (auto hit = first; hit != overlay.ranges.cend() && hit->x() < base + length; ++hit) {
         int start = qMax(0, hit->x() - base);
-        const int end = qMin<int>(text.size(), hit->y() - base);
-        // Keep token colors and the grammar's comment and string markers.
+        const int end = qMin(length, hit->y() - base);
+        // Keep earlier layers, including partial matches inside a misspelling.
         while (start < end) {
             auto style = format(start);
             int next = start + 1;
-            if (code_) {
+            if (code_ || (layer == Layer::Spelling && !find_.ranges.isEmpty())) {
                 while (next < end && format(next) == style)
                     ++next;
             } else {
                 next = end;
             }
-            style.setBackground(background_);
+            if (layer == Layer::Find) {
+                style.setBackground(overlay.color);
+            } else {
+                style.setFontUnderline(true);
+                style.setUnderlineColor(overlay.color);
+            }
             setFormat(start, next - start, style);
             start = next;
         }
     }
+}
+
+void CodeHighlighter::highlightBlock(const QString &text)
+{
+    if (code_)
+        SyntaxHighlighter::highlightBlock(text.size() > maxLine ? QString{} : text);
+    paintOverlay(Layer::Find, text.size());
+    paintOverlay(Layer::Spelling, text.size());
     if (!match_.hasSelection())
         return;
     for (int position : {match_.anchor(), match_.position()}) {

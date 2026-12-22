@@ -15,6 +15,7 @@
 using HyprShelld::DraftStore;
 using HyprShelld::EditorTabs;
 using HyprShelld::NoteLibrary;
+using HyprShelld::SpellingPreferences;
 using HyprShelld::StatisticsPreferences;
 
 namespace {
@@ -372,6 +373,81 @@ private slots:
             QCOMPARE(store.statisticsPreferences(), StatisticsPreferences{});
             QVERIFY(store.setStatisticsPreferences(custom));
             QCOMPARE(store.statisticsPreferences(), custom);
+        }
+    }
+
+    void spellingPreferencesSurviveRecoveryChanges()
+    {
+        DraftStore::Records drafts;
+        bool enabled;
+        qint64 selected;
+        const SpellingPreferences defaults{true, false, {}};
+        const SpellingPreferences custom{true, true, "en_US-large"};
+        const SpellingPreferences disabled{false, false, "de_DE"};
+        {
+            DraftStore store;
+            QVERIFY(!store.setSpellingPreferences(custom));
+            QVERIFY(store.open(drafts, enabled, selected));
+            QVERIFY(store.commit({{1, "saved draft"}}, true, 1));
+            QVERIFY(store.setStatisticsPreferences({true, false, false, true, false, 300}));
+        }
+        {
+            DraftStore store;
+            QVERIFY(store.open(drafts, enabled, selected));
+            QCOMPARE(store.spellingPreferences(), defaults);
+            QVERIFY(store.setSpellingPreferences(custom));
+        }
+        {
+            DraftStore store;
+            QVERIFY(store.open(drafts, enabled, selected));
+            QCOMPARE(store.spellingPreferences(), custom);
+            QCOMPARE(drafts.value(1), "saved draft");
+            QCOMPARE(selected, 1);
+            QVERIFY(store.commit({}, false, 0));
+            QCOMPARE(store.spellingPreferences(), custom);
+            QVERIFY(store.setSpellingPreferences(disabled));
+        }
+        {
+            DraftStore store;
+            QVERIFY(store.open(drafts, enabled, selected));
+            QVERIFY(!enabled);
+            QVERIFY(drafts.isEmpty());
+            QCOMPARE(store.spellingPreferences(), disabled);
+            QCOMPARE(store.statisticsPreferences().wordsPerMinute, 300);
+            QVERIFY(store.commit({}, true, 0));
+            QCOMPARE(store.spellingPreferences(), disabled);
+            QVERIFY(store.setSpellingPreferences({}));
+            QCOMPARE(store.spellingPreferences(), defaults);
+        }
+    }
+
+    void spellingPreferencesRejectInvalidAndFailedWrites()
+    {
+        DraftStore store;
+        DraftStore::Records drafts;
+        bool enabled;
+        qint64 selected;
+        QVERIFY(store.open(drafts, enabled, selected));
+        const SpellingPreferences custom{false, true, QString(64, u'a')};
+        QVERIFY(store.setSpellingPreferences(custom));
+        for (const auto &tag : QStringList{"../en", "-us", "3en", "en US", "é", "en\n", QString(65, u'a'),
+                                           QStringLiteral("en\0US")})
+            QVERIFY(!store.setSpellingPreferences({true, false, tag}));
+        QCOMPARE(store.spellingPreferences(), custom);
+
+        sqlite3 *db = nullptr;
+        const auto close = qScopeGuard([&] { sqlite3_close(db); });
+        const auto path = DraftStore::directoryPath() + "/drafts.sqlite3";
+        QCOMPARE(sqlite3_open(QFile::encodeName(path), &db), SQLITE_OK);
+        QCOMPARE(sqlite3_exec(db, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr), SQLITE_OK);
+        QVERIFY(!store.setSpellingPreferences({}));
+        QCOMPARE(sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr), SQLITE_OK);
+        QCOMPARE(store.spellingPreferences(), custom);
+        for (const auto *update : {"UPDATE spelling SET enabled=2", "UPDATE spelling SET code_mode=-1",
+                                   "UPDATE spelling SET language='en'||char(0)||'US'"}) {
+            QCOMPARE(sqlite3_exec(db, update, nullptr, nullptr, nullptr), SQLITE_OK);
+            QCOMPARE(store.spellingPreferences(), SpellingPreferences{});
+            QVERIFY(store.setSpellingPreferences(custom));
         }
     }
 
