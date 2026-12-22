@@ -4679,7 +4679,7 @@ endforeach()
 
 foreach(feature IN ITEMS indent highlighter image markup preview image_import image_export local_images
                          organization trash backup backup_archive backup_file diff versions history pattern find statistics editor_statistics
-                         dictionary spelling)
+                         dictionary spelling spacing)
     string(REPLACE "_" "-" test_feature "${feature}")
     qt_add_executable(hyprshelld-notepadd-${test_feature}-test notepadd_${feature}_test.cpp)
     target_link_libraries(hyprshelld-notepadd-${test_feature}-test PRIVATE hyprshelld-notepadd-core Qt6::Gui Qt6::Test)

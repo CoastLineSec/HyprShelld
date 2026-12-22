@@ -12,7 +12,9 @@
 #include <sqlite3.h>
 #include <sys/stat.h>
 
+using HyprShelld::AppearancePreferences;
 using HyprShelld::DraftStore;
+using HyprShelld::EditorAppearance;
 using HyprShelld::EditorTabs;
 using HyprShelld::NoteLibrary;
 using HyprShelld::SpellingPreferences;
@@ -448,6 +450,87 @@ private slots:
             QCOMPARE(sqlite3_exec(db, update, nullptr, nullptr, nullptr), SQLITE_OK);
             QCOMPARE(store.spellingPreferences(), SpellingPreferences{});
             QVERIFY(store.setSpellingPreferences(custom));
+        }
+    }
+
+    void appearancePreferencesSurviveRecoveryChanges()
+    {
+        DraftStore::Records drafts;
+        bool enabled;
+        qint64 selected;
+        const AppearancePreferences defaults{{{}, 16, 100, true}, {{}, 16, 100, false}};
+        const AppearancePreferences custom{{"Écriture 日本語", 40, 200, false}, {"Mono [Test]", 10, 100, true}};
+        {
+            DraftStore store;
+            QVERIFY(!store.setAppearancePreferences(custom));
+            QVERIFY(store.open(drafts, enabled, selected));
+            QVERIFY(store.commit({{1, "saved draft"}}, true, 1));
+            QVERIFY(store.setSpellingPreferences({false, false, "fr_FR"}));
+        }
+        {
+            DraftStore store;
+            QVERIFY(store.open(drafts, enabled, selected));
+            QCOMPARE(store.appearancePreferences(), defaults);
+            QVERIFY(store.setAppearancePreferences(custom));
+        }
+        auto changed = custom;
+        changed.regular = {QString(128, u'文'), 17, 125, true};
+        {
+            DraftStore store;
+            QVERIFY(store.open(drafts, enabled, selected));
+            QCOMPARE(store.appearancePreferences(), custom);
+            QCOMPARE(drafts.value(1), "saved draft");
+            QCOMPARE(selected, 1);
+            QVERIFY(store.commit({}, false, 0));
+            QCOMPARE(store.appearancePreferences(), custom);
+            QVERIFY(store.setAppearancePreferences(changed));
+        }
+        {
+            DraftStore store;
+            QVERIFY(store.open(drafts, enabled, selected));
+            QVERIFY(!enabled);
+            QVERIFY(drafts.isEmpty());
+            QCOMPARE(store.appearancePreferences(), changed);
+            QCOMPARE(store.spellingPreferences().language, "fr_FR");
+            QVERIFY(store.setAppearancePreferences({}));
+            QCOMPARE(store.appearancePreferences(), defaults);
+        }
+    }
+
+    void appearancePreferencesRejectInvalidAndFailedWrites()
+    {
+        DraftStore store;
+        DraftStore::Records drafts;
+        bool enabled;
+        qint64 selected;
+        QVERIFY(store.open(drafts, enabled, selected));
+        const AppearancePreferences custom{{"Book", 18, 130, true}, {"Mono", 13, 110, false}};
+        QVERIFY(store.setAppearancePreferences(custom));
+        for (const EditorAppearance &invalid : QList<EditorAppearance>{
+                 {"Bad\nName"}, {QStringLiteral("hide\0suffix")}, {QString(1, QChar(0xd800))},
+                 {QString(129, u'a')}, {" "}, {"Bad\u2028Name"}, {"Bad\u202eName"},
+                 {{}, 9}, {{}, 41}, {{}, 16, 99}, {{}, 16, 201}}) {
+            QVERIFY(!store.setAppearancePreferences({invalid, {}}));
+            QVERIFY(!store.setAppearancePreferences({{}, invalid}));
+        }
+        QCOMPARE(store.appearancePreferences(), custom);
+
+        sqlite3 *db = nullptr;
+        const auto close = qScopeGuard([&] { sqlite3_close(db); });
+        const auto path = DraftStore::directoryPath() + "/drafts.sqlite3";
+        QCOMPARE(sqlite3_open(QFile::encodeName(path), &db), SQLITE_OK);
+        QCOMPARE(sqlite3_exec(db, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr), SQLITE_OK);
+        QVERIFY(!store.setAppearancePreferences({}));
+        QCOMPARE(sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr), SQLITE_OK);
+        QCOMPARE(store.appearancePreferences(), custom);
+        for (const auto *update : {"UPDATE appearance SET size=4294967312", "UPDATE appearance SET code_spacing=99",
+                                   "UPDATE appearance SET wrap=2", "UPDATE appearance SET code_wrap=-1",
+                                   "UPDATE appearance SET family=CAST(x'FF' AS TEXT)",
+                                   "UPDATE appearance SET code_family='A'||char(0)||'B'"}) {
+            QCOMPARE(sqlite3_exec(db, update, nullptr, nullptr, nullptr), SQLITE_OK);
+            QCOMPARE(store.appearancePreferences(), AppearancePreferences{});
+            QVERIFY(store.setAppearancePreferences(custom));
+            QCOMPARE(store.appearancePreferences(), custom);
         }
     }
 

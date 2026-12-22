@@ -9,11 +9,13 @@ Item {
     required property var tabs
     required property var note
     required property int index
-    required property bool wrap
+    required property var families
+    required property int zoom
+    readonly property var appearance: codeMode ? tabs.codeAppearance : tabs.regularAppearance
+    readonly property int spacing: appearance.spacing
     required property var images
     property alias editor: field
     property bool codeMode: false
-    property bool codeWrap: false
     property string choice: ""
     property string language: ""
     property int total: 1
@@ -24,6 +26,7 @@ Item {
 
     signal baselineReplaced()
     signal spellingRequested(point position)
+    signal zoomRequested(int step)
 
     function focusEditor() { field.forceActiveFocus(); }
 
@@ -53,6 +56,14 @@ Item {
         return true;
     }
 
+    onSpacingChanged: {
+        if (field.loaded) {
+            field.loaded = false;
+            tabs.setLineSpacing(field.textDocument, spacing);
+            field.loaded = true;
+            field.contentUpdated();
+        }
+    }
     onCodeModeChanged: configure()
     onChoiceChanged: if (codeMode) configure()
     onDarkChanged: if (codeMode) configure()
@@ -174,7 +185,7 @@ Item {
             readOnly: page.note.lockedNote
             property bool loaded: false
             textFormat: TextEdit.PlainText
-            wrapMode: (page.codeMode ? page.codeWrap : page.wrap) ? TextEdit.Wrap : TextEdit.NoWrap
+            wrapMode: page.appearance.wrap ? TextEdit.Wrap : TextEdit.NoWrap
             selectByMouse: true
             persistentSelection: true
             color: ShellTheme.onSurface
@@ -182,8 +193,9 @@ Item {
             selectionColor: ShellTheme.primary
             placeholderText: qsTr("Start typing…")
             placeholderTextColor: ShellTheme.onSurfaceMuted
-            font.family: "monospace"
-            font.pixelSize: 16
+            font.family: page.appearance.family && page.families.includes(page.appearance.family)
+                ? page.appearance.family : page.codeMode ? "monospace" : ShellTheme.fontFamily
+            font.pixelSize: Math.round(page.appearance.size * page.zoom / 100)
             topPadding: page.height < 132 ? 6 : 22
             bottomPadding: page.height < 132 ? 6 : 24
             leftPadding: page.codeMode ? 14 : page.width > 600 ? 30 : 16
@@ -202,6 +214,7 @@ Item {
             }
             Component.onCompleted: {
                 text = page.note.text;
+                page.tabs.setLineSpacing(textDocument, page.spacing);
                 cursorPosition = 0;
                 loaded = true;
                 contentUpdated();
@@ -223,6 +236,25 @@ Item {
             onCursorPositionChanged: positionTimer.restart()
             onContentHeightChanged: if (page.codeMode) Qt.callLater(gutter.refresh)
             onWrapModeChanged: if (loaded && page.codeMode) Qt.callLater(gutter.refresh)
+            WheelHandler {
+                acceptedModifiers: Qt.ControlModifier
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                target: null
+                property real remainder: 0
+                onActiveChanged: if (!active) remainder = 0
+                onWheel: event => {
+                    const delta = event.angleDelta.y || event.pixelDelta.y * 2;
+                    if (!delta)
+                        return;
+                    remainder += delta;
+                    const steps = Math.trunc(remainder / 120);
+                    if (steps) {
+                        page.zoomRequested(steps);
+                        remainder -= steps * 120;
+                    }
+                    event.accepted = true;
+                }
+            }
             MouseArea {
                 anchors.fill: parent
                 acceptedButtons: Qt.RightButton

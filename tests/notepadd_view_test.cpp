@@ -7,6 +7,7 @@
 #include <QClipboard>
 #include <QDragEnterEvent>
 #include <QDropEvent>
+#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -2250,8 +2251,19 @@ private slots:
         QTRY_VERIFY(!view->property("dialogOpen").toBool());
     }
 
+    void codeScrollAndWrap_data()
+    {
+        QTest::addColumn<int>("spacing");
+        QTest::newRow("normal") << 100;
+        QTest::newRow("expanded") << 150;
+    }
+
     void codeScrollAndWrap()
     {
+        QFETCH(int, spacing);
+        auto code = tabs->codeAppearance();
+        code["spacing"] = spacing;
+        QVERIFY(tabs->setAppearancePreferences(tabs->regularAppearance(), code));
         const auto data = QByteArray("item = 123\n").repeated(4000)
             + QByteArray(180, 'a') + "\nlast = True\n";
         open(file("repeated.py", data));
@@ -2275,15 +2287,23 @@ private slots:
             return y > 0 && y < window->height() - 30 && qAbs(y - current->mapToScene(QPointF()).y()) < 2;
         };
         QTRY_VERIFY(aligned());
+        QTRY_VERIFY(item("lineNumber4001"));
+        const auto rowHeight = item("lineNumber4002")->y() - item("lineNumber4001")->y();
+        QVERIFY(rowHeight > 8);
+        QTest::keyClick(window, Qt::Key_Plus, Qt::ControlModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(aligned() && item("lineNumber4001")
+            && item("lineNumber4002")->y() - item("lineNumber4001")->y() > rowHeight, 1500);
+        QTest::keyClick(window, Qt::Key_0, Qt::ControlModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(aligned(), 1500);
         click("wrap");
         QTRY_VERIFY(aligned());
         QTRY_VERIFY(item("lineNumber4001"));
         QTRY_VERIFY_WITH_TIMEOUT(item("lineNumber4002") && item("lineNumber4001")
-            && item("lineNumber4002")->y() - item("lineNumber4001")->y() > 32, 1500);
-        capture("wrapped.png");
+            && item("lineNumber4002")->y() - item("lineNumber4001")->y() > rowHeight * 1.8, 1500);
+        capture(spacing == 100 ? "wrapped.png" : "appearance-wrapped.png");
         click("wrap");
         QTRY_VERIFY_WITH_TIMEOUT(item("lineNumber4002") && item("lineNumber4001")
-            && item("lineNumber4002")->y() - item("lineNumber4001")->y() < 32, 1500);
+            && qAbs(item("lineNumber4002")->y() - item("lineNumber4001")->y() - rowHeight) < 1, 1500);
         QTest::keyClick(window, Qt::Key_End, Qt::ControlModifier);
         QTRY_VERIFY(item("lineNumber4003"));
         QTest::keyClick(window, Qt::Key_Home, Qt::ControlModifier);
@@ -2299,6 +2319,13 @@ private slots:
         QVERIFY(widget.flush());
         click("openScratchPad");
         click("toggleCode");
+        const auto revision = widget.revision();
+        auto code = tabs->codeAppearance();
+        code["spacing"] = 150;
+        code["size"] = 19;
+        QVERIFY(tabs->setAppearancePreferences(tabs->regularAppearance(), code));
+        QVERIFY(tabs->flushScratchPad());
+        QCOMPARE(widget.revision(), revision);
         widget.edit("def test():\n    return 'hello'\n");
         QVERIFY(widget.flush());
         QTRY_VERIFY(item("lineNumber3"));
@@ -2372,6 +2399,294 @@ private slots:
         QCOMPARE(tabs->tabWidth(), 4);
         QVERIFY(tabs->indentSpaces() && tabs->autoIndent());
         QCOMPARE(tabs->current()->text(), "\t\n");
+    }
+
+    void editorAppearance()
+    {
+        const auto text = QByteArray("Morning on the trail\n\nThe river was still. We stopped to listen.\n");
+        auto path = file("Trail.txt", text);
+        open(path);
+        auto *field = item("editor0");
+        QVERIFY(field);
+        auto font = [&] { return field->property("font").value<QFont>(); };
+        const auto originalFont = font();
+        QCOMPARE(originalFont.pixelSize(), 16);
+        QVERIFY(field->property("wrapMode").toInt() != 0);
+        type("x");
+        QVERIFY(QMetaObject::invokeMethod(field, "select", Q_ARG(int, 8), Q_ARG(int, 1)));
+        click("preferences");
+        click("appearancePreferences");
+        QTRY_VERIFY(item("appearancePreview"));
+        auto *fonts = item("appearanceFont");
+        QVERIFY(fonts && fonts->property("count").toInt() > 2);
+        const auto families = QFontDatabase::families();
+        int index = families.indexOf("DejaVu Serif");
+        if (index < 0)
+            index = 0;
+        fonts->setProperty("currentIndex", index + 1);
+        const auto family = fonts->property("currentText").toString();
+        QVERIFY(!family.isEmpty());
+        QCOMPARE(family, families.at(index));
+        item("appearanceSize")->setProperty("value", 20);
+        item("appearanceSpacing")->setProperty("value", 150);
+        QCOMPARE(item("appearancePreview")->property("font").value<QFont>().pixelSize(), 20);
+        QCOMPARE(item("appearancePreview")->property("font").value<QFont>().family(), family);
+        QCOMPARE(item("appearancePreview")->property("lineHeight").toDouble(), 1.5);
+        QCOMPARE(font(), originalFont);
+        for (const QString style : {"fluid", "structured", "precise", "simple"}) {
+            window->setProperty("style", style);
+            window->setProperty("mode", style == "structured" || style == "simple" ? "light" : "dark");
+            capture("appearance-" + style + ".png");
+        }
+        click("appearanceCode");
+        QCOMPARE(item("appearanceSize")->property("value").toInt(), 16);
+        QVERIFY(!item("appearanceWrap")->property("checked").toBool());
+        item("appearanceSize")->setProperty("value", 18);
+        item("appearanceSpacing")->setProperty("value", 120);
+        click("appearanceWrap");
+        capture("appearance-code.png");
+        click("appearanceRegular");
+        QCOMPARE(item("appearanceSize")->property("value").toInt(), 20);
+        click("applyAppearance");
+        QTRY_COMPARE(font().pixelSize(), 20);
+        QCOMPARE(font().family(), family);
+        QCOMPARE(field->property("selectedText").toString(), "Morning");
+        QCOMPARE(tabs->current()->text().toUtf8(), "x" + text);
+        click("toggleCode");
+        QCOMPARE(font().pixelSize(), 18);
+        QCOMPARE(font().family(), "monospace");
+        QVERIFY(field->property("wrapMode").toInt() != 0);
+        QCOMPARE(field->property("selectedText").toString(), "Morning");
+        click("toggleCode");
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+        QTRY_COMPARE(tabs->current()->text().toUtf8(), text);
+        QVERIFY(!field->property("canUndo").toBool());
+        QVERIFY(!tabs->modified());
+        capture("appearance-applied.png");
+        click("wrap");
+        QCOMPARE(field->property("wrapMode").toInt(), 0);
+        restartEditor();
+        open(path);
+        field = item("editor0");
+        QVERIFY(field);
+        QCOMPARE(font().family(), family);
+        QCOMPARE(font().pixelSize(), 20);
+        QCOMPARE(field->property("wrapMode").toInt(), 0);
+        QCOMPARE(tabs->regularAppearance()["spacing"], 150);
+        click("toggleCode");
+        QCOMPARE(font().pixelSize(), 18);
+        QVERIFY(field->property("wrapMode").toInt() != 0);
+        QCOMPARE(tabs->codeAppearance()["spacing"], 120);
+        window->resize(420, 340);
+        click("preferences");
+        capture("appearance-preferences.png");
+        click("appearancePreferences");
+        QTRY_VERIFY(item("appearanceCode")->property("checked").toBool());
+        capture("appearance-compact.png");
+        click("appearanceDefaults");
+        click("cancelAppearance");
+        QCOMPARE(font().pixelSize(), 18);
+        click("preferences");
+        click("appearancePreferences");
+        click("appearanceDefaults");
+        click("applyAppearance");
+        QTRY_COMPARE(font().pixelSize(), 16);
+        QCOMPARE(field->property("wrapMode").toInt(), 0);
+        QCOMPARE(tabs->regularAppearance()["size"], 20);
+        QVERIFY(!tabs->modified());
+        QCOMPARE(read(path), text);
+    }
+
+    void spacedEditing()
+    {
+        const auto text = QByteArray("First line\nA short paragraph\nSome closing words.\n");
+        auto path = file("Spacing.txt", text);
+        open(path);
+        auto *field = item("editor0");
+        QVERIFY(field);
+        auto rect = [field](int index) {
+            QRectF caret;
+            if (!QMetaObject::invokeMethod(field, "positionToRectangle", Q_RETURN_ARG(QRectF, caret), Q_ARG(int, index)))
+                return QRectF();
+            return caret;
+        };
+        const int second = text.indexOf("A short");
+        const auto height = [&] { return rect(second).y() - rect(0).y(); };
+        const auto baseline = height();
+        QVERIFY(baseline > 8);
+        auto regular = tabs->regularAppearance();
+        regular["spacing"] = 175;
+        QVERIFY(tabs->setAppearancePreferences(regular, tabs->codeAppearance()));
+        QTRY_VERIFY_WITH_TIMEOUT(height() > baseline * 1.6 && height() < baseline * 1.9, 1300);
+        QVERIFY(!field->property("canUndo").toBool());
+        QVERIFY(!tabs->modified());
+        QTRY_VERIFY(field->hasActiveFocus() && field->isVisible() && field->width() > 100);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QTest::qWait(40);
+        const auto point = field->mapToScene(rect(second + 2).center()).toPoint();
+        QTest::mouseClick(window, Qt::LeftButton, {}, point);
+        QCOMPARE(field->property("cursorPosition").toInt(), second + 2);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(tabs->current()->text().toUtf8(), QByteArray(text).insert(second + 2, "\n"));
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+        QTRY_COMPARE(tabs->current()->text().toUtf8(), text);
+        QTest::keyClick(window, Qt::Key_F9);
+        QTRY_VERIFY_WITH_TIMEOUT(height() <= baseline * 1.3, 1500);
+        QVERIFY(field->property("canRedo").toBool());
+        QTest::keyClick(window, Qt::Key_F9);
+        QTRY_VERIFY(height() > baseline * 1.6);
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(tabs->current()->text().toUtf8(), QByteArray(text).insert(second + 2, "\n"));
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_H, Qt::ControlModifier);
+        QTRY_VERIFY(item("searchField"));
+        item("searchField")->setProperty("text", "short");
+        QTRY_COMPARE(tabs->finder()->count(), 1);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(field->hasActiveFocus());
+        QVERIFY(!tabs->modified());
+        QCOMPARE(read(path), text);
+    }
+
+    void appearanceZoom()
+    {
+        open(file("Poem.txt", "The river was still.\nThe sky was clear.\n"));
+        auto *field = item("editor0");
+        QVERIFY(field);
+        auto zoom = [&] { return view->property("zoom").toInt(); };
+        auto pixels = [&] { return field->property("font").value<QFont>().pixelSize(); };
+        auto wheel = [&](int delta, Qt::KeyboardModifiers mods) {
+            const QPointF point = field->mapToScene(QPointF(64, 32));
+            QWheelEvent event(point, window->mapToGlobal(point.toPoint()), {}, QPoint(0, delta), {}, mods,
+                              Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(window, &event);
+        };
+        QTRY_VERIFY(field->hasActiveFocus());
+        QCOMPARE(zoom(), 100);
+        QTest::keyClick(window, Qt::Key_Equal, Qt::ControlModifier);
+        QCOMPARE(zoom(), 110);
+        QTest::keyClick(window, Qt::Key_Plus, Qt::ControlModifier);
+        QCOMPARE(zoom(), 120);
+        QCOMPARE(pixels(), 19);
+        QTest::keyClick(window, Qt::Key_Minus, Qt::ControlModifier);
+        QCOMPARE(zoom(), 110);
+        wheel(120, {});
+        QCOMPARE(zoom(), 110);
+        wheel(120, Qt::ControlModifier);
+        QTRY_COMPARE(zoom(), 120);
+        wheel(-120, Qt::ControlModifier);
+        QCOMPARE(zoom(), 110);
+        click("resetZoom");
+        QCOMPARE(zoom(), 100);
+        for (int i = 0; i < 13; ++i)
+            QTest::keyClick(window, Qt::Key_Plus, Qt::ControlModifier);
+        QCOMPARE(zoom(), 200);
+        QCOMPARE(pixels(), 32);
+        capture("appearance-zoom.png");
+        for (int i = 0; i < 18; ++i)
+            QTest::keyClick(window, Qt::Key_Minus, Qt::ControlModifier);
+        QCOMPARE(zoom(), 50);
+        QCOMPARE(pixels(), 8);
+        QTest::keyClick(window, Qt::Key_0, Qt::ControlModifier);
+        QCOMPARE(zoom(), 100);
+        QCOMPARE(pixels(), 16);
+        QVERIFY(!field->property("canUndo").toBool());
+        QVERIFY(!tabs->modified());
+        QTest::keyClick(window, Qt::Key_Plus, Qt::ControlModifier);
+        restartEditor();
+        QCOMPARE(zoom(), 100);
+    }
+
+    void focusWriting()
+    {
+        const auto path = file("Field notes.txt", "First light\n\nThe river was still. A heron waited in the shallows.\n\n"
+                               "We followed the trail until the trees gave way to open sky.");
+        open(path);
+        window->resize(1120, 620);
+        click("toggleNotes");
+        QTRY_VERIFY(item("notesSidebar"));
+        QTest::keyClick(window, Qt::Key_F11);
+        QTRY_VERIFY(item("exitWriting"));
+        QVERIFY(!item("notesSidebar") && !item("newTab") && !item("preferences"));
+        QCOMPARE(item("writingTitle")->property("text").toString(), "Field notes.txt");
+        auto *field = item("editor0");
+        QVERIFY(field);
+        // Hiding the sidebar and centering the writing column take a layout pass.
+        capture("appearance-focus.png");
+        QTRY_COMPARE_WITH_TIMEOUT(qRound(field->width()), 774, 1500);
+        QTRY_COMPARE_WITH_TIMEOUT(qRound(field->mapToScene(QPointF(field->width() / 2, 0)).x()), window->width() / 2, 1500);
+        type("x");
+        QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier);
+        QTRY_VERIFY(item("searchField"));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!item("searchField"));
+        QVERIFY(item("exitWriting"));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(item("notesSidebar") && item("newTab"));
+        click("toggleNotes");
+        click("enterWriting");
+        QTRY_VERIFY(item("exitWriting"));
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+        QTRY_VERIFY(!tabs->modified());
+        click("exitWriting");
+        QTRY_VERIFY(item("preferences"));
+        QVERIFY(!item("notesSidebar"));
+        QCOMPARE(tabs->current()->text().toUtf8(), read(path));
+        QTRY_VERIFY(item("editor0")->hasActiveFocus());
+    }
+
+    void missingEditorFont()
+    {
+        const auto family = QStringLiteral("Unavailable Example Font 1476");
+        const auto initial = item("editor0")->property("font").value<QFont>();
+        auto regular = tabs->regularAppearance();
+        regular["family"] = family;
+        QVERIFY(tabs->setAppearancePreferences(regular, tabs->codeAppearance()));
+        restartEditor();
+        QCOMPARE(item("editor0")->property("font").value<QFont>(), initial);
+        click("preferences");
+        click("appearancePreferences");
+        QTRY_VERIFY(item("appearanceFont"));
+        QVERIFY(item("appearanceFont")->property("currentText").toString().contains(family));
+        click("appearanceCode");
+        click("appearanceDefaults");
+        click("applyAppearance");
+        QCOMPARE(tabs->regularAppearance()["family"], family);
+        click("wrap");
+        QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
+        QTRY_VERIFY(item("editor1"));
+        QCOMPARE(item("editor1")->property("wrapMode").toInt(), 0);
+        click("toggleCode");
+        click("wrap");
+        QTest::keyClick(window, Qt::Key_Tab, Qt::ControlModifier);
+        QTRY_VERIFY(item("editor0"));
+        QCOMPARE(item("editor0")->property("wrapMode").toInt(), 0);
+        click("toggleCode");
+        QVERIFY(item("editor0")->property("wrapMode").toInt() != 0);
+        QVERIFY(!tabs->modified());
+    }
+
+    void appearanceStorageFailure()
+    {
+        const auto blocked = file("cannot-store", "placeholder").toLocalFile();
+        QVERIFY(qputenv("XDG_STATE_HOME", blocked.toUtf8()));
+        restartEditor();
+        click("wrap");
+        QVERIFY(view->property("wordWrap").toBool());
+        QTRY_VERIFY(item("documentMessage"));
+        QVERIFY(item("documentMessage")->property("text").toString().contains("wrapping"));
+        click("preferences");
+        click("appearancePreferences");
+        item("appearanceSize")->setProperty("value", 22);
+        click("applyAppearance");
+        QTRY_VERIFY(item("appearanceFailure"));
+        QCOMPARE(tabs->regularAppearance()["size"], 16);
+        QVERIFY(QFile::rename(blocked, blocked + ".old"));
+        click("applyAppearance");
+        QTRY_VERIFY(!item("appearanceFailure"));
+        QCOMPARE(tabs->regularAppearance()["size"], 22);
+        restartEditor();
+        QCOMPARE(tabs->regularAppearance()["size"], 22);
     }
 
     void spellingSuggestions()
@@ -2907,12 +3222,13 @@ private slots:
                 QVERIFY(image.save(QDir(dir).filePath(style + ".png")));
             window->resize(420, 340);
             QTest::qWait(30);
-            for (const auto *name : {"save", "saveAs", "open", "find", "wrap", "newTab", "preferences", "openScratchPad"}) {
+            for (const auto *name : {"save", "saveAs", "open", "find", "wrap", "newTab", "preferences", "openScratchPad", "enterWriting"}) {
                 auto *button = item(name);
                 QVERIFY2(button, name);
                 const auto rect = button->mapRectToScene(button->boundingRect());
                 QVERIFY2(QRectF({}, window->size()).contains(rect), name);
             }
+            capture("appearance-small-" + style + ".png");
             window->resize(890, 536);
         }
     }

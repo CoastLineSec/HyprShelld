@@ -34,6 +34,8 @@ class EditorTabs final : public QAbstractListModel {
     Q_PROPERTY(bool recoveryEnabled READ recoveryEnabled NOTIFY recoveryChanged)
     Q_PROPERTY(bool recoveryPending READ recoveryPending NOTIFY recoveryChanged)
     Q_PROPERTY(QString recoveryError READ recoveryError NOTIFY recoveryChanged)
+    Q_PROPERTY(QVariantMap regularAppearance READ regularAppearance NOTIFY appearanceChanged)
+    Q_PROPERTY(QVariantMap codeAppearance READ codeAppearance NOTIFY appearanceChanged)
     Q_PROPERTY(int tabWidth READ tabWidth NOTIFY codePreferencesChanged)
     Q_PROPERTY(bool indentSpaces READ indentSpaces NOTIFY codePreferencesChanged)
     Q_PROPERTY(bool autoIndent READ autoIndent NOTIFY codePreferencesChanged)
@@ -56,6 +58,10 @@ public:
     Q_INVOKABLE bool flushRecovery();
     Q_INVOKABLE bool discardRecovery();
 
+    QVariantMap regularAppearance() const;
+    QVariantMap codeAppearance() const;
+    Q_INVOKABLE bool setAppearancePreferences(const QVariantMap &regular, const QVariantMap &code);
+
     int tabWidth() const { return code_.width; }
     bool indentSpaces() const { return code_.spaces; }
     bool autoIndent() const { return code_.autoIndent; }
@@ -64,6 +70,7 @@ public:
     Q_INVOKABLE QString setSyntax(QObject *source, bool enabled, const QUrl &url, const QString &choice, bool dark);
     Q_INVOKABLE void matchBrackets(QObject *source, int position);
     Q_INVOKABLE int lineCount(QObject *source) const;
+    Q_INVOKABLE void setLineSpacing(QObject *source, int percent);
     Q_INVOKABLE int lineStart(QObject *source, int number) const;
     Q_INVOKABLE QPoint indent(QObject *source, int anchor, int position, int key, bool python);
 
@@ -103,6 +110,7 @@ signals:
     void modifiedChanged();
     void errorChanged();
     void recoveryChanged();
+    void appearanceChanged();
     void codePreferencesChanged();
     void statisticsPreferencesChanged();
 
@@ -141,6 +149,7 @@ private:
     EditorStatistics statistics_;
     StatisticsPreferences indicators_;
     QSet<TextDocument *> dirtyNotes_;
+    AppearancePreferences appearance_;
     CodePreferences code_;
     QTimer idle_, deadline_;
     bool started_ = false;

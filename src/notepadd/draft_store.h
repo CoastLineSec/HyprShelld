@@ -35,6 +35,24 @@ struct SpellingPreferences {
     bool operator==(const SpellingPreferences &) const = default;
 };
 
+struct EditorAppearance {
+    static constexpr int maxFamilyLength = 128;
+    static constexpr int minSize = 10, maxSize = 40;
+    static constexpr int minSpacing = 100, maxSpacing = 200;
+
+    QString family; // Empty uses the default font for this mode.
+    int size = 16; // Pixels before zoom.
+    int spacing = 100; // Percentage of the natural line height.
+    bool wrap = true;
+    bool operator==(const EditorAppearance &) const = default;
+};
+
+struct AppearancePreferences {
+    EditorAppearance regular;
+    EditorAppearance code{QString(), 16, 100, false};
+    bool operator==(const AppearancePreferences &) const = default;
+};
+
 // One writer per local user, even if two graphical sessions are running.
 class DraftStore final {
 public:
@@ -54,6 +72,8 @@ public:
     bool setStatisticsPreferences(StatisticsPreferences prefs);
     SpellingPreferences spellingPreferences() const;
     bool setSpellingPreferences(const SpellingPreferences &prefs);
+    AppearancePreferences appearancePreferences() const;
+    bool setAppearancePreferences(const AppearancePreferences &prefs);
     // Empty values retire individual drafts. Disabling removes all copies
     // in the same transaction as the preference change.
     bool commit(const Records &changes, bool enabled, qint64 selected);

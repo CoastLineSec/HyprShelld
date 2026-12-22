@@ -33,6 +33,9 @@ encoding and line endings.
 | New note | Ctrl+Shift+N |
 | Save to Notes | Ctrl+Alt+S |
 | Search notes | Ctrl+Shift+F |
+| Enter or leave Focus | F11 |
+| Zoom in / out | Ctrl+Plus or Ctrl+= / Ctrl+Minus |
+| Reset zoom | Ctrl+0 |
 | Toggle Code Mode for this tab | F9 |
 | Go to Line in Code Mode | Ctrl+G |
 | Indent / unindent in Code Mode | Tab / Shift+Tab |
@@ -48,6 +51,47 @@ encoding and line endings.
 | Preferences | Ctrl+, |
 | Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab |
 | Close tab / quit | Ctrl+W / Ctrl+Q |
+
+## Adjust the editor
+
+Choose **Preferences → Appearance…**. Select **Regular text** or **Code Mode**
+to adjust the font, size, line spacing and wrapping for that mode. Switch
+between the two to preview both before choosing **Apply**. **Cancel** leaves
+your settings unchanged. **Reset mode** restores the selected mode's defaults
+when you apply.
+
+| Setting | Regular text | Code Mode |
+| --- | --- | --- |
+| Default font | Desktop font | Monospace |
+| Size | 16 px | 16 px |
+| Line spacing | 100% | 100% |
+| Wrap long lines | On | Off |
+
+Choose an installed font, a size from 10 to 40 pixels and spacing from 100%
+to 200%. If a font becomes unavailable, Notepadd uses the default for that
+mode and keeps your choice. The toolbar's **Wrap** button also saves the
+setting for the current mode. Both sets of preferences apply to all tabs,
+including Scratch Pad, and persist after a restart. They leave the document
+contents, selection and undo history intact.
+
+### Zoom temporarily
+
+Hold **Ctrl** and scroll the mouse wheel over the editor. You can also use
+**Ctrl+Plus** or **Ctrl+=** to enlarge the text and **Ctrl+Minus** to shrink
+it. Zoom runs from 50% to 200% in steps of 10%. It applies to the window
+and leaves the saved font sizes unchanged. Press **Ctrl+0**, click the zoom
+percentage when visible, or restart Notepadd to return to 100%.
+
+### Write without distractions
+
+Choose **Focus** on the toolbar or press **F11**. Regular text moves into a
+centered column. Code Mode keeps the available width and its line numbers.
+The sidebar, tabs, image strip and status bar hide while you write.
+Keyboard shortcuts still work, and storage warnings remain visible.
+
+Choose **Exit Focus**, press **F11** again or press **Esc** to return.
+If Find is open, the first **Esc** dismisses Find. Opening Notes also
+leaves Focus.
 
 ## Check spelling
 
@@ -154,8 +198,8 @@ leave the text unchanged. Simplify the pattern or narrow the selection.
 Press **F9** or choose **Code Mode** beside the tabs. Use the same control
 to return to plain text. Each tab, including Scratch Pad, switches independently.
 The text, selection, cursor and undo history stay in place. Documents open in
-plain text and Code Mode starts with wrapping off. **Wrap** in Code Mode
-applies only to the current code tab.
+plain text. Code Mode starts with wrapping off unless you have saved a
+[wrapping preference](#adjust-the-editor) for code.
 
 Use **Ctrl+G** or click the line and column in the status bar to jump to a
 line. Wrapped lines keep one number. The current line is shaded. Place the

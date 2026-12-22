@@ -3,7 +3,7 @@ pkg_check_modules(PCRE2_16 REQUIRED IMPORTED_TARGET GLOBAL libpcre2-16>=10.47)
 
 qt_add_library(hyprshelld-notepadd-core STATIC
     text_document.cpp text_document.h editor_tabs.cpp editor_tabs.h
-    editor_spelling.cpp editor_spelling.h
+    editor_spelling.cpp editor_spelling.h editor_spacing.cpp editor_spacing.h
     editor_find.cpp editor_find.h find_pattern.cpp find_pattern.h
     editor_statistics.cpp editor_statistics.h text_statistics.cpp text_statistics.h
     note_library.cpp note_library.h note_storage.h note_trash.cpp
@@ -25,7 +25,7 @@ qt_add_executable(hyprshelld-notepadd main.cpp note_accounts_client.cpp note_acc
 qt_add_qml_module(hyprshelld-notepadd
     URI HyprShelld.Notepadd
     QML_FILES Main.qml EditorView.qml EditorPage.qml FindBar.qml StatisticsBar.qml CodeOptions.qml NotesSidebar.qml NoteDialog.qml NoteOrganizationDialog.qml
-    SpellingOptions.qml SpellingMenu.qml
+    SpellingOptions.qml SpellingMenu.qml AppearanceOptions.qml
     RecentlyDeletedDialog.qml NoteBackupDialog.qml NoteHistoryDialog.qml HistoryOptions.qml
     OriginalDialog.qml NoteImageDialog.qml LocalImageStrip.qml LocalImageGallery.qml)
 target_compile_definitions(hyprshelld-notepadd PRIVATE

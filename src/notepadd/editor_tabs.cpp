@@ -1,6 +1,7 @@
 #include "editor_tabs.h"
 #include "code_highlighter.h"
 #include "code_indent.h"
+#include "editor_spacing.h"
 #include "scratch_pad.h"
 
 #include <QFileInfo>
@@ -14,6 +15,11 @@ QTextDocument *document(QObject *source)
 {
     auto *quick = qobject_cast<QQuickTextDocument *>(source);
     return quick ? quick->textDocument() : nullptr;
+}
+
+QVariantMap displaySettings(const EditorAppearance &style)
+{
+    return {{"family", style.family}, {"size", style.size}, {"spacing", style.spacing}, {"wrap", style.wrap}};
 }
 }
 
@@ -55,6 +61,8 @@ bool EditorTabs::openStore()
     spelling_.load(store_.spellingPreferences());
     indicators_ = store_.statisticsPreferences();
     emit statisticsPreferencesChanged();
+    appearance_ = store_.appearancePreferences();
+    emit appearanceChanged();
     code_ = store_.codePreferences();
     emit codePreferencesChanged();
     if (!recoveryEnabled_)
@@ -278,6 +286,11 @@ QPoint EditorTabs::cursorLocation(QObject *source, int position) const
     return {position - line.position() + 1, line.blockNumber() + 1};
 }
 
+void EditorTabs::setLineSpacing(QObject *source, int percent)
+{
+    EditorSpacing::apply(document(source), percent);
+}
+
 int EditorTabs::lineCount(QObject *source) const
 {
     auto *doc = document(source);
@@ -290,6 +303,37 @@ int EditorTabs::lineStart(QObject *source, int number) const
     if (!doc || number < 1 || number > doc->blockCount())
         return -1;
     return doc->findBlockByNumber(number - 1).position();
+}
+
+QVariantMap EditorTabs::regularAppearance() const
+{
+    return displaySettings(appearance_.regular);
+}
+
+QVariantMap EditorTabs::codeAppearance() const
+{
+    return displaySettings(appearance_.code);
+}
+
+bool EditorTabs::setAppearancePreferences(const QVariantMap &regular, const QVariantMap &code)
+{
+    auto read = [](const QVariantMap &values, EditorAppearance &style) {
+        if (values.value("family").typeId() != QMetaType::QString || values.value("wrap").typeId() != QMetaType::Bool)
+            return false;
+        style = {values.value("family").toString(), values.value("size").toInt(),
+                 values.value("spacing").toInt(), values.value("wrap").toBool()};
+        return true;
+    };
+    AppearancePreferences prefs;
+    if (!read(regular, prefs.regular) || !read(code, prefs.code))
+        return false;
+    if (prefs == appearance_)
+        return true;
+    if (!openStore() || !store_.setAppearancePreferences(prefs))
+        return false;
+    appearance_ = prefs;
+    emit appearanceChanged();
+    return true;
 }
 
 bool EditorTabs::setCodePreferences(int width, bool spaces, bool automatic)

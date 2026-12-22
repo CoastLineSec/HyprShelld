@@ -26,6 +26,20 @@ bool validDictionaryTag(const QString &language)
     return language.isEmpty() || (language.size() <= 64 && tag.match(language).hasMatch());
 }
 
+bool validAppearance(const QString &family, qint64 size, qint64 spacing)
+{
+    if (size < EditorAppearance::minSize || size > EditorAppearance::maxSize
+        || spacing < EditorAppearance::minSpacing || spacing > EditorAppearance::maxSpacing
+        || family.size() > EditorAppearance::maxFamilyLength || !family.isValidUtf16() || family != family.trimmed())
+        return false;
+    for (const auto ch : family) {
+        if (ch.category() == QChar::Other_Control || ch.category() == QChar::Other_Format
+            || ch == QChar::LineSeparator || ch == QChar::ParagraphSeparator)
+            return false;
+    }
+    return true;
+}
+
 struct Statement {
     sqlite3_stmt *sql = nullptr;
     ~Statement() { sqlite3_finalize(sql); }
@@ -204,6 +218,58 @@ bool DraftStore::setSpellingPreferences(const SpellingPreferences &prefs)
         && sqlite3_bind_int(row.sql, 1, prefs.enabled) == SQLITE_OK
         && sqlite3_bind_int(row.sql, 2, prefs.codeMode) == SQLITE_OK
         && sqlite3_bind_text(row.sql, 3, language.constData(), language.size(), SQLITE_TRANSIENT) == SQLITE_OK
+        && sqlite3_step(row.sql) == SQLITE_DONE;
+}
+
+AppearancePreferences DraftStore::appearancePreferences() const
+{
+    Statement row;
+    if (!db_ || !row.prepare(db_, "SELECT family, size, spacing, wrap, code_family, code_size, code_spacing, code_wrap"
+                                 " FROM appearance WHERE id=1")
+        || sqlite3_step(row.sql) != SQLITE_ROW)
+        return {};
+    const auto read = [&](int column, EditorAppearance &mode) {
+        if (sqlite3_column_type(row.sql, column) != SQLITE_TEXT
+            || sqlite3_column_bytes(row.sql, column) > 3 * EditorAppearance::maxFamilyLength)
+            return false;
+        for (int i = 1; i <= 3; ++i) {
+            if (sqlite3_column_type(row.sql, column + i) != SQLITE_INTEGER)
+                return false;
+        }
+        const auto bytes = row.bytes(column);
+        const auto family = QString::fromUtf8(bytes);
+        const auto size = sqlite3_column_int64(row.sql, column + 1);
+        const auto spacing = sqlite3_column_int64(row.sql, column + 2);
+        const auto wrap = sqlite3_column_int64(row.sql, column + 3);
+        if (!bytes.isValidUtf8() || !validAppearance(family, size, spacing) || (wrap != 0 && wrap != 1))
+            return false;
+        mode = {family, int(size), int(spacing), wrap != 0};
+        return true;
+    };
+    AppearancePreferences prefs;
+    if (!read(0, prefs.regular) || !read(4, prefs.code))
+        return {};
+    return prefs;
+}
+
+bool DraftStore::setAppearancePreferences(const AppearancePreferences &prefs)
+{
+    Statement row;
+    const auto bind = [&](int index, const EditorAppearance &mode) {
+        const auto family = mode.family.toUtf8();
+        return sqlite3_bind_text(row.sql, index, family.constData(), family.size(), SQLITE_TRANSIENT) == SQLITE_OK
+            && sqlite3_bind_int(row.sql, index + 1, mode.size) == SQLITE_OK
+            && sqlite3_bind_int(row.sql, index + 2, mode.spacing) == SQLITE_OK
+            && sqlite3_bind_int(row.sql, index + 3, mode.wrap) == SQLITE_OK;
+    };
+    return db_ && validAppearance(prefs.regular.family, prefs.regular.size, prefs.regular.spacing)
+        && validAppearance(prefs.code.family, prefs.code.size, prefs.code.spacing)
+        && sqlite3_exec(db_, "CREATE TABLE IF NOT EXISTS appearance (id INTEGER PRIMARY KEY CHECK(id=1),"
+                             "family TEXT NOT NULL, size INTEGER NOT NULL, spacing INTEGER NOT NULL, wrap INTEGER NOT NULL,"
+                             "code_family TEXT NOT NULL, code_size INTEGER NOT NULL, code_spacing INTEGER NOT NULL,"
+                             "code_wrap INTEGER NOT NULL) STRICT", nullptr, nullptr, nullptr) == SQLITE_OK
+        && row.prepare(db_, "INSERT OR REPLACE INTO appearance VALUES(1,?,?,?,?,?,?,?,?)")
+        && bind(1, prefs.regular) && bind(5, prefs.code)
         && sqlite3_step(row.sql) == SQLITE_DONE;
 }
 

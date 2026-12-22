@@ -22,7 +22,9 @@ FocusScope {
     readonly property bool canSaveToNotes: pad ? pad.hasText && !pad.conflict
         : savedNote ? !!note.noteError || tabs.noteSync.collections.length > 1 : !!note.text.length
     property bool notesVisible: false
-    readonly property bool compactNotes: notesVisible && width < 724
+    property bool writing: false
+    readonly property bool showingNotes: notesVisible && !writing
+    readonly property bool compactNotes: showingNotes && width < 724
     property string saveRevision: ""
     property var saveSource: null
     property string saveWarning: ""
@@ -34,10 +36,13 @@ FocusScope {
     readonly property bool dialogOpen: ask.visible || replace.visible || openDialog.visible || saveDialog.visible
         || preferences.visible || confirmPad.visible || padUnsaved.visible || jump.visible || options.visible || noteDialog.visible
         || detachDialog.visible || originalDialog.visible || originalPreview.visible || imageStrip.dialogOpen || sidebar.dialogOpen
-        || historyDialog.visible || historyOptions.visible || statistics.dialogOpen || spellingOpen
+        || historyDialog.visible || historyOptions.visible || statistics.dialogOpen || spellingOpen || appearance.visible
     readonly property bool ready: enabled && !dialogOpen && !compactNotes
-    readonly property string message: saveWarning || tabs.error || note.error || localImages.error || tabs.spelling.error
-    property bool wordWrap: true
+    readonly property string message: saveWarning || tabs.error || note.error || localImages.error || tabs.spelling.error || appearanceError
+    readonly property var families: Array.from(Qt.fontFamilies())
+    readonly property bool wordWrap: tabs.regularAppearance.wrap
+    property int zoom: 100
+    property string appearanceError: ""
     readonly property bool finding: findBar.opened
     readonly property bool compactFind: finding && height < 420
     property url destination
@@ -45,12 +50,32 @@ FocusScope {
     property int closeMode: EditorView.None
     signal closeRequested()
 
+    function zoomBy(step: int) {
+        zoom = step ? Math.max(50, Math.min(200, zoom + step * 10)) : 100;
+    }
+
+    function toggleWrap() {
+        const regular = Object.assign({}, tabs.regularAppearance);
+        const code = Object.assign({}, tabs.codeAppearance);
+        const target = coding ? code : regular;
+        target.wrap = !target.wrap;
+        appearanceError = tabs.setAppearancePreferences(regular, code)
+            ? "" : qsTr("Could not save wrapping. Check local storage and try again.");
+        focusEditor();
+    }
+
+    function toggleWriting() {
+        writing = !writing;
+        Qt.callLater(focusEditor);
+    }
+
     function focusEditor() {
         if (ready && page)
             page.focusEditor();
     }
 
     function showNotes(search: bool) {
+        writing = false;
         notesVisible = true;
         if (!tabs.library.available)
             tabs.library.open();
@@ -280,7 +305,7 @@ FocusScope {
     Shortcut {
         sequence: "Ctrl+Shift+L"
         enabled: root.enabled && !root.dialogOpen
-        onActivated: root.notesVisible ? root.hideNotes() : root.showNotes(false)
+        onActivated: root.showingNotes ? root.hideNotes() : root.showNotes(false)
     }
     Shortcut { sequence: "Ctrl+Shift+F"; enabled: root.enabled && !root.dialogOpen; onActivated: root.showNotes(true) }
     Shortcut { sequence: "Ctrl+Shift+N"; enabled: root.enabled && !root.dialogOpen; onActivated: root.newNote(false) }
@@ -304,12 +329,20 @@ FocusScope {
         enabled: root.ready && root.localNote && !localImages.busy
         onActivated: historyDialog.open()
     }
+    Shortcut { sequence: "F11"; enabled: root.ready; autoRepeat: false; onActivated: root.toggleWriting() }
+    Shortcut { sequences: ["Ctrl++", "Ctrl+="]; enabled: root.ready; onActivated: root.zoomBy(1) }
+    Shortcut { sequence: "Ctrl+-"; enabled: root.ready; onActivated: root.zoomBy(-1) }
+    Shortcut { sequence: "Ctrl+0"; enabled: root.ready; onActivated: root.zoomBy(0) }
     Shortcut { sequence: "F7"; enabled: root.ready; autoRepeat: false; onActivated: spellingOptions.open() }
     Shortcut { sequence: "F9"; enabled: root.ready; autoRepeat: false; onActivated: root.toggleCode() }
     Shortcut { sequence: "Ctrl+G"; enabled: root.ready && root.coding; onActivated: jump.open() }
     Shortcut { sequence: "F3"; enabled: root.ready && root.finding; onActivated: root.find(false) }
     Shortcut { sequence: "Shift+F3"; enabled: root.ready && root.finding; onActivated: root.find(true) }
-    Shortcut { sequence: "Escape"; enabled: root.ready && root.finding && !sidebar.activeFocus; onActivated: findBar.dismiss(true); }
+    Shortcut {
+        sequence: "Escape"
+        enabled: root.ready && (root.writing || (root.finding && !sidebar.activeFocus))
+        onActivated: root.finding ? findBar.dismiss(true) : root.toggleWriting()
+    }
 
     OriginalDialog {
         id: originalPreview
@@ -560,6 +593,15 @@ FocusScope {
         history: root.tabs.history
         onClosed: Qt.callLater(root.focusEditor)
     }
+    AppearanceOptions {
+        id: appearance
+        tabs: root.tabs
+        coding: root.coding
+        families: root.families
+        onAccepted: root.appearanceError = ""
+        onClosed: Qt.callLater(root.focusEditor)
+    }
+
     SpellingOptions {
         id: spellingOptions
         spelling: root.tabs.spelling
@@ -663,7 +705,14 @@ FocusScope {
                     text: qsTr("Spelling…")
                     onClicked: { preferences.close(); spellingOptions.open(); }
                 }
-                Item { Layout.fillWidth: true }
+                ShellToolButton {
+                    objectName: "appearancePreferences"
+                    Layout.fillWidth: true
+                    visible: !preferences.changed
+                    text: qsTr("Appearance…")
+                    onClicked: { preferences.close(); appearance.open(); }
+                }
+                Item { visible: preferences.changed; Layout.fillWidth: true }
                 ShellButton {
                     objectName: "cancelPreferences"
                     visible: preferences.changed
@@ -770,6 +819,14 @@ FocusScope {
         horizontalPadding: content.width < 480 ? 6 : 10
     }
 
+    component ZoomReset: Tool {
+        text: root.zoom + "%"
+        font.pixelSize: 12
+        Layout.preferredHeight: 30
+        hint: qsTr("Reset zoom (Ctrl+0)")
+        onClicked: { root.zoomBy(0); root.focusEditor(); }
+    }
+
     NotesSidebar {
         id: sidebar
         anchors.left: parent.left
@@ -777,7 +834,7 @@ FocusScope {
         anchors.bottom: parent.bottom
         anchors.margins: ControlMetrics.precise ? 8 : 12
         width: root.compactNotes ? parent.width - 2 * anchors.margins : implicitWidth
-        visible: root.notesVisible
+        visible: root.showingNotes
         library: root.tabs.library
         sync: root.tabs.noteSync
         backup: root.tabs.backup
@@ -812,14 +869,36 @@ FocusScope {
         visible: !root.compactNotes
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        anchors.left: root.notesVisible && !root.compactNotes ? sidebar.right : parent.left
+        anchors.left: root.showingNotes && !root.compactNotes ? sidebar.right : parent.left
         anchors.right: parent.right
         anchors.margins: ControlMetrics.precise ? 8 : 12
         spacing: ControlMetrics.panelGap
 
         RowLayout {
+            visible: root.writing
             Layout.fillWidth: true
-            visible: !root.compactFind
+            Layout.leftMargin: 8
+            Label {
+                objectName: "writingTitle"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                textFormat: Text.PlainText
+                text: (root.note.modified ? "●  " : "") + root.note.title
+                color: ShellTheme.onSurfaceMuted
+                elide: Text.ElideMiddle
+            }
+            ZoomReset { visible: root.zoom !== 100 }
+            Tool {
+                objectName: "exitWriting"
+                text: qsTr("Exit Focus")
+                hint: qsTr("Leave distraction-free writing (F11)")
+                onClicked: root.toggleWriting()
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            visible: !root.compactFind && !root.writing
             spacing: 3
             Tool { objectName: "open"; text: qsTr("Open"); hint: qsTr("Open file (Ctrl+O)"); onClicked: openDialog.open() }
             ShellButton {
@@ -875,14 +954,8 @@ FocusScope {
                 objectName: "wrap"
                 text: qsTr("Wrap")
                 hint: qsTr("Wrap long lines")
-                checked: root.coding ? root.page.codeWrap : root.wordWrap
-                onClicked: {
-                    if (root.coding)
-                        root.page.codeWrap = !root.page.codeWrap;
-                    else
-                        root.wordWrap = !root.wordWrap;
-                    root.focusEditor();
-                }
+                checked: root.coding ? root.tabs.codeAppearance.wrap : root.wordWrap
+                onClicked: root.toggleWrap()
             }
             Tool {
                 objectName: "find"
@@ -890,6 +963,12 @@ FocusScope {
                 hint: qsTr("Find (Ctrl+F)")
                 checked: root.finding
                 onClicked: { if (root.finding) findBar.dismiss(true); else root.showFind(); }
+            }
+            Tool {
+                objectName: "enterWriting"
+                text: content.width >= 550 ? qsTr("Focus") : "⛶"
+                hint: qsTr("Distraction-free writing (F11)")
+                onClicked: root.toggleWriting()
             }
             Tool {
                 objectName: "preferences"
@@ -901,6 +980,7 @@ FocusScope {
         }
 
         RowLayout {
+            visible: !root.writing
             spacing: 4
             Tool {
                 objectName: "toggleNotes"
@@ -998,7 +1078,7 @@ FocusScope {
 
         RowLayout {
             objectName: "fastmailNoteActions"
-            visible: !root.compactFind && root.savedNote && (root.fastmail || root.note.originalImages >= 0)
+            visible: !root.writing && !root.compactFind && root.savedNote && (root.fastmail || root.note.originalImages >= 0)
             Layout.fillWidth: true
             spacing: 4
             Label {
@@ -1087,7 +1167,7 @@ FocusScope {
                 visible: root.message.length > 0
                 text: "×"
                 hint: qsTr("Dismiss")
-                onClicked: { root.saveWarning = ""; root.tabs.clearError(); localImages.clearError(); root.tabs.spelling.clearError(); }
+                onClicked: { root.saveWarning = ""; root.tabs.clearError(); localImages.clearError(); root.tabs.spelling.clearError(); root.appearanceError = ""; }
             }
             Tool {
                 objectName: "retryRecovery"
@@ -1113,9 +1193,11 @@ FocusScope {
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            color: ShellTheme.card
+            Layout.leftMargin: root.writing && !root.coding ? Math.max(0, (content.width - 780) / 2) : 0
+            Layout.rightMargin: Layout.leftMargin
+            color: root.writing ? "transparent" : ShellTheme.card
             radius: ControlMetrics.fieldRadius
-            border.width: Math.max(1, ControlMetrics.borderWidth)
+            border.width: root.writing ? 0 : Math.max(1, ControlMetrics.borderWidth)
             border.color: ShellTheme.outline
             StackLayout {
                 anchors.top: parent.top
@@ -1129,7 +1211,9 @@ FocusScope {
                     model: root.tabs
                     EditorPage {
                         tabs: root.tabs
-                        wrap: root.wordWrap
+                        families: root.families
+                        zoom: root.zoom
+                        onZoomRequested: step => root.zoomBy(step)
                         images: localImages
                         onSpellingRequested: position => spellingMenu.present(position)
                     }
@@ -1161,7 +1245,7 @@ FocusScope {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.margins: 4
-                visible: localImages.available && !localImages.dragging && (!root.finding || parent.height >= 140)
+                visible: !root.writing && localImages.available && !localImages.dragging && (!root.finding || parent.height >= 140)
                 compact: parent.height < 210
                 images: localImages
                 onReturnToEditor: Qt.callLater(root.focusEditor)
@@ -1169,6 +1253,7 @@ FocusScope {
         }
 
         RowLayout {
+            visible: !root.writing
             Layout.leftMargin: 8
             Layout.rightMargin: 8
             spacing: content.width < 620 ? 6 : 12
@@ -1244,6 +1329,10 @@ FocusScope {
                     ? (root.tabs.indentSpaces ? qsTr("  ·  Spaces %1") : qsTr("  ·  Tabs %1")).arg(root.tabs.tabWidth) : "") + "  ⌄"
                 hint: qsTr("Language and indentation")
                 onClicked: options.open()
+            }
+            ZoomReset {
+                objectName: "resetZoom"
+                visible: root.zoom !== 100 && content.width >= 600
             }
             Status { visible: content.width > (root.coding || root.savedNote ? 700 : 555); text: "UTF-8" }
             Status { visible: content.width > (root.coding || root.savedNote ? 700 : 555); text: root.note.lineEnding }
