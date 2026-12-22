@@ -4679,7 +4679,7 @@ endforeach()
 
 foreach(feature IN ITEMS indent highlighter image markup preview image_import image_export local_images
                          organization trash backup backup_archive backup_file diff versions history pattern find statistics editor_statistics
-                         dictionary spelling spacing)
+                         dictionary spelling spacing print_layout print_queue pdf_export editor_print)
     string(REPLACE "_" "-" test_feature "${feature}")
     qt_add_executable(hyprshelld-notepadd-${test_feature}-test notepadd_${feature}_test.cpp)
     target_link_libraries(hyprshelld-notepadd-${test_feature}-test PRIVATE hyprshelld-notepadd-core Qt6::Gui Qt6::Test)
@@ -4688,6 +4688,9 @@ foreach(feature IN ITEMS indent highlighter image markup preview image_import im
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=generic;QT_FATAL_WARNINGS=1")
 endforeach()
 target_link_libraries(hyprshelld-notepadd-dictionary-test PRIVATE hyprshelld-spelling)
+target_link_libraries(hyprshelld-notepadd-print-layout-test PRIVATE PkgConfig::PopplerCpp)
+target_link_libraries(hyprshelld-notepadd-print-queue-test PRIVATE PkgConfig::Cups)
+target_link_libraries(hyprshelld-notepadd-editor-print-test PRIVATE PkgConfig::PopplerCpp)
 target_link_libraries(hyprshelld-notepadd-local-images-test PRIVATE Qt6::Quick)
 target_link_libraries(hyprshelld-notepadd-trash-test PRIVATE SQLite3::SQLite3)
 target_link_libraries(hyprshelld-notepadd-history-test PRIVATE SQLite3::SQLite3)
@@ -4718,7 +4721,7 @@ set_tests_properties(notepadd-launch PROPERTIES TIMEOUT 45)
 
 qt_add_executable(hyprshelld-notepadd-view-test notepadd_view_test.cpp)
 target_link_libraries(hyprshelld-notepadd-view-test PRIVATE
-    hyprshelld-notepadd-core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Test)
+    hyprshelld-notepadd-core PkgConfig::Cups Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Test)
 target_compile_definitions(hyprshelld-notepadd-view-test PRIVATE
     NOTEPADD_QML_PATH="${QT_QML_OUTPUT_DIRECTORY}"
     NOTEPADD_WINDOW_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/visual/NotepaddWindowFixture.qml")
@@ -4726,5 +4729,5 @@ add_dependencies(hyprshelld-notepadd-view-test hyprshelld-notepadd)
 add_test(NAME notepadd-view COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
     -- "$<TARGET_FILE:hyprshelld-notepadd-view-test>")
-set_tests_properties(notepadd-view PROPERTIES TIMEOUT 100 ENVIRONMENT
+set_tests_properties(notepadd-view PROPERTIES TIMEOUT 120 ENVIRONMENT
     "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=generic;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=Basic;QT_FATAL_WARNINGS=1;QTEST_DISABLE_STACK_DUMP=1")

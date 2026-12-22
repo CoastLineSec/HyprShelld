@@ -36,7 +36,7 @@ FocusScope {
     readonly property bool dialogOpen: ask.visible || replace.visible || openDialog.visible || saveDialog.visible
         || preferences.visible || confirmPad.visible || padUnsaved.visible || jump.visible || options.visible || noteDialog.visible
         || detachDialog.visible || originalDialog.visible || originalPreview.visible || imageStrip.dialogOpen || sidebar.dialogOpen
-        || historyDialog.visible || historyOptions.visible || statistics.dialogOpen || spellingOpen || appearance.visible
+        || historyDialog.visible || historyOptions.visible || statistics.dialogOpen || spellingOpen || appearance.visible || printDialog.visible
     readonly property bool ready: enabled && !dialogOpen && !compactNotes
     readonly property string message: saveWarning || tabs.error || note.error || localImages.error || tabs.spelling.error || appearanceError
     readonly property var families: Array.from(Qt.fontFamilies())
@@ -323,6 +323,7 @@ FocusScope {
     Shortcut { sequence: "Ctrl+H"; enabled: root.ready; onActivated: findBar.present(true) }
     Shortcut { sequences: [StandardKey.Find]; enabled: root.ready; onActivated: root.showFind() }
     Shortcut { sequence: "Ctrl+Shift+I"; enabled: root.ready; onActivated: statistics.open() }
+    Shortcut { sequences: [StandardKey.Print]; enabled: root.ready; autoRepeat: false; onActivated: printDialog.open() }
     Shortcut { sequence: "Ctrl+,"; enabled: root.ready; onActivated: preferences.open() }
     Shortcut {
         sequence: "Ctrl+Alt+H"
@@ -593,6 +594,13 @@ FocusScope {
         history: root.tabs.history
         onClosed: Qt.callLater(root.focusEditor)
     }
+    PrintDialog {
+        id: printDialog
+        job: root.tabs.printing
+        page: root.page
+        onClosed: Qt.callLater(root.focusEditor)
+    }
+
     AppearanceOptions {
         id: appearance
         tabs: root.tabs
@@ -933,9 +941,16 @@ FocusScope {
                     }
                 }
             }
+            Tool {
+                objectName: "printDocument"
+                text: qsTr("Print…")
+                hint: qsTr("Print or export PDF (Ctrl+P)")
+                visible: content.width >= 500
+                onClicked: printDialog.open()
+            }
             Item { Layout.fillWidth: true }
             Tool {
-                visible: content.width >= 540
+                visible: content.width >= 630
                 text: "↶"
                 font.pixelSize: 22
                 hint: qsTr("Undo (Ctrl+Z)")
@@ -943,7 +958,7 @@ FocusScope {
                 onClicked: { root.editor.undo(); root.focusEditor(); }
             }
             Tool {
-                visible: content.width >= 540
+                visible: content.width >= 630
                 text: "↷"
                 font.pixelSize: 22
                 hint: qsTr("Redo (Ctrl+Shift+Z)")
@@ -1051,6 +1066,13 @@ FocusScope {
                         onClicked: root.requestTabClose(tab.index)
                     }
                 }
+            }
+            Tool {
+                objectName: "compactPrintDocument"
+                text: qsTr("Print…")
+                hint: qsTr("Print or export PDF (Ctrl+P)")
+                visible: content.width < 500
+                onClicked: printDialog.open()
             }
             Tool {
                 objectName: "toggleCode"

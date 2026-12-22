@@ -2,6 +2,7 @@
 #include "notepadd/note_preview.h"
 #include "notepadd/scratch_pad.h"
 #include "accountsd/fastmail_note_mime.h"
+#include "notepadd_print_server.h"
 
 #include <QBuffer>
 #include <QClipboard>
@@ -17,6 +18,7 @@
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QUuid>
 #include <QtTest>
@@ -2401,6 +2403,166 @@ private slots:
         QCOMPARE(tabs->current()->text(), "\t\n");
     }
 
+    void printPreview()
+    {
+        const auto paragraph = QByteArray("Our route followed the river through a stand of silver birch. "
+            "At the bridge we turned north and followed the ridge to a quiet stretch of open water.\n\n");
+        const auto source = file("Trail journal.txt", "A morning on the trail\n\n" + paragraph.repeated(44));
+        open(source);
+        auto *job = tabs->printing();
+        window->resize(1024, 750);
+        type("");
+        QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier);
+        QTRY_VERIFY(item("exportPdf"));
+        QVERIFY(!item("printSelection") && !item("printLineNumbers"));
+        QVERIFY(item("printPageNumbers")->property("checked").toBool());
+        item("printHeader")->setProperty("text", "Trail journal");
+        item("printFooter")->setProperty("text", "Field notes");
+        QTRY_VERIFY_WITH_TIMEOUT(job->ready() && item("printPage"), 3500);
+        QVERIFY(job->count() > 1);
+        QCOMPARE(job->page(), 1);
+        QVERIFY(!item("previousPrintPage")->isEnabled());
+        for (const QString style : {"fluid", "structured", "precise", "simple"}) {
+            window->setProperty("style", style);
+            window->setProperty("mode", style == "structured" || style == "simple" ? "light" : "dark");
+            capture("print-" + style + ".png");
+        }
+        click("nextPrintPage");
+        QTRY_VERIFY(job->ready() && job->page() == 2);
+        click("printZoomIn");
+        QCOMPARE(item("printViewport")->property("zoom").toDouble(), 1.5);
+        click("printZoomFit");
+        QCOMPARE(item("printViewport")->property("zoom").toDouble(), 1.0);
+        click("previousPrintPage");
+        QTRY_VERIFY(job->ready() && job->page() == 1);
+        item("printPaper")->setProperty("currentIndex", 1);
+        item("printOrientation")->setProperty("currentIndex", 1);
+        item("marginLeft")->setProperty("value", 32);
+        click("printPageNumbers");
+        QTRY_VERIFY(job->ready() && job->image().width() > job->image().height());
+        capture("print-landscape.png");
+        click("resetPageSetup");
+        QTRY_VERIFY(job->ready() && job->image().width() < job->image().height());
+        QCOMPARE(item("marginLeft")->property("value").toInt(), 15);
+        QVERIFY(item("printHeader")->property("text").toString().isEmpty());
+        click("choosePrinter");
+        QTRY_VERIFY_WITH_TIMEOUT(item("submitPrint") && !job->discovering(), 3500);
+        QVERIFY(!item("submitPrint")->isEnabled());
+        QVERIFY(!job->printerError().isEmpty());
+        capture("print-unavailable.png");
+        click("cancelPrint");
+        QTRY_VERIFY(!item("submitPrint"));
+        click("closePrintDialog");
+        QTRY_VERIFY_WITH_TIMEOUT(!view->property("dialogOpen").toBool() && job->image().isNull(), 1500);
+        QVERIFY(!tabs->modified());
+        QCOMPARE(tabs->current()->text().toUtf8(), read(source));
+    }
+
+    void printSelectionAndSave()
+    {
+        const QByteArray data = "# private notes\n\n"
+            "def hiking_time(miles, pace=2.5):\n"
+            "    minutes = round(miles / pace * 60)\n"
+            "    return f'{minutes} minutes'\n\n"
+            "for trail in routes:\n"
+            "    print(hiking_time(trail.miles))\n\n"
+            "# private schedule";
+        open(file("routes.py", data));
+        window->resize(1000, 756);
+        click("toggleCode");
+        auto *field = item("editor0");
+        QVERIFY(field);
+        int start = data.indexOf("def"), end = data.lastIndexOf("\n\n");
+        QVERIFY(QMetaObject::invokeMethod(field, "select", Q_ARG(int, end), Q_ARG(int, start)));
+        const auto selection = field->property("selectedText").toString();
+        click("printDocument");
+        auto *job = tabs->printing();
+        QTRY_VERIFY(item("printSelection") && item("printLineNumbers"));
+        QVERIFY(item("printSelection")->property("checked").toBool());
+        click("printLineNumbers");
+        item("printHeader")->setProperty("text", "Trail planner");
+        item("printFooter")->setProperty("text", "Python");
+        QTRY_VERIFY_WITH_TIMEOUT(job->ready(), 3500);
+        capture("print-code.png");
+        auto *picker = window->findChild<QObject *>("pdfPicker");
+        QVERIFY(picker);
+        const auto dest = file("excerpt.pdf", "Previous file");
+        click("exportPdf");
+        submitSaveDialog(picker, dest);
+        QTRY_VERIFY(item("cancelPdfReplace"));
+        capture("print-replace.png");
+        click("cancelPdfReplace");
+        QTRY_VERIFY(job->ready());
+        QCOMPARE(read(dest), "Previous file");
+        click("exportPdf");
+        submitSaveDialog(picker, dest);
+        click("confirmPdfReplace");
+        QTRY_VERIFY_WITH_TIMEOUT(!job->notice().isEmpty(), 2500);
+        QVERIFY(read(dest).startsWith("%PDF-"));
+        const auto dir = qEnvironmentVariable("NOTEPADD_CAPTURES");
+        if (!dir.isEmpty()) {
+            QFile sample(QDir(dir).filePath("Selected code.pdf"));
+            QVERIFY(sample.open(QIODevice::WriteOnly));
+            QCOMPARE(sample.write(read(dest)), read(dest).size());
+        }
+
+        // Send the same preview to a simulated queue and compare its full payload.
+        const auto socket = qgetenv("CUPS_SERVER");
+        const auto listener = TestPrinter::listenAt(socket);
+        QVERIFY(listener >= 0);
+        const auto closeServer = qScopeGuard([&] { ::close(listener); ::unlink(socket.constData()); });
+        auto listing = std::async(std::launch::async, TestPrinter::serve, listener, TestPrinter::Reply::Accept);
+        click("choosePrinter");
+        QTRY_VERIFY(item("submitPrint") && item("submitPrint")->isEnabled());
+        QCOMPARE(listing.get().jobs, 0);
+        QCOMPARE(item("printQueue")->property("currentText").toString(), "Office");
+        item("printQueue")->setProperty("currentIndex", 1);
+        item("printCopies")->setProperty("value", 2);
+        capture("print-printer.png");
+        auto sending = std::async(std::launch::async, TestPrinter::serve, listener, TestPrinter::Reply::Accept);
+        click("submitPrint");
+        QTRY_VERIFY(!item("submitPrint") && job->notice().contains("41") && job->notice().contains("Alpha"));
+        const auto sent = sending.get();
+        QCOMPARE(sent.jobs, 1);
+        QCOMPARE(sent.path, "/printers/Alpha");
+        QCOMPARE(sent.copies, 2);
+        QCOMPARE(sent.payload, read(dest));
+        click("closePrintDialog");
+        QTRY_VERIFY(field->hasActiveFocus());
+        QCOMPARE(field->property("selectedText").toString(), selection);
+        QVERIFY(!field->property("canUndo").toBool());
+        QVERIFY(!tabs->modified());
+        QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier);
+        QTRY_VERIFY(item("printHeader"));
+        QVERIFY(item("printHeader")->property("text").toString().isEmpty());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(field->hasActiveFocus());
+    }
+
+    void compactPrint()
+    {
+        window->resize(420, 340);
+        type("record");
+        click("compactPrintDocument");
+        auto *job = tabs->printing();
+        QTRY_VERIFY(job->ready() && item("showPageSetup"));
+        for (const auto *name : {"closePrintDialog", "choosePrinter", "exportPdf", "printZoomIn", "showPageSetup"}) {
+            auto *button = item(name);
+            QVERIFY2(button, name);
+            QVERIFY2(QRectF({}, window->size()).contains(button->mapRectToScene(button->boundingRect())), name);
+        }
+        capture("print-compact.png");
+        click("showPageSetup");
+        QTRY_VERIFY(item("printPaper"));
+        capture("print-compact-setup.png");
+        click("showPrintPreview");
+        QTRY_VERIFY(item("printPage"));
+        click("closePrintDialog");
+        QTRY_VERIFY(item("editor0")->hasActiveFocus());
+        QVERIFY(tabs->modified());
+        QCOMPARE(tabs->current()->text(), "record");
+    }
+
     void editorAppearance()
     {
         const auto text = QByteArray("Morning on the trail\n\nThe river was still. We stopped to listen.\n");
@@ -3242,6 +3404,11 @@ int main(int argc, char **argv)
     const auto home = temp.path().toUtf8();
     qputenv("HOME", home);
     qputenv("XDG_CONFIG_HOME", home + "/config");
+    qputenv("CUPS_SERVER", home + "/cups.sock");
+    qputenv("CUPS_ENCRYPTION", "Never");
+    qunsetenv("LPDEST");
+    qunsetenv("PRINTER");
+    qputenv("CUPS_SERVERROOT", home);
     qputenv("ENCHANT_CONFIG_DIR", home + "/config/enchant");
     qputenv("XDG_CACHE_HOME", home + "/cache");
     qputenv("XDG_DATA_HOME", home + "/data");
