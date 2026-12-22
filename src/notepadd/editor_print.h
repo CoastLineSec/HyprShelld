@@ -85,6 +85,7 @@ private:
     std::shared_ptr<std::atomic_bool> cancel_;
     quint64 session_ = 0;
     int start_ = 0, end_ = 0, page_ = 0, count_ = 0;
+    bool markdown_ = false;
     bool active_ = false, rendering_ = false, running_ = false, saving_ = false, discovering_ = false;
 };
 } // namespace HyprShelld

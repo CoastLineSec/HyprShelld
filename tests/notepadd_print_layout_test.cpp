@@ -158,6 +158,43 @@ private slots:
         QVERIFY(job.syntax.isEmpty());
     }
 
+    void formattedMarkdown()
+    {
+        auto job = sample();
+        job.text = "# Raw source text";
+        job.markdownHtml = "<h1>A river walk</h1><p><strong>Morning</strong> by the bridge</p>"
+                           "<ul><li>☑ Pack</li><li>☐ Depart</li></ul>"
+                           "<pre style='white-space:pre-wrap'><span style='color:#d73a49'>def</span> walk():\n"
+                           "    return 'trail'</pre><table width='100%' border='1' cellspacing='0' cellpadding='5'>";
+        for (int i = 0; i < 80; ++i)
+            job.markdownHtml += QStringLiteral("<tr><td>Point</td><td>Stop%1</td></tr>").arg(i);
+        job.markdownHtml += "</table><p>First marker " + QString(13009, u'x') + " Last marker</p>";
+        QString error;
+        QByteArray pdf;
+        std::unique_ptr<QThread> worker(QThread::create([&] { pdf = render(job, false, error); }));
+        worker->start();
+        QVERIFY(worker->wait());
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        std::unique_ptr<poppler::document> doc(poppler::document::load_from_raw_data(pdf.data(), pdf.size()));
+        QVERIFY(doc && doc->pages() > 3);
+        QString combined;
+        for (int i = 0; i < doc->pages(); ++i) {
+            std::unique_ptr<poppler::page> sheet(doc->create_page(i));
+            QVERIFY(sheet);
+            auto body = text(*sheet);
+            QVERIFY(body.contains(job.header));
+            QVERIFY(body.contains(job.footer));
+            combined += body;
+            QVERIFY(body.remove(u' ').contains(QStringLiteral("%1/%2").arg(i + 1).arg(doc->pages())));
+        }
+        QVERIFY(!combined.contains("Raw source"));
+        for (const auto *expected : {"A river walk", "Morning", "Pack", "Depart", "walk()", "trail",
+                                     "Stop79", "First marker", "Last marker"})
+            QVERIFY2(combined.contains(expected), expected);
+        QCOMPARE(combined.count("Point"), 80);
+        QVERIFY(render(job, true, error).isEmpty());
+    }
+
     void cancellationAndLimits()
     {
         auto job = sample();

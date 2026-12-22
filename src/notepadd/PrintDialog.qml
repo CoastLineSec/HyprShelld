@@ -18,6 +18,7 @@ ShellAppDialog {
     readonly property bool blocked: job.saving || picker.visible || overwrite.visible || printer.visible
     readonly property var options: ({
         selection: selection.checked,
+        markdown: markdown.checked,
         paper: paper.currentIndex,
         landscape: orientation.currentIndex === 1,
         top: topMargin.value, bottom: bottomMargin.value,
@@ -41,6 +42,7 @@ ShellAppDialog {
         const editor = page.editor;
         job.begin(page.codeMode, editor.font.family, editor.selectionStart, editor.selectionEnd, editor.textDocument);
         selection.checked = job.hasSelection;
+        markdown.checked = page.markdown;
         lines.checked = false;
         settings.contentItem.contentY = 0;
         preview.zoom = 1;
@@ -367,7 +369,7 @@ ShellAppDialog {
                     }
                     Detail {
                         visible: !!dialog.page && (dialog.page.note.localImageCount > 0 || dialog.page.note.originalImages >= 0)
-                        text: qsTr("Only the editor text is included. Original formatting and attached pictures stay in the note.")
+                        text: qsTr("The original formatting and attached pictures stay in the note.")
                     }
                     ShellSwitch {
                         id: selection
@@ -377,10 +379,16 @@ ShellAppDialog {
                         text: qsTr("Selection only")
                     }
                     ShellSwitch {
+                        id: markdown
+                        objectName: "printMarkdown"
+                        Layout.fillWidth: true
+                        text: qsTr("Render Markdown")
+                    }
+                    ShellSwitch {
                         id: lines
                         objectName: "printLineNumbers"
                         Layout.fillWidth: true
-                        visible: dialog.job.code
+                        visible: dialog.job.code && !markdown.checked
                         text: qsTr("Show code line numbers")
                     }
                     RowLayout {

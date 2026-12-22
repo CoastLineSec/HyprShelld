@@ -1,6 +1,7 @@
 #include "editor_print.h"
 
 #include "editor_tabs.h"
+#include "markdown.h"
 #include "print_queue.h"
 
 #include <QFutureWatcher>
@@ -129,14 +130,15 @@ void EditorPrint::configure(const QVariantMap &options)
     request_.text = selection ? text_.mid(start_, end_ - start_) : text_;
     const int offset = selection ? start_ : 0;
     request_.firstLine = 1 + QStringView(text_).left(offset).count(u'\n');
-    if (request_.code && source_ && syntaxSelection_ != selection) {
+    markdown_ = options.value("markdown").toBool();
+    if (request_.code && !markdown_ && source_ && syntaxSelection_ != selection) {
         PrintLayout::captureSyntax(request_, source_, offset);
         syntaxSelection_ = selection;
     }
     request_.header = options.value("header").toString();
     request_.footer = options.value("footer").toString();
     request_.pageNumbers = options.value("pageNumbers", true).toBool();
-    request_.lineNumbers = request_.code && options.value("lineNumbers").toBool();
+    request_.lineNumbers = !markdown_ && request_.code && options.value("lineNumbers").toBool();
     pdf_.clear();
     count_ = 0;
     schedule(1);
@@ -165,9 +167,29 @@ void EditorPrint::render()
 {
     if (running_ || !rendering_ || !active_)
         return;
+    if (pdf_.isEmpty()) {
+        request_.markdownHtml.clear();
+        if (markdown_ && !request_.text.isEmpty()) {
+            request_.markdownHtml = Markdown::render(request_.text, false, error_);
+            if (request_.markdownHtml.isEmpty() || !error_.isEmpty()) {
+                if (error_.isEmpty())
+                    error_ = tr("No printable Markdown content. Switch to source text or select a different range.");
+                rendering_ = false;
+                emit changed();
+                return;
+            }
+        }
+    }
     running_ = true;
     const auto token = cancel_ = std::make_shared<std::atomic_bool>(false);
-    run(this, [token, page = page_, request = request_, pdf = pdf_] {
+    auto snapshot = request_;
+    if (markdown_ && snapshot.code) {
+        const auto &style = tabs_.appearance_.regular;
+        snapshot.family = style.family.isEmpty() ? QStringLiteral("sans-serif") : style.family;
+        snapshot.size = style.size;
+        snapshot.spacing = style.spacing;
+    }
+    run(this, [token, page = page_, request = std::move(snapshot), pdf = pdf_] {
         Preview result;
         if (!request.page.isValid())
             result.error = tr("Check the paper size and margins.");
@@ -331,6 +353,7 @@ void EditorPrint::clear()
     rendering_ = discovering_ = false;
     start_ = end_ = page_ = count_ = 0;
     request_ = {};
+    markdown_ = false;
     source_.clear();
     syntaxSelection_.reset();
     target_ = {};

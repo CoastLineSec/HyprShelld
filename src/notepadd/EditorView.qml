@@ -32,11 +32,13 @@ FocusScope {
     readonly property var page: pages.count > tabs.currentIndex ? pages.itemAt(tabs.currentIndex) : null
     readonly property var editor: page?.editor ?? null
     readonly property bool coding: page?.codeMode ?? false
+    readonly property bool markdown: page?.markdown ?? false
     readonly property bool spellingOpen: spellingMenu.visible || spellingOptions.visible
     readonly property bool dialogOpen: ask.visible || replace.visible || openDialog.visible || saveDialog.visible
         || preferences.visible || confirmPad.visible || padUnsaved.visible || jump.visible || options.visible || noteDialog.visible
         || detachDialog.visible || originalDialog.visible || originalPreview.visible || imageStrip.dialogOpen || sidebar.dialogOpen
         || historyDialog.visible || historyOptions.visible || statistics.dialogOpen || spellingOpen || appearance.visible || printDialog.visible
+        || (preview.item?.dialogOpen ?? false)
     readonly property bool ready: enabled && !dialogOpen && !compactNotes
     readonly property string message: saveWarning || tabs.error || note.error || localImages.error || tabs.spelling.error || appearanceError
     readonly property var families: Array.from(Qt.fontFamilies())
@@ -62,6 +64,12 @@ FocusScope {
         appearanceError = tabs.setAppearancePreferences(regular, code)
             ? "" : qsTr("Could not save wrapping. Check local storage and try again.");
         focusEditor();
+    }
+
+    function toggleMarkdown() {
+        if (page)
+            page.markdown = !page.markdown;
+        Qt.callLater(focusEditor);
     }
 
     function toggleWriting() {
@@ -335,6 +343,7 @@ FocusScope {
     Shortcut { sequence: "Ctrl+-"; enabled: root.ready; onActivated: root.zoomBy(-1) }
     Shortcut { sequence: "Ctrl+0"; enabled: root.ready; onActivated: root.zoomBy(0) }
     Shortcut { sequence: "F7"; enabled: root.ready; autoRepeat: false; onActivated: spellingOptions.open() }
+    Shortcut { sequence: "F8"; enabled: root.ready; autoRepeat: false; onActivated: root.toggleMarkdown() }
     Shortcut { sequence: "F9"; enabled: root.ready; autoRepeat: false; onActivated: root.toggleCode() }
     Shortcut { sequence: "Ctrl+G"; enabled: root.ready && root.coding; onActivated: jump.open() }
     Shortcut { sequence: "F3"; enabled: root.ready && root.finding; onActivated: root.find(false) }
@@ -1075,6 +1084,13 @@ FocusScope {
                 onClicked: printDialog.open()
             }
             Tool {
+                objectName: "toggleMarkdown"
+                text: content.width < 690 ? "MD" : qsTr("Markdown")
+                checked: root.markdown
+                hint: qsTr("Toggle Markdown preview (F8)")
+                onClicked: root.toggleMarkdown()
+            }
+            Tool {
                 objectName: "toggleCode"
                 text: content.width < 580 ? "</>" : qsTr("Code Mode")
                 checked: root.coding
@@ -1083,7 +1099,7 @@ FocusScope {
             }
             Tool {
                 objectName: "openScratchPad"
-                text: qsTr("Scratch Pad")
+                text: content.width < 500 ? qsTr("Pad") : qsTr("Scratch Pad")
                 checked: !!root.pad
                 hint: qsTr("Open Scratch Pad (Ctrl+Shift+P)")
                 onClicked: root.openScratchPad(false)
@@ -1215,17 +1231,37 @@ FocusScope {
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.leftMargin: root.writing && !root.coding ? Math.max(0, (content.width - 780) / 2) : 0
+            Layout.leftMargin: root.writing && !root.coding && !root.markdown ? Math.max(0, (content.width - 780) / 2) : 0
             Layout.rightMargin: Layout.leftMargin
             color: root.writing ? "transparent" : ShellTheme.card
             radius: ControlMetrics.fieldRadius
             border.width: root.writing ? 0 : Math.max(1, ControlMetrics.borderWidth)
             border.color: ShellTheme.outline
+            Loader {
+                id: preview
+                readonly property bool stacked: parent.width < 670
+                active: root.markdown && !root.compactNotes
+                anchors.right: parent.right
+                anchors.bottom: imageStrip.visible ? imageStrip.top : parent.bottom
+                anchors.margins: 3
+                width: stacked ? parent.width - 6 : Math.floor(parent.width / 2)
+                readonly property real usable: Math.max(0, (imageStrip.visible ? imageStrip.y : parent.height) - 6)
+                height: stacked ? Math.floor(usable / 2) : usable
+                sourceComponent: MarkdownPreview {
+                    page: root.page
+                    tabs: root.tabs
+                    below: preview.stacked
+                    onDismiss: root.toggleMarkdown()
+                    onRestoreFocus: Qt.callLater(root.focusEditor)
+                    onZoomRequested: step => root.zoomBy(step)
+                }
+            }
             StackLayout {
                 anchors.top: parent.top
                 anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: imageStrip.visible ? imageStrip.top : parent.bottom
+                anchors.right: preview.active && !preview.stacked ? preview.left : parent.right
+                anchors.bottom: preview.active && preview.stacked ? preview.top
+                    : imageStrip.visible ? imageStrip.top : parent.bottom
                 anchors.margins: 3
                 currentIndex: root.tabs.currentIndex
                 Repeater {

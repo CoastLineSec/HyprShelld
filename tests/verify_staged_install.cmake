@@ -761,7 +761,7 @@ endif()
 
 file(READ "${notepadd_desktop_file}" notepadd_desktop_contents)
 if(NOT notepadd_desktop_contents MATCHES "/hyprshelld-notepadd -- %f\n"
-   OR NOT notepadd_desktop_contents MATCHES "MimeType=text/plain;")
+   OR NOT notepadd_desktop_contents MATCHES "MimeType=text/plain;text/markdown;")
     message(FATAL_ERROR "Notepadd must be an available plain text handler")
 endif()
 file(GET_RUNTIME_DEPENDENCIES

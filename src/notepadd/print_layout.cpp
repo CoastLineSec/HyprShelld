@@ -1,5 +1,6 @@
 #include "print_layout.h"
 
+#include <QAbstractTextDocumentLayout>
 #include <QBuffer>
 #include <QCoreApplication>
 #include <QFontMetricsF>
@@ -11,6 +12,7 @@
 #include <QTextLayout>
 
 #include <limits>
+#include <optional>
 
 namespace HyprShelld::PrintLayout {
 namespace {
@@ -52,6 +54,12 @@ void applySyntax(QTextLayout &layout, const QList<InkRange> &colors, int &index,
         layout.setFormats(ranges);
 }
 
+// The Markdown builder supplies all content. Never resolve a resource from
+// the filesystem or a global resource provider during print layout.
+class PrintDocument final : public QTextDocument {
+    QVariant loadResource(int, const QUrl &) override { return QByteArray(); }
+};
+
 class Pages {
     Q_DECLARE_TR_FUNCTIONS(PrintLayout)
 public:
@@ -65,7 +73,7 @@ public:
         const auto space = QFontMetricsF(font_, &pdf).horizontalAdvance(u' ');
         options_.setTabStopDistance(space * request.tabWidth);
         options_.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
-        if (request.code && request.lineNumbers) {
+        if (request.markdownHtml.isEmpty() && request.code && request.lineNumbers) {
             const auto digits = QString::number(request.firstLine + request.text.count(u'\n')).size();
             gutter_ = QFontMetricsF(numbers_, &pdf).horizontalAdvance(QString(digits, u'0')) + request.size;
         }
@@ -83,6 +91,8 @@ public:
             error = tooSmall;
             return 0;
         }
+        if (!request_.markdownHtml.isEmpty())
+            return painter ? drawMarkdown(*painter, total) : layoutMarkdown(error);
         int color = 0;
         bool continuation = false;
         int number = 1;
@@ -165,6 +175,61 @@ public:
     }
 
 private:
+    int layoutMarkdown(QString &error)
+    {
+        auto &doc = markdown_.emplace();
+        doc.setLayoutEnabled(false);
+        doc.setUndoRedoEnabled(false);
+        doc.documentLayout()->setPaintDevice(&pdf_);
+        doc.setDocumentMargin(0);
+        doc.setDefaultFont(font_);
+        doc.setDefaultTextOption(options_);
+        doc.setHtml(request_.markdownHtml);
+        doc.setPageSize({qreal(pdf_.width()), bottom_ - top_});
+
+        // Qt imports preformatted blocks as unbreakable. Preserve their
+        // whitespace and colors, but let long lines wrap within the page.
+        QTextBlockFormat format;
+        format.setNonBreakableLines(false);
+        format.setLineHeight(request_.spacing, QTextBlockFormat::ProportionalHeight);
+        for (auto block = doc.begin(); block.isValid(); block = block.next()) {
+            if (cancel_.load())
+                return 0;
+            if (block.blockFormat().nonBreakableLines() || request_.spacing != 100)
+                QTextCursor(block).mergeBlockFormat(format);
+        }
+        doc.setLayoutEnabled(true);
+        const int count = doc.pageCount();
+        if (count > maxPages) {
+            error = tr("This document exceeds %1 pages. Try a smaller selection.").arg(maxPages);
+            return 0;
+        }
+        if (doc.size().width() > pdf_.width() + 1) {
+            error = tr("Some content is too wide for this page. Try landscape or smaller margins.");
+            return 0;
+        }
+        return count;
+    }
+
+    int drawMarkdown(QPainter &painter, int count) const
+    {
+        QAbstractTextDocumentLayout::PaintContext context;
+        context.palette.setColor(QPalette::Text, ink);
+        const auto size = markdown_->pageSize();
+        for (int i = 0; i < count; ++i) {
+            if (cancel_.load() || (i && !pdf_.newPage()))
+                return 0;
+            decorate(painter, i + 1, count);
+            context.clip = QRectF(QPointF(0, i * size.height()), size);
+            painter.save();
+            painter.translate(0, top_ - context.clip.top());
+            painter.setClipRect(context.clip);
+            markdown_->documentLayout()->draw(&painter, context);
+            painter.restore();
+        }
+        return count;
+    }
+
     void decorate(QPainter &painter, int number, int total) const
     {
         const QFontMetricsF metrics(label_, &pdf_);
@@ -199,6 +264,7 @@ private:
     const std::atomic_bool &cancel_;
     QFont font_, label_{"sans-serif"}, numbers_{"monospace"};
     QTextOption options_;
+    std::optional<PrintDocument> markdown_;
     qreal top_, bottom_, gutter_ = 0;
 };
 
@@ -245,7 +311,8 @@ QByteArray render(const Request &request, const std::atomic_bool &cancel, QStrin
     if (!request.page.isValid() || request.size < 10 || request.size > 40 || request.spacing < 100
         || request.spacing > 200 || request.tabWidth < 1 || request.tabWidth > 8 || request.firstLine < 1
         || request.firstLine > std::numeric_limits<int>::max() - maxText || request.text.size() > maxText
-        || !request.text.isValidUtf16() || request.text.isEmpty()) {
+        || !request.text.isValidUtf16() || request.text.isEmpty() || request.markdownHtml.size() > maxText
+        || !request.markdownHtml.isValidUtf16()) {
         error = QCoreApplication::translate("PrintLayout", "Choose valid page settings and some text to print.");
         return {};
     }

@@ -2,6 +2,7 @@
 #include "code_highlighter.h"
 #include "code_indent.h"
 #include "editor_spacing.h"
+#include "markdown.h"
 #include "scratch_pad.h"
 
 #include <QFileInfo>
@@ -33,6 +34,13 @@ EditorTabs::EditorTabs(QObject *parent) : QAbstractListModel(parent)
         connect(timer, &QTimer::timeout, this, &EditorTabs::flushRecovery);
     }
     newTab();
+}
+
+QVariantMap EditorTabs::markdownPreview(bool dark) const
+{
+    QString error;
+    const auto html = current() ? Markdown::render(current()->text(), dark, error) : QString();
+    return {{"html", html}, {"error", error}};
 }
 
 bool EditorTabs::reportRecovery(const QString &error)

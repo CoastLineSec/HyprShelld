@@ -18,6 +18,8 @@
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QQuickTextDocument>
+#include <QTextDocument>
 #include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QUuid>
@@ -2401,6 +2403,134 @@ private slots:
         QCOMPARE(tabs->tabWidth(), 4);
         QVERIFY(tabs->indentSpaces() && tabs->autoIndent());
         QCOMPARE(tabs->current()->text(), "\t\n");
+    }
+
+    void markdownPreview()
+    {
+        const QByteArray data = "# Weekend on the coast\n\n"
+            "Walk the **north trail** before the tide comes in. "
+            "[Field guide](https://example.org/guide)\n\n"
+            "- [x] Pack binoculars\n- [ ] Charge the camera\n\n"
+            "| Stop | Distance | Time |\n| --- | ---: | ---: |\n"
+            "| Inlet | 1.5 km | 08:15 |\n| Lighthouse | 3.2 km | 10:30 |\n\n"
+            "## Trail time\n\n"
+            "```python\ndef minutes(km, pace=4):\n    return round(km / pace * 60)\n```\n\n"
+            "![Route map](https://example.org/blocked.png)\n";
+        const auto source = file("Trail.md", data);
+        open(source);
+        window->resize(1090, 770);
+        type("");
+        click("toggleMarkdown");
+        QTRY_VERIFY(item("markdownContent"));
+        auto *field = item("editor0");
+        auto *output = item("markdownContent");
+        QVERIFY(field && output->property("readOnly").toBool());
+        auto body = [&] { return item("markdownContent")->property("text").toString(); };
+        QTRY_VERIFY(body().contains("Lighthouse") && !body().contains("blocked.png"));
+        QVERIFY(!tabs->modified());
+        for (const QString style : {"fluid", "structured", "precise", "simple"}) {
+            window->setProperty("style", style);
+            window->setProperty("mode", style == "structured" || style == "simple" ? "light" : "dark");
+            QTest::qWait(220);
+            capture("markdown-" + style + ".png");
+        }
+        auto *doc = output->property("textDocument").value<QQuickTextDocument *>();
+        QVERIFY(doc);
+        const auto link = doc->textDocument()->find("Field guide");
+        QVERIFY(!link.isNull());
+        const int at = link.selectionStart() + 2;
+        QRectF caret;
+        QVERIFY(QMetaObject::invokeMethod(output, "positionToRectangle", Q_RETURN_ARG(QRectF, caret), Q_ARG(int, at)));
+        QTest::mouseClick(window, Qt::LeftButton, {}, output->mapToScene(caret.center()).toPoint());
+        QTRY_VERIFY(item("markdownAddress"));
+        QCOMPARE(item("markdownAddress")->property("text").toString(), "https://example.org/guide");
+        capture("markdown-link.png");
+        click("cancelMarkdownLink");
+        QTRY_VERIFY(field->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_End, Qt::ControlModifier);
+        type("tomorrow");
+        QTRY_VERIFY(body().contains("tomorrow"));
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+        QTRY_VERIFY(!body().contains("tomorrow"));
+        QCOMPARE(tabs->current()->text().toUtf8(), data);
+        QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier);
+        auto *job = tabs->printing();
+        QTRY_VERIFY(item("printMarkdown") && job->ready());
+        QVERIFY(item("printMarkdown")->property("checked").toBool());
+        const auto page = job->image();
+        click("printMarkdown");
+        QTRY_VERIFY(job->ready() && job->image() != page);
+        click("printMarkdown");
+        QTRY_VERIFY(job->ready());
+        capture("markdown-print.png");
+        const auto dir = qEnvironmentVariable("NOTEPADD_CAPTURES");
+        if (!dir.isEmpty()) {
+            job->exportPdf(QUrl::fromLocalFile(folder.filePath("Coast.pdf")));
+            QTRY_VERIFY(!job->notice().isEmpty());
+            QFile copy(QDir(dir).filePath("Coast.pdf"));
+            QVERIFY(copy.open(QIODevice::WriteOnly));
+            auto bytes = read(QUrl::fromLocalFile(folder.filePath("Coast.pdf")));
+            QVERIFY(bytes.startsWith("%PDF-"));
+            QCOMPARE(copy.write(bytes), bytes.size());
+        }
+        click("closePrintDialog");
+        QTRY_VERIFY(field->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
+        QTRY_VERIFY(!item("markdownScroll"));
+        type("second tab");
+        click("tab0");
+        QTRY_VERIFY(item("markdownContent"));
+        QVERIFY(!body().contains("second tab") && body().contains("Lighthouse"));
+        window->resize(420, 540);
+        QTRY_VERIFY(item("markdownScroll")->mapToScene(QPointF()).y() > item("editorScroll")->mapToScene(QPointF()).y());
+        capture("markdown-compact.png");
+        click("closeMarkdown");
+        QTRY_VERIFY(!item("markdownScroll"));
+        QCOMPARE(read(source), data);
+        QVERIFY(!tabs->current()->modified());
+    }
+
+    void markdownScrolling()
+    {
+        const auto text = QByteArray("# Field notes\n\nText **with formatting** and more.\n\n").repeated(80);
+        open(file("Long.md", text));
+        type("");
+        QTest::keyClick(window, Qt::Key_F8);
+        QTRY_VERIFY(item("markdownScroll"));
+        auto *scroll = item("markdownScroll");
+        auto *editor = item("editorScroll")->property("contentItem").value<QQuickItem *>();
+        QVERIFY(editor);
+        auto end = [](QQuickItem *view) { return view->property("contentHeight").toDouble() - view->height(); };
+        QTRY_VERIFY(end(editor) > 400 && end(scroll) > 400);
+        editor->setProperty("contentY", end(editor) * 0.6);
+        QTRY_VERIFY(qAbs(scroll->property("contentY").toDouble() / end(scroll) - 0.6) < 0.01);
+        const auto point = scroll->mapToScene(scroll->boundingRect().center()).toPoint();
+        QWheelEvent wheel(point, window->mapToGlobal(point), {}, QPoint(0, -120), {}, {}, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(window, &wheel);
+        QTRY_VERIFY(scroll->property("contentY").toDouble() / end(scroll) > 0.6);
+        QTRY_VERIFY(editor->property("contentY").toDouble() / end(editor) > 0.6);
+        QTest::keyClick(window, Qt::Key_F8);
+        QTRY_VERIFY(!item("markdownScroll"));
+        QVERIFY(!tabs->modified());
+    }
+
+    void markdownLimits()
+    {
+        const auto text = QByteArray("word word word word\n").repeated(13200);
+        open(file("Large.md", text));
+        type("");
+        QTest::keyClick(window, Qt::Key_F8);
+        QTRY_VERIFY(item("markdownHint"));
+        QVERIFY(item("markdownHint")->property("text").toString().contains("256"));
+        QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier);
+        auto *job = tabs->printing();
+        QTRY_VERIFY(item("printMarkdown") && job->error().contains("256"));
+        QVERIFY(!job->ready() && !item("exportPdf")->isEnabled());
+        click("closePrintDialog");
+        QTest::keyClick(window, Qt::Key_F8);
+        QTRY_VERIFY(!item("markdownScroll"));
+        QCOMPARE(tabs->current()->text().toUtf8(), text);
+        QVERIFY(!tabs->modified());
     }
 
     void printPreview()

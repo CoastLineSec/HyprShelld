@@ -80,6 +80,27 @@ private slots:
         QVERIFY(job->image().isNull() && job->destination().isEmpty());
     }
 
+    void markdownSelection()
+    {
+        EditorTabs tabs;
+        const QString note = "Hidden text\n# North trail\n\n**Field notes**\n\n![Map](https://example.org/blocked)\nPrivate";
+        tabs.current()->setText(note);
+        auto *job = tabs.printing();
+        job->begin(true, "monospace", note.indexOf('#'), note.lastIndexOf('\n'));
+        job->configure({{"selection", true}, {"markdown", true}, {"lineNumbers", true}, {"pageNumbers", false}});
+        QTRY_VERIFY(job->ready());
+        const auto url = QUrl::fromLocalFile(home.filePath("rendered.pdf"));
+        job->exportPdf(url);
+        QTRY_VERIFY(!job->saving());
+        const auto excerpt = contents(url.toLocalFile());
+        for (const auto *value : {"North", "Field", "[Map]"})
+            QVERIFY2(excerpt.contains(value), qPrintable(excerpt));
+        for (const auto *value : {"Hidden", "Private", "blocked", "#", "**", "2"})
+            QVERIFY2(!excerpt.contains(value), qPrintable(excerpt));
+        QCOMPARE(tabs.current()->text(), note);
+        QVERIFY(tabs.modified());
+    }
+
     void navigationAndInvalidation()
     {
         EditorTabs tabs;

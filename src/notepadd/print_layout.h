@@ -20,6 +20,7 @@ struct InkRange {
 
 struct Request {
     QString text, family, header, footer;
+    QString markdownHtml;
     int size = 16, spacing = 100, tabWidth = 4, firstLine = 1;
     bool code = false, lineNumbers = false, pageNumbers = true;
     QPageLayout page;

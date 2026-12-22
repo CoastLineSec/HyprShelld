@@ -36,6 +36,7 @@ encoding and line endings.
 | Enter or leave Focus | F11 |
 | Zoom in / out | Ctrl+Plus or Ctrl+= / Ctrl+Minus |
 | Reset zoom | Ctrl+0 |
+| Toggle Markdown preview for this tab | F8 |
 | Toggle Code Mode for this tab | F9 |
 | Go to Line in Code Mode | Ctrl+G |
 | Indent / unindent in Code Mode | Tab / Shift+Tab |
@@ -193,6 +194,49 @@ Replace All include later matches too. Matches with no visible characters
 have no background to highlight. Invalid patterns, unknown capture numbers,
 overly expensive searches and replacements exceeding the 2 MiB limit
 leave the text unchanged. Simplify the pattern or narrow the selection.
+
+## Preview Markdown
+
+Choose **Markdown** (**MD** in a small window) or press **F8**. Each tab
+has its own preview. Type on the left and read the formatted result on the
+right. Narrow windows put the preview below the editor. Scrolling either
+pane moves the other by the same fraction of the document. Press **F8**
+again or use **×** in the preview to close it. Saving keeps your source
+text, including Markdown punctuation.
+
+Use headings, emphasis, links, lists, quotes, tables and fenced code. For
+example, type this in a blank tab.
+
+````markdown
+# Weekend on the coast
+
+- [x] Pack binoculars
+- [ ] Charge the camera
+
+| Stop | Time |
+| --- | ---: |
+| Inlet | 08:15 |
+| Lighthouse | 10:30 |
+
+```python
+def minutes(km, pace=4):
+    return round(km / pace * 60)
+```
+````
+
+Edit `[ ]` and `[x]` in the source to change a task. A language name on
+the opening fence enables syntax colors for recognized languages. Code
+Mode works independently with **F9**.
+
+The preview shows raw HTML as text and image descriptions in brackets.
+It loads neither local pictures nor remote images. Web links ask before
+opening your browser. Other destinations are inactive. Exported PDFs can
+contain web links, which your PDF reader handles.
+
+Preview supports up to 256 KiB of Markdown. Very long paragraphs, deeply
+nested structures or large lists and tables may exceed layout limits.
+The source stays editable. You can print a smaller selection or turn off
+**Render Markdown** to print the source.
 
 ## Edit code
 
@@ -625,6 +669,9 @@ uses the current editor text, including unsaved edits. If you highlighted
 text first, **Selection only** starts on. Turn it off to include the whole
 document. Pictures and the original rich formatting stay in the note.
 
+- **Render Markdown** starts on if the tab's Markdown preview is open.
+  Toggle it to choose formatted output or source text. A selection is
+  rendered on its own, so include opening and closing code fences.
 - Use the arrows to check each page. The zoom buttons and **Fit** change
   only the preview. Printing and export include every page in that preview.
 - In **Page setup**, choose A4, Letter, Legal or A5, portrait or landscape,

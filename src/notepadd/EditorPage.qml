@@ -15,6 +15,8 @@ Item {
     readonly property int spacing: appearance.spacing
     required property var images
     property alias editor: field
+    readonly property alias viewport: scroll.contentItem
+    property bool markdown: false
     property bool codeMode: false
     property string choice: ""
     property string language: ""
