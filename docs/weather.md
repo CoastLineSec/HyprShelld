@@ -26,3 +26,11 @@ Save up to 16 places by choosing another city or coordinates in Weather settings
 Select **Use approximate location…** for a single city-level request through GeoClue. Weather rounds the result to a tenth of a degree. Review the coordinates and choose **Apply** or **Show forecast** to use them. If the system cannot provide a location or access is denied, use city search.
 
 Choose a saved place for each Weather widget in bar settings or let it follow the active location. Two widgets can show different cities. If you remove a pinned city, choose a new one in that widget’s settings. Selecting an hour opens the Weather app at that place and hour.
+
+## Inspect a forecast
+
+Select a date to explore up to ten local days where available. Choose a measurement, then drag across the graph or use the arrow keys to inspect a forecast period. Read the interval beside the value. Later periods can span several hours. Day summaries may cover only part of the day. The daily range reflects available forecasts, not observed extremes.
+
+Precipitation amounts cover the indicated period. Probability is the chance of precipitation, not its intensity. A clear-sky UV estimate does not include the effect of clouds.
+
+Sunrise, sunset and moon information are approximate calculations on the computer. Weather uses the selected place’s local time, including daylight saving changes. Near the poles the sun may stay above or below the horizon. Some local dates have no moonrise or moonset.

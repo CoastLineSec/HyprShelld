@@ -17,15 +17,20 @@ Item {
     property bool switching: false
     readonly property bool setup: settingsOpen || (!snapshot.configured && weather.available)
     readonly property string units: snapshot.units || "metric"
+    property int page: 0
+    readonly property var periods: snapshot.hourly ?? []
+    readonly property var days: snapshot.daily ?? []
     readonly property var hours: {
-        const rows = snapshot.hourly ?? [];
+        const rows = periods;
         if (!rows.length)
             return [];
         return rows.filter(row => row.time < rows[0].time + 86400 && row.interval === 1);
     }
     readonly property int selected: requestedHour > 0 ? hours.findIndex(row => row.time === requestedHour) : -1
-    readonly property var reading: selected >= 0 ? hours[selected] : snapshot.current ?? ({})
-    readonly property var day: (snapshot.daily ?? []).find(row => row.date === reading.date) ?? ({})
+    readonly property var picked: requestedHour > 0 ? periods.find(row => row.time === requestedHour) : null
+    readonly property var reading: picked ?? snapshot.current ?? ({})
+    readonly property var day: days.find(row => row.date === reading.date) ?? ({})
+    readonly property bool detailed: page === 1 && days.length > 0
     readonly property bool hasForecast: Number.isFinite(reading.temp)
     readonly property string provider: WeatherFormat.source(snapshot.provider)
     readonly property string notice: {
@@ -48,6 +53,11 @@ Item {
     function refresh() {
         if (!weather.busy && !snapshot.paused)
             weather.refresh();
+    }
+    onPageChanged: {
+        const viewport = scroll.contentItem as Flickable;
+        if (viewport)
+            viewport.contentY = viewport.originY;
     }
     Connections {
         target: view.weather
@@ -159,6 +169,17 @@ Item {
             }
         }
 
+        ShellChoice {
+            objectName: "weatherPages"
+            visible: view.days.length > 0
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            model: [qsTr("Overview"), qsTr("Forecast")]
+            currentIndex: view.page
+            Accessible.name: qsTr("Weather view")
+            onActivated: index => { view.page = index; }
+        }
+
         ShellScrollView {
             id: scroll
             Layout.fillHeight: true
@@ -185,21 +206,35 @@ Item {
                 Conditions {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    visible: view.hasForecast
+                    visible: !view.detailed && view.hasForecast
                     reading: view.reading
                     day: view.day
                     units: view.units
-                    inspecting: view.selected >= 0
+                    inspecting: !!view.picked
                     onShowCurrent: view.requestedHour = 0
                 }
                 HourlyStrip {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    visible: view.hours.length > 0
-                    hours: view.hours
+                    visible: !view.detailed && view.hours.length > 0
+                    rows: view.hours
                     units: view.units
                     selected: view.selected
-                    onPicked: time => view.requestedHour = time
+                    onPicked: index => view.requestedHour = view.hours[index].time
+                }
+                Loader {
+                    active: view.detailed
+                    visible: active
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    sourceComponent: Forecast {
+                        units: view.units
+                        periods: view.periods
+                        days: view.days
+                        reading: view.reading
+                        inspecting: !!view.picked
+                        onPicked: time => view.requestedHour = time
+                    }
                 }
                 RowLayout {
                     Layout.fillWidth: true

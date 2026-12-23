@@ -27,7 +27,9 @@ TestCase {
         }
         return {configured: true, provider: "met", units: "metric", paused: false, stale: false,
             place: city, places: [city], current: hours[0], hourly: hours, updatedLabel: "14:00",
-            daily: [{date: "2026-07-12", high: 31, low: 18, partial: true}, {date: "2026-07-13", high: 24, low: 15}]};
+            daily: [{date: "2026-07-12", high: 31, low: 18, partial: true, condition: "Partly cloudy",
+                icon: "partly-cloudy", sunrise: 372, sunset: 1203, moonPhase: "New moon", illumination: 0},
+                {date: "2026-07-13", high: 24, low: 15, condition: "Clear", icon: "clear", precip: 0, probability: 0}]};
     }
 
     Component {
@@ -97,7 +99,7 @@ TestCase {
     }
 
     function test_liveAndSelectedHour() {
-        const win = open();
+        const win = open({height: 800});
         compare(item(win, "Temperature").text, WeatherFormat.temperature(29, "metric", true));
         compare(item(win, "Hours").count, 23);
         compare(item(win, "Precipitation").value, WeatherFormat.percent(0));
@@ -118,6 +120,82 @@ TestCase {
         compare(win.app.selected, -1);
         mouseClick(item(win, "Source"));
         compare(win.service.credits, 1);
+    }
+
+    function test_forecastAndGraph() {
+        const win = open({height: 800});
+        item(win, "Pages").select(1);
+        waitForRendering(win.app);
+        const graph = item(win, "Graph");
+        const plot = item(win, "Plot");
+        compare(graph.rows.length, 10);
+        verify(item(win, "Sun").text.includes(ShellTime.formatMinutes(372)));
+        verify(item(win, "Moon").text.includes("0%"));
+        compare(graph.key, "temp");
+        mousePress(plot, 2, 20);
+        mouseMove(plot, plot.width - 1, 21);
+        mouseRelease(plot, plot.width - 1, 21);
+        compare(win.app.requestedHour, win.service.state.hourly[9].time);
+        keyClick(Qt.Key_Left);
+        compare(graph.current, 8);
+        keyClick(Qt.Key_Home);
+        compare(graph.current, 0);
+        item(win, "Metric").activated(graph.choices.findIndex(choice => choice.key === "probability"));
+        compare(graph.key, "probability");
+        compare(item(win, "GraphValue").text, "0%");
+        graph.select(3);
+        compare(item(win, "GraphValue").text, "76%");
+        mouseClick(item(win, "Day1"));
+        compare(graph.rows.length, 20);
+        compare(graph.sample.date, "2026-07-13");
+        verify(item(win, "Summary").text.includes("0%"));
+        graph.select(12);
+        compare(graph.sample.interval, 6);
+        verify(item(win, "GraphCaption").text.includes("6 hours"));
+        item(win, "Pages").select(0);
+        compare(item(win, "Temperature").text, WeatherFormat.temperature(18, "metric", true));
+        verify(item(win, "Now").visible);
+    }
+
+    function test_sparsePolarDay() {
+        const win = open();
+        const state = forecast();
+        state.units = "imperial";
+        state.daily[0] = {date: state.daily[0].date, polarDay: true};
+        state.hourly = [state.hourly[0], state.hourly[3]];
+        state.hourly[1].uvClearSky = 6.5;
+        state.hourly[1].snow = 2.54;
+        win.service.state = state;
+        item(win, "Pages").select(1);
+        const graph = item(win, "Graph");
+        verify(item(win, "Sun").text.includes("above"));
+        verify(!item(win, "Moon").visible);
+        verify(!graph.choices.some(item => item.key === "uv"));
+        graph.preference = "uvClearSky";
+        compare(item(win, "GraphValue").text, WeatherFormat.unknown);
+        graph.select(1);
+        compare(item(win, "GraphValue").text, (6.5).toLocaleString(Qt.locale(), "f", 1));
+        graph.preference = "snow";
+        verify(item(win, "GraphValue").text.includes((1).toLocaleString(Qt.locale(), "f", 2)));
+        win.service.state = {configured: true, place: city};
+        waitForRendering(win.app);
+        verify(!win.app.detailed);
+    }
+
+    function test_repeatedHour() {
+        const win = open();
+        const state = forecast();
+        state.hourly[0].timeLabel = "01:00";
+        state.hourly[0].abbreviation = "EDT";
+        state.hourly[1].timeLabel = "01:00";
+        state.hourly[1].abbreviation = "EST";
+        win.service.state = state;
+        item(win, "Pages").select(1);
+        const caption = item(win, "GraphCaption");
+        verify(caption.text.includes("EDT"));
+        item(win, "Graph").select(1);
+        verify(caption.text.includes("EST"));
+        compare(win.app.requestedHour, state.hourly[1].time);
     }
 
     function test_unavailableAndStale() {
@@ -285,6 +363,16 @@ TestCase {
             win.width = width;
             waitForRendering(win.app);
             for (const suffix of ["Conditions", "Temperature", "Precipitation", "Hourly", "Refresh", "Settings"]) {
+                const control = item(win, suffix);
+                const pos = control.mapToItem(win.app, 0, 0);
+                verify(pos.x >= 0 && pos.x + control.width <= win.width, data.tag + suffix);
+            }
+        }
+        item(win, "Pages").select(1);
+        for (const width of [1024, 560, 380]) {
+            win.width = width;
+            waitForRendering(win.app);
+            for (const suffix of ["Daily", "Graph", "Plot", "GraphValue", "Sun", "Moon"]) {
                 const control = item(win, suffix);
                 const pos = control.mapToItem(win.app, 0, 0);
                 verify(pos.x >= 0 && pos.x + control.width <= win.width, data.tag + suffix);

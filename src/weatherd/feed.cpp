@@ -1,4 +1,5 @@
 #include "feed.h"
+#include "astronomy.h"
 #include "storage.h"
 #include "forecast.h"
 #include "places.h"
@@ -127,6 +128,15 @@ QVariantMap Feed::snapshot() const
             value = hour;
         }
         state["hourly"] = list;
+        auto days = state.value("daily").toList();
+        const auto place = settings_.value("place").toMap();
+        for (auto &value : days) {
+            auto day = value.toMap();
+            day.insert(skyForDay(QDate::fromString(day.value("date").toString(),Qt::ISODate),
+                                 zone,place.value("lat").toDouble(),place.value("lon").toDouble()));
+            value = day;
+        }
+        state["daily"] = days;
     }
     state["offline"] = !conditions_.online;
     state["stale"] = updated_ && (now() >= next_ || forecast_.value("expired").toBool());

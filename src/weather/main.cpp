@@ -28,6 +28,7 @@ public:
                 auto *client = window->property("weather").value<WeatherClient *>();
                 if (client) client->selectPlace(place_);
             }
+            window->setProperty("page",0);
             window->setProperty("settingsOpen", settings_);
             window->setProperty("requestedHour", hour_);
             pending_ = false;

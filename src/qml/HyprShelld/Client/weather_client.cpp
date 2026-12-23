@@ -120,7 +120,7 @@ void WeatherClient::finished()
             available_ = true;
         }
         emit changed();
-        if (config) emit configurationFinished(ok);
+        if (op == "configure") emit configurationFinished(ok);
     }
     dispatch();
 }

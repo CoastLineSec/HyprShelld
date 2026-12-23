@@ -10,6 +10,7 @@ ApplicationWindow {
 
     required property var weather
     property alias requestedHour: view.requestedHour
+    property alias page: view.page
     property alias settingsOpen: view.settingsOpen
     property bool lifecycleBlocked: false
     readonly property bool unsavedChanges: false
@@ -19,7 +20,7 @@ ApplicationWindow {
 
     title: qsTr("Weather")
     width: 920
-    height: 650
+    height: Math.max(minimumHeight, Math.min(800, Screen.desktopAvailableHeight - 80))
     minimumWidth: 380
     minimumHeight: 390
     visible: true

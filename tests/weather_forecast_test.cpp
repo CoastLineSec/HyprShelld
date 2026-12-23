@@ -1,4 +1,5 @@
 #include "weatherd/forecast.h"
+#include "weatherd/astronomy.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -41,6 +42,19 @@ QByteArray openDay(const QDate &date, const QTimeZone &zone)
 class WeatherForecastTest final : public QObject {
     Q_OBJECT
 private slots:
+    void seasonalSky()
+    {
+        const QTimeZone arctic("Europe/Oslo");
+        QVERIFY(skyForDay({2026,6,21},arctic,69.65,18.96).value("polarDay").toBool());
+        QVERIFY(skyForDay({2026,12,21},arctic,69.65,18.96).value("polarNight").toBool());
+        const auto eclipse = skyForDay({2024,4,8},orlando,28.54,-81.38);
+        QVERIFY(eclipse.value("illumination").toInt() < 3);
+        QVERIFY(eclipse.value("sunrise").toInt() > 390);
+        QVERIFY(eclipse.value("sunrise").toInt() < 450);
+        QVERIFY(qAbs(eclipse.value("moonrise").toInt()-eclipse.value("sunrise").toInt()) < 50);
+        QVERIFY(eclipse.value("moonset").toInt() > 1100);
+    }
+
     void providerQueries()
     {
         const auto met = forecastUrl("met", 28.538335, -81.379237);

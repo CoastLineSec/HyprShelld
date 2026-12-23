@@ -51,9 +51,10 @@ ColumnLayout {
                 Layout.fillWidth: true
                 Label {
                     objectName: "weatherValidTime"
-                    text: [conditions.inspecting ? qsTr("Hourly forecast") : qsTr("Current estimate"),
+                    text: [conditions.inspecting ? qsTr("Selected forecast") : qsTr("Current estimate"),
                         conditions.reading.date ? WeatherFormat.date(conditions.reading) : "",
-                        WeatherFormat.hour(conditions.reading)].filter(Boolean).join("  ·  ")
+                        [WeatherFormat.hour(conditions.reading), conditions.reading.abbreviation].filter(Boolean).join(" ")
+                    ].filter(Boolean).join("  ·  ")
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0

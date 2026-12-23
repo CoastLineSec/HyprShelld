@@ -7,28 +7,29 @@ import HyprShelld.UI
 
 ShellSectionBackground {
     id: strip
-    objectName: "weatherHourly"
-    required property var hours
+    objectName: daily ? "weatherDaily" : "weatherHourly"
+    property bool daily: false
+    required property var rows
     required property string units
     required property int selected
-    signal picked(double time)
+    signal picked(int index)
 
     implicitHeight: content.implicitHeight + 20
     readonly property bool rtl: LayoutMirroring.enabled
 
     function select(index: int) {
-        if (index < 0 || index >= hours.length)
+        if (index < 0 || index >= rows.length)
             return;
-        picked(hours[index].time);
+        picked(index);
         list.positionViewAtIndex(index, ListView.Contain);
     }
 
     function reveal() {
-        if (hours.length)
+        if (rows.length)
             list.positionViewAtIndex(Math.max(0, selected), ListView.Contain);
     }
     onSelectedChanged: Qt.callLater(reveal)
-    onHoursChanged: Qt.callLater(reveal)
+    onRowsChanged: Qt.callLater(reveal)
     onWidthChanged: Qt.callLater(reveal)
 
     ColumnLayout {
@@ -39,7 +40,7 @@ ShellSectionBackground {
         RowLayout {
             Layout.fillWidth: true
             Label {
-                text: qsTr("Hourly forecast")
+                text: strip.daily ? qsTr("Daily forecast") : qsTr("Hourly forecast")
                 Layout.fillWidth: true
                 Layout.leftMargin: 6
                 color: ShellTheme.onSurface
@@ -48,17 +49,17 @@ ShellSectionBackground {
                 Accessible.role: Accessible.Heading
             }
             ShellToolButton {
-                objectName: "weatherEarlier"
+                objectName: strip.daily ? "weatherPreviousDays" : "weatherEarlier"
                 text: strip.rtl ? "›" : "‹"
-                Accessible.name: qsTr("Earlier hours")
+                Accessible.name: strip.daily ? qsTr("Earlier days") : qsTr("Earlier hours")
                 font.pixelSize: 23
                 enabled: !list.atXBeginning
                 onClicked: list.positionViewAtIndex(Math.max(0, list.firstVisible - list.slots), ListView.Beginning)
             }
             ShellToolButton {
-                objectName: "weatherLater"
+                objectName: strip.daily ? "weatherNextDays" : "weatherLater"
                 text: strip.rtl ? "‹" : "›"
-                Accessible.name: qsTr("Later hours")
+                Accessible.name: strip.daily ? qsTr("Later days") : qsTr("Later hours")
                 font.pixelSize: 23
                 enabled: !list.atXEnd
                 onClicked: list.positionViewAtIndex(Math.min(list.count - 1, list.firstVisible + list.slots), ListView.Beginning)
@@ -67,20 +68,20 @@ ShellSectionBackground {
 
         ListView {
             id: list
-            objectName: "weatherHours"
+            objectName: strip.daily ? "weatherDays" : "weatherHours"
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             Layout.preferredHeight: 133
             orientation: ListView.Horizontal
             spacing: 4
-            model: strip.hours
+            model: strip.rows
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             snapMode: ListView.SnapToItem
             activeFocusOnTab: true
             keyNavigationEnabled: false
             currentIndex: strip.selected
-            readonly property int slots: Math.max(1, Math.floor(width / 90))
+            readonly property int slots: Math.max(1, Math.floor(width / (strip.daily ? 112 : 90)))
             readonly property real step: (width + spacing) / slots
             readonly property int firstVisible: Math.max(0, Math.round(
                 (strip.rtl ? -contentX - width : contentX - originX) / step))
@@ -98,10 +99,13 @@ ShellSectionBackground {
                 id: hour
                 required property int index
                 required property var modelData
-                objectName: "weatherHour" + index
+                objectName: (strip.daily ? "weatherDay" : "weatherHour") + index
                 readonly property bool selectedHour: strip.selected === index
-                readonly property string timeLabel: WeatherFormat.hour(modelData)
-                readonly property string temperature: WeatherFormat.temperature(modelData.temp, strip.units)
+                readonly property string timeLabel: strip.daily ? WeatherFormat.date(modelData) : WeatherFormat.hour(modelData)
+                readonly property string temperature: strip.daily
+                    ? qsTr("%1 / %2").arg(WeatherFormat.temperature(modelData.high, strip.units))
+                        .arg(WeatherFormat.temperature(modelData.low, strip.units))
+                    : WeatherFormat.temperature(modelData.temp, strip.units)
                 readonly property bool hasOdds: Number.isFinite(modelData.probability)
                 readonly property string precipitation: hasOdds ? WeatherFormat.percent(modelData.probability)
                     : WeatherFormat.precipitation(modelData.precip, strip.units)
@@ -110,9 +114,11 @@ ShellSectionBackground {
                 height: list.height - 14
                 focusPolicy: Qt.NoFocus
                 checked: selectedHour
-                Accessible.name: [WeatherFormat.date(modelData), timeLabel, WeatherFormat.condition(modelData),
+                Accessible.name: [strip.daily ? "" : WeatherFormat.date(modelData), timeLabel, modelData.abbreviation,
+                    WeatherFormat.condition(modelData),
                     temperature, hasOdds ? qsTr("Precipitation chance %1").arg(precipitation)
-                        : qsTr("Precipitation %1").arg(precipitation)].join(", ")
+                        : qsTr("Precipitation %1").arg(precipitation),
+                    modelData.partial ? qsTr("Partial day") : ""].filter(Boolean).join(", ")
                 Accessible.checked: selectedHour
                 onClicked: {
                     list.forceActiveFocus(Qt.MouseFocusReason);
@@ -147,6 +153,9 @@ ShellSectionBackground {
                     Label {
                         Layout.alignment: Qt.AlignHCenter
                         text: hour.temperature
+                        Layout.maximumWidth: hour.width - 4
+                        fontSizeMode: Text.HorizontalFit
+                        minimumPixelSize: 10
                         font.pixelSize: 16
                         font.weight: Font.DemiBold
                         color: hour.selectedHour ? ShellTheme.primaryContainerForeground : ShellTheme.onSurface
@@ -154,7 +163,7 @@ ShellSectionBackground {
                     }
                     Label {
                         Layout.alignment: Qt.AlignHCenter
-                        text: hour.precipitation
+                        text: hour.modelData.partial ? qsTr("Partial day") : hour.precipitation
                         font.pixelSize: 12
                         color: hour.selectedHour ? ShellTheme.primaryContainerForeground : ShellTheme.accentText
                         Accessible.ignored: true
