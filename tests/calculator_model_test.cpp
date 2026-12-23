@@ -232,6 +232,20 @@ private slots:
         QCOMPARE(model.result(), "-2,5e-14");
     }
 
+    void programmerClipboard()
+    {
+        Calculation model;
+        QVERIFY(model.programmer());
+        QVERIFY(model.copyWord("FFFFFFFFFFFFFFFF"));
+        QCOMPARE(model.pasteText(), "FFFFFFFFFFFFFFFF");
+        QVERIFY(model.copyWord("-9223372036854775808"));
+        QCOMPARE(model.pasteText(), "-9223372036854775808");
+        QVERIFY(model.copyWord(QString(64, '1')));
+        QVERIFY(!model.copyWord(QString(65, '1')));
+        QVERIFY(!model.copyWord("paste text"));
+        QCOMPARE(model.pasteText(), QString(64, '1'));
+    }
+
     void limits()
     {
         Calculation model;

@@ -118,6 +118,15 @@ bool Calculation::calculate()
 
 void Calculation::clear() { setExpression({}); }
 
+bool Calculation::copyWord(const QString &word) const
+{
+    static const QRegularExpression digits(QStringLiteral(R"(\A(?:[0-9A-F]+|-[0-9]+)\z)"));
+    if (word.size() > 64 || !digits.match(word).hasMatch())
+        return false;
+    QGuiApplication::clipboard()->setText(word);
+    return true;
+}
+
 bool Calculation::copyNumber(const QString &number) const
 {
     auto canonical = number;

@@ -33,10 +33,18 @@ ApplicationWindow {
         value: CompositorClient.appearanceValues["hyprland.animations.enabled"] !== false
     }
 
-    property int mode: 0
+    enum Mode { Standard, Scientific, Convert, Programmer }
+    property int mode: Main.Standard
+
+    function useNumber(number) {
+        calculator.expression = number;
+        openMode(Main.Standard);
+    }
 
     function focusPage() {
-        if (mode === 2)
+        if (mode === Main.Programmer)
+            programmer.edit();
+        else if (mode === Main.Convert)
             converter.edit();
         else
             standard.edit();
@@ -48,9 +56,10 @@ ApplicationWindow {
         focusPage();
     }
 
-    Shortcut { sequence: "Ctrl+1"; enabled: !root.lifecycleBlocked; onActivated: root.openMode(0) }
-    Shortcut { sequence: "Ctrl+2"; enabled: !root.lifecycleBlocked; onActivated: root.openMode(1) }
-    Shortcut { sequence: "Ctrl+3"; enabled: !root.lifecycleBlocked; onActivated: root.openMode(2) }
+    Shortcut { sequence: "Ctrl+1"; enabled: !root.lifecycleBlocked; onActivated: root.openMode(Main.Standard) }
+    Shortcut { sequence: "Ctrl+2"; enabled: !root.lifecycleBlocked; onActivated: root.openMode(Main.Scientific) }
+    Shortcut { sequence: "Ctrl+3"; enabled: !root.lifecycleBlocked; onActivated: root.openMode(Main.Convert) }
+    Shortcut { sequence: "Ctrl+4"; enabled: !root.lifecycleBlocked; onActivated: root.openMode(Main.Programmer) }
     Shortcut {
         sequence: "Ctrl+H"
         enabled: !root.lifecycleBlocked
@@ -76,14 +85,14 @@ ApplicationWindow {
                 visible: !historyButton.checked
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                model: [qsTr("Standard"), qsTr("Scientific"), qsTr("Convert")]
+                model: [qsTr("Standard"), qsTr("Scientific"), qsTr("Convert"), qsTr("Programmer")]
                 Accessible.name: qsTr("Calculator mode")
                 currentIndex: root.mode
                 onActivated: index => root.openMode(index)
             }
             ShellComboBox {
                 objectName: "calculatorPrecision"
-                visible: !historyButton.checked
+                visible: !historyButton.checked && root.mode !== Main.Programmer
                 Layout.preferredWidth: root.width < 400 ? 107 : 125
                 Layout.minimumWidth: 0
                 model: [qsTr("10 digits"), qsTr("16 digits"), qsTr("34 digits")]
@@ -117,26 +126,33 @@ ApplicationWindow {
         }
         StandardPage {
             id: standard
-            scientific: root.mode === 1
+            scientific: root.mode === Main.Scientific
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.minimumWidth: 0
             Layout.minimumHeight: 0
-            visible: !historyButton.checked && root.mode < 2
+            visible: !historyButton.checked && root.mode < Main.Convert
             calculator: root.calculator
         }
         ConverterPage {
             id: converter
-            visible: !historyButton.checked && root.mode === 2
+            visible: !historyButton.checked && root.mode === Main.Convert
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.minimumWidth: 0
             Layout.minimumHeight: 0
             calculator: root.calculator
-            onUseRequested: value => {
-                root.calculator.expression = value;
-                root.openMode(0);
-            }
+            onUseRequested: value => root.useNumber(value)
+        }
+        ProgrammerPage {
+            id: programmer
+            visible: !historyButton.checked && root.mode === Main.Programmer
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.minimumWidth: 0
+            Layout.minimumHeight: 0
+            calculator: root.calculator
+            onUseRequested: value => root.useNumber(value)
         }
         HistoryPage {
             id: history
@@ -147,8 +163,8 @@ ApplicationWindow {
             Layout.minimumHeight: 0
             calculator: root.calculator
             onReturnRequested: restored => {
-                if (restored && root.mode >= 2)
-                    root.openMode(0);
+                if (restored && root.mode >= Main.Convert)
+                    root.openMode(Main.Standard);
                 else
                     historyButton.checked = false;
             }

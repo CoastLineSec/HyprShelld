@@ -41,3 +41,13 @@ Choose **Convert** or press **Ctrl+3**. Choose a measurement, set **From** and *
 **Use calculator result** brings in the current calculation. **Copy** copies just the converted number. **Use in calculator** or **Enter** sends it back to Standard for more arithmetic. Conversions leave your calculation history alone.
 
 Conversions work offline for length, temperature, mass, area, volume, speed, time, energy, power, pressure, data and angles. Check the unit labels carefully. A decimal megabyte (MB) contains 1,000,000 bytes, while a binary mebibyte (MiB) contains 1,048,576.
+
+## Work with integers and bits
+
+Choose **Programmer** or press **Ctrl+4**. Set a word size of 8, 16, 32 or 64 bits and choose signed or unsigned decimal. The same bits are shown as hexadecimal, decimal, octal and binary. For example, hexadecimal **FF** in 8 bits is **255** unsigned and **−1** signed. Choose another base on a result row to convert both inputs. Copy the representation you need directly from its row.
+
+Use **AND**, **OR**, **XOR** or **NOT** to change bits. Shift counts are decimal, starting at zero and ending one below the word size. A right shift in signed mode extends the sign bit. Addition, subtraction, multiplication and left shifts keep only the selected number of bits, so adding 1 to an unsigned 8-bit 255 gives 0.
+
+**Use in calculator** transfers the full decimal integer. Select **34 digits** in Standard to display every digit of large 64-bit results.
+
+Press **Enter** or **=** to continue with the result. **Esc** clears the inputs. Open **Edit bits** to toggle individual bits, with the highest bit first.

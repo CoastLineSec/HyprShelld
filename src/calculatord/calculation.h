@@ -1,5 +1,6 @@
 #pragma once
 
+#include "programmer.h"
 #include "units.h"
 
 #include <QLocale>
@@ -11,6 +12,7 @@ namespace HyprShelld::Calculator {
 class Calculation final : public QObject
 {
     Q_OBJECT
+    Q_PROPERTY(QObject *programmer READ programmer CONSTANT)
     Q_PROPERTY(QObject *units READ units CONSTANT)
     Q_PROPERTY(QString expression READ expression WRITE setExpression NOTIFY expressionChanged)
     Q_PROPERTY(QString result READ result NOTIFY changed)
@@ -27,6 +29,7 @@ class Calculation final : public QObject
     Q_PROPERTY(QString historyError READ historyError NOTIFY historyChanged)
 public:
     explicit Calculation(const QString &directory = {}, QObject *parent = nullptr);
+    QObject *programmer() { return &programmer_; }
     QObject *units() { return &units_; }
     bool degrees() const { return degrees_; }
     int precision() const { return precision_; }
@@ -51,6 +54,7 @@ public:
     bool approximate() const { return approximate_; }
     bool evaluated() const { return evaluated_; }
     Q_INVOKABLE bool calculate();
+    Q_INVOKABLE bool copyWord(const QString &word) const;
     Q_INVOKABLE bool copyNumber(const QString &number) const;
     Q_INVOKABLE bool copyResult() const;
     Q_INVOKABLE QString pasteText() const;
@@ -63,6 +67,7 @@ signals:
     void changed();
 
 private:
+    Programmer programmer_;
     UnitConverter units_;
     void refresh(bool commit);
     void setOptions(bool degrees, int precision);

@@ -274,6 +274,7 @@ class ArchPackageContract(unittest.TestCase):
                       "weather-resilience", "qml-weather-widget-basic", "qml-weather-app-basic",
                       "qml-weather-map-basic", "calculator-expression", "calculator-model", "calculator-launch",
                       "calculator-qml-lint", "qml-calculator-app-basic", "calculator-units", "qml-calculator-converter-basic",
+                      "calculator-programmer", "qml-calculator-programmer-basic",
                       "clock-store", "clock-service", "qml-clock-app-basic",
                       "notepadd-document", "notepadd-view", "notepadd-launch",
                       "notepadd-image", "notepadd-markup", "notepadd-preview",
