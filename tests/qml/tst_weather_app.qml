@@ -63,6 +63,11 @@ TestCase {
                 property int lookups: 0
                 property var writes: []
                 property var watches: []
+                property var outlookWatches: []
+                function watchOutlook(enabled, notify) {
+                    outlookWatches.push({enabled, notify});
+                    state = Object.assign({}, state, {outlook: Object.assign({}, state.outlook, {enabled, notify})});
+                }
                 function watchAlerts(enabled, notify) {
                     watches.push({enabled, notify});
                     state = Object.assign({}, state, {alerts: Object.assign({}, state.alerts, {enabled, notify})});
@@ -135,6 +140,50 @@ TestCase {
         compare(win.app.selected, -1);
         mouseClick(item(win, "Source"));
         compare(win.service.credits, 1);
+    }
+
+    function test_outlook() {
+        const win = open({width: 380, height: 440});
+        item(win, "Pages").select(4);
+        const enable = item(win, "EnableOutlook");
+        verify(!enable.checked);
+        verify(!item(win, "Air").visible);
+        compare(win.service.outlookWatches.length, 0);
+        win.service.error = "Unable to update preferences.";
+        verify(item(win, "Notice").visible);
+        compare(item(win, "Notice").text, win.service.error);
+        win.service.error = "";
+        enable.click();
+        compare(win.service.outlookWatches[0], {enabled: true, notify: false});
+        const time = win.service.state.current.time;
+        const current = {time, us: 0, eu: 12, pm25: 15};
+        const outlook = {
+            enabled: true, notify: false, rain: {supported: true, interval: 15, updated: time, stale: false,
+                periods: [{time, end: time + 900, mm: 0}, {time: time + 900, end: time + 1800, mm: 12}]},
+            air: {current, hourly: [current, {time: time + 3600, eu: 25, pollen: {birch: 0, alder: 10}}], updated: time}
+        };
+        win.service.state = Object.assign({}, forecast(), {outlook});
+        verify(item(win, "ShortRange").visible);
+        compare(item(win, "Air").facts[0].value, (0).toLocaleString(Qt.locale(), "f", 0));
+        compare(item(win, "Pollutants").facts.length, 1);
+        verify(!item(win, "Pollen").visible);
+        item(win, "RainNotifications").click();
+        compare(win.service.outlookWatches[1], {enabled: true, notify: true});
+        item(win, "AirTime").activated(1);
+        compare(win.app.requestedHour, time + 3600);
+        verify(!item(win, "Pollutants").visible);
+        compare(item(win, "Pollen").facts.length, 2);
+        waitForRendering(win.app);
+        for (const suffix of ["ShortRange", "Pollutants", "Pollen", "AirTime", "AirNow"]) {
+            const control = item(win, suffix);
+            verify(control.mapToItem(win.app, control.width, 0).x <= win.width, suffix);
+        }
+        win.app.requestedHour = time + 7200;
+        verify(item(win, "MissingAir").visible);
+        item(win, "AirNow").click();
+        compare(win.app.requestedHour, 0);
+        enable.click();
+        compare(win.service.outlookWatches[2], {enabled: false, notify: false});
     }
 
     function test_mapOnDemand() {

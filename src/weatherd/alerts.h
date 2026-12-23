@@ -1,6 +1,7 @@
 #pragma once
 
-#include <QDBusConnection>
+#include "notice.h"
+
 #include <QNetworkAccessManager>
 #include <QPointer>
 #include <QSet>
@@ -14,16 +15,16 @@ namespace HyprShelld::Weather {
 class Alerts final : public QObject {
     Q_OBJECT
 public:
-    using PeerCheck = std::function<bool(const QDBusConnection &, const QString &)>;
     using Clock = std::function<qint64()>;
 
     Alerts(QString directory, QNetworkAccessManager &network, QObject *parent = nullptr);
-    Alerts(QString directory, QNetworkAccessManager &network, QDBusConnection bus,
-           PeerCheck trusted, Clock clock, QObject *parent = nullptr);
+    Alerts(QString directory, QNetworkAccessManager &network, Notifier notifier, Clock clock,
+           QObject *parent = nullptr);
     ~Alerts() override;
 
     static bool supports(const QVariantMap &place);
     void setWatches(const QVariantList &places, bool enabled);
+    bool clearCache();
     QVariantMap snapshot(const QString &id) const;
     void tick();
 
@@ -52,8 +53,7 @@ private:
 
     const QString path_;
     QNetworkAccessManager &network_;
-    QDBusConnection bus_;
-    PeerCheck trusted_;
+    Notifier notifier_;
     Clock now_;
     QTimer timer_;
     QMap<QString, Watch> watches_;
@@ -62,6 +62,7 @@ private:
     QPointer<QNetworkReply> reply_;
     QString fetching_;
     qint64 notBefore_ = 0;
+    quint64 generation_ = 0;
     bool running_ = false;
     bool initialized_ = false;
 };

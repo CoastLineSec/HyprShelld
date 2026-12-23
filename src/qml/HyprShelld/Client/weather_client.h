@@ -33,6 +33,7 @@ public:
     Q_INVOKABLE void removePlace(const QString &id);
     Q_INVOKABLE void movePlace(const QString &id, int offset);
     Q_INVOKABLE void clearCache();
+    Q_INVOKABLE void watchOutlook(bool enabled, bool notify);
     Q_INVOKABLE void watchAlerts(bool enabled, bool notify);
     Q_INVOKABLE void locate();
     Q_INVOKABLE void pin(const QString &id);

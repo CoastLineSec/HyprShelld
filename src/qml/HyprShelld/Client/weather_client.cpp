@@ -136,6 +136,11 @@ void WeatherClient::configure(const QVariantMap &place,const QString &provider,c
 }
 void WeatherClient::removePlace(const QString &id) { send({{"action","remove"},{"id",id}}); }
 void WeatherClient::movePlace(const QString &id,int offset) { send({{"action","move"},{"id",id},{"offset",offset}}); }
+void WeatherClient::watchOutlook(bool enabled,bool notify)
+{
+    send({{"action","outlook"},{"id",state_.value("place").toMap().value("id")},
+          {"enabled",enabled},{"notify",notify}});
+}
 void WeatherClient::watchAlerts(bool enabled,bool notify)
 {
     send({{"action","alerts"},{"id",state_.value("place").toMap().value("id")},

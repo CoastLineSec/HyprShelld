@@ -42,14 +42,14 @@ Item {
         if (!weather.available)
             messages.push(qsTr("Weather service unavailable."));
         if (snapshot.offline)
-            messages.push(hasForecast ? qsTr("Offline. Showing a saved forecast.") : qsTr("Offline."));
+            messages.push(page < 2 && hasForecast ? qsTr("Offline. Showing a saved forecast.") : qsTr("Offline."));
         if (snapshot.paused)
             messages.push(qsTr("Updates paused."));
-        if (snapshot.stale && hasForecast)
+        if (page < 2 && snapshot.stale && hasForecast)
             messages.push(qsTr("Showing an older forecast."));
         if (weather.error)
             messages.push(weather.error);
-        else if (!hasForecast && !snapshot.paused && weather.available)
+        else if (page < 2 && !hasForecast && !snapshot.paused && weather.available)
             messages.push(weather.busy ? qsTr("Getting the forecast…") : qsTr("No forecast available."));
         return messages.join(" ");
     }
@@ -199,7 +199,7 @@ Item {
             Layout.minimumWidth: 0
             model: [qsTr("Overview"), qsTr("Forecast"),
                 view.warnings.length ? qsTr("Alerts (%1)").arg(view.warnings.length) : qsTr("Alerts"),
-                qsTr("Maps")]
+                qsTr("Maps"), qsTr("Air and rain")]
             currentIndex: view.page
             Accessible.name: qsTr("Weather view")
             onActivated: index => {
@@ -226,7 +226,7 @@ Item {
                     objectName: "weatherNotice"
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    visible: view.page < 2 && text.length > 0
+                    visible: text.length > 0
                     text: view.notice
                     textFormat: Text.PlainText
                     color: view.weather.error ? ShellTheme.error : ShellTheme.onSurface
@@ -296,6 +296,17 @@ Item {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     sourceComponent: WeatherAlerts { weather: view.weather }
+                }
+                Loader {
+                    active: view.page === 4
+                    visible: active
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    sourceComponent: WeatherOutlook {
+                        weather: view.weather
+                        selectedTime: view.requestedHour
+                        onPicked: time => view.requestedHour = time
+                    }
                 }
                 RowLayout {
                     Layout.fillWidth: true

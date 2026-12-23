@@ -1,20 +1,18 @@
+#include "weather_network.h"
 #include "notificationd/banner_protocol.h"
 #include "weatherd/alerts.h"
 #include "weatherd/places.h"
 #include "weatherd/protocol.h"
 #include "weatherd/storage.h"
 
-#include <QDBusArgument>
 #include <QFile>
-#include <QNetworkReply>
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QTest>
 
-#include <cstring>
-
 namespace {
 using namespace HyprShelld::Weather;
+using WeatherTest::Network;
 namespace Banner = HyprShelld::BannerProtocol;
 constexpr qint64 start = 1800000000;
 const QString exampleEvent = "Example Watch";
@@ -46,52 +44,6 @@ QByteArray response(const QVariantList &alerts)
     return encode({{"type", "FeatureCollection"}, {"features", features}});
 }
 
-class Reply final : public QNetworkReply {
-public:
-    Reply(const QNetworkRequest &request, QObject *parent) : QNetworkReply(parent)
-    {
-        setRequest(request);
-        setUrl(request.url());
-        open(ReadOnly | Unbuffered);
-    }
-
-    void complete(const QByteArray &body, int status = 200, QByteArray retry = {})
-    {
-        setAttribute(QNetworkRequest::HttpStatusCodeAttribute, status);
-        if (!retry.isEmpty()) setRawHeader("Retry-After", retry);
-        bytes = body;
-        emit readyRead();
-        setFinished(true);
-        emit finished();
-    }
-    void abort() override { cancelled = true; }
-    bool cancelled = false;
-    qint64 bytesAvailable() const override { return bytes.size() + QIODevice::bytesAvailable(); }
-
-private:
-    qint64 readData(char *target, qint64 limit) override
-    {
-        const auto count = qMin(limit, bytes.size());
-        if (count <= 0) return -1;
-        std::memcpy(target, bytes.constData(), size_t(count));
-        bytes.remove(0, count);
-        return count;
-    }
-    QByteArray bytes;
-};
-
-class Network final : public QNetworkAccessManager {
-public:
-    QList<Reply *> requests;
-private:
-    QNetworkReply *createRequest(Operation, const QNetworkRequest &request, QIODevice *) override
-    {
-        auto *reply = new Reply(request, this);
-        requests.append(reply);
-        return reply;
-    }
-};
-
 class Notices final : public QObject {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "org.freedesktop.Notifications")
@@ -121,7 +73,7 @@ class WeatherAlertsTest final : public QObject {
     QString id_;
     qint64 time_ = start;
     Alerts::Clock clock_ = [this] { return time_; };
-    Alerts::PeerCheck trust_ = [this](const QDBusConnection &, const QString &name) {
+    NotificationPeer trust_ = [this](const QDBusConnection &, const QString &name) {
         return name == bus_.baseService();
     };
 
@@ -164,7 +116,7 @@ private slots:
     {
         QTemporaryDir directory;
         Network network;
-        Alerts alerts(directory.path(), network, bus_, trust_, clock_);
+        Alerts alerts(directory.path(), network, shellNotifier(bus_, trust_), clock_);
         auto abroad = coordinates(51.5, -0.12);
         abroad["zone"] = "America/New_York";
         QVERIFY(!Alerts::supports(abroad));
@@ -205,7 +157,7 @@ private slots:
     {
         QTemporaryDir directory;
         Network network;
-        Alerts alerts(directory.path(), network, bus_, trust_, clock_);
+        Alerts alerts(directory.path(), network, shellNotifier(bus_, trust_), clock_);
         alerts.setWatches({place_}, true);
         auto update = alert("urn:oid:b", "Update", "urn:oid:a");
         update["severity"] = "Severe";
@@ -246,7 +198,7 @@ private slots:
         first["notify"] = second["notify"] = true;
         const auto feed = response({alert()});
         {
-            Alerts alerts(directory.path(), network, bus_, trust_, clock_);
+            Alerts alerts(directory.path(), network, shellNotifier(bus_, trust_), clock_);
             alerts.setWatches({first, second}, true);
             QCOMPARE(network.requests.size(), 1);
             network.requests.last()->complete(feed);
@@ -267,7 +219,7 @@ private slots:
             QCOMPARE(notices_.titles.size(), 1);
             QVERIFY(!cache.permissions().testAnyFlags(QFile::ReadGroup | QFile::ReadOther));
         }
-        Alerts alerts(directory.path(), network, bus_, trust_, clock_);
+        Alerts alerts(directory.path(), network, shellNotifier(bus_, trust_), clock_);
         alerts.setWatches({first, second}, true);
         QCOMPARE(network.requests.size(), 2);
         QCOMPARE(items(alerts).size(), 1);
@@ -302,7 +254,7 @@ private slots:
     {
         QTemporaryDir directory;
         Network network;
-        Alerts alerts(directory.path(), network, bus_, trust_, clock_);
+        Alerts alerts(directory.path(), network, shellNotifier(bus_, trust_), clock_);
         alerts.setWatches({place_}, true);
         network.requests.last()->complete(response({alert()}));
         time_ += 120;
@@ -335,6 +287,35 @@ private slots:
         QVERIFY(alerts.snapshot(id_).value("error").toString().isEmpty());
     }
 
+    void clearingCacheIgnoresLateReceipts()
+    {
+        QTemporaryDir directory;
+        const auto file = directory.filePath("alerts.json");
+        Network network;
+        auto place = place_;
+        place["notify"] = true;
+        Receipt acknowledge;
+        Alerts alerts(directory.path(), network, [&](QObject *, const Notice &, Receipt done) {
+            acknowledge = std::move(done);
+        }, clock_);
+        alerts.setWatches({place}, true);
+        network.requests.last()->complete(response({alert()}));
+        QVERIFY(acknowledge);
+        QVERIFY(QFileInfo::exists(file));
+        QVERIFY(alerts.clearCache());
+        acknowledge(true);
+        QVERIFY(!QFileInfo::exists(file));
+        QVERIFY(items(alerts).isEmpty());
+        time_ += 30;
+        alerts.setWatches({place}, true);
+        QCOMPARE(network.requests.size(), 2);
+        auto *reply = network.requests.last();
+        QVERIFY(alerts.clearCache());
+        QVERIFY(reply->cancelled);
+        reply->complete(response({alert()}));
+        QVERIFY(!QFileInfo::exists(file));
+    }
+
     void failedOrUntrustedNotificationIsNotMarkedDelivered()
     {
         QTemporaryDir directory;
@@ -343,7 +324,7 @@ private slots:
         place["notify"] = true;
         const auto data = response({alert()});
         {
-            Alerts alerts(directory.path(), network, bus_, {}, clock_);
+            Alerts alerts(directory.path(), network, shellNotifier(bus_, {}), clock_);
             alerts.setWatches({place}, true);
             network.requests.last()->complete(data);
             QVERIFY(!alerts.snapshot(id_).value("notificationError").toString().isEmpty());
@@ -351,7 +332,7 @@ private slots:
         }
         time_ += 120;
         notices_.fail = true;
-        Alerts alerts(directory.path(), network, bus_, trust_, clock_);
+        Alerts alerts(directory.path(), network, shellNotifier(bus_, trust_), clock_);
         alerts.setWatches({place}, true);
         QCOMPARE(network.requests.size(), 2);
         network.requests.last()->complete(data);

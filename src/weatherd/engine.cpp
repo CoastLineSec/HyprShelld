@@ -59,6 +59,7 @@ QVariantMap validated(const QVariantMap &data)
     if (indexOf(places,idOf(place)) < 0) places.append(place);
     if (places.size() > maximumPlaces) return {};
     return {{"alertWatches", watches(data,"alertWatches",places)},
+            {"outlookWatches", watches(data,"outlookWatches",places)},
             {"place", place}, {"places", places}, {"provider", provider}, {"units", units},
             {"paused", data.value("paused").toBool()}};
 }
@@ -67,8 +68,9 @@ QVariantMap failure(const QString &error) { return {{"ok",false},{"error",error}
 }
 
 Engine::Engine(QString directory, QNetworkAccessManager &network)
-    : directory_(std::move(directory)), network_(network), alerts_(directory_,network)
+    : directory_(std::move(directory)), network_(network), alerts_(directory_,network), outlook_(directory_,network)
 {
+    connect(&outlook_,&Outlook::changed,this,&Engine::changed);
     connect(&alerts_,&Alerts::changed,this,&Engine::changed);
     settings_ = validated(readFile(directory_ + "/settings.json", 65536));
     clock_.setInterval(60000);
@@ -77,12 +79,14 @@ Engine::Engine(QString directory, QNetworkAccessManager &network)
 
 bool Engine::background() const
 {
-    return !settings_.value("paused").toBool() && !settings_.value("alertWatches").toMap().isEmpty();
+    return !settings_.value("paused").toBool() && (!settings_.value("alertWatches").toMap().isEmpty()
+        || !settings_.value("outlookWatches").toMap().isEmpty());
 }
 
 bool Engine::notifications() const
 {
-    return settings_.value("alertWatches").toMap().values().contains(true);
+    return settings_.value("alertWatches").toMap().values().contains(true)
+        || settings_.value("outlookWatches").toMap().values().contains(true);
 }
 
 void Engine::setAllowed(bool enabled, bool visible)
@@ -113,6 +117,8 @@ void Engine::reconcile(bool manual)
 {
     const bool running = allowed_ && !settings_.value("paused").toBool()
         && conditions_.online && !conditions_.sleeping;
+    outlook_.setWatches(monitored(settings_,"outlookWatches"),running && !conditions_.metered
+                        && !conditions_.powerSaver && !conditions_.lowBattery);
     alerts_.setWatches(monitored(settings_,"alertWatches"),running);
     const auto selected = idOf(settings_.value("place"));
     const auto places = settings_.value("places").toList();
@@ -162,6 +168,12 @@ QVariantMap Engine::snapshot() const
         state["units"] = QLocale().measurementSystem() == QLocale::ImperialUSSystem ? "imperial" : "metric";
         state["provider"] = "met";
     }
+    state.remove("outlookWatches");
+    auto outlook = outlook_.snapshot(selected);
+    auto rain = outlook.value("rain").toMap();
+    rain["supported"] = Outlook::supportsRain(settings_.value("place").toMap());
+    outlook["rain"] = rain;
+    state["outlook"] = outlook;
     state.remove("alertWatches");
     auto alerts = alerts_.snapshot(selected);
     alerts["supported"] = Alerts::supports(settings_.value("place").toMap());
@@ -212,16 +224,20 @@ QVariantMap Engine::request(const QVariantMap &op)
         prefs = validated(prefs);
         if (prefs.isEmpty()) return failure(tr("Choose a valid city and forecast source."));
         manual = selected != idOf(place) || prefs.value("provider") != settings_.value("provider");
-    } else if (action == "alerts" && index >= 0
+    } else if ((action == "alerts" || action == "outlook") && index >= 0
                && op.value("enabled").typeId() == QMetaType::Bool
                && op.value("notify").typeId() == QMetaType::Bool) {
-        auto choices = prefs.value("alertWatches").toMap();
+        const bool alert = action == "alerts";
+        const QString key = alert ? "alertWatches" : "outlookWatches";
+        auto choices = prefs.value(key).toMap();
         if (op.value("enabled").toBool()) {
-            if (!Alerts::supports(places.at(index).toMap()))
+            if (!alert && op.value("notify").toBool() && !Outlook::supportsRain(places.at(index).toMap()))
+                return failure(tr("Short-range precipitation is unavailable here."));
+            if (alert && !Alerts::supports(places.at(index).toMap()))
                 return failure(tr("U.S. alerts are unavailable here."));
             choices[id] = op.value("notify");
         } else choices.remove(id);
-        prefs["alertWatches"] = choices;
+        prefs[key] = choices;
     } else if (action == "pause" && !settings_.isEmpty() && op.value("paused").typeId() == QMetaType::Bool) {
         prefs["paused"] = op.value("paused");
     } else if (action == "select" && index >= 0) {
@@ -232,6 +248,7 @@ QVariantMap Engine::request(const QVariantMap &op)
         if (places.isEmpty()) prefs.clear();
         else {
             prefs["places"] = places;
+            prefs["outlookWatches"] = watches(prefs,"outlookWatches",places);
             prefs["alertWatches"] = watches(prefs,"alertWatches",places);
             if (id == selected) prefs["place"] = places.first();
         }
@@ -249,6 +266,10 @@ QVariantMap Engine::request(const QVariantMap &op)
     if (!saveFile(directory_ + "/settings.json",prefs))
         return failure(tr("Weather preferences could not be saved."));
     bool ok = true;
+    if (action == "clearCache") {
+        if (!alerts_.clearCache()) ok = false;
+        if (!outlook_.clearCache()) ok = false;
+    }
     const auto retained = prefs.value("places").toList();
     for (const auto &old : settings_.value("places").toList()) {
         const auto oldId = idOf(old);

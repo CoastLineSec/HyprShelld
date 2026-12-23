@@ -1,20 +1,13 @@
 #include "alerts.h"
 
-#include "application/session_bus_peer.h"
-#include "notificationd/banner_protocol.h"
 #include "places.h"
 #include "protocol.h"
-#include "storage.h"
+#include "watch_request.h"
 
 #include <QCryptographicHash>
-#include <QDBusConnectionInterface>
-#include <QDBusPendingCallWatcher>
-#include <QDBusPendingReply>
 #include <QDateTime>
-#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
-#include <QNetworkReply>
 #include <QSet>
 #include <QTimeZone>
 #include <QUrlQuery>
@@ -159,18 +152,15 @@ QUrl pointUrl(const QVariantMap &place)
 } // namespace
 
 Alerts::Alerts(QString directory, QNetworkAccessManager &network, QObject *parent)
-    : Alerts(std::move(directory), network, QDBusConnection::sessionBus(),
-             [](const QDBusConnection &bus, const QString &owner) {
-                 return isSessionBusPeer(bus, owner, "hyprshelld-notificationd.service",
-                                         WEATHER_NOTIFICATIOND_EXECUTABLE);
-             }, [] { return QDateTime::currentSecsSinceEpoch(); }, parent)
+    : Alerts(std::move(directory), network, shellNotifier(),
+             [] { return QDateTime::currentSecsSinceEpoch(); }, parent)
 {
 }
 
-Alerts::Alerts(QString directory, QNetworkAccessManager &network, QDBusConnection bus,
-               PeerCheck trusted, Clock clock, QObject *parent)
-    : QObject(parent), path_(directory + "/alerts.json"), network_(network), bus_(std::move(bus)),
-      trusted_(std::move(trusted)), now_(std::move(clock))
+Alerts::Alerts(QString directory, QNetworkAccessManager &network, Notifier notifier,
+               Clock clock, QObject *parent)
+    : QObject(parent), path_(directory + "/alerts.json"), network_(network),
+      notifier_(std::move(notifier)), now_(std::move(clock))
 {
     timer_.setSingleShot(true);
     timer_.setTimerType(Qt::PreciseTimer);
@@ -194,6 +184,25 @@ void Alerts::cancel()
     reply_.clear();
     fetching_.clear();
     reply->abort();
+}
+
+bool Alerts::clearCache()
+{
+    cancel();
+    ++generation_;
+    initialized_ = true;
+    timer_.stop();
+    pending_.clear();
+    for (auto &watch : watches_) {
+        // Keep only consent and anonymous deduplication markers until
+        // the next successful fetch, even if a notification is in flight.
+        const auto place = watch.place;
+        const auto notify = watch.notify;
+        watch = {};
+        watch.place = place;
+        watch.notify = notify;
+    }
+    return removeWatchFile(path_);
 }
 
 void Alerts::setWatches(const QVariantList &places, bool enabled)
@@ -221,10 +230,8 @@ void Alerts::setWatches(const QVariantList &places, bool enabled)
         restore(readFile(path_, maximumCache));
     }
     if (watches_.isEmpty()) {
-        timer_.stop();
         delivered_.clear();
-        if (!QFileInfo(QFileInfo(path_).absolutePath()).isSymLink())
-            QFile::remove(path_);
+        clearCache();
     } else {
         if (removed) save();
         tick();
@@ -317,24 +324,13 @@ void Alerts::tick()
 
 void Alerts::fetch(const QString &id)
 {
-    QNetworkRequest request(pointUrl(watches_.value(id).place));
-    request.setHeader(QNetworkRequest::UserAgentHeader, "HyprShelld/0.1 (https://github.com/CoastLineSec/HyprShelld)");
-    request.setRawHeader("Accept", "application/geo+json");
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
-    request.setTransferTimeout(15000);
     // NWS asks clients to wait at least 30 seconds between requests, even
     // when several locations or displays are in use.
     notBefore_ = now_() + requestSpacing;
     fetching_ = id;
-    auto *reply = network_.get(request);
+    auto *reply = requestWatch(network_, pointUrl(watches_.value(id).place), maximum, "application/geo+json");
     reply_ = reply;
-    reply->setReadBufferSize(maximum + 1);
-    connect(reply, &QNetworkReply::readyRead, reply, [reply] {
-        if (reply->bytesAvailable() > maximum) reply->abort();
-    });
-    QTimer::singleShot(25000, reply, [reply] { if (!reply->isFinished()) reply->abort(); });
     connect(reply, &QNetworkReply::finished, this, [this, reply, id] {
-        reply->deleteLater();
         if (reply_ != reply) return;
         reply_.clear();
         fetching_.clear();
@@ -366,11 +362,7 @@ void Alerts::finish(const QString &id, QNetworkReply *reply)
     }
     watch.error = tr("Alerts unavailable. Check the National Weather Service for current warnings.");
     watch.next = now + (60 << qMin(5, watch.failures++));
-    const auto retry = reply->rawHeader("Retry-After");
-    if (status == 429 || !retry.isEmpty()) {
-        const auto until = qMax(now + retry.toInt(), httpDate(retry).toSecsSinceEpoch());
-        notBefore_ = qBound(qMax(notBefore_, watch.next), until, now + 86400);
-    }
+    notBefore_ = retryAfter(reply, now, watch.next, notBefore_);
 }
 
 void Alerts::notify(const QString &id)
@@ -401,29 +393,20 @@ void Alerts::notify(const QString &id)
     if (fresh.isEmpty()) return;
 
     const auto failed = tr("Weather notifications are unavailable. Read the alerts here.");
-    const auto owner = bus_.interface() ? bus_.interface()->serviceOwner(BannerProtocol::shellServer).value() : QString{};
-    if (owner.isEmpty() || !trusted_ || !trusted_(bus_, owner)) {
+    if (!notifier_) {
         watch.notificationError = failed;
         return;
     }
-    // Only the managed notification service enforces Hyprlock's preview
-    // preference. Keep private place names, instructions and coordinates out.
-    auto call = QDBusMessage::createMethodCall(owner, "/org/freedesktop/Notifications", BannerProtocol::server, "Notify");
-    call.setAutoStartService(false);
     const auto title = fresh.size() == 1 ? event : tr("%1 new or updated weather alerts").arg(fresh.size());
-    const QVariantMap hints{{"transient", true}, {"urgency", QVariant::fromValue(quint8(urgent ? 2 : 1))}};
-    call << tr("Weather") << quint32(0) << QString("weather-severe-alert") << title
-         << tr("National Weather Service · Open Weather for details.") << QStringList{} << hints
-         << int(qMax<qint64>(1, lifetime) * 1000);
+    const Notice notice{"weather-severe-alert", title, tr("National Weather Service · Open Weather for details."),
+                        urgent, int(qMax<qint64>(1, lifetime))};
     for (const auto &key : fresh.keys()) pending_.insert(key);
-    auto *pending = new QDBusPendingCallWatcher(bus_.asyncCall(call, 5000), this);
-    connect(pending, &QDBusPendingCallWatcher::finished, this, [this, pending, id, fresh, failed] {
-        const QDBusPendingReply<quint32> reply = *pending;
-        pending->deleteLater();
+    notifier_(this, notice, [this, id, fresh, failed, generation = generation_](bool delivered) {
+        if (generation_ != generation) return;
         for (const auto &key : fresh.keys()) pending_.remove(key);
         auto watch = watches_.find(id);
         if (watch == watches_.end() || !watch->notify) return;
-        if (reply.isError() || !reply.value()) {
+        if (!delivered) {
             watch->notificationError = failed;
             emit changed();
             return;

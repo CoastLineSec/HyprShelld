@@ -52,3 +52,11 @@ Open **Maps** in Weather, choose a layer and confirm loading the view. Pan, zoom
 - Coastlines and boundaries come from [Natural Earth](https://www.naturalearthdata.com/). They are simplified for orientation.
 
 Check the time and legend before comparing frames. A blank layer does not establish that conditions are clear.
+
+## Air quality and upcoming precipitation
+
+Turn on the additional Open-Meteo forecasts for each place you want to monitor. This is separate from the main forecast provider. The place’s coordinates go to Open-Meteo, even if you selected MET Norway for the main forecast. The free service is for noncommercial use.
+
+- [CAMS ENSEMBLE, CAMS Global and Open-Meteo](https://open-meteo.com/en/docs/air-quality-api) supply modeled hourly air quality and pollutant concentrations. US and European indices use different scales. Pollen depends on season and European coverage.
+- [Open-Meteo](https://open-meteo.com/en/docs) provides short-range model forecasts in supported parts of North America and Central Europe. The amount belongs to a 15-minute period. It does not predict the exact minute rain will start.
+- Optional precipitation notifications look for dry conditions followed by precipitation in the coming hour. After delivery, Weather waits at least two hours before sending another for that place. Updates wait on metered networks, low battery or power saver. These notifications are independent of official weather alerts.

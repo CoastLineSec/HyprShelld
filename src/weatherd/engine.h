@@ -2,6 +2,7 @@
 
 #include "feed.h"
 #include "alerts.h"
+#include "outlook.h"
 #include <QSet>
 
 namespace HyprShelld::Weather {
@@ -33,6 +34,7 @@ private:
     QHash<QString, Feed *> feeds_;
     QSet<QString> pins_;
     Alerts alerts_;
+    Outlook outlook_;
     bool visible_ = true;
     bool allowed_ = false;
 };
