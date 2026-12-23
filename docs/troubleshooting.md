@@ -47,6 +47,7 @@ unavailable, [check the service log](setup/services.md).
 
 - [No authentication prompt](setup/diagnostics.md#an-authentication-prompt-is-missing)
 - [Screen sharing or capture fails](setup/diagnostics.md#screen-sharing-or-capture-is-unavailable)
+- [Camera light on with an idle indicator](setup/diagnostics.md#the-camera-light-is-on-but-the-indicator-is-idle)
 - [Volume keys do nothing](setup/diagnostics.md#volume-keys-or-the-volume-indicator-do-nothing)
 - [Restart is unavailable](setup/services.md#restart-is-unavailable)
 - [A widget is in safe mode](components.md#if-a-component-cannot-run)

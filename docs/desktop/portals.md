@@ -29,6 +29,7 @@ Under **Desktop & panels → Widgets**, choose **Configure…**. Turn off **Show
 The widget follows active PipeWire connections, including virtual audio inputs. Camera support depends on the browser using PipeWire for video. Some browsers use a different camera path by default, even when microphone and screen sharing work. Direct hardware access, unidentified video sources and direct screen shares started before the bar can go undetected.
 
 The widget keeps no history and never reads audio, video or shared images.
+[What to check if the camera light stays on](../setup/diagnostics.md#the-camera-light-is-on-but-the-indicator-is-idle).
 
 ## Check graphical authentication
 

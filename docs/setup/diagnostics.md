@@ -49,6 +49,23 @@ Portals start on demand. If you changed session startup or portal selection,
 save your work and sign in again. Restarting portals during a call can
 interrupt sharing.
 
+## The camera light is on but the indicator is idle
+
+The [Privacy Indicator](../desktop/portals.md#check-screen-microphone-and-camera-use)
+shows camera streams it can see through PipeWire. A browser or calling app can
+use a camera directly through Linux's Video4Linux2 (V4L2) interface. In that case
+the bar can show **No current activity** while the app receives video.
+
+1. Check the browser's camera indicator and any open call or camera previews.
+   Stop video in the app or close the tab using the camera.
+2. If the light stays on, close other camera apps one at a time. An idle icon
+   alone cannot confirm the camera is off.
+3. If you need immediate privacy, close the physical shutter or unplug the
+   external camera.
+
+Running the shell as root or adding yourself to the video group will not make
+a direct V4L2 stream appear in PipeWire.
+
 ## Volume keys or the volume indicator do nothing
 
 1. Check **Desktop services** in Settings. **Audio** and **Desktop overlays**
