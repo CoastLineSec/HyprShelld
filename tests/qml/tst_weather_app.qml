@@ -42,6 +42,15 @@ TestCase {
             palette: ShellPalette {}
             property alias app: app
             property alias service: weather
+            property alias map: map
+            QtObject {
+                id: map
+                property var state: ({})
+                property int requests: 0
+                property int resets: 0
+                function request() { ++requests; }
+                function clear() { ++resets; }
+            }
             QtObject {
                 id: weather
                 property var state: test.forecast()
@@ -84,6 +93,7 @@ TestCase {
                 id: app
                 anchors.fill: parent
                 weather: weather
+                mapEngine: map
             }
         }
     }
@@ -125,6 +135,23 @@ TestCase {
         compare(win.app.selected, -1);
         mouseClick(item(win, "Source"));
         compare(win.service.credits, 1);
+    }
+
+    function test_mapOnDemand() {
+        const win = open();
+        const hour = win.service.state.hourly[3].time;
+        win.app.requestedHour = hour;
+        item(win, "Pages").select(1);
+        item(win, "Pages").select(3);
+        const map = item(win, "Map");
+        compare(map.selectedTime, hour);
+        compare(win.map.requests, 0);
+        const resets = win.map.resets;
+        keyClick(Qt.Key_Escape);
+        tryCompare(win.app, "page", 1);
+        compare(win.app.requestedHour, hour);
+        tryVerify(() => win.map.resets > resets);
+        compare(win.map.requests, 0);
     }
 
     function test_watchAndReadAlerts() {

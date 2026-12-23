@@ -42,3 +42,13 @@ Choose a saved place and open **Alerts**. Enable **National Weather Service aler
 Expand a bulletin to read its official wording, instructions and times. The bar marks active alerts. Desktop notifications summarize new or changed alerts and follow the shell’s [lock-screen privacy](lock-login.md) settings. Notifications require the running shell.
 
 Coverage depends on the location. A failed, stale or unavailable feed cannot establish that conditions are safe. Continue to rely on official local emergency channels.
+
+## Explore maps
+
+Open **Maps** in Weather, choose a layer and confirm loading the view. Pan, zoom or use **Center** to return to the selected place. The map service receives the visible area and requested time. Maps load in the app only. Closing the view stops requests and playback.
+
+- [NOAA MRMS](https://radar.weather.gov/) shows recent radar reflectivity in supported U.S. areas. Read the dBZ scale and frame timestamp. It is not a forecast or a rainfall total. Gaps may indicate missing coverage.
+- [Environment and Climate Change Canada](https://eccc-msc.github.io/open-data/en/licence/) provides global GDPS forecasts for temperature, wind speed and one-hour precipitation through GeoMet. The regional RAQDPS surface PM₂.₅ layer shows modeled fine particles over North America. The legend uses the layer’s native units.
+- Coastlines and boundaries come from [Natural Earth](https://www.naturalearthdata.com/). They are simplified for orientation.
+
+Check the time and legend before comparing frames. A blank layer does not establish that conditions are clear.

@@ -9,6 +9,8 @@ Item {
     id: view
     objectName: "weatherView"
     required property var weather
+    property var mapEngine: null
+    property int previousPage: 0
     property bool settingsOpen: false
     // Keep an app activation from the bar until the first snapshot arrives.
     property double requestedHour: 0
@@ -81,8 +83,13 @@ Item {
     }
     Shortcut {
         sequence: "Esc"
-        enabled: !view.setup && view.requestedHour > 0
-        onActivated: view.requestedHour = 0
+        enabled: !view.setup && (mapView.active || view.requestedHour > 0)
+        onActivated: {
+            if (mapView.active)
+                view.page = view.previousPage;
+            else
+                view.requestedHour = 0;
+        }
     }
 
     Loader {
@@ -99,10 +106,24 @@ Item {
         }
     }
 
+    Loader {
+        id: mapView
+        anchors.fill: parent
+        anchors.margins: view.width < 500 ? 12 : 20
+        active: !view.setup && view.page === 3 && !!view.mapEngine && view.snapshot.configured === true
+        focus: active
+        sourceComponent: WeatherMap {
+            engine: view.mapEngine
+            snapshot: view.snapshot
+            selectedTime: view.requestedHour
+            onClosed: view.page = view.previousPage
+        }
+    }
+
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: view.width < 500 ? 12 : 20
-        visible: !view.setup
+        visible: !view.setup && !mapView.active
         spacing: 10
 
         RowLayout {
@@ -177,10 +198,15 @@ Item {
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             model: [qsTr("Overview"), qsTr("Forecast"),
-                view.warnings.length ? qsTr("Alerts (%1)").arg(view.warnings.length) : qsTr("Alerts")]
+                view.warnings.length ? qsTr("Alerts (%1)").arg(view.warnings.length) : qsTr("Alerts"),
+                qsTr("Maps")]
             currentIndex: view.page
             Accessible.name: qsTr("Weather view")
-            onActivated: index => { view.page = index; }
+            onActivated: index => {
+                if (index === 3)
+                    view.previousPage = view.page;
+                view.page = index;
+            }
         }
 
         ShellScrollView {

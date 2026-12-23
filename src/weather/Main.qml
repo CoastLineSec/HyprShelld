@@ -40,10 +40,12 @@ ApplicationWindow {
         value: CompositorClient.appearanceValues["hyprland.animations.enabled"] !== false
     }
 
+    MapEngine { id: mapService }
     WeatherView {
         id: view
         anchors.fill: parent
         enabled: !root.lifecycleBlocked
         weather: root.weather
+        mapEngine: mapService
     }
 }

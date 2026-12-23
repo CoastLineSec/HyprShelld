@@ -2,9 +2,11 @@ qt_add_executable(hyprshelld-weather main.cpp)
 target_compile_definitions(hyprshelld-weather PRIVATE WEATHER_LAUNCHER_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-weather")
 qt_add_qml_module(hyprshelld-weather
     URI HyprShelld.Weather
-    QML_FILES Main.qml WeatherView.qml WeatherPreferences.qml HourlyStrip.qml Conditions.qml Forecast.qml ForecastGraph.qml WeatherAlerts.qml)
+    SOURCES maps.cpp maps.h
+    QML_FILES WeatherMap.qml MapLand.js Main.qml WeatherView.qml WeatherPreferences.qml HourlyStrip.qml Conditions.qml Forecast.qml ForecastGraph.qml WeatherAlerts.qml)
+target_include_directories(hyprshelld-weather PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(hyprshelld-weather PRIVATE
-    Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2
+    Qt6::Network Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2
     hyprshelld-application-lifecycle hyprshelld-client hyprshelld-ui)
 file(RELATIVE_PATH weather_library_path "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_FULL_LIBDIR}")
 set_target_properties(hyprshelld-weather PROPERTIES INSTALL_RPATH "$ORIGIN/${weather_library_path}")
