@@ -227,8 +227,12 @@ UsbCameraMonitor::UsbCameraMonitor(UsbCameraSource source) : source_(std::move(s
         auto sample = worker_.future().takeResult();
         if (!enabled_)
             return;
-        if (stale_ || source_.activeSeat() != seat_) {
+        if (source_.activeSeat() != seat_) {
             clear();
+            check();
+            return;
+        }
+        if (stale_) {
             check();
             return;
         }
@@ -297,6 +301,19 @@ void UsbCameraMonitor::publish(UsbCameraSample sample)
         return;
     sample_ = std::move(sample);
     emit changed();
+}
+
+void UsbCameraMonitor::receiversStopped(const QSet<QString> &paths)
+{
+    if (!enabled_ || paths.isEmpty())
+        return;
+    // A sample taken before PipeWire released the camera cannot establish
+    // independent use. Keep other cameras visible while checking it again.
+    sample_.active.removeIf([&](const auto &group) { return group.intersects(paths); });
+    if (pending_)
+        stale_ = true;
+    else
+        timer_.start(0);
 }
 
 int UsbCameraMonitor::unmatched(const QSet<QString> &pipeWirePaths) const

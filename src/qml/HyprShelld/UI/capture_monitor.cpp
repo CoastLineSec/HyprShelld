@@ -486,6 +486,7 @@ void CaptureMonitor::update()
         names = graph_->recipients(count);
     else if (enabled_ && count > 0)
         names.screen.append(QString());
+    usb_.receiversStopped(activity_.cameraDevices - names.cameraDevices);
     const int unmatched = usb_.unmatched(names.cameraDevices);
     if (available == available_ && ready == devicesAvailable_ && activity_ == names
         && usbCameraAvailable_ == usb_.available() && usbCameraCount_ == unmatched)

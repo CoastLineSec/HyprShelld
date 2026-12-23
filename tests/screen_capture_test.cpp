@@ -306,6 +306,48 @@ private slots:
         QVERIFY(monitor.devicesAvailable());
     }
 
+    void stoppedCameraDoesNotReappearAsUsb()
+    {
+        Process camera, call;
+        camera.start(self, {"endpoint", "Video/Source", "camera", "Device", "Camera", "Video",
+            "api.v4l2.path", "/dev/video0"});
+        call.start(self, {"endpoint", "Stream/Input/Video", "call", "Firefox", "Camera", "Call"});
+        QTRY_VERIFY(hasPort("camera:out") && hasPort("call:in"));
+        QCOMPARE(QProcess::execute("pw-link", {"camera:out", "call:in"}), 0);
+        struct State {
+            QSemaphore release;
+            std::atomic_int samples = 0;
+        };
+        auto state = std::make_shared<State>();
+        CaptureMonitor monitor({
+            [] { return QByteArray("seat0"); },
+            [state](const QByteArray &) {
+                const int number = ++state->samples;
+                if (number == 2)
+                    state->release.tryAcquire(1, 4000);
+                UsbCameraSample sample{true, true, {{"/dev/video2"}}};
+                if (number <= 2)
+                    sample.active.append(QSet<QString>{"/dev/video0", "/dev/video1"});
+                return sample;
+            }
+        }, nullptr);
+        monitor.setEnabled(true);
+        QTRY_COMPARE(monitor.cameraApplications().size(), 1);
+        monitor.setCheckUsbCameras(true);
+        QTRY_COMPARE(monitor.usbCameraCount(), 1);
+        QTRY_COMPARE(state->samples.load(), 2);
+        // Keep the second USB camera visible through both the disconnect and
+        // a delayed sample that still includes the first camera.
+        connect(&monitor, &CaptureMonitor::changed, this, [&] {
+            QCOMPARE(monitor.usbCameraCount(), 1);
+        });
+        call.stop();
+        QTRY_VERIFY(monitor.cameraApplications().isEmpty());
+        state->release.release();
+        QTRY_VERIFY(state->samples.load() >= 4);
+        QCOMPARE(monitor.usbCameraCount(), 1);
+    }
+
     void usbWithPipeWire()
     {
         Process camera, second, call, preview;
@@ -350,7 +392,7 @@ private slots:
         QCOMPARE(monitor.cameraApplications().size(), 2);
         server.stop();
         QTRY_VERIFY(!monitor.devicesAvailable());
-        QCOMPARE(monitor.usbCameraCount(), 2);
+        QTRY_COMPARE(monitor.usbCameraCount(), 2);
         QVERIFY(monitor.cameraApplications().isEmpty());
         server.start("pipewire");
         QVERIFY(server.waitForStarted());

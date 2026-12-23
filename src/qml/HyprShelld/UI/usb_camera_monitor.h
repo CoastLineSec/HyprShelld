@@ -39,6 +39,7 @@ public:
 
     void setEnabled(bool enabled);
     bool available() const { return sample_.available; }
+    void receiversStopped(const QSet<QString> &paths);
     int unmatched(const QSet<QString> &pipeWirePaths) const;
 
 signals:
