@@ -206,26 +206,45 @@ mpq_class trig(QStringView name, mpq_class angle, bool degrees, bool &approximat
             angle = turns * 180;
         }
     }
+    int quadrant = 0;
+    int extraBits = 0;
     if (degrees) {
-        const mpz_class cycle = 360 * angle.get_den();
-        mpz_tdiv_r(angle.get_num_mpz_t(), angle.get_num_mpz_t(), cycle.get_mpz_t());
-        if (name == u"tan" && (abs(angle) == 90 || abs(angle) == 270))
+        // Reduce exactly to within 45° of the nearest quarter turn. Even at
+        // 90 + 1e-4096, only the tiny offset needs floating-point evaluation.
+        const mpz_class step = 90 * angle.get_den();
+        mpz_class turns;
+        mpz_fdiv_qr(turns.get_mpz_t(), angle.get_num_mpz_t(), angle.get_num_mpz_t(), step.get_mpz_t());
+        if (2 * angle.get_num() > step) {
+            angle.get_num() -= step;
+            ++turns;
+        }
+        quadrant = int(mpz_fdiv_ui(turns.get_mpz_t(), 4));
+        if (name == u"tan" && quadrant % 2 && angle == 0)
             fail("Tangent is undefined at this angle.");
+    } else {
+        // MPFR still needs the integer bits when reducing large radian inputs.
+        const int numeratorBits = int(mpz_sizeinbase(angle.get_num_mpz_t(), 2));
+        const int denominatorBits = int(mpz_sizeinbase(angle.get_den_mpz_t(), 2));
+        extraBits = std::max(0, numeratorBits - denominatorBits);
     }
 
-    // Keep integer bits in large radian arguments, and preserve tiny offsets
-    // from a quadrant when reducing degrees near a zero or pole.
-    const int numeratorBits = int(mpz_sizeinbase(angle.get_num_mpz_t(), 2));
-    const int denominatorBits = int(mpz_sizeinbase(angle.get_den_mpz_t(), 2));
-    Real input(256 + (degrees ? numeratorBits : std::max(0, numeratorBits - denominatorBits))), out;
+    Real input(256 + extraBits), out;
     const bool rounded = mpfr_set_q(input.value, angle.get_mpq_t(), MPFR_RNDN) != 0;
     int status;
-    if (degrees) {
-        const auto fn = name == u"sin" ? mpfr_sinu : name == u"cos" ? mpfr_cosu : mpfr_tanu;
-        status = fn(out.value, input.value, 360, MPFR_RNDN);
-    } else {
+    if (!degrees) {
         const auto fn = name == u"sin" ? mpfr_sin : name == u"cos" ? mpfr_cos : mpfr_tan;
         status = fn(out.value, input.value, MPFR_RNDN);
+    } else if (name == u"tan") {
+        status = mpfr_tanu(out.value, input.value, 360, MPFR_RNDN);
+        if (quadrant % 2)
+            status |= mpfr_si_div(out.value, -1, out.value, MPFR_RNDN);
+    } else {
+        // cos(x) = sin(x + 90°). Quarter turns cycle through sin, cos, −sin, −cos.
+        const int phase = (quadrant + (name == u"cos")) % 4;
+        const auto fn = phase % 2 ? mpfr_cosu : mpfr_sinu;
+        status = fn(out.value, input.value, 360, MPFR_RNDN);
+        if (phase >= 2)
+            mpfr_neg(out.value, out.value, MPFR_RNDN);
     }
     approximate |= rounded || status != 0;
     return out.fraction();
@@ -238,11 +257,20 @@ mpq_class function(QStringView name, const mpq_class &value, bool degrees, bool 
     if (name == u"sin" || name == u"cos" || name == u"tan")
         return trig(name, value, degrees, approximate);
 
-    // A logarithm near 1 or an inverse function near its endpoint must
-    // preserve the distance from that endpoint when converting the input.
-    const bool nearUnit = abs(value) >= mpq_class(1, 2) && abs(value) <= 2;
-    Real input(256 + (nearUnit ? mpz_sizeinbase(value.get_den_mpz_t(), 2) : 0)), out;
-    const bool rounded = mpfr_set_q(input.value, value.get_mpq_t(), MPFR_RNDN) != 0;
+    // Preserve small offsets before converting a logarithm's input. Only
+    // inverse sine and cosine need extra bits close to their endpoints.
+    const bool logOffset = (name == u"log" || name == u"ln") && value >= mpq_class(1, 2) && value <= 2;
+    int extraBits = 0;
+    if ((name == u"asin" || name == u"acos") && abs(value) >= mpq_class(1, 2)) {
+        // The inverse functions lose up to half their input bits near ±1.
+        // Only acos near +1 also has a vanishing result.
+        const int bits = int(mpz_sizeinbase(value.get_den_mpz_t(), 2));
+        extraBits = name == u"acos" && value > 0 ? bits : std::min(bits, 256);
+    }
+    Real input(256 + extraBits), out;
+    const bool rounded = logOffset
+        ? mpfr_set_q(input.value, mpq_class(value - 1).get_mpq_t(), MPFR_RNDN) != 0
+        : mpfr_set_q(input.value, value.get_mpq_t(), MPFR_RNDN) != 0;
     int status;
     if (name == u"sqrt" || name == u"cbrt") {
         const bool square = name == u"sqrt";
@@ -255,8 +283,9 @@ mpq_class function(QStringView name, const mpq_class &value, bool degrees, bool 
     } else if (name == u"log" || name == u"ln") {
         if (value <= 0)
             fail("A logarithm needs a positive number.");
-        status = name == u"log" ? mpfr_log10(out.value, input.value, MPFR_RNDN)
-                                : mpfr_log(out.value, input.value, MPFR_RNDN);
+        const auto fn = name == u"log" ? (logOffset ? mpfr_log10p1 : mpfr_log10)
+                                       : (logOffset ? mpfr_log1p : mpfr_log);
+        status = fn(out.value, input.value, MPFR_RNDN);
     } else if (name == u"exp") {
         if (abs(value) > 20000)
             tooLarge();

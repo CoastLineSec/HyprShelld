@@ -25,6 +25,13 @@ FocusScope {
         entry.forceActiveFocus(Qt.OtherFocusReason);
     }
 
+    function finishRestore() {
+        inputError = "";
+        edit();
+        entry.deselect();
+        entry.cursorPosition = entry.length;
+    }
+
     function sync() {
         if (entry.text !== calculator.expression) {
             inputError = "";
@@ -54,7 +61,11 @@ FocusScope {
     }
 
     function put(value) {
-        if (continuing) {
+        if (value === ")" && !entry.selectedText && entry.text[entry.cursorPosition] === ")") {
+            edit();
+            inputError = "";
+            ++entry.cursorPosition;
+        } else if (continuing) {
             const next = /^[+\-−×*÷/^%!]/.test(value);
             let result = calculator.result;
             if ((value === "^" || value === "!") && result.startsWith("-"))
@@ -161,7 +172,9 @@ FocusScope {
             put(calculator.decimalPoint);
         else if (event.text === "*" || event.text === "/")
             put(event.text === "*" ? "×" : "÷");
-        else if (event.text && (continuing || !entry.activeFocus) && /^[0-9+\-−×÷^%!()a-zπ√∛]$/i.test(event.text))
+        else if (event.text === ")")
+            put(")");
+        else if (event.text && (continuing || !entry.activeFocus) && /^[0-9+\-−×÷^%!(a-zπ√∛]$/i.test(event.text))
             put(event.text);
         else
             return false;
@@ -301,7 +314,7 @@ FocusScope {
                     ToolTip.delay: 450
                     onClicked: {
                         if (page.calculator.memoryCommand(modelData.action) && recall)
-                            page.edit();
+                            page.finishRestore();
                     }
                 }
             }

@@ -2,6 +2,7 @@
 #include "notepadd/note_preview.h"
 #include "notepadd/scratch_pad.h"
 #include "accountsd/fastmail_note_mime.h"
+#include "calculatord/calculation.h"
 #include "notepadd_print_server.h"
 
 #include <QBuffer>
@@ -12,6 +13,7 @@
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLocale>
 #include <QMimeData>
 #include <QPainter>
 #include <QQmlApplicationEngine>
@@ -272,6 +274,30 @@ private slots:
         engine.reset();
         QVERIFY(QDir::setCurrent(QDir::homePath()));
         tabs.reset();
+    }
+
+    void pasteCalculatorResult()
+    {
+        const QLocale previous;
+        const auto restoreLocale = qScopeGuard([previous] { QLocale::setDefault(previous); });
+        QLocale::setDefault(QLocale("de_DE"));
+        Calculator::Calculation calculator;
+        calculator.setExpression("12,5 / 4");
+        QVERIFY(calculator.calculate());
+        QVERIFY(calculator.copyResult());
+
+        QTRY_VERIFY(item("editor0") && item("editor0")->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_V, Qt::ControlModifier);
+        QTRY_COMPARE(tabs->current()->text(), "3,125");
+
+        // History copies the localized number without the approximation marker.
+        calculator.setExpression("1 / 3");
+        QVERIFY(calculator.calculate());
+        QVERIFY(calculator.approximate());
+        QVERIFY(calculator.copyEntry(0));
+        QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_V, Qt::ControlModifier);
+        QTRY_COMPARE(tabs->current()->text(), "0,3333333333333333");
     }
 
     void noteActionsAndSearch()

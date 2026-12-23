@@ -89,6 +89,36 @@ private slots:
         QCOMPARE(evaluate("2^0.5").value, evaluate("sqrt(2)").value);
     }
 
+    void quadrantReduction()
+    {
+        QCOMPARE(evaluate("sin(-390)").value, "-0.5");
+        QCOMPARE(evaluate("cos(480)").value, "-0.5");
+        QCOMPARE(evaluate("tan(-135)").value, "1");
+        QCOMPARE(evaluate("tan(315)").value, "-1");
+        QCOMPARE(evaluate("tan(-450-1e-4094)", 34).value, "5.729577951308232087679815481410517e4095");
+        QCOMPARE(evaluate("cos(270-1e-4094)", 34).value, "-1.745329251994329576923690768488613e-4096");
+        QVERIFY(!evaluate("tan(-270+360*1e4096)").error.isEmpty());
+
+        // A near-limit expression used to spend seconds re-evaluating the
+        // large constant part of each angle. Scale back into display range.
+        const QString tangent = QStringLiteral("tan(90+1e-4096)");
+        const QString input = "(" + (tangent + "+").repeated(62) + tangent + ")*1e-4096";
+        const auto result = evaluate(input, 34);
+        QCOMPARE(result.value, "-3609.634109324186215238283753288626");
+        QVERIFY(result.approximate);
+        QCOMPARE(evaluate(QString("sin(180-1e-4096)+").repeated(59) + "sin(180-1e-4096)", 34).value,
+                 "1.047197551196597746154214461093168e-4096");
+    }
+
+    void endpointPrecision()
+    {
+        QCOMPARE(evaluate("ln(1-1e-4096)", 34).value, "-1e-4096");
+        QCOMPARE(evaluate("log(1+1e-4096)*1e4096", 34).value, "0.4342944819032518276511289189166051");
+        QCOMPARE(evaluate("acos(1-1e-4096)", 16, false).value, "1.414213562373095e-2048");
+        QCOMPARE(evaluate("asin(-1+1e-4096)").value, "-90");
+        QCOMPARE(evaluate("atan(1+1e-4096)").value, "45");
+    }
+
     void radians()
     {
         const auto radians = [](const QString &input) { return evaluate(input, 16, false); };

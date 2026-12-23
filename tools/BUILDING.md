@@ -20,6 +20,8 @@ source tree. A local snapshot is not a supported desktop release.
 The build and checks require:
 
 - CMake 3.24 or newer, Ninja, a C++23 compiler, and pkg-config (`pkgconf` on Arch).
+- Calculator uses GMP with its C++ bindings (the `gmp` package and `gmpxx` pkg-config module)
+  and MPFR 4.2 or newer (`mpfr`).
 - The Arch package also builds private Hyprlock and Hyprlogin binaries. For
   these builds use CMake 3.27 or newer, `hyprwayland-scanner` 0.4.4 or newer,
   `nlohmann-json` 3.11 or newer, `gtest`, and `sdbus-cpp` 2.0 or newer.

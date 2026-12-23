@@ -154,6 +154,25 @@ TestCase {
         compare(item(win, "Left").text, "0");
     }
 
+    function test_changeOperation() {
+        const win = open();
+        const operation = item(win, "Operation");
+        item(win, "Left").text = "15";
+        win.page.selectOperation(1);
+        item(win, "Right").text = "3";
+        operation.forceActiveFocus();
+        keyClick(Qt.Key_Down);
+        compare(win.page.op, "OR");
+        compare(item(win, "Right").selectedText, "3");
+        win.page.selectOperation(5);
+        compare(item(win, "Right").text, "");
+        item(win, "Right").text = "4";
+        win.page.selectOperation(6);
+        compare(item(win, "Right").text, "4");
+        win.page.selectOperation(3);
+        compare(item(win, "Right").text, "");
+    }
+
     function test_invalid() {
         const win = open();
         for (const value of ["1".repeat(67), "2\n3", ""]) {

@@ -175,6 +175,24 @@ TestCase {
         compare(win.model.expression, "2,7");
     }
 
+    function test_closingParentheses() {
+        const win = open();
+        win.page.scientific = true;
+        waitForRendering(win.page, 100);
+        for (const suffix of ["Function_sin", "3", "0", "Right", "Plus", "1"])
+            mouseClick(item(win, suffix));
+        compare(win.model.expression, "sin(30)+1");
+        for (const suffix of ["Clear", "Root", "9"])
+            mouseClick(item(win, suffix));
+        keyClick(Qt.Key_ParenRight);
+        keyClick(Qt.Key_Plus);
+        keyClick(Qt.Key_2);
+        compare(win.model.expression, "sqrt(9)+2");
+        win.model.expression = "(1+2";
+        keyClick(Qt.Key_ParenRight);
+        compare(win.model.expression, "(1+2)");
+    }
+
     function test_scientificKeys() {
         const win = open();
         const angle = item(win, "Angle");
@@ -260,6 +278,17 @@ TestCase {
         mouseClick(recall);
         compare(item(win, "Expression").text, "5");
         verify(item(win, "Expression").activeFocus);
+        keyClick(Qt.Key_A, Qt.ControlModifier);
+        keyClick(Qt.Key_V, Qt.ControlModifier);
+        verify(!!win.page.problem);
+        mouseClick(recall);
+        compare(win.page.problem, "");
+        compare(item(win, "Expression").selectedText, "");
+        keyClick(Qt.Key_Plus);
+        compare(win.model.expression, "5+");
+        item(win, "Expression").cursorPosition = 0;
+        win.page.finishRestore();
+        compare(item(win, "Expression").cursorPosition, 2);
         mouseClick(clear);
         verify(!recall.enabled && !clear.enabled);
     }

@@ -39,6 +39,7 @@ ApplicationWindow {
     function useNumber(number) {
         calculator.expression = number;
         openMode(Main.Standard);
+        standard.finishRestore();
     }
 
     function focusPage() {
@@ -167,6 +168,8 @@ ApplicationWindow {
                     root.openMode(Main.Standard);
                 else
                     historyButton.checked = false;
+                if (restored)
+                    standard.finishRestore();
             }
         }
     }

@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
 Name=Calculator
-Comment=Calculate expressions and copy results
+Comment=Calculate expressions, convert units and edit bits
 Exec=@CMAKE_INSTALL_FULL_BINDIR@/hyprshelld-calculatord
 Icon=accessories-calculator
 Terminal=false
 Categories=Utility;Calculator;Qt;
-Keywords=math;arithmetic;expression;calculate;
+Keywords=math;arithmetic;expression;calculate;scientific;conversion;units;programmer;binary;hex;
 StartupNotify=true

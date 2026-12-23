@@ -18,6 +18,7 @@ FocusScope {
     readonly property string op: operations[operation.currentIndex] || ""
     readonly property bool shift: op === "SHL" || op === "SHR"
     readonly property bool binaryOp: !!op && op !== "NOT"
+    onShiftChanged: second.clear()
     property int base: 10
     property bool signedMode: false
     property string inputError: ""
@@ -56,11 +57,13 @@ FocusScope {
 
     function selectOperation(index) {
         operation.currentIndex = index;
-        second.clear();
-        if (binaryOp)
+        if (binaryOp) {
             second.forceActiveFocus(Qt.OtherFocusReason);
-        else
+            second.selectAll();
+        } else {
+            second.clear();
             edit();
+        }
     }
 
     function setValue(value) {

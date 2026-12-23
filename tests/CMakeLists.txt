@@ -4737,7 +4737,7 @@ set_tests_properties(notepadd-launch PROPERTIES TIMEOUT 45)
 
 qt_add_executable(hyprshelld-notepadd-view-test notepadd_view_test.cpp)
 target_link_libraries(hyprshelld-notepadd-view-test PRIVATE
-    hyprshelld-notepadd-core PkgConfig::Cups Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Test)
+    hyprshelld-calculator-core hyprshelld-notepadd-core PkgConfig::Cups Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Test)
 target_compile_definitions(hyprshelld-notepadd-view-test PRIVATE
     NOTEPADD_QML_PATH="${QT_QML_OUTPUT_DIRECTORY}"
     NOTEPADD_WINDOW_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/visual/NotepaddWindowFixture.qml")
@@ -4859,6 +4859,18 @@ qt_add_executable(hyprshelld-calculator-model-test calculator_model_test.cpp)
 target_link_libraries(hyprshelld-calculator-model-test PRIVATE hyprshelld-calculator-core Qt6::Test)
 add_test(NAME calculator-model COMMAND hyprshelld-calculator-model-test)
 set_tests_properties(calculator-model PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+qt_add_executable(hyprshelld-calculator-view-test calculator_view_test.cpp)
+target_link_libraries(hyprshelld-calculator-view-test PRIVATE
+    hyprshelld-calculator-core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Test)
+target_compile_definitions(hyprshelld-calculator-view-test PRIVATE
+    CALCULATOR_QML_PATH="${QT_QML_OUTPUT_DIRECTORY}"
+    CALCULATOR_WINDOW="${PROJECT_SOURCE_DIR}/src/calculatord/Main.qml")
+add_dependencies(hyprshelld-calculator-view-test hyprshelld-calculatord)
+add_test(NAME calculator-view COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- "$<TARGET_FILE:hyprshelld-calculator-view-test>")
+set_tests_properties(calculator-view PROPERTIES TIMEOUT 65 ENVIRONMENT
+    "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=generic;QT_QUICK_BACKEND=software;QT_FATAL_WARNINGS=1;QTEST_DISABLE_STACK_DUMP=1")
 add_test(NAME calculator-launch COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
     -- "${CMAKE_COMMAND}" -E env "CALCULATOR_EXECUTABLE=$<TARGET_FILE:hyprshelld-calculatord>"
