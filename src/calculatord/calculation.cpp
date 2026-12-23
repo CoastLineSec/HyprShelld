@@ -14,6 +14,12 @@ constexpr int historyLimit = 100;
 constexpr int fileLimit = 512 * 1024;
 constexpr auto preferences = "preferences.json";
 bool validPrecision(int digits) { return digits == 10 || digits == 16 || digits == 34; }
+bool numeric(const QString &value)
+{
+    static const QRegularExpression number(QStringLiteral(R"(^-?[0-9]+(?:\.[0-9]+)?(?:e-?[0-9]+)?\z)"));
+    return value.size() <= 64 && number.match(value).hasMatch();
+}
+
 bool singleLine(const QString &text)
 {
     return text.isValidUtf16() && !text.contains(u'\r') && !text.contains(u'\n') &&
@@ -112,12 +118,22 @@ bool Calculation::calculate()
 
 void Calculation::clear() { setExpression({}); }
 
+bool Calculation::copyNumber(const QString &number) const
+{
+    auto canonical = number;
+    if (decimal_ == ",")
+        canonical.replace(u',', u'.');
+    if (!numeric(canonical))
+        return false;
+    QGuiApplication::clipboard()->setText(number);
+    return true;
+}
+
 bool Calculation::copyResult() const
 {
     if (result_.isEmpty() || !error_.isEmpty())
         return false;
-    QGuiApplication::clipboard()->setText(result_);
-    return true;
+    return copyNumber(result_);
 }
 
 QString Calculation::pasteText() const
@@ -170,7 +186,6 @@ bool Calculation::loadHistory()
     if (!PrivateState::read(directory_, fileName, data, fileLimit) || data.value("version").toInt() != 1 ||
         !data.value("entries").isArray() || data.value("entries").toArray().size() > historyLimit)
         return false;
-    static const QRegularExpression number(QStringLiteral(R"(^-?[0-9]+(?:\.[0-9]+)?(?:e-?[0-9]+)?\z)"));
     QVariantList loaded;
     for (const auto &item : data.value("entries").toArray()) {
         const auto row = item.toObject();
@@ -178,8 +193,8 @@ bool Calculation::loadHistory()
         auto result = row.value("result").toString();
         const int digits = row.contains("precision") ? row.value("precision").toInt() : 16;
         if (!validPrecision(digits) || (row.contains("degrees") && !row.value("degrees").isBool()) ||
-            expression.isEmpty() || expression.size() > 1024 || !singleLine(expression) ||
-            result.size() > 64 || !number.match(result).hasMatch() || !row.value("approximate").isBool())
+            expression.isEmpty() || expression.size() > 1024 || !singleLine(expression) || !numeric(result) ||
+            !row.value("approximate").isBool())
             return false;
         loaded.append(QVariantMap{{"expression", expression.replace(".", decimal_)},
                                   {"result", result.replace(".", decimal_)},
@@ -287,7 +302,6 @@ bool Calculation::copyEntry(int index) const
 {
     if (index < 0 || index >= history_.size())
         return false;
-    QGuiApplication::clipboard()->setText(history_.at(index).toMap().value("result").toString());
-    return true;
+    return copyNumber(history_.at(index).toMap().value("result").toString());
 }
 } // namespace HyprShelld::Calculator

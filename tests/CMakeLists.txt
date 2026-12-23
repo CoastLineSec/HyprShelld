@@ -3141,7 +3141,7 @@ set_tests_properties(
 
 # Keep the generic Basic style in coverage: its larger controls exposed real
 # minimum-window layout loops and clicks outside the scroll viewport.
-foreach(page IN ITEMS locations keyboard_layout_catalog keyboard_layout_preview keyboard_layouts keyboard_layout_widget scratch_pad weather_widget weather_app calculator_app calculator_history clock_app clock_bar clock_focus clock_world clock_stopwatch clock_alarms weather_map keep_awake_widget night_light_widget system_monitor_widget active_window_widget active_window_panel media_widget bluetooth_widget authentication screen_sharing power_widget power_settings bar_popout_focus bar_settings_launch bar_surface_styles bar_widget_styles bar_panel_styles notification_center audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_traffic network_sharing network_ip_page network_credentials storage_credentials file_preferences firewall_settings incoming_firewall system_tray color_palette control_style_picker control_styles settings_styles settings_controls settings_dialogs settings_dropdowns settings_focus settings_numbers settings_selectors hyprtoolkit_card launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts contact_accounts calendard email email_recipients email_attachment_reminder calendar_views calendar_editor)
+foreach(page IN ITEMS locations keyboard_layout_catalog keyboard_layout_preview keyboard_layouts keyboard_layout_widget scratch_pad weather_widget weather_app calculator_app calculator_history calculator_converter clock_app clock_bar clock_focus clock_world clock_stopwatch clock_alarms weather_map keep_awake_widget night_light_widget system_monitor_widget active_window_widget active_window_panel media_widget bluetooth_widget authentication screen_sharing power_widget power_settings bar_popout_focus bar_settings_launch bar_surface_styles bar_widget_styles bar_panel_styles notification_center audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_traffic network_sharing network_ip_page network_credentials storage_credentials file_preferences firewall_settings incoming_firewall system_tray color_palette control_style_picker control_styles settings_styles settings_controls settings_dialogs settings_dropdowns settings_focus settings_numbers settings_selectors hyprtoolkit_card launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts contact_accounts calendard email email_recipients email_attachment_reminder calendar_views calendar_editor)
     string(REPLACE "_" "-" test_page "${page}")
     add_test(
         NAME "qml-${test_page}-basic"
@@ -4849,6 +4849,9 @@ add_test(NAME clock-focus COMMAND hyprshelld-clock-focus-test)
 qt_add_executable(hyprshelld-calculator-expression-test calculator_expression_test.cpp)
 target_link_libraries(hyprshelld-calculator-expression-test PRIVATE hyprshelld-calculator-core Qt6::Test)
 add_test(NAME calculator-expression COMMAND hyprshelld-calculator-expression-test)
+qt_add_executable(hyprshelld-calculator-units-test calculator_units_test.cpp)
+target_link_libraries(hyprshelld-calculator-units-test PRIVATE hyprshelld-calculator-core Qt6::Test)
+add_test(NAME calculator-units COMMAND hyprshelld-calculator-units-test)
 qt_add_executable(hyprshelld-calculator-model-test calculator_model_test.cpp)
 target_link_libraries(hyprshelld-calculator-model-test PRIVATE hyprshelld-calculator-core Qt6::Test)
 add_test(NAME calculator-model COMMAND hyprshelld-calculator-model-test)
@@ -4862,4 +4865,5 @@ add_test(NAME calculator-qml-lint COMMAND "$<TARGET_FILE:Qt6::qmllint>" -W 0 --b
     -I "${QT_QML_OUTPUT_DIRECTORY}" -I "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_QML}"
     "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Calculator/StandardPage.qml"
     "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Calculator/HistoryPage.qml"
+    "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Calculator/ConverterPage.qml"
     "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Calculator/Main.qml")

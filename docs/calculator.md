@@ -33,3 +33,11 @@ Choose **Scientific** or press **Ctrl+2** for the extra keys. **Ctrl+1** returns
 - Try `abs(-8)`, `cbrt(-27)`, `9^0.5` or `5!`. Factorials accept whole numbers from 0 to 1,000.
 
 Choose **10**, **16** or **34 digits** to change the number of significant digits. Calculator remembers precision and angle settings even if history is off. **Edit** in History restores the original settings along with the expression. **Use result** keeps your current settings.
+
+## Convert units
+
+Choose **Convert** or press **Ctrl+3**. Choose a measurement, set **From** and **To**, then enter one number. For example, select **Temperature**, Celsius and Fahrenheit, and enter **20** to see **68**. **Swap units** or **Ctrl+S** reverses the unit pair and keeps the entered amount.
+
+**Use calculator result** brings in the current calculation. **Copy** copies just the converted number. **Use in calculator** or **Enter** sends it back to Standard for more arithmetic. Conversions leave your calculation history alone.
+
+Conversions work offline for length, temperature, mass, area, volume, speed, time, energy, power, pressure, data and angles. Check the unit labels carefully. A decimal megabyte (MB) contains 1,000,000 bytes, while a binary mebibyte (MiB) contains 1,048,576.

@@ -219,6 +219,19 @@ private slots:
         QCOMPARE(Calculation(directory.path()).history().size(), 1);
     }
 
+    void conversionClipboard()
+    {
+        QLocale::setDefault(QLocale("de_DE"));
+        Calculation model;
+        QVERIFY(model.units());
+        QVERIFY(model.copyNumber("-2,5e-14"));
+        QVERIFY(!model.copyNumber("8 miles"));
+        QCOMPARE(model.pasteText(), "-2,5e-14");
+        model.setExpression(model.pasteText());
+        QVERIFY(model.calculate());
+        QCOMPARE(model.result(), "-2,5e-14");
+    }
+
     void limits()
     {
         Calculation model;

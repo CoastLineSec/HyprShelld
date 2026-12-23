@@ -9,16 +9,16 @@ FocusScope {
     id: page
     objectName: "calculatorHistoryPage"
     required property var calculator
-    signal returnRequested()
+    signal returnRequested(bool restored)
 
     readonly property var entries: calculator.history
     property int copiedIndex: -1
     onEntriesChanged: copiedIndex = -1
-    Keys.onEscapePressed: returnRequested()
+    Keys.onEscapePressed: returnRequested(false)
 
     function use(index, result) {
         if (index >= 0 && calculator.restoreEntry(index, result))
-            returnRequested();
+            returnRequested(true);
     }
 
     function copy(index) {

@@ -35,14 +35,22 @@ ApplicationWindow {
 
     property int mode: 0
 
+    function focusPage() {
+        if (mode === 2)
+            converter.edit();
+        else
+            standard.edit();
+    }
+
     function openMode(index) {
         mode = index;
         historyButton.checked = false;
-        standard.edit();
+        focusPage();
     }
 
     Shortcut { sequence: "Ctrl+1"; enabled: !root.lifecycleBlocked; onActivated: root.openMode(0) }
     Shortcut { sequence: "Ctrl+2"; enabled: !root.lifecycleBlocked; onActivated: root.openMode(1) }
+    Shortcut { sequence: "Ctrl+3"; enabled: !root.lifecycleBlocked; onActivated: root.openMode(2) }
     Shortcut {
         sequence: "Ctrl+H"
         enabled: !root.lifecycleBlocked
@@ -68,7 +76,7 @@ ApplicationWindow {
                 visible: !historyButton.checked
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                model: [qsTr("Standard"), qsTr("Scientific")]
+                model: [qsTr("Standard"), qsTr("Scientific"), qsTr("Convert")]
                 Accessible.name: qsTr("Calculator mode")
                 currentIndex: root.mode
                 onActivated: index => root.openMode(index)
@@ -83,7 +91,7 @@ ApplicationWindow {
                 currentIndex: [10, 16, 34].indexOf(root.calculator.precision)
                 onActivated: index => {
                     root.calculator.precision = [10, 16, 34][index];
-                    standard.edit();
+                    root.focusPage();
                 }
             }
             ShellButton {
@@ -96,7 +104,7 @@ ApplicationWindow {
                     if (checked)
                         history.forceActiveFocus();
                     else
-                        standard.edit();
+                        root.focusPage();
                 }
             }
         }
@@ -114,8 +122,21 @@ ApplicationWindow {
             Layout.fillHeight: true
             Layout.minimumWidth: 0
             Layout.minimumHeight: 0
-            visible: !historyButton.checked
+            visible: !historyButton.checked && root.mode < 2
             calculator: root.calculator
+        }
+        ConverterPage {
+            id: converter
+            visible: !historyButton.checked && root.mode === 2
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.minimumWidth: 0
+            Layout.minimumHeight: 0
+            calculator: root.calculator
+            onUseRequested: value => {
+                root.calculator.expression = value;
+                root.openMode(0);
+            }
         }
         HistoryPage {
             id: history
@@ -125,7 +146,12 @@ ApplicationWindow {
             Layout.minimumWidth: 0
             Layout.minimumHeight: 0
             calculator: root.calculator
-            onReturnRequested: historyButton.checked = false
+            onReturnRequested: restored => {
+                if (restored && root.mode >= 2)
+                    root.openMode(0);
+                else
+                    historyButton.checked = false;
+            }
         }
     }
 }
