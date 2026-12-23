@@ -68,6 +68,30 @@ TestCase {
             nextMs: new Date(2026, 11, 23, 15, 5).getTime()}, fields);
     }
 
+    function test_soundSettings() {
+        const win = open();
+        win.service.state = {alarms: [], sound: {tone: "chime", volume: 65, ramp: true, filename: "", previewing: false}};
+        item(win, "SoundButton").click();
+        const popup = findChild(win, "alarmSound");
+        verify(popup);
+        tryCompare(popup, "visible", true);
+        compare(findChild(popup, "alarmVolume").value, 65);
+        const selector = findChild(popup, "alarmTone");
+        const apply = findChild(popup, "alarmApply");
+        verify(!apply.enabled);
+        selector.currentIndex = 2;
+        verify(!apply.enabled);
+        popup.selection = "file:///tmp/Clock%20test.wav";
+        verify(apply.enabled);
+        apply.click();
+        compare(win.service.writes[0].path, "file:///tmp/Clock test.wav");
+        compare(win.service.writes[0].action, "soundSave");
+        compare(win.service.writes[0].volume, 65);
+        compare(win.service.writes[0].tone, "custom");
+        verify(win.service.writes[0].ramp);
+        popup.close();
+    }
+
     function test_addAndRetry() {
         ShellTime.preferenceProvider = {timeHourCycle: "12h", timeLocale: "en_US"};
         const win = open();

@@ -4816,8 +4816,13 @@ add_test(NAME clock-qml-lint COMMAND "$<TARGET_FILE:Qt6::qmllint>" -W 0 --bare
     "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Clock/ClockView.qml"
     "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Clock/TimerPage.qml"
     "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Clock/AlarmPage.qml"
+    "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Clock/AlarmSound.qml"
     "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Clock/Main.qml")
 
 qt_add_executable(hyprshelld-clock-alarms-test clock_alarms_test.cpp)
 target_link_libraries(hyprshelld-clock-alarms-test PRIVATE hyprshelld-clock-core Qt6::Test)
 add_test(NAME clock-alarms COMMAND hyprshelld-clock-alarms-test)
+
+qt_add_executable(hyprshelld-clock-sound-test clock_sound_test.cpp)
+target_link_libraries(hyprshelld-clock-sound-test PRIVATE hyprshelld-clock-core Qt6::Test)
+add_test(NAME clock-sound COMMAND hyprshelld-clock-sound-test)

@@ -114,6 +114,15 @@ private slots:
     }
     void missedAlarmActions()
     {
+        const auto silent =
+            call({{"action", "soundSave"}, {"tone", "silent"}, {"volume", 0}, {"ramp", false}});
+        QCOMPARE(silent.value("sound").toMap().value("tone"), "silent");
+        const auto invalid = call({{"action", "soundSave"},
+                                   {"tone", "custom"},
+                                   {"volume", 50},
+                                   {"ramp", false},
+                                   {"path", "https://example.invalid/sound.wav"}});
+        QVERIFY(invalid.contains("error"));
         service.reset();
         auto now = Store::systemTime();
         now.utcMs -= 120000;

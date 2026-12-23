@@ -1,6 +1,7 @@
 #pragma once
 
 #include "alarms.h"
+#include "sound.h"
 #include "store.h"
 
 #include <QDBusContext>
@@ -52,6 +53,7 @@ private:
     QDBusConnection bus_;
     Store store_;
     Alarms alarms_;
+    Sound sound_;
     Authorized authorized_;
     QTimer wake_;
     bool enabled_ = false;

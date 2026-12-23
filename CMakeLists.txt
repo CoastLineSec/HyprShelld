@@ -25,6 +25,7 @@ find_package(
         Concurrent
         DBus
         Gui
+        Multimedia
         Network
         Qml
         Quick

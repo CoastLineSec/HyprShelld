@@ -6,6 +6,7 @@
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QJsonObject>
+#include <QUrl>
 #include <utility>
 
 namespace HyprShelld::Clock {
@@ -15,8 +16,9 @@ const QVariantMap readOp{{"action", "read"}};
 } // namespace
 
 Service::Service(QDBusConnection bus, const QString &directory, Authorized authorized)
-    : bus_(bus), store_(directory), alarms_(directory), authorized_(std::move(authorized))
+    : bus_(bus), store_(directory), alarms_(directory), sound_(directory), authorized_(std::move(authorized))
 {
+    connect(&sound_, &Sound::changed, this, &Service::Changed);
     wake_.setSingleShot(true);
     wake_.setTimerType(Qt::PreciseTimer);
     connect(&wake_, &QTimer::timeout, this, &Service::reconcile);
@@ -34,6 +36,8 @@ void Service::setEnabled(bool enabled)
     else {
         wake_.stop();
         retireBanners({});
+        sound_.setRinging({});
+        sound_.stop();
     }
     emit Changed();
 }
@@ -42,6 +46,7 @@ QVariantMap Service::snapshot()
 {
     auto state = store_.request(readOp);
     state.insert(alarms_.request(readOp));
+    state.insert(sound_.request(readOp));
     state.insert("sampleMs", elapsedMs());
     return state;
 }
@@ -52,7 +57,7 @@ QByteArray Service::Request(const QByteArray &data)
         return {};
     if (!enabled_)
         return encode({{"unavailable", true}});
-    const auto request = QJsonDocument::fromJson(data).object().toVariantMap();
+    auto request = QJsonDocument::fromJson(data).object().toVariantMap();
     const auto command = request.value("action").toString();
     if (command == "read")
         return encode(snapshot());
@@ -64,7 +69,20 @@ QByteArray Service::Request(const QByteArray &data)
         update = store_.request(request);
     else if (alarms.contains(command))
         update = alarms_.request(request);
-    else
+    else if (command == "soundSave" || command == "soundPreview" || command == "soundStop") {
+        const auto path = request.value("path").toString();
+        if (!path.isEmpty()) {
+            const QUrl url(path, QUrl::TolerantMode);
+            if (!url.isValid() || !url.isLocalFile() || !url.host().isEmpty() || url.hasQuery() ||
+                url.hasFragment()) {
+                auto result = snapshot();
+                result["error"] = tr("Choose a local WAV file.");
+                return encode(result);
+            }
+            request["path"] = url.toLocalFile();
+        }
+        update = sound_.request(request);
+    } else
         return {};
     reconcile();
     auto result = snapshot();
@@ -106,6 +124,7 @@ void Service::reconcile()
         if (alarm.value("nextMs").toLongLong() > 0)
             schedule(alarms.contains("error") ? 5000 : 1000);
     }
+    sound_.setRinging(active.values());
     retireBanners(active);
     if (!sending_) {
         if (retryAt_ <= elapsedMs())

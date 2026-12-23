@@ -23,6 +23,8 @@ ShellScrollView {
     readonly property bool editing: editingId.length > 0
     readonly property var selected: editing ? alarms.find(a => a.id === editingId) : null
 
+    AlarmSound { id: sound; clock: page.clock }
+
     contentWidth: availableWidth
     clip: true
     stableGutter: true
@@ -127,6 +129,12 @@ ShellScrollView {
                         color: ShellTheme.onSurface
                         font.pixelSize: 19
                         font.weight: Font.DemiBold
+                    }
+                    ShellButton {
+                        objectName: "alarmSoundButton"
+                        text: qsTr("Sound…")
+                        enabled: page.editable
+                        onClicked: sound.open()
                     }
                 }
                 TimeInput {

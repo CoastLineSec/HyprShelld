@@ -15,3 +15,9 @@ Timers count time spent asleep. Closing the shell or switching off the computer 
 Open **Alarms** and choose a local time. Leave the repeat days empty for a one-time alarm, or choose the weekdays when it should repeat. Each alarm can be edited, switched off or removed independently. Clock follows the system time zone. In the spring daylight-saving gap, an unavailable time moves forward by the length of the gap. A time repeated in autumn rings on its first occurrence.
 
 Use **Snooze 9 min** or **Dismiss** in Clock or the alarm notification. Snooze measures elapsed time. Dismissing a repeating alarm keeps its next occurrence. After a long sleep or shutdown Clock shows one outstanding occurrence per missed alarm. It cannot deliver alerts while the session is stopped.
+
+## Alarm sound
+
+Select **Alarms → Sound…** to choose Chime, Pulse, a custom WAV or Silent for all alarms. Choose a volume, optionally fade in over 30 seconds, then select **Apply**. **Preview** plays the saved choice for up to five seconds. Clock uses the default audio output and respects system mute and volume. A ringing sound stops after one minute or when dismissed or snoozed.
+
+For custom sounds, choose a local 16-bit PCM WAV file, mono or stereo, 8–48 kHz, between 0.1 and 15 seconds and at most 2 MiB. Clock stores a private copy for playback after a restart. Moving the original file will not affect it.
