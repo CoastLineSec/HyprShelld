@@ -1,4 +1,5 @@
 #include "notificationd/banner_protocol.h"
+#include "clockd/protocol.h"
 #include "qml/HyprShelld/Client/notification_banner_client.h"
 
 #include <QDBusConnectionInterface>
@@ -57,6 +58,36 @@ public:
                                                  QStringLiteral("PropertiesChanged"));
         signal << configName << QVariantMap{{historyProperty, value}} << QStringList();
         return bus.send(signal);
+    }
+};
+
+class FocusClock final : public QObject {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.hyprshelld.Clock1")
+public:
+    explicit FocusClock(const QString &address)
+        : bus(QDBusConnection::connectToBus(address, QUuid::createUuid().toString())) {}
+    ~FocusClock() override { QDBusConnection::disconnectFromBus(bus.name()); }
+
+    bool publish()
+    {
+        return bus.registerObject(HyprShelld::Clock::busPath, this,
+                                  QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals)
+            && bus.registerService(HyprShelld::Clock::busName);
+    }
+
+    QDBusConnection bus;
+    QByteArray response = HyprShelld::Clock::encode({{"quiet", true}});
+    QList<QByteArray> requests;
+
+signals:
+    void Changed();
+
+public slots:
+    QByteArray Request(const QByteArray &request)
+    {
+        requests.append(request);
+        return response;
     }
 };
 
@@ -163,6 +194,7 @@ private slots:
     void cleanup()
     {
         stop(daemon_);
+        daemon_.setProcessEnvironment(environment_);
         if (bus_.interface()->serviceOwner(configName).value() == bus_.baseService())
             bus_.unregisterService(configName);
         bus_.unregisterObject(configPath);
@@ -688,6 +720,119 @@ private slots:
         QVERIFY(live.isValid());
         QTRY_COMPARE(renderer.notificationId(), live.value());
         QCOMPARE(presentations, QList<quint32>{live.value()});
+    }
+
+    void focusSuppressesOnlyRoutineBanners()
+    {
+        using namespace HyprShelld;
+        auto env = environment_;
+        env.insert("HYPRSHELLD_TEST_CLOCK_PID", QString::number(QCoreApplication::applicationPid()));
+        daemon_.setProcessEnvironment(env);
+        config_.enabled = true;
+        QVERIFY(config_.publish(bus_));
+        QVERIFY(startServer());
+        qputenv("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS", address_.toUtf8());
+        NotificationBannerClient renderer;
+        renderer.setEnabled(true);
+        QTRY_VERIFY(renderer.available() && renderer.historyEnabled());
+        const auto initial = notify(0, "Before focus", 0);
+        QVERIFY(initial.isValid());
+        QTRY_COMPARE(renderer.notificationId(), initial.value());
+
+        FocusClock clock(address_);
+        QVERIFY(clock.publish());
+        QTRY_COMPARE(renderer.notificationId(), 0U);
+        QCOMPARE(renderer.activeCount(), 1);
+        QCOMPARE(clock.requests.size(), 1);
+        QCOMPARE(clock.requests.first(), Clock::encode({{"action", "quiet"}}));
+        QList<quint32> shown;
+        connect(&renderer, &NotificationBannerClient::changed, this, [&] {
+            if (renderer.notificationId())
+                shown.append(renderer.notificationId());
+        });
+        const auto silent = notify(0, "Keep in history", 100);
+        QVERIFY(silent.isValid());
+        QTRY_COMPARE(renderer.historyCount(), 1);
+        QCOMPARE(renderer.notificationId(), 0U);
+        const auto routine = notify(0, "Keep in center", 0, {{"urgency", QVariant::fromValue(quint8(1))}});
+        QVERIFY(routine.isValid());
+        QTRY_COMPARE(renderer.activeCount(), 2);
+        QCOMPARE(field(&renderer, 0, "entryId").toUInt(), routine.value());
+        QVERIFY(shown.isEmpty());
+
+        const auto critical = notify(0, "Critical", 0, {{"urgency", QVariant::fromValue(quint8(2))}});
+        QVERIFY(critical.isValid());
+        QTRY_COMPARE(renderer.notificationId(), critical.value());
+        QVERIFY(notify(routine.value(), "Quiet replacement", 0).isValid());
+        QTRY_COMPARE(field(&renderer, 1, "entrySummary").toString(), "Quiet replacement");
+        QCOMPARE(renderer.notificationId(), critical.value());
+        QVERIFY(notify(critical.value(), "Downgraded", 0).isValid());
+        QTRY_COMPARE(renderer.notificationId(), 0U);
+
+        auto wake = QDBusMessage::createMethodCall(service, path, service, "Notify");
+        wake << QStringLiteral("Clock") << 0u << QString() << QStringLiteral("Alarm")
+             << QString() << QStringList() << QVariantMap() << 0;
+        const QDBusReply<uint> alarm = clock.bus.call(wake, QDBus::Block, 1000);
+        QVERIFY(alarm.isValid());
+        QTRY_COMPARE(renderer.notificationId(), alarm.value());
+        clock.response = Clock::encode({{"quiet", false}});
+        emit clock.Changed();
+        QTRY_COMPARE(clock.requests.size(), 2);
+        const auto after = notify(0, "After focus", 0);
+        QVERIFY(after.isValid());
+        QTRY_COMPARE(renderer.notificationId(), after.value());
+        QVERIFY(!shown.contains(routine.value()) && !shown.contains(silent.value()));
+        QCOMPARE(renderer.historyCount(), 1);
+    }
+
+    void focusLostOwnerAndInvalidReplyRestoreBanners()
+    {
+        using namespace HyprShelld;
+        auto env = environment_;
+        env.insert("HYPRSHELLD_TEST_CLOCK_PID", QString::number(QCoreApplication::applicationPid()));
+        daemon_.setProcessEnvironment(env);
+        FocusClock clock(address_);
+        QVERIFY(clock.publish());
+        QVERIFY(startServer());
+        qputenv("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS", address_.toUtf8());
+        NotificationBannerClient renderer;
+        renderer.setEnabled(true);
+        QTRY_VERIFY(renderer.available() && !clock.requests.isEmpty());
+        QVERIFY(notify(0, "Quiet from startup", 0).isValid());
+        QTRY_COMPARE(renderer.activeCount(), 1);
+        QCOMPARE(renderer.notificationId(), 0U);
+
+        const auto reads = clock.requests.size();
+        clock.response = Clock::encode({{"quiet", "true"}});
+        emit clock.Changed();
+        QTRY_VERIFY(clock.requests.size() > reads);
+        const auto invalid = notify(0, "Invalid flag", 0);
+        QVERIFY(invalid.isValid());
+        QTRY_COMPARE(renderer.notificationId(), invalid.value());
+        clock.response = Clock::encode({{"quiet", true}});
+        emit clock.Changed();
+        QTRY_COMPARE(renderer.notificationId(), 0U);
+        QVERIFY(clock.bus.unregisterService(Clock::busName));
+        const auto lost = notify(0, "Clock unavailable", 0);
+        QVERIFY(lost.isValid());
+        QTRY_COMPARE(renderer.notificationId(), lost.value());
+    }
+
+    void untrustedClockCannotHideBanners()
+    {
+        using namespace HyprShelld;
+        FocusClock clock(address_);
+        QVERIFY(clock.publish());
+        QVERIFY(startServer());
+        qputenv("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS", address_.toUtf8());
+        NotificationBannerClient renderer;
+        renderer.setEnabled(true);
+        QTRY_VERIFY(renderer.available());
+        emit clock.Changed();
+        const auto ordinary = notify(0, "Ordinary message", 0);
+        QVERIFY(ordinary.isValid());
+        QTRY_COMPARE(renderer.notificationId(), ordinary.value());
+        QVERIFY(clock.requests.isEmpty());
     }
 
     void activeCenterTracksLifecycle()

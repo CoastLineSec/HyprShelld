@@ -17,7 +17,7 @@ const QVariantMap readOp{{"action", "read"}};
 
 Service::Service(QDBusConnection bus, const QString &directory, Authorized authorized)
     : bus_(bus), store_(directory), alarms_(directory), sound_(directory), stopwatch_(directory),
-      authorized_(std::move(authorized))
+      focus_(directory), authorized_(std::move(authorized))
 {
     connect(&sound_, &Sound::changed, this, &Service::Changed);
     wake_.setSingleShot(true);
@@ -49,28 +49,46 @@ QVariantMap Service::snapshot()
     state.insert(alarms_.request(readOp));
     state.insert(sound_.request(readOp));
     state.insert(stopwatch_.request(readOp));
+    state.insert(focus_.request(readOp));
     state.insert("sampleMs", elapsedMs());
     return state;
 }
 
 QByteArray Service::Request(const QByteArray &data)
 {
-    if (!calledFromDBus() || data.size() > 4096 || !authorized_(message().service(), Peer::Application))
+    if (!calledFromDBus() || data.size() > 4096)
+        return {};
+    auto request = QJsonDocument::fromJson(data).object().toVariantMap();
+    const auto command = request.value("action").toString();
+    const auto sender = message().service();
+    if (command == "quiet") {
+        if (request.size() != 1 || !authorized_(sender, Peer::Notifications))
+            return {};
+        const auto plan = focus_.request(readOp);
+        const auto session = plan.value("focus").toMap();
+        const bool quiet = enabled_ && !plan.contains("error") && session.value("quiet").toBool() &&
+                           session.value("status") == "running" && session.value("phase") == "work" &&
+                           session.value("remainingMs").toLongLong() > 0;
+        return encode({{"quiet", quiet}});
+    }
+    if (!authorized_(sender, Peer::Application))
         return {};
     if (!enabled_)
         return encode({{"unavailable", true}});
-    auto request = QJsonDocument::fromJson(data).object().toVariantMap();
-    const auto command = request.value("action").toString();
     if (command == "read")
         return encode(snapshot());
     static const QSet<QString> timers{"start", "restart", "pause", "resume", "remove", "dismiss"};
     static const QSet<QString> alarms{"alarmSave", "alarmEnable", "alarmRemove", "alarmDismiss",
                                       "alarmSnooze"};
+    static const QSet<QString> focus{"focusStart", "focusPause", "focusResume",
+                                     "focusSkip",  "focusStop",  "focusDismiss"};
     QVariantMap update;
     if (timers.contains(command))
         update = store_.request(request);
     else if (alarms.contains(command))
         update = alarms_.request(request);
+    else if (focus.contains(command))
+        update = focus_.request(request);
     else if (command.startsWith("stopwatch"))
         update = stopwatch_.request(request);
     else if (command == "soundSave" || command == "soundPreview" || command == "soundStop") {
@@ -104,12 +122,15 @@ void Service::reconcile()
     wake_.stop();
     const bool timersChanged = store_.tick();
     const bool alarmsChanged = alarms_.tick();
-    if (timersChanged || alarmsChanged)
+    const bool focusChanged = focus_.tick();
+    if (timersChanged || alarmsChanged || focusChanged)
         emit Changed();
     const auto timers = store_.request(readOp);
     const auto alarms = alarms_.request(readOp);
     auto state = timers;
     state.insert(alarms);
+    const auto plan = focus_.request(readOp);
+    state.insert(plan);
     qint64 wait = -1;
     const auto schedule = [&wait](qint64 delay) { wait = wait < 0 ? delay : qMin(wait, delay); };
     // A one-second ceiling catches wake and civil clock changes without polling while idle.
@@ -120,6 +141,10 @@ void Service::reconcile()
                          ? 5000
                          : qBound(50LL, timer.value("remainingMs").toLongLong(), 1000LL));
     }
+    const auto session = plan.value("focus").toMap();
+    if (session.value("status") == "running")
+        schedule(plan.contains("error") ? 5000
+                                        : qBound(50LL, session.value("remainingMs").toLongLong(), 1000LL));
     QSet<QString> active;
     for (const auto &value : alarms.value("alarms").toList()) {
         const auto alarm = value.toMap();
@@ -172,6 +197,19 @@ void Service::notify(const QVariantMap &state)
         QVariantMap ack{{"action", "delivered"}, {"id", timer.value("id")}};
         if (collect(ack) && !next.alarm)
             next.receipts.append(ack);
+    }
+    const auto session = state.value("focus").toMap();
+    if (session.value("pending").toBool()) {
+        QVariantMap ack{{"action", "focusDelivered"}, {"occurrence", session.value("occurrence")}};
+        if (collect(ack) && next.receipts.isEmpty()) {
+            if (session.value("status") == "finished")
+                next = {tr("Focus complete"), tr("All rounds are finished."), {ack}};
+            else if (session.value("phase") == "break")
+                next = {
+                    tr("Time for a break"), tr("Your next focus interval will start automatically."), {ack}};
+            else
+                next = {tr("Back to focus"), tr("Your break is over."), {ack}};
+        }
     }
     acknowledged_.intersect(pending);
     if (next.receipts.isEmpty())
@@ -228,7 +266,13 @@ void Service::send(const Notice &notice)
 
 void Service::receipt(const QVariantMap &ack)
 {
-    const auto result = ack.value("action") == "alarmDelivered" ? alarms_.request(ack) : store_.request(ack);
+    QVariantMap result;
+    if (ack.value("action") == "alarmDelivered")
+        result = alarms_.request(ack);
+    else if (ack.value("action") == "focusDelivered")
+        result = focus_.request(ack);
+    else
+        result = store_.request(ack);
     if (result.contains("error"))
         acknowledged_.insert(ack.value("occurrence", ack.value("id")).toString());
 }

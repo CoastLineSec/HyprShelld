@@ -1,6 +1,7 @@
 #include "notification_service.h"
 #include "banner_protocol.h"
 #include "application/session_bus_peer.h"
+#include "clockd/protocol.h"
 
 #include <QDBusConnectionInterface>
 #include <QDBusError>
@@ -9,6 +10,7 @@
 #include <QDBusPendingReply>
 #include <QDBusReply>
 #include <QDBusServiceWatcher>
+#include <QJsonObject>
 #include <QTimer>
 #include <QUuid>
 #include <algorithm>
@@ -47,6 +49,8 @@ bool validActions(const QStringList &values)
 NotificationService::NotificationService(const QDBusConnection &bus, const QDBusConnection &configBus, bool shellOnly)
     : bus_(bus), configBus_(configBus), shellOnly_(shellOnly)
 {
+    // Wait until notificationd has registered its bus name before asking Clock for focus state.
+    QTimer::singleShot(0, this, &NotificationService::watchFocus);
     actionSenders_.setConnection(bus_);
     actionSenders_.setWatchMode(QDBusServiceWatcher::WatchForUnregistration);
     connect(&actionSenders_, &QDBusServiceWatcher::serviceUnregistered, this, [this](const QString &sender) {
@@ -57,6 +61,64 @@ NotificationService::NotificationService(const QDBusConnection &bus, const QDBus
                 close(id, CloseReason::ClosedByRequest);
         }
     });
+}
+
+void NotificationService::watchFocus()
+{
+    if (!bus_.connect(Clock::busName, Clock::busPath, Clock::busName, "Changed",
+                      this, SLOT(focusChanged(QDBusMessage))))
+        return;
+    auto *watcher = new QDBusServiceWatcher(Clock::busName, bus_,
+                                            QDBusServiceWatcher::WatchForOwnerChange, this);
+    connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this,
+            [this](const QString &, const QString &, const QString &owner) { setClockOwner(owner); });
+    setClockOwner(bus_.interface()->serviceOwner(Clock::busName).value());
+}
+
+void NotificationService::setClockOwner(const QString &owner)
+{
+    ++focusGeneration_;
+    setQuiet(false);
+    clockOwner_ = {};
+    if (owner.isEmpty() || !isSessionBusPeer(bus_, owner, "hyprshelld-clockd.service", HYPRSHELLD_CLOCKD_EXECUTABLE))
+        return;
+    clockOwner_ = owner;
+    readFocus();
+}
+
+void NotificationService::focusChanged(const QDBusMessage &message)
+{
+    if (!clockOwner_.isEmpty() && message.service() == clockOwner_)
+        readFocus();
+}
+
+void NotificationService::readFocus()
+{
+    // Ask only for the suppression flag. Never start Clock or request session contents.
+    auto request = QDBusMessage::createMethodCall(clockOwner_, Clock::busPath, Clock::busName, "Request");
+    request.setAutoStartService(false);
+    request << Clock::encode({{"action", "quiet"}});
+    const auto generation = ++focusGeneration_;
+    auto *watcher = new QDBusPendingCallWatcher(bus_.asyncCall(request, 500), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, generation] {
+        const QDBusPendingReply<QByteArray> reply = *watcher;
+        watcher->deleteLater();
+        if (generation != focusGeneration_)
+            return;
+        const auto data = reply.isValid() ? reply.value() : QByteArray{};
+        setQuiet(!data.isEmpty() && data.size() <= 256 &&
+                 QJsonDocument::fromJson(data).object().value("quiet").toBool() &&
+                 bus_.interface()->serviceOwner(Clock::busName).value() == clockOwner_);
+    });
+}
+
+void NotificationService::setQuiet(bool enabled)
+{
+    quiet_ = enabled;
+    if (quiet_ && bannerId_ && !bannerExempt_) {
+        bannerId_ = 0;
+        sendItem(BannerProtocol::changed, 0);
+    }
 }
 
 void NotificationService::watchActionSenders()
@@ -374,9 +436,19 @@ quint32 NotificationService::Notify(const QString &app_name, quint32 replaces_id
         record->timer->stop();
     else
         record->timer->start(expire_timeout == -1 ? defaultTimeoutMs : expire_timeout);
-    bannerId_ = id;
     sendItem(BannerProtocol::itemChanged, id);
-    sendItem(BannerProtocol::changed, id);
+    const auto urgency = hints.value("urgency");
+    const bool exempt = (urgency.typeId() == QMetaType::UChar && urgency.toUInt() == 2)
+        || (!clockOwner_.isEmpty() && sender == clockOwner_);
+    if (!quiet_ || exempt) {
+        bannerId_ = id;
+        bannerExempt_ = exempt;
+        sendItem(BannerProtocol::changed, id);
+    } else if (bannerId_ == id) {
+        // A replacement may lower the urgency of an existing banner.
+        bannerId_ = 0;
+        sendItem(BannerProtocol::changed, 0);
+    }
     return id;
 }
 

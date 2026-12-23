@@ -42,6 +42,9 @@ Q_SIGNALS:
     Q_SCRIPTABLE void ActionInvoked(quint32 id, const QString &action_key);
     Q_SCRIPTABLE void ActivationToken(quint32 id, const QString &activation_token);
 
+private Q_SLOTS:
+    void focusChanged(const QDBusMessage &message);
+
 private:
     struct Text {
         QString appName;
@@ -66,6 +69,10 @@ private:
     QStringList lockPreview() const;
     void setRenderer(const QString &owner);
     void watchActionSenders();
+    void watchFocus();
+    void setClockOwner(const QString &owner);
+    void readFocus();
+    void setQuiet(bool enabled);
     bool close(quint32 id, CloseReason reason);
     void sendToRenderer(const QString &member, const QVariantList &arguments) const;
     void sendItem(const QString &member, quint32 id) const;
@@ -83,6 +90,10 @@ private:
     quint64 delivery_ = 0;
     quint32 bannerId_ = 0;
     QString rendererOwner_;
+    QString clockOwner_;
+    quint64 focusGeneration_ = 0;
+    bool quiet_ = false;
+    bool bannerExempt_ = false;
 };
 
 // A separate object keeps renderer controls off the freedesktop interface.

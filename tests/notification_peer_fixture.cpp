@@ -16,6 +16,8 @@ bool HyprShelld::isSessionBusPeer(const QDBusConnection &bus, const QString &own
         return pid.value() == qEnvironmentVariable("HYPRSHELLD_TEST_CONFIG_PID").toUInt();
     if (qstrcmp(unit, "hyprshelld-lock.service") == 0)
         return pid.value() == qEnvironmentVariable("HYPRSHELLD_TEST_LOCK_PID").toUInt();
+    if (qstrcmp(unit, "hyprshelld-clockd.service") == 0)
+        return pid.value() == qEnvironmentVariable("HYPRSHELLD_TEST_CLOCK_PID").toUInt();
     if (qstrcmp(unit, "hyprshelld-emaild.service") == 0)
         return pid.value() == qEnvironmentVariable("HYPRSHELLD_TEST_EMAIL_PID").toUInt();
     return qstrcmp(unit, "hyprshelld-notificationd.service") == 0

@@ -31,3 +31,9 @@ Start the stopwatch and select **Lap** or press **Ctrl+L** to record a split. Th
 Select **World** and search for a city or time zone. You can compare up to 24 locations. **Up** and **Down** change their order. Choose **Analog** to add clock faces. Each card compares the local date and offset with your computer. Locations with coordinates can also show day and night.
 
 **Saved weather** is off by default. When enabled it shows the latest saved conditions for matching catalog cities while Weather is running. An **Out of date** label marks an old reading. Clock does not start Weather, request forecasts or use your current location. If no reading is available, the time still works.
+
+## Focus
+
+Start with four 25-minute rounds separated by five-minute breaks, or set your own plan. Choose 1–180 minutes per round, 1–60 minutes per break and up to 12 rounds. The next interval starts automatically, even with Clock closed. Use **Pause**, **Resume**, **Skip** or **Finish** to adjust the session. **Stop** asks before discarding progress. After a sleep or restart, Clock announces only the latest transition.
+
+**Quiet while focusing** is off by default. When turned on, it hides routine HyprShelld notification banners during active work intervals. Urgent alerts and Clock notices still appear. Normal notification history rules apply. Pausing, taking a break or ending the session brings new banners back without replaying missed ones. This option does not mute other applications or control external notification servers.

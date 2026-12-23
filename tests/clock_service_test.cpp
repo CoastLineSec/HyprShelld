@@ -49,11 +49,13 @@ class ClockServiceTest final : public QObject
         service->setEnabled(true);
     }
 
-    QVariantMap call(const QVariantMap &op)
+    QVariantMap call(const QVariantMap &op) { return send(app, op); }
+
+    QVariantMap send(QDBusConnection bus, const QVariantMap &op)
     {
         auto msg = QDBusMessage::createMethodCall(busName, busPath, busName, "Request");
         msg << encode(op);
-        QDBusPendingReply<QByteArray> reply = app.asyncCall(msg, 1500);
+        QDBusPendingReply<QByteArray> reply = bus.asyncCall(msg, 1500);
         QElapsedTimer time;
         time.start();
         while (!reply.isFinished() && time.elapsed() < 2000)
@@ -166,6 +168,56 @@ private slots:
         QCOMPARE(run("read"), paused);
         QCOMPARE(run("stopwatchReset").value("history").toList().size(), 1);
         QCOMPARE(run("stopwatchClear").value("history").toList().size(), 0);
+    }
+
+    void focusPrivacyAndTransitions()
+    {
+        const QVariantMap start{{"action", "focusStart"},
+                                {"workMinutes", 1},
+                                {"breakMinutes", 1},
+                                {"rounds", 2},
+                                {"quiet", true}};
+        const QVariantMap query{{"action", "quiet"}};
+        auto quiet = [&] { return send(server, query); };
+        const QVariantMap yes{{"quiet", true}}, no{{"quiet", false}};
+        QVERIFY(call(query).isEmpty());
+        QVERIFY(send(server, start).isEmpty());
+        QVERIFY(call({{"action", "focusDelivered"}}).isEmpty());
+        QCOMPARE(quiet(), no);
+        QVERIFY(!call(start).contains("error"));
+        QCOMPARE(quiet(), yes);
+        call({{"action", "focusPause"}});
+        QCOMPARE(quiet(), no);
+        service.reset();
+        launch();
+        QCOMPARE(quiet(), no);
+        call({{"action", "focusResume"}});
+        QCOMPARE(quiet(), yes);
+        service->setEnabled(false);
+        QCOMPARE(quiet(), no);
+        service->setEnabled(true);
+        call({{"action", "focusSkip"}});
+        QCOMPARE(quiet(), no);
+        call({{"action", "focusSkip"}});
+        QCOMPARE(quiet(), yes);
+        call({{"action", "focusStop"}});
+        QCOMPARE(quiet(), no);
+        service.reset();
+        auto old = Store::systemTime();
+        old.utcMs -= 65000;
+        old.bootId = "previous-boot";
+        Focus prior(directory.path(), [old] { return old; });
+        QVERIFY(!prior.request(start).contains("error"));
+        const auto before = notifications.messages.size();
+        launch();
+        QTRY_COMPARE(notifications.messages.size(), before + 1);
+        QCOMPARE(notifications.messages.last().at(3).toString(), "Time for a break");
+        QTRY_VERIFY(!call({{"action", "read"}}).value("focus").toMap().value("pending", true).toBool());
+        QCOMPARE(quiet(), no);
+        service.reset();
+        launch();
+        QCOMPARE(call({{"action", "focusStop"}}).value("focus").toMap().value("status"), "idle");
+        QCOMPARE(notifications.messages.size(), before + 1);
     }
 
     void noClientNeeded()

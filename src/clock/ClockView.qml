@@ -99,7 +99,7 @@ ColumnLayout {
         Layout.leftMargin: view.margin
         Layout.rightMargin: view.margin
         Accessible.name: qsTr("Clock section")
-        model: [qsTr("Timers"), qsTr("Alarms"), qsTr("Stopwatch"), qsTr("World")]
+        model: [qsTr("Timers"), qsTr("Alarms"), qsTr("Stopwatch"), qsTr("World"), qsTr("Focus")]
         currentIndex: navigation.currentIndex
         onActivated: index => navigation.currentIndex = index
     }
@@ -115,6 +115,7 @@ ColumnLayout {
         ShellTabButton { text: qsTr("Alarms") }
         ShellTabButton { text: qsTr("Stopwatch") }
         ShellTabButton { text: qsTr("World") }
+        ShellTabButton { text: qsTr("Focus") }
     }
 
     StackLayout {
@@ -133,5 +134,6 @@ ColumnLayout {
             active: visible && !!view.world && !!view.weather
             sourceComponent: WorldPage { world: view.world; weather: view.weather }
         }
+        FocusPage { clock: view.clock }
     }
 }
