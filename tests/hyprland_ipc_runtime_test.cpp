@@ -1038,6 +1038,34 @@ private slots:
         }
     }
 
+    void packagedFallbackAllowsOnlyInventory()
+    {
+        const auto fallback = QStringLiteral("/usr/share/hyprshelld/login/desktop.lua");
+        FakeOptions options;
+        options.version = stockVersion;
+        options.arguments = {QStringLiteral("--config"), fallback};
+        {
+            FakePeer peer;
+            QVERIFY2(peer.start(options), qPrintable(peer.error));
+            auto runtime = peer.runtime();
+            configureInputDiscoveryPolicy(*runtime);
+            const auto displays = runtime->connectedDisplays();
+            QVERIFY2(displays.success, qPrintable(displays.errorMessage));
+            QCOMPARE(peer.commands(), QStringList({QStringLiteral("j/version"), QStringLiteral("j/monitors all")}));
+        }
+        for (const auto mode : {RuntimeActivationMode::ManagedReload,
+                                RuntimeActivationMode::AdoptionFullReset}) {
+            FakePeer peer;
+            QVERIFY2(peer.start(options), qPrintable(peer.error));
+            auto runtime = peer.runtime();
+            configureInputDiscoveryPolicy(*runtime);
+            const auto attempt = runtime->prepare(ActivationRequirement::Reload, mode);
+            QVERIFY(!attempt.success);
+            QVERIFY(attempt.errorMessage.contains(QStringLiteral("fallback configuration")));
+            QVERIFY(peer.commands().isEmpty());
+        }
+    }
+
     void stockLoginSupportsDiscoveryAndReload()
     {
         FakeOptions options;

@@ -43,6 +43,24 @@ pending changes to take effect, including any that need another sign-in.
 
 ## Status and recovery messages
 
+If HyprShelld’s generated files are missing, **Displays** can offer two
+ways to prepare a new configuration from the saved compositor settings.
+
+- **Restore last working settings** uses the last settings HyprShelld
+  successfully applied. This replaces pending changes.
+- **Start fresh** returns compositor settings, including display rules and
+  shortcuts, to HyprShelld defaults.
+
+Review the prompt before confirming. Both choices back up the previous
+settings and leave the running desktop, `hyprland.lua` and
+`user-custom.lua` unchanged. Check [your custom Lua](custom-lua.md) for
+references to files you removed. When ready, choose **Take control** to
+apply the prepared settings.
+
+If this session started with the packaged fallback, the personal file
+takes effect at your next normal sign-in. You can review the connected
+displays in the meantime. [How first sign-in works](desktop/login-startup.md#start-with-a-fresh-configuration)
+
 If **Display recovery needs attention** appears, pause further changes.
 [Review the status and recovery steps](hyprland/monitors.md#when-a-test-is-blocked).
 
@@ -54,6 +72,7 @@ If **Display recovery needs attention** appears, pause further changes.
 | Your overrides, loaded last | `~/.config/hypr/user-custom.lua` |
 | Managed files and private original | `~/.config/hypr/hyprshelld/` |
 | Saved and last working settings | `~/.local/state/hyprshelld/compositor/desired.json` and `last-good.json` |
+| Backup from the most recent missing-file recovery | `previous-desired.json`, `previous-last-good.json` and `previous-activation.json` in the same directory |
 
 Custom XDG paths use `XDG_CONFIG_HOME` and `XDG_STATE_HOME`. Once managed,
 edit only `user-custom.lua` directly.

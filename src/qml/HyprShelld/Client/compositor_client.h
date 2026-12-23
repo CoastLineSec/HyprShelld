@@ -307,6 +307,9 @@ public:
 
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void refreshConnectedInputDevices();
+    Q_INVOKABLE void resolveMissingConfiguration(
+        const QString &expectedRevision, bool restoreLastGood
+    );
     Q_INVOKABLE void adoptManagedConfiguration();
     Q_INVOKABLE void applyConfiguration();
     Q_INVOKABLE void removeRetainedOverride(const QString &id, const QString &revision);
@@ -409,6 +412,7 @@ private:
     };
 
     enum class Mutation {
+        ResolveMissing,
         Adopt,
         Apply,
         Preview,

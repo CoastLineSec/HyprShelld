@@ -181,6 +181,14 @@ public:
   [[nodiscard]] virtual QByteArray configSchema() const { return {}; }
   [[nodiscard]] virtual Hyprland::ValidationErrors
   currentActivationSafetyErrors() const = 0;
+  // Restore the last saved settings or initialize a fresh revision. Neither
+  // choice grants ownership of the compositor entrypoint.
+  [[nodiscard]] virtual AuthorityResult
+  resolveMissingConfiguration(quint64, bool) {
+    return {.success = false, .errorCode = QStringLiteral("RecoveryUnavailable"),
+            .errorMessage = QStringLiteral("No configuration needs recovery"),
+            .snapshot = snapshot()};
+  }
   [[nodiscard]] virtual AuthorityResult
   replaceSnapshot(quint64 expectedRevision, const QByteArray &candidate) = 0;
   [[nodiscard]] virtual AuthorityResult

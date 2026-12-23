@@ -526,6 +526,10 @@ const char *PersistentStore::fileName(const StoreFile file) const
     case StoreFile::LastGood: return "last-good.json";
     case StoreFile::Activation: return "activation.json";
     case StoreFile::Pending: return "pending.json";
+    case StoreFile::PreviousDesired: return "previous-desired.json";
+    case StoreFile::PreviousLastGood: return "previous-last-good.json";
+    case StoreFile::PreviousActivation: return "previous-activation.json";
+    case StoreFile::Resolution: return "resolution.pending";
     case StoreFile::NextLogin: return "next-login.json";
     }
     return "";
@@ -590,7 +594,7 @@ StoreReadResult PersistentStore::read(const StoreFile file) const
     }
     const auto descriptor = ::openat(
         stateDirectoryFd_, fileName(file),
-        O_RDONLY | O_CLOEXEC | O_NOFOLLOW
+        O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK
     );
     if (descriptor < 0) {
         if (errno == ENOENT) return {};

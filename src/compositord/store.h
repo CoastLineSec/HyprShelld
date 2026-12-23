@@ -13,6 +13,10 @@ enum class StoreFile {
     LastGood,
     Activation,
     Pending,
+    PreviousDesired,
+    PreviousLastGood,
+    PreviousActivation,
+    Resolution,
     NextLogin,
 };
 

@@ -22,8 +22,8 @@ different types, field counts, or ordering.
 | Component configuration | `org.hyprshelld.Config1` | `/org/hyprshelld/Config1/Components` | `org.hyprshelld.ComponentConfig1` |
 | Component manager | `org.hyprshelld.ComponentManager1` | `/org/hyprshelld/ComponentManager1` | `org.hyprshelld.ComponentManager1` |
 | Searchd providers and activation | `org.hyprshelld.Search1` | `/org/hyprshelld/Search1` | `org.hyprshelld.Search1` |
-| Compositor configuration | `org.hyprshelld.Compositor1` | `/org/hyprshelld/Compositor2` | `org.hyprshelld.Compositor2` |
-| Legacy compositor compatibility | `org.hyprshelld.Compositor1` | `/org/hyprshelld/Compositor1` | `org.hyprshelld.Compositor1` |
+| Compositor configuration (dormant v2 contract) | `org.hyprshelld.Compositor1` | `/org/hyprshelld/Compositor2` | `org.hyprshelld.Compositor2` |
+| Compositor configuration (current runtime) | `org.hyprshelld.Compositor1` | `/org/hyprshelld/Compositor1` | `org.hyprshelld.Compositor1` |
 
 All services use the session bus. Configuration, compositor configuration, and
 the component manager may be D-Bus activated so Settings can remain independent
@@ -896,6 +896,30 @@ Configuration errors have these meanings:
 
 ## Compositor configuration
 
+### Recovering a missing configuration in Compositor1
+
+The current service registers `/org/hyprshelld/Compositor1`. If the last
+applied generation and its ownership record are absent, the service checks
+the saved state before offering recovery. An unsafe tree or an outstanding
+transaction cannot be resolved this way.
+
+When `LoadState` is `missing-generation`, `Available` is true and `Writable`
+is false. The saved revision can be read, but no applied generation is
+claimed. Obtain explicit confirmation for that revision before calling
+`ResolveMissingConfiguration(expectedRevision, restoreLastGood)`. A true
+flag copies the last applied settings. False selects the factory settings.
+
+The service preserves all three previous records before committing a
+decision. Recovery advances the desired revision once and returns that
+revision. Re-read the snapshot after a lost reply or a revision conflict.
+The entrypoint remains unmanaged. Adoption still requires a separate
+confirmation and the normal path and session checks.
+
+### Compositor2 contract
+
+The following describes the versioned contract for Compositor2. Its
+compatibility rules apply only when that interface is active.
+
 Compositor2 is the authority-epoch contract for the sole desired-state and
 generated-Lua authority. It is served by the existing
 `org.hyprshelld.Compositor1` destination at `/org/hyprshelld/Compositor2`
@@ -1275,7 +1299,8 @@ authority rotation, catalog change, or intervening desired-state change cannot
 re-enter either retry path.
 
 `LoadState` is one of `normal`, `recovered`, `defaulted`, `unsupported`, or
-`unavailable`. `ApplyState` is one of `unavailable`, `inactive`, `current`,
+`unavailable`. The current Compositor1 runtime also reports `missing-generation`
+when it needs a recovery choice. `ApplyState` is one of `unavailable`, `inactive`, `current`,
 `retained`, or `failed`; in-progress staging is never published. An
 `AppliedRevision` of zero is interpreted only with `ApplyState` and
 `GenerationDigest`, because revision zero may itself be active. Unknown future

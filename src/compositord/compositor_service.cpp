@@ -660,6 +660,34 @@ qulonglong CompositorService::Recover(
   return revision();
 }
 
+qulonglong CompositorService::ResolveMissingConfiguration(
+    const qulonglong expectedRevision, const bool restoreLastGood) {
+  if (!checkNoDisplayConfirmation()) return revision();
+  if (!authority_ || !available() ||
+      snapshot_.loadState != QStringLiteral("missing-generation")) {
+    reportError(QStringLiteral("RecoveryUnavailable"),
+                QStringLiteral("No missing configuration to recover"));
+    return revision();
+  }
+  const auto live = activationBackend_->status();
+  if (live != management_ || live.state != ManagementState::Unmanaged) {
+    acceptState(snapshot_, live);
+    reportError(QStringLiteral("EntrypointChanged"),
+                QStringLiteral("The compositor entrypoint changed. Refresh and try again."));
+    return revision();
+  }
+  const auto result = authority_->resolveMissingConfiguration(
+      expectedRevision, restoreLastGood);
+  acceptState(result.snapshot, activationBackend_->status());
+  if (!result.success) {
+    reportError(boundedErrorCode(result.errorCode, QStringLiteral("RecoveryFailed")),
+                result.errorMessage);
+  } else {
+    scheduleSharedVisualReconcile();
+  }
+  return revision();
+}
+
 qulonglong CompositorService::AdoptManagedConfiguration(
     const qulonglong expectedRevision, const QString &expectedCatalogDigest,
     const QString &expectedActionCatalogDigest,

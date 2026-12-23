@@ -2264,14 +2264,13 @@ add_test(
     COMMAND hyprshelld-compositor-store-test
 )
 
-# Both targets deliberately churn durable namespace state and inject failures
-# on the same temporary filesystem.  Serialize them so parallel CTest runs do
-# not turn host-level filesystem contention into unrelated fault-hook failures.
+# These checks observe directory metadata up to the temporary root.
+# Even unrelated tests can change its link count by creating a directory.
 set_tests_properties(
+    compositor-dormant-v1-filesystem-capture
     compositor-entrypoint-publisher
     compositor-store
-    PROPERTIES
-        RESOURCE_LOCK compositor_filesystem_fault_tests
+    PROPERTIES RUN_SERIAL TRUE
 )
 
 qt_add_executable(

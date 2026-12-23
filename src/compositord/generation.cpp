@@ -1159,6 +1159,21 @@ GenerationResult GenerationStore::publish(const RenderedGeneration &rendered)
     return verified;
 }
 
+bool GenerationStore::absentAfterReset(const QString &nonce) const
+{
+    // Only an absent tree is recoverable here. A dangling link, access error
+    // or modified generation must still fail the ordinary integrity checks.
+    const auto missing = [](int directory, const char *name) {
+        struct stat info {};
+        return ::fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) != 0
+            && errno == ENOENT;
+    };
+    return validNonce(nonce) && store_.rootsStillNamed() && directoryStillNamed()
+        && missing(generationsDirectoryFd_, nonce.toLatin1().constData())
+        && missing(store_.managedDirectoryFd(), "entrypoint-ownership.json")
+        && missing(store_.managedDirectoryFd(), "live-activation.pending.json");
+}
+
 GenerationResult GenerationStore::verify(const QString &nonce) const
 {
     if (generationsDirectoryFd_ < 0 || !validNonce(nonce)

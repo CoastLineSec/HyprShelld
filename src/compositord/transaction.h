@@ -27,6 +27,9 @@ public:
     ConfigurationTransaction &operator=(const ConfigurationTransaction &)
         = delete;
 
+    [[nodiscard]] AuthorityResult resolveMissingConfiguration(
+        quint64 expectedRevision, bool restoreLastGood
+    ) override;
     [[nodiscard]] AuthorityResult initialize() override;
     [[nodiscard]] FilesystemContextResult
     duplicateActivationFilesystemContext() const override;

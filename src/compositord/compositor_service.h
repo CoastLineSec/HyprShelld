@@ -135,6 +135,9 @@ public slots:
         qulonglong &appliedRevision,
         QString &generationDigest
     );
+    qulonglong ResolveMissingConfiguration(
+        qulonglong expectedRevision, bool restoreLastGood
+    );
     qulonglong AdoptManagedConfiguration(
         qulonglong expectedRevision,
         const QString &expectedCatalogDigest,

@@ -28,6 +28,7 @@ Page {
     property string topologyDigest: ""
     property double observedAtMs: 0
     property double revision: 0
+    property string revisionToken: ""
     property double appliedRevision: 0
     property string loadState: "unavailable"
     property string managementState: "unmanaged"
@@ -58,6 +59,7 @@ Page {
     readonly property real minimumTargetSize: 44
 
     signal refreshRequested
+    signal resolveMissingRequested(string token, bool restoreLastGood)
     signal adoptionRequested
     signal applyRequested
     signal previewRequested(var outputs, int timeoutSeconds)
@@ -66,6 +68,10 @@ Page {
 
     readonly property bool baselineCurrent: root.managementState === "managed" && root.applyState === "current" && root.appliedRevision === root.revision && root.requiredActivation === "none"
     readonly property bool confirmationActive: root.confirmationState !== "idle" || (root.serviceAvailable && root.managementState === "preview")
+    readonly property bool missingConfiguration: root.serviceAvailable && !root.writable && root.loadState === "missing-generation" && root.managementState === "unmanaged"
+    // Recovery only prepares saved settings. Visual synchronization and
+    // monitor discovery can both be waiting for those settings to be writable.
+    readonly property bool canResolveMissing: root.missingConfiguration && !root.busy && !root.confirmationActive && root.revisionToken.length > 0
     readonly property bool adoptionAvailable: root.serviceAvailable && root.writable && root.managementState === "unmanaged"
     readonly property bool adoptionEligible: root.adoptionAvailable && !root.busy && !root.sharedMutationBusy && root.sharedApplySafe && !root.confirmationActive
     readonly property bool controlsEnabled: root.serviceAvailable && root.writable && !root.busy && !root.sharedMutationBusy && root.sharedApplySafe && root.baselineCurrent && !root.confirmationActive && root.displayInventory.length > 0
@@ -548,22 +554,36 @@ Page {
                     border.color: root.managementState === "conflict" || root.applyState === "failed" || root.confirmationState === "failed" ? ShellTheme.errorOutline : ShellTheme.warningOutline
                 }
 
-                RowLayout {
+                GridLayout {
                     anchors.fill: parent
-                    spacing: 14
+                    columns: root.missingConfiguration ? 1 : 2
+                    columnSpacing: 14
+                    rowSpacing: 10
 
                     Label {
                         objectName: "displayStatusMessage"
                         Layout.fillWidth: true
+                        textFormat: Text.PlainText
                         text: {
                             if (!root.serviceAvailable)
                                 return qsTr("Display settings are unavailable. The compositor settings service may be restarting.");
+                            if (root.missingConfiguration) {
+                                if (root.busy)
+                                    return qsTr("Preparing your compositor settings…");
+                                if (root.errorMessage.length > 0)
+                                    return qsTr("Could not prepare compositor settings. %1").arg(root.errorMessage);
+                                return qsTr("HyprShelld’s generated files are missing. Restore your last working compositor settings or start fresh with the defaults. Your running desktop stays unchanged.");
+                            }
                             if (!root.writable)
                                 return qsTr("This compositor configuration is read-only and has been preserved.");
+                            if (root.managementState === "unmanaged" && root.errorMessage.length > 0)
+                                return qsTr("The display operation failed. %1").arg(root.errorMessage);
+                            if (root.managementState === "unmanaged" && (root.loadState === "recovered" || root.loadState === "defaulted"))
+                                return qsTr("Your saved compositor settings are ready. Review your custom Lua before choosing Take control to apply them.");
                             if (root.loadState === "recovered")
                                 return qsTr("Compositor settings were restored from the last known good copy. Review the display layout before changing it.");
                             if (root.loadState === "defaulted")
-                                return qsTr("Compositor settings could not be recovered, so safe defaults are in use. Review them before continuing.");
+                                return qsTr("Compositor settings use safe defaults. Review them before continuing.");
                             if (root.managementState === "conflict")
                                 return qsTr("The managed compositor entrypoint or its ownership state changed unexpectedly. Display changes are locked to preserve it. If the desktop health warning reports Compositor settings, you can restart it there; otherwise preserve the unexpected files and seek recovery guidance.");
                             if (root.managementState === "unmanaged" && root.busy)
@@ -588,6 +608,27 @@ Page {
                         wrapMode: Text.Wrap
                         Accessible.role: Accessible.AlertMessage
                         Accessible.name: text
+                    }
+
+                    Flow {
+                        Layout.fillWidth: true
+                        visible: root.missingConfiguration
+                        spacing: 8
+
+                        ShellButton {
+                            objectName: "restoreMissingConfiguration"
+                            text: qsTr("Restore last working settings")
+                            enabled: root.canResolveMissing
+                            implicitHeight: Math.max(root.minimumTargetSize, implicitContentHeight + topPadding + bottomPadding)
+                            onClicked: missingDialog.review(true)
+                        }
+                        ShellButton {
+                            objectName: "resetMissingConfiguration"
+                            text: qsTr("Start fresh")
+                            enabled: root.canResolveMissing
+                            implicitHeight: Math.max(root.minimumTargetSize, implicitContentHeight + topPadding + bottomPadding)
+                            onClicked: missingDialog.review(false)
+                        }
                     }
 
                     ShellButton {
@@ -749,6 +790,79 @@ Page {
 
             Item {
                 Layout.preferredHeight: 12
+            }
+        }
+    }
+
+    SettingsDialog {
+        id: missingDialog
+
+        objectName: "missingConfigurationDialog"
+        property bool restoreLastGood: false
+        property string reviewedRevision: ""
+        readonly property bool eligible: root.canResolveMissing && reviewedRevision === root.revisionToken
+        title: restoreLastGood ? qsTr("Restore last working settings?") : qsTr("Start fresh?")
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        focus: true
+        width: Math.min(510, (parent?.width ?? 542) - 32)
+        implicitHeight: 300
+        height: Math.min(implicitHeight, (parent?.height ?? 332) - 32)
+        closePolicy: Popup.CloseOnEscape
+
+        function review(restore) {
+            if (!root.canResolveMissing || visible)
+                return;
+            restoreLastGood = restore;
+            reviewedRevision = root.revisionToken;
+            open();
+        }
+
+        onOpened: cancelMissing.forceActiveFocus()
+        onEligibleChanged: {
+            if (visible && !eligible)
+                close();
+        }
+
+        contentItem: SettingsScrollView {
+            id: missingDetails
+            clip: true
+            contentWidth: availableWidth
+            Label {
+                objectName: "missingConfigurationExplanation"
+                width: missingDetails.availableWidth
+                text: (missingDialog.restoreLastGood
+                    ? qsTr("Restore the last compositor settings that HyprShelld successfully applied. This replaces any pending changes.")
+                    : qsTr("Replace saved compositor settings, including display rules and shortcuts, with HyprShelld defaults."))
+                    + "\n\n" + qsTr("HyprShelld backs up your previous settings. Your running desktop, hyprland.lua and user-custom.lua stay unchanged. Choose Take control separately when you’re ready to apply the settings.")
+                color: ShellTheme.onSurface
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                Accessible.name: text
+            }
+        }
+
+        footer: SettingsDialog.Actions {
+            ShellButton {
+                id: cancelMissing
+                objectName: "cancelMissingConfiguration"
+                text: qsTr("Cancel")
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+                onClicked: missingDialog.reject()
+            }
+            ShellButton {
+                objectName: "confirmMissingConfiguration"
+                text: missingDialog.restoreLastGood ? qsTr("Restore settings") : qsTr("Start fresh")
+                enabled: missingDialog.opened && missingDialog.eligible
+                highlighted: true
+                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
+                onClicked: {
+                    if (!enabled)
+                        return;
+                    missingDialog.close();
+                    root.resolveMissingRequested(missingDialog.reviewedRevision, missingDialog.restoreLastGood);
+                }
             }
         }
     }

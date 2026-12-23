@@ -9477,6 +9477,76 @@ TestCase {
         compare(page.confirmationGeneration, "");
     }
 
+    function test_missingConfigurationRequiresAReviewedChoice() {
+        const testWindow = createTemporaryObject(displaysPageComponent, this);
+        verify(testWindow !== null);
+        const page = testWindow.page;
+        page.serviceAvailable = true;
+        page.revisionToken = "9007199254740993";
+        page.loadState = "missing-generation";
+        page.managementState = "unmanaged";
+        page.writable = false;
+        page.sharedMutationBusy = true;
+        page.sharedApplySafe = false;
+        waitForRendering(page);
+        const restore = findChild(page, "restoreMissingConfiguration");
+        const reset = findChild(page, "resetMissingConfiguration");
+        const status = findChild(page, "displayStatusMessage");
+        const dialog = findChild(page, "missingConfigurationDialog");
+        const cancel = findChild(page, "cancelMissingConfiguration");
+        const confirm = findChild(page, "confirmMissingConfiguration");
+        const explanation = findChild(page, "missingConfigurationExplanation");
+        verify(restore.visible && restore.enabled && reset.visible && reset.enabled);
+        verify(!page.adoptionAvailable && !page.controlsEnabled);
+        verify(status.text.includes("missing"));
+        let resolutions = [];
+        let adoptions = 0;
+        page.resolveMissingRequested.connect((token, restoreLastGood) => resolutions.push([token, restoreLastGood]));
+        page.adoptionRequested.connect(() => ++adoptions);
+        restore.clicked();
+        tryCompare(dialog, "opened", true);
+        tryCompare(cancel, "activeFocus", true);
+        verify(explanation.text.includes("last compositor settings"));
+        cancel.clicked();
+        tryCompare(dialog, "opened", false);
+        reset.clicked();
+        tryCompare(dialog, "opened", true);
+        verify(explanation.text.includes("shortcuts"));
+        verify(explanation.text.includes("user-custom.lua"));
+        keyClick(Qt.Key_Escape);
+        tryCompare(dialog, "opened", false);
+        restore.clicked();
+        tryCompare(dialog, "opened", true);
+        page.revisionToken = "9007199254740994";
+        tryCompare(dialog, "opened", false);
+        confirm.clicked();
+        compare(resolutions.length, 0);
+
+        for (const button of [restore, reset]) {
+            button.clicked();
+            tryCompare(dialog, "opened", true);
+            confirm.clicked();
+            tryCompare(dialog, "opened", false);
+            confirm.clicked();
+        }
+        compare(resolutions, [["9007199254740994", true], ["9007199254740994", false]]);
+        compare(adoptions, 0);
+        page.busy = true;
+        verify(!restore.enabled && !reset.enabled);
+        page.busy = false;
+        page.errorMessage = "Storage unavailable";
+        verify(status.text.includes(page.errorMessage));
+        page.errorMessage = "";
+        page.loadState = "recovered";
+        page.writable = true;
+        verify(!restore.visible && !reset.visible);
+        verify(page.adoptionAvailable && !page.adoptionEligible);
+        verify(status.text.includes("Take control"));
+        page.sharedMutationBusy = false;
+        page.sharedApplySafe = true;
+        verify(page.adoptionEligible);
+    }
+
     function test_displayAdoptionRequiresExplicitConfirmation() {
         const testWindow = createTemporaryObject(
             displaysPageComponent,
@@ -25425,6 +25495,7 @@ TestCase {
 
         const displayOperations = [
             "adopt",
+            "resolve-missing",
             "display-preview",
             "display-confirm",
             "display-revert",

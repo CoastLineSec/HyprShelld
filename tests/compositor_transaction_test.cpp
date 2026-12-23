@@ -728,6 +728,143 @@ private slots:
         QCOMPARE(readBytes(fixture.paths.desiredPath()), saved);
     }
 
+    void missingGenerationWaitsForAChoiceAndPreservesSnapshots()
+    {
+        for (const bool restore : {false, true}) {
+            StoreFixture fixture;
+            auto applied = defaults;
+            applied.revision = 4;
+            applied.overrides.insert(QStringLiteral("hyprland.decoration.rounding"), 17);
+            QVERIFY(installAppliedState(fixture, applied, QString::fromLatin1(nonceA)));
+            const auto tree = fixture.paths.generationsPath() + "/" + nonceA;
+            QVERIFY(QDir().rename(tree, tree + "-removed"));
+            auto desired = applied;
+            desired.revision = 6;
+            desired.overrides.insert(QStringLiteral("hyprland.decoration.rounding"), 19);
+            const auto saved = serializeDesiredState(desired);
+            QVERIFY(replaceBytes(fixture.paths.desiredPath(), saved));
+            const auto activated = readBytes(fixture.paths.activationPath());
+            const auto userFile = readBytes(fixture.paths.userCustomPath());
+
+            auto authority = transaction(fixture.paths);
+            const auto init = authority->initialize();
+            QVERIFY2(init.success, qPrintable(init.errorMessage));
+            QCOMPARE(init.snapshot.loadState, QStringLiteral("missing-generation"));
+            QVERIFY(init.snapshot.available && !init.snapshot.writable);
+            QVERIFY(init.snapshot.generationDigest.isEmpty());
+            QVERIFY(!authority->replaceSnapshot(6, saved).success);
+            QVERIFY(!authority->prepareApply(6, QString::fromLatin1(nonceB), fixedTime()).success);
+            QVERIFY(!authority->resolveMissingConfiguration(4, restore).success);
+            QCOMPARE(readBytes(fixture.paths.desiredPath()), saved);
+            QCOMPARE(readBytes(fixture.paths.activationPath()), activated);
+            authority.reset();
+            authority = transaction(fixture.paths);
+            QVERIFY(authority->initialize().success);
+            const auto recovered = authority->resolveMissingConfiguration(6, restore);
+            QVERIFY2(recovered.success, qPrintable(recovered.errorMessage));
+            QVERIFY(recovered.snapshot.writable);
+            QCOMPARE(recovered.snapshot.revision, 7ULL);
+            auto expected = restore ? applied : defaults;
+            if (!restore) expected.bindings = initialKeyBindings();
+            expected.revision = 7;
+            QCOMPARE(recovered.snapshot.desiredState, serializeDesiredState(expected));
+            QVERIFY(recovered.snapshot.generationDigest.isEmpty());
+            QVERIFY(!authority->resolveMissingConfiguration(7, restore).success);
+            QCOMPARE(readBytes(fixture.paths.userCustomPath()), userFile);
+            QCOMPARE(readBytes(fixture.paths.stateRoot + "/previous-desired.json"), saved);
+            QCOMPARE(readBytes(fixture.paths.stateRoot + "/previous-last-good.json"), serializeDesiredState(applied));
+            QCOMPARE(readBytes(fixture.paths.stateRoot + "/previous-activation.json"), activated);
+            QVERIFY(!QFileInfo::exists(fixture.paths.activationPath()));
+            QVERIFY(!QFileInfo::exists(fixture.paths.lastGoodPath()));
+            QVERIFY(!QFileInfo::exists(fixture.paths.stableEntrypointPath()));
+            authority.reset();
+            const auto restarted = transaction(fixture.paths)->initialize();
+            QVERIFY2(restarted.success, qPrintable(restarted.errorMessage));
+            QCOMPARE(restarted.snapshot.desiredState, recovered.snapshot.desiredState);
+        }
+    }
+
+    void interruptedResolutionFinishesExactlyOnce()
+    {
+        for (const auto fault : {StoreFile::Resolution, StoreFile::Desired,
+                                 StoreFile::Activation, StoreFile::LastGood}) {
+            StoreFixture fixture;
+            QVERIFY(installAppliedState(fixture, defaults, QString::fromLatin1(nonceA)));
+            const auto tree = fixture.paths.generationsPath() + "/" + nonceA;
+            QVERIFY(QDir().rename(tree, tree + "-removed"));
+            auto paths = fixture.paths;
+            paths.faultHook = [fault](StoreFaultPoint point, StoreFile file) {
+                return file == fault && (point == StoreFaultPoint::AfterPublishRenameBeforeDirectorySync
+                    || point == StoreFaultPoint::AfterRemoveBeforeDirectorySync);
+            };
+            auto authority = transaction(paths);
+            QVERIFY(authority->initialize().success);
+            QVERIFY(!authority->resolveMissingConfiguration(0, true).success);
+            authority.reset();
+            for (int restart = 0; restart < 2; ++restart) {
+                const auto init = transaction(fixture.paths)->initialize();
+                QVERIFY2(init.success, qPrintable(init.errorMessage));
+                QCOMPARE(init.snapshot.revision, 1ULL);
+                QVERIFY(init.snapshot.writable);
+                QVERIFY(init.snapshot.generationDigest.isEmpty());
+            }
+        }
+    }
+
+    void resolutionRefusesNonRegularJournal()
+    {
+        StoreFixture fixture;
+        auto authority = transaction(fixture.paths);
+        QVERIFY(authority->initialize().success);
+        authority.reset();
+        const auto path = fixture.paths.stateRoot + "/resolution.pending";
+        QVERIFY(::mkfifo(QFile::encodeName(path).constData(), 0600) == 0);
+        QVERIFY(!transaction(fixture.paths)->initialize().success);
+        QVERIFY(S_ISFIFO(metadata(path).st_mode));
+    }
+
+    void interruptedResolutionRejectsChangedDesired()
+    {
+        StoreFixture fixture;
+        QVERIFY(installAppliedState(fixture, defaults, QString::fromLatin1(nonceA)));
+        const auto tree = fixture.paths.generationsPath() + "/" + nonceA;
+        QVERIFY(QDir().rename(tree, tree + "-removed"));
+        auto paths = fixture.paths;
+        paths.faultHook = [](StoreFaultPoint point, StoreFile file) {
+            return file == StoreFile::Desired && point == StoreFaultPoint::BeforePublishRename;
+        };
+        auto authority = transaction(paths);
+        QVERIFY(authority->initialize().success);
+        QVERIFY(!authority->resolveMissingConfiguration(0, false).success);
+        authority.reset();
+        auto changed = defaults;
+        changed.revision = 5;
+        const auto other = serializeDesiredState(changed);
+        QVERIFY(replaceBytes(paths.desiredPath(), other));
+        QVERIFY(!transaction(fixture.paths)->initialize().success);
+        QCOMPARE(readBytes(paths.desiredPath()), other);
+        QVERIFY(QFileInfo::exists(paths.activationPath()));
+    }
+
+    void changedOrUnsafeGenerationCannotBeReset()
+    {
+        StoreFixture fixture;
+        QVERIFY(installAppliedState(fixture, defaults, QString::fromLatin1(nonceA)));
+        const auto tree = fixture.paths.generationsPath() + "/" + nonceA;
+        const auto old = tree + "-removed";
+        QVERIFY(QDir().rename(tree, old));
+        auto authority = transaction(fixture.paths);
+        QVERIFY(authority->initialize().success);
+        QVERIFY(QFile::link(old, tree));
+        QVERIFY(!authority->resolveMissingConfiguration(0, false).success);
+        authority.reset();
+        QVERIFY(!transaction(fixture.paths)->initialize().success);
+        QVERIFY(QFile::remove(tree));
+        QVERIFY(writeNew(fixture.paths.managedConfigRoot + "/entrypoint-ownership.json", "{}"));
+        QVERIFY(!transaction(fixture.paths)->initialize().success);
+        QVERIFY(QFileInfo::exists(fixture.paths.activationPath()));
+    }
+
     void constructorIsSideEffectFreeAndDefaultIsNotApplied()
     {
         StoreFixture fixture;

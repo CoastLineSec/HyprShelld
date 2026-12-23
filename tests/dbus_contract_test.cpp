@@ -1459,6 +1459,10 @@ private slots:
             QStringLiteral("arg=method:Recover:revision:t:out"),
             QStringLiteral("arg=method:Recover:appliedRevision:t:out"),
             QStringLiteral("arg=method:Recover:generationDigest:s:out"),
+            QStringLiteral("method=ResolveMissingConfiguration"),
+            QStringLiteral("arg=method:ResolveMissingConfiguration:expectedRevision:t:in"),
+            QStringLiteral("arg=method:ResolveMissingConfiguration:restoreLastGood:b:in"),
+            QStringLiteral("arg=method:ResolveMissingConfiguration:revision:t:out"),
             QStringLiteral("method=AdoptManagedConfiguration"),
             QStringLiteral(
                 "arg=method:AdoptManagedConfiguration:expectedRevision:t:in"),

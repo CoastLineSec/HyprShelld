@@ -42,7 +42,7 @@
         value="true"/>
     </property>
 
-    <!-- One of normal, recovered, defaulted, unsupported, or unavailable. -->
+    <!-- One of normal, recovered, defaulted, missing-generation, unsupported, or unavailable. -->
     <property name="LoadState" type="s" access="read">
       <annotation
         name="org.freedesktop.DBus.Property.EmitsChangedSignal"
@@ -409,6 +409,16 @@
       <arg name="revision" type="t" direction="out"/>
       <arg name="appliedRevision" type="t" direction="out"/>
       <arg name="generationDigest" type="s" direction="out"/>
+    </method>
+
+    <!-- Only in missing-generation state with no outstanding transaction.
+         Preserve the prior snapshots and advance desired revision by one.
+         True restores last-good settings, false selects factory defaults.
+         This does not adopt the entrypoint or reload the running compositor. -->
+    <method name="ResolveMissingConfiguration">
+      <arg name="expectedRevision" type="t" direction="in"/>
+      <arg name="restoreLastGood" type="b" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
     </method>
 
     <!--

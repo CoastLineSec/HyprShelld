@@ -1050,6 +1050,7 @@ struct HyprlandIpcRuntime::Impl final {
         struct stat procDirectoryMetadata {};
         UniqueFd pidfd;
         QByteArray processStartTime;
+        bool inventoryOnly = false;
         QByteArray processCommandLine;
         QByteArray processEnvironment;
         QByteArray lockContents;
@@ -1208,8 +1209,16 @@ struct HyprlandIpcRuntime::Impl final {
             return false;
         }
         if (!matchesConfigArguments(arguments, stableEntrypoint)) {
-            error = QStringLiteral("Hyprland's config argument does not identify the default Lua file unambiguously.");
-            return false;
+            // A session started with the system fallback can still inspect
+            // hardware. Reloading it cannot select the user's new file.
+            const bool fallback = matchesConfigArguments(
+                arguments, QStringLiteral("/usr/share/hyprshelld/login/desktop.lua"));
+            if (!fallback || !session.inventoryOnly) {
+                error = fallback
+                    ? QStringLiteral("This session uses the fallback configuration. Take control after signing in with your personal Hyprland configuration.")
+                    : QStringLiteral("Hyprland's config argument does not identify the default Lua file unambiguously.");
+                return false;
+            }
         }
         if (hasSafeModeArgument(arguments)) {
             error = QStringLiteral("Hyprland safe mode cannot activate managed Lua.");
@@ -1549,6 +1558,9 @@ struct HyprlandIpcRuntime::Impl final {
         }
 
         auto session = std::make_shared<Session>();
+        session->inventoryOnly = command == QByteArrayView("j/version")
+            || command == QByteArrayView("j/monitors all")
+            || command == QByteArrayView("j/devices");
         session->deadline = operationDeadline;
         if (session->deadline.hasExpired()) {
             result.errorCode = QStringLiteral("RuntimeUnavailable");

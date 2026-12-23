@@ -647,6 +647,18 @@ struct ConfigurationTransaction::Impl final {
   std::optional<NextLoginRecord> nextLogin;
   std::optional<DesiredState> observedState;
   QString observedInstance;
+  struct MissingConfiguration {
+    QByteArray desired;
+    QByteArray lastGood;
+    QByteArray activation;
+
+    QByteArray decision(bool restore) const {
+      return (restore ? QByteArrayLiteral("restore:") : QByteArrayLiteral("defaults:"))
+          + hashBytes(desired).toLatin1() + hashBytes(lastGood).toLatin1()
+          + hashBytes(activation).toLatin1();
+    }
+  };
+  std::optional<MissingConfiguration> missing;
   bool desiredSemanticallyMatchesApplied = false;
 
   Impl(StorePaths storePaths, Hyprland::Catalog scalarCatalog,
@@ -670,7 +682,7 @@ struct ConfigurationTransaction::Impl final {
       return result;
     }
     result.available = true;
-    result.writable = !desired.readOnly && !pending.has_value();
+    result.writable = !desired.readOnly && !pending && !missing;
     result.desiredState = desiredBytes;
     const auto *sessionState = observedState ? &*observedState
                                             : appliedState ? &*appliedState : nullptr;
@@ -1044,6 +1056,90 @@ struct ConfigurationTransaction::Impl final {
     return true;
   }
 
+  [[nodiscard]] DesiredState initialState() const {
+    auto state = Hyprland::defaultDesiredState(catalog, actions);
+    if (actions.digest == QLatin1String(Hyprland::reviewedActionCatalogDigest)
+        || actions.digest == QLatin1String(Hyprland::actionCatalog057Digest))
+      state.bindings = Hyprland::initialKeyBindings();
+    return state;
+  }
+
+  [[nodiscard]] bool canResolve(const AppliedRecord &record) const {
+    return validSha256(record.generation) && validSha256(record.snapshotDigest)
+        && record.entrypoint == generations.directoryForNonce(record.nonce)
+                                    + QStringLiteral("/hyprland.lua")
+        && generations.absentAfterReset(record.nonce)
+        && store.read(StoreFile::Pending).status == StoreReadStatus::Missing
+        && store.read(StoreFile::NextLogin).status == StoreReadStatus::Missing;
+  }
+
+  [[nodiscard]] std::optional<QByteArray> resolutionCandidate(
+      const MissingConfiguration &saved, bool restore) const {
+    const auto previous = parseCompatibleDesiredState(saved.desired, catalog, actions);
+    const auto last = parseCompatibleDesiredState(saved.lastGood, catalog, actions);
+    const auto record = parseAppliedBytes(saved.activation);
+    if (!previous || previous->state.readOnly || !last || last->state.readOnly
+        || !record || !canResolve(*record)
+        || record->snapshotDigest != hashBytes(saved.lastGood)
+        || record->revision != last->state.revision
+        || record->revision > previous->state.revision
+        || previous->state.revision == std::numeric_limits<quint64>::max())
+      return std::nullopt;
+
+    auto chosen = restore ? currentAuthorityState(*last, catalog, actions)
+                          : std::optional<DesiredState>(initialState());
+    if (!chosen) return std::nullopt;
+    chosen->revision = previous->state.revision + 1;
+    const auto bytes = Hyprland::serializeDesiredState(*chosen);
+    const auto parsed = Hyprland::parseDesiredState(bytes, catalog, actions);
+    if (!parsed || parsed.value->readOnly || *parsed.value != *chosen)
+      return std::nullopt;
+    return bytes;
+  }
+
+  // A durable decision binds the three archived inputs. A crash can leave
+  // only a prefix of the writes below. Never overwrite unrelated new state.
+  [[nodiscard]] bool finishResolution(QString &error) {
+    const auto decision = store.read(StoreFile::Resolution);
+    if (decision.status == StoreReadStatus::Missing) return true;
+    const auto old = store.read(StoreFile::PreviousDesired);
+    const auto good = store.read(StoreFile::PreviousLastGood);
+    const auto active = store.read(StoreFile::PreviousActivation);
+    const MissingConfiguration saved{old.bytes, good.bytes, active.bytes};
+    const bool restore = decision.bytes == saved.decision(true);
+    const auto candidate = resolutionCandidate(saved, restore);
+    if (!decision.present() || !old.present() || !good.present() || !active.present()
+        || (!restore && decision.bytes != saved.decision(false)) || !candidate) {
+      error = QStringLiteral("Cannot verify the pending compositor recovery");
+      return false;
+    }
+    const auto &bytes = *candidate;
+    const auto current = store.read(StoreFile::Desired);
+    const auto activation = store.read(StoreFile::Activation);
+    const auto lastGood = store.read(StoreFile::LastGood);
+    const bool removedActivation = activation.status == StoreReadStatus::Missing;
+    const bool removedGood = lastGood.status == StoreReadStatus::Missing;
+    if (!current.present() || (current.bytes != old.bytes && current.bytes != bytes)
+        || (!removedActivation && (!activation.present() || activation.bytes != active.bytes))
+        || (!removedGood && (!lastGood.present() || lastGood.bytes != good.bytes))
+        || (removedGood && !removedActivation)
+        || (removedActivation && current.bytes != bytes)) {
+      error = QStringLiteral("The saved compositor settings changed during recovery");
+      return false;
+    }
+    const auto check = [&](const StoreOperationResult &op) {
+      if (!op.success) error = op.errorMessage;
+      return op.success;
+    };
+    if ((current.bytes != bytes && !check(store.write(StoreFile::Desired, bytes)))
+        || !check(store.remove(StoreFile::Activation))
+        || !check(store.remove(StoreFile::LastGood))
+        || !check(store.remove(StoreFile::Resolution))) return false;
+    missing.reset();
+    loadState = restore ? QStringLiteral("recovered") : QStringLiteral("defaulted");
+    return true;
+  }
+
   [[nodiscard]] bool loadSnapshots(QString &error) {
     desiredSemanticallyMatchesApplied = false;
     auto desiredRead = store.read(StoreFile::Desired);
@@ -1069,10 +1165,7 @@ struct ConfigurationTransaction::Impl final {
             "Activation metadata exists without either desired snapshot");
         return false;
       }
-      desired = Hyprland::defaultDesiredState(catalog, actions);
-      if (actions.digest == QLatin1String(Hyprland::reviewedActionCatalogDigest)
-          || actions.digest == QLatin1String(Hyprland::actionCatalog057Digest))
-        desired.bindings = Hyprland::initialKeyBindings();
+      desired = initialState();
       desiredBytes = Hyprland::serializeDesiredState(desired);
       const auto written = store.write(StoreFile::Desired, desiredBytes);
       if (!written.success) {
@@ -1164,6 +1257,15 @@ struct ConfigurationTransaction::Impl final {
         .snapshotDigest = parsedActivation->snapshotDigest,
         .after = *parsedActivation,
     };
+    if (!desired.readOnly && parsedActivation->revision <= desired.revision
+        && canResolve(*parsedActivation)) {
+      // Keep the original bytes untouched until the user chooses how to
+      // proceed. Do not expose a verified applied revision or take control.
+      missing = MissingConfiguration{
+          desiredRead.bytes, lastGoodRead.bytes, activationRead.bytes};
+      loadState = QStringLiteral("missing-generation");
+      return true;
+    }
     if (!crossCheckGeneration(proof, error))
       return false;
     const auto currentApplied = currentAuthorityState(
@@ -1298,7 +1400,7 @@ struct ConfigurationTransaction::Impl final {
     if (!initialized || failed)
       return fail(QStringLiteral("Unavailable"),
                   QStringLiteral("The compositor authority is unavailable"));
-    if (desired.readOnly)
+    if (desired.readOnly || missing)
       return fail(
           QStringLiteral("ReadOnly"),
           QStringLiteral(
@@ -1337,7 +1439,7 @@ struct ConfigurationTransaction::Impl final {
     if (!initialized || failed || !appliedState || !applied)
       return fail(QStringLiteral("Unavailable"),
                   QStringLiteral("A known managed session baseline is required"));
-    if (desired.readOnly)
+    if (desired.readOnly || missing)
       return fail(QStringLiteral("ReadOnly"), QStringLiteral("The desired snapshot is read-only"));
     if (pending)
       return fail(QStringLiteral("ApplyFailed"), QStringLiteral("A compositor transaction is already pending"));
@@ -1409,7 +1511,7 @@ struct ConfigurationTransaction::Impl final {
     if (!initialized || failed)
       return fail(QStringLiteral("Unavailable"),
                   QStringLiteral("The compositor authority is unavailable"));
-    if (desired.readOnly)
+    if (desired.readOnly || missing)
       return fail(QStringLiteral("ReadOnly"),
                   QStringLiteral("The desired snapshot is read-only"));
     if (pending)
@@ -1477,7 +1579,8 @@ AuthorityResult ConfigurationTransaction::initialize() {
   impl_->initialized = true;
   impl_->loadState = QStringLiteral("normal");
   QString error;
-  if (!impl_->reconcilePending(error) || !impl_->loadSnapshots(error)
+  if (!impl_->finishResolution(error) || !impl_->reconcilePending(error)
+      || !impl_->loadSnapshots(error)
       || !impl_->loadNextLogin(error)) {
     impl_->failed = true;
     impl_->loadState = QStringLiteral("unavailable");
@@ -1485,6 +1588,58 @@ AuthorityResult ConfigurationTransaction::initialize() {
     impl_->store.shutdown();
     impl_->initialized = false;
     return impl_->fail(QStringLiteral("Unavailable"), error);
+  }
+  return {.success = true, .snapshot = impl_->snapshot()};
+}
+
+AuthorityResult ConfigurationTransaction::resolveMissingConfiguration(
+    quint64 expectedRevision, bool restoreLastGood) {
+  if (!impl_->initialized || impl_->failed || !impl_->missing)
+    return impl_->fail(QStringLiteral("RecoveryUnavailable"),
+                       QStringLiteral("No missing configuration to recover"));
+  if (expectedRevision != impl_->desired.revision)
+    return impl_->fail(QStringLiteral("StaleRevision"),
+                       QStringLiteral("The desired revision changed"));
+  if (expectedRevision == std::numeric_limits<quint64>::max())
+    return impl_->fail(QStringLiteral("RevisionExhausted"),
+                       QStringLiteral("The desired revision cannot advance"));
+
+  auto &store = impl_->store;
+  const auto &saved = *impl_->missing;
+  const auto record = parseAppliedBytes(saved.activation);
+  const auto matches = [&](StoreFile file, const QByteArray &expected) {
+    const auto current = store.read(file);
+    return current.present() && current.bytes == expected;
+  };
+  if (!record || !impl_->canResolve(*record)
+      || store.read(StoreFile::Resolution).status != StoreReadStatus::Missing
+      || !matches(StoreFile::Desired, saved.desired)
+      || !matches(StoreFile::LastGood, saved.lastGood)
+      || !matches(StoreFile::Activation, saved.activation))
+    return impl_->fail(QStringLiteral("StaleRevision"),
+                       QStringLiteral("The compositor files changed during recovery"));
+
+  // Never journal a choice that cannot be resumed. In particular, a
+  // failed migration must leave Start fresh available to the user.
+  if (!impl_->resolutionCandidate(saved, restoreLastGood))
+    return impl_->fail(QStringLiteral("RecoveryUnavailable"),
+                       QStringLiteral("Cannot prepare the selected compositor settings"));
+
+  QString error;
+  const auto save = [&](StoreFile file, const QByteArray &bytes) {
+    const auto result = store.write(file, bytes);
+    if (!result.success) error = result.errorMessage;
+    if (result.committedButNotDurable) impl_->failed = true;
+    return result.success;
+  };
+  if (!save(StoreFile::PreviousDesired, saved.desired)
+      || !save(StoreFile::PreviousLastGood, saved.lastGood)
+      || !save(StoreFile::PreviousActivation, saved.activation)
+      || !save(StoreFile::Resolution, saved.decision(restoreLastGood)))
+    return impl_->fail(QStringLiteral("PersistenceFailed"), error);
+  if (!impl_->finishResolution(error) || !impl_->loadSnapshots(error)) {
+    impl_->failed = true;
+    return impl_->fail(QStringLiteral("RecoveryFailed"), error);
   }
   return {.success = true, .snapshot = impl_->snapshot()};
 }
@@ -1560,7 +1715,7 @@ ConfigurationTransaction::replaceSnapshot(const quint64 expectedRevision,
     return impl_->fail(
         QStringLiteral("Unavailable"),
         QStringLiteral("The compositor authority is unavailable"));
-  if (impl_->desired.readOnly)
+  if (impl_->desired.readOnly || impl_->missing)
     return impl_->fail(QStringLiteral("ReadOnly"),
                        QStringLiteral("The desired snapshot is read-only"));
   const auto currentToken = expectedRevision == impl_->desired.revision;

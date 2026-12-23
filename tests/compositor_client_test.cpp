@@ -1066,11 +1066,11 @@ public:
     }
 
     [[nodiscard]] bool available() const { return true; }
-    [[nodiscard]] bool writable() const { return true; }
+    [[nodiscard]] bool writable() const { return !missingGeneration_; }
     [[nodiscard]] qulonglong revision() const { return authorityRevision_; }
     [[nodiscard]] QString loadState() const
     {
-        return QStringLiteral("normal");
+        return missingGeneration_ ? QStringLiteral("missing-generation") : QStringLiteral("normal");
     }
     [[nodiscard]] QString managementState() const
     {
@@ -1207,6 +1207,8 @@ public:
     void reset()
     {
         running_ = false;
+        missingGeneration_ = false;
+        resolveRequests_.clear();
         managementState_ = QStringLiteral("managed");
         confirmationState_ = QStringLiteral("idle");
         confirmationRevision_ = 0;
@@ -1330,6 +1332,18 @@ public:
     {
         connectedDisplaysFail_ = fail;
     }
+
+    void setMissingGeneration()
+    {
+        missingGeneration_ = true;
+        managementState_ = QStringLiteral("unmanaged");
+        appliedRevision_ = 0;
+        authorityGenerationDigest_.clear();
+        applyState_ = QStringLiteral("inactive");
+        sessionConfigurationState_ = QStringLiteral("unavailable");
+    }
+
+    [[nodiscard]] QList<bool> resolveRequests() const { return resolveRequests_; }
 
     void setInputDeviceReply(QByteArray inventory, qulonglong observedAtMs)
     {
@@ -1791,6 +1805,31 @@ public slots:
         return appliedRevision_;
     }
 
+    qulonglong ResolveMissingConfiguration(
+        const qulonglong expectedRevision, const bool restoreLastGood
+    )
+    {
+        resolveRequests_.append(restoreLastGood);
+        if (!missingGeneration_ || expectedRevision != authorityRevision_) {
+            sendErrorReply(
+                QStringLiteral("org.hyprshelld.Compositor1.Error.RevisionMismatch"),
+                QStringLiteral("Injected resolution conflict")
+            );
+            return authorityRevision_;
+        }
+        missingGeneration_ = false;
+        snapshotBytes_ = snapshotBytes(++authorityRevision_);
+        if (ambiguousRecover_) {
+            sendErrorReply(
+                QStringLiteral("org.freedesktop.DBus.Error.NoReply"),
+                QStringLiteral("Injected lost resolution reply")
+            );
+        } else {
+            publishAuthority();
+        }
+        return authorityRevision_;
+    }
+
     qulonglong Recover(
         const qulonglong expectedRevision,
         const QString &expectedCatalogDigest,
@@ -2038,6 +2077,8 @@ private:
     }
 
     QDBusConnection connection_;
+    bool missingGeneration_ = false;
+    QList<bool> resolveRequests_;
     QString managementState_;
     QString confirmationState_;
     qulonglong confirmationRevision_ = 0;
@@ -9979,6 +10020,52 @@ private slots:
             observedErrors.constLast(),
             QStringList({QString{}, QString{}, QString{}})
         );
+    }
+
+    void resolvesMissingConfiguration_data()
+    {
+        QTest::addColumn<bool>("restore");
+        QTest::addColumn<bool>("loseReply");
+        QTest::newRow("restore") << true << false;
+        QTest::newRow("start-fresh") << false << false;
+        QTest::newRow("lost-reply") << false << true;
+    }
+
+    void resolvesMissingConfiguration()
+    {
+        QFETCH(bool, restore);
+        QFETCH(bool, loseReply);
+        service_.setMissingGeneration();
+        service_.setConnectedDisplaysFail(true);
+        service_.setAmbiguousRecover(loseReply);
+        QVERIFY(service_.start());
+        HyprShelld::CompositorClient client(bus_, nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+        QCOMPARE(client.loadState(), QStringLiteral("missing-generation"));
+        QVERIFY(!client.writable());
+        QVERIFY(!client.recoveryAvailable());
+        QVERIFY(!client.displayDiscoveryAvailable());
+        client.resolveMissingConfiguration(QStringLiteral("2"), restore);
+        QVERIFY(!client.busy());
+        QCOMPARE(client.lastErrorOperation(), QStringLiteral("resolve-missing"));
+        QVERIFY(service_.resolveRequests().isEmpty());
+
+        client.resolveMissingConfiguration(client.revisionToken(), restore);
+        QVERIFY(client.busy());
+        QCOMPARE(client.busyOperation(), QStringLiteral("resolve-missing"));
+        QTRY_VERIFY_WITH_TIMEOUT(!client.busy() && client.available()
+                && client.revision() == baselineRevision + 1, 3000);
+        QVERIFY(client.writable());
+        QCOMPARE(client.managementState(), QStringLiteral("unmanaged"));
+        QCOMPARE(client.appliedRevision(), 0ULL);
+        QCOMPARE(client.lastErrorName().isEmpty(), !loseReply);
+        QCOMPARE(service_.resolveRequests(), QList<bool>{restore});
+        QCOMPARE(service_.applyCallCount(), 0);
+        QCOMPARE(service_.recoverCallCount(), 0);
+        client.resolveMissingConfiguration(client.revisionToken(), !restore);
+        QVERIFY(!client.busy());
+        QCOMPARE(client.lastErrorOperation(), QStringLiteral("resolve-missing"));
+        QCOMPARE(service_.resolveRequests().size(), 1);
     }
 
     void labelsEveryPageLocalGuardErrorForFiltering()

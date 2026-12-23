@@ -1148,6 +1148,31 @@ void CompositorClient::refreshConnectedInputDevices()
     fetchConnectedInputDevices(generation);
 }
 
+void CompositorClient::resolveMissingConfiguration(
+    const QString &expectedRevision, const bool restoreLastGood
+)
+{
+    if (!available_ || writable_ || busy_
+        || expectedRevision != revisionToken()
+        || revision_ == std::numeric_limits<qulonglong>::max()
+        || loadState_ != QStringLiteral("missing-generation")
+        || managementState_ != QStringLiteral("unmanaged")
+        || displayConfirmationState_ != QStringLiteral("idle")) {
+        setError(
+            QStringLiteral("resolve-missing"),
+            clientErrorPrefix + QStringLiteral("Unavailable"),
+            QStringLiteral("Refresh the saved compositor settings before choosing how to recover them.")
+        );
+        return;
+    }
+    auto message = QDBusMessage::createMethodCall(
+        serviceName, objectPath, interfaceName,
+        QStringLiteral("ResolveMissingConfiguration")
+    );
+    message.setArguments({QVariant::fromValue<qulonglong>(revision_), restoreLastGood});
+    beginMutation(Mutation::ResolveMissing, message, ordinaryCallTimeoutMs);
+}
+
 void CompositorClient::adoptManagedConfiguration()
 {
     if (!available_ || !writable_ || busy_
@@ -1733,6 +1758,7 @@ void CompositorClient::propertiesChanged(
     }
     const QStringList hydrationProperties{
         QStringLiteral("Available"),
+        QStringLiteral("LoadState"),
         QStringLiteral("Revision"),
         QStringLiteral("CatalogDigest"),
         QStringLiteral("ActionCatalogDigest"),
@@ -2556,7 +2582,7 @@ bool CompositorClient::applyProperties(
     if (!QStringList{
             QStringLiteral("normal"), QStringLiteral("recovered"),
             QStringLiteral("defaulted"), QStringLiteral("unsupported"),
-            QStringLiteral("unavailable"),
+            QStringLiteral("unavailable"), QStringLiteral("missing-generation"),
         }.contains(nextLoadState)
         || !QStringList{
             QStringLiteral("unmanaged"), QStringLiteral("managed"),
@@ -2745,6 +2771,7 @@ void CompositorClient::beginMutation(
     setBusy(true);
     const auto operation =
         mutation == Mutation::Adopt ? QStringLiteral("adopt")
+        : mutation == Mutation::ResolveMissing ? QStringLiteral("resolve-missing")
         : mutation == Mutation::Apply
             ? QStringLiteral("compositor-apply")
         : mutation == Mutation::Preview ? QStringLiteral("display-preview")
@@ -2836,6 +2863,9 @@ void CompositorClient::beginMutation(
                             == requestedConfirmationGeneration))
                 && (mutation != Mutation::Revert
                     || arguments.at(0).toULongLong() == requestedRevision)
+                && (mutation != Mutation::ResolveMissing
+                    || (requestedRevision != std::numeric_limits<qulonglong>::max()
+                        && arguments.at(0).toULongLong() == requestedRevision + 1))
                 && (mutation != Mutation::Recover
                     || (requestedRevision
                             != std::numeric_limits<qulonglong>::max()

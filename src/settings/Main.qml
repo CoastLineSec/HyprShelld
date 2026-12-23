@@ -642,7 +642,7 @@ ApplicationWindow {
     }
 
     function displaysCompositorError(operation) {
-        return operation === "adopt" || operation === "display-preview" || operation === "display-confirm" || operation === "display-revert" || operation === "display-refresh" || operation === "compositor-apply";
+        return operation === "adopt" || operation === "resolve-missing" || operation === "display-preview" || operation === "display-confirm" || operation === "display-revert" || operation === "display-refresh" || operation === "compositor-apply";
     }
 
     function navigationItem(page) {
@@ -3450,7 +3450,7 @@ ApplicationWindow {
                     backlight: Backlight { active: root.visible && root.currentPage === "displays" }
 
                     objectName: "displaysPage"
-                    serviceAvailable: CompositorClient.available && CompositorClient.displayDiscoveryAvailable
+                    serviceAvailable: CompositorClient.available && (CompositorClient.displayDiscoveryAvailable || CompositorClient.loadState === "missing-generation")
                     writable: CompositorClient.writable
                     busy: CompositorClient.busy
                     sharedMutationBusy: root.sharedCompositorMutationBusy
@@ -3460,6 +3460,7 @@ ApplicationWindow {
                     topologyDigest: CompositorClient.topologyDigest
                     observedAtMs: CompositorClient.displaysObservedAtMs
                     revision: CompositorClient.revision
+                    revisionToken: CompositorClient.revisionToken
                     appliedRevision: CompositorClient.appliedRevision
                     loadState: CompositorClient.loadState
                     managementState: CompositorClient.managementState
@@ -3477,6 +3478,7 @@ ApplicationWindow {
                     contentTopMargin: shellHealthWarning.warningVisible ? 0 : SettingsMetrics.pageTop
 
                     onRefreshRequested: CompositorClient.refresh()
+                    onResolveMissingRequested: (token, restore) => CompositorClient.resolveMissingConfiguration(token, restore)
                     onAdoptionRequested: CompositorClient.adoptManagedConfiguration()
                     onApplyRequested: CompositorClient.applyConfiguration()
                     onPreviewRequested: (outputs, timeoutSeconds) => CompositorClient.previewDisplayConfiguration(outputs, timeoutSeconds)
