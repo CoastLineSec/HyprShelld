@@ -14,3 +14,11 @@ Use **Copy** or **Ctrl+C** with no selection to copy the number into Notepadd or
 - `2^3` gives **8**. Powers take whole-number exponents. `1.5e3` means **1,500**.
 
 The keypad follows your decimal separator. Omit thousands separators. Decimal arithmetic uses exact fractions until a result needs rounding. Results show up to 16 significant digits. **≈** marks an approximate result and is omitted when copying. Expressions are limited to 1,024 characters. Calculator rejects overly large or deeply nested operations and leaves the expression available for correction.
+
+## Reuse a number
+
+**MS** stores the displayed result in memory. **M+** adds to it, **M−** subtracts from it and **MR** brings the number back into the editor. **MC** clears memory. Closing Calculator also clears memory.
+
+Open **History** or press **Ctrl+H** to see up to 100 completed calculations, newest first. Choose an expression to edit it again, reuse just the result, or copy it. Remove individual entries or confirm **Clear all** to remove them all.
+
+History starts fresh each session. Turn on **Keep history after closing** to save the current list and future calculations locally. Turning it off deletes the saved list and keeps the entries in the open window until you clear them or close Calculator. If Calculator cannot read the saved file it leaves that file alone and shows a warning in History.

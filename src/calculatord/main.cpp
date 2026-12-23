@@ -5,6 +5,7 @@
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
+#include <QStandardPaths>
 #include <QTextStream>
 #include <QTimer>
 
@@ -57,7 +58,8 @@ int main(int argc, char **argv)
         || !bus.registerService(calculatordBus))
         return 1;
 
-    Calculator::Calculation model;
+    const auto state = QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation);
+    Calculator::Calculation model(state.isEmpty() ? QString{} : state + "/hyprshelld/calculatord");
     QQmlApplicationEngine engine;
     engine.setInitialProperties({{"calculator", QVariant::fromValue(&model)}});
     QObject::connect(&authority, &ApplicationAvailabilityObserver::changed, &application, [&] {

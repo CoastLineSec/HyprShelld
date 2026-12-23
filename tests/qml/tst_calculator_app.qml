@@ -29,6 +29,18 @@ TestCase {
                 property string decimalPoint: "."
                 property string error: ""
                 property string clipboard: ""
+                property string memory: ""
+                property string lastCommand: ""
+                function memoryCommand(action) {
+                    lastCommand = action;
+                    if (action === "recall")
+                        expression = memory;
+                    else if (action === "clear")
+                        memory = "";
+                    else if (action === "store")
+                        memory = result;
+                    return true;
+                }
                 property bool approximate: false
                 property bool evaluated: false
                 property int evaluations: 0
@@ -178,6 +190,30 @@ TestCase {
         verify(win.page.problem.length > 0);
     }
 
+    function test_memoryCommands() {
+        const win = open();
+        const store = item(win, "Memory_store");
+        const recall = item(win, "Memory_recall");
+        const clear = item(win, "Memory_clear");
+        verify(!store.enabled && !recall.enabled && !clear.enabled);
+        win.model.expression = "2+3";
+        verify(store.enabled);
+        mouseClick(store);
+        compare(win.model.memory, "5");
+        verify(recall.enabled && clear.enabled);
+        for (const action of ["add", "subtract"]) {
+            mouseClick(item(win, "Memory_" + action));
+            compare(win.model.lastCommand, action);
+        }
+        mouseClick(item(win, "Clear"));
+        verify(recall.enabled && !store.enabled);
+        mouseClick(recall);
+        compare(item(win, "Expression").text, "5");
+        verify(item(win, "Expression").activeFocus);
+        mouseClick(clear);
+        verify(!recall.enabled && !clear.enabled);
+    }
+
     function test_errorRecovery() {
         const win = open();
         win.model.expression = "2+";
@@ -205,7 +241,7 @@ TestCase {
             win.width = width;
             win.height = height;
             waitForRendering(win.page, 100);
-            for (const id of ["Expression", "Copy", "Result", "Clear", "Erase", "Divide", "0", "Equals"]) {
+            for (const id of ["Expression", "Copy", "Result", "Memory_recall", "Memory_subtract", "Clear", "Erase", "Divide", "0", "Equals"]) {
                 const child = item(win, id);
                 const pos = child.mapToItem(win.page, 0, 0);
                 verify(pos.x >= 0 && pos.x + child.width <= width + 1, id + " width");

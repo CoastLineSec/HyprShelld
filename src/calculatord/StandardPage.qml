@@ -254,6 +254,48 @@ FocusScope {
 
         RowLayout {
             Layout.fillWidth: true
+            Layout.preferredHeight: page.compact ? 32 : 36
+            spacing: page.gap
+            LayoutMirroring.enabled: false
+            LayoutMirroring.childrenInherit: true
+            Repeater {
+                model: [
+                    {label: "MC", action: "clear", description: qsTr("Clear memory")},
+                    {label: "MR", action: "recall", description: qsTr("Recall memory")},
+                    {label: "MS", action: "store", description: qsTr("Store result")},
+                    {label: "M+", action: "add", description: qsTr("Add result to memory")},
+                    {label: "M−", action: "subtract", description: qsTr("Subtract result from memory")}
+                ]
+                delegate: ShellButton {
+                    required property var modelData
+                    readonly property bool recall: modelData.action === "recall"
+                    objectName: "calculatorMemory_" + modelData.action
+                    text: modelData.label
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 48
+                    Layout.minimumWidth: 0
+                    Layout.fillHeight: true
+                    Layout.minimumHeight: 28
+                    horizontalPadding: 2
+                    focusPolicy: Qt.TabFocus
+                    flat: true
+                    enabled: (recall || modelData.action === "clear") ? !!page.calculator.memory : page.canCopy
+                    palette.buttonText: recall && enabled ? ShellTheme.accentText : ShellTheme.onSurface
+                    Accessible.name: modelData.description
+                    Accessible.description: recall ? page.calculator.memory : ""
+                    ToolTip.text: modelData.description + (recall && enabled ? " · " + page.calculator.memory : "")
+                    ToolTip.visible: hovered || visualFocus
+                    ToolTip.delay: 450
+                    onClicked: {
+                        if (page.calculator.memoryCommand(modelData.action) && recall)
+                            page.edit();
+                    }
+                }
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.minimumHeight: 32
             Layout.preferredHeight: 40

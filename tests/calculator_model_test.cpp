@@ -54,6 +54,101 @@ private slots:
         QVERIFY(model.pasteText().startsWith("1,333"));
     }
 
+    void memoryIsSeparateFromHistory()
+    {
+        Calculation model;
+        QVERIFY(!model.memoryCommand("recall"));
+        model.setExpression("13.5+1.5");
+        QVERIFY(model.memoryCommand("store"));
+        QCOMPARE(model.memory(), "15");
+        model.setExpression("7");
+        QVERIFY(model.memoryCommand("subtract"));
+        model.clear();
+        QVERIFY(model.memoryCommand("recall"));
+        QCOMPARE(model.expression(), "8");
+        QVERIFY(model.memoryCommand("add"));
+        QCOMPARE(model.memory(), "16");
+        QVERIFY(model.memoryCommand("clear"));
+        QVERIFY(model.memory().isEmpty());
+        QVERIFY(model.history().isEmpty());
+    }
+
+    void privateHistory()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath("history.json");
+        {
+            Calculation model(directory.path());
+            QVERIFY(!model.rememberHistory());
+            model.setExpression("2+1");
+            QCOMPARE(model.history().size(), 0);
+            QVERIFY(model.calculate());
+            QVERIFY(model.calculate());
+            QCOMPARE(model.history().size(), 1);
+            QVERIFY(!QFile::exists(path));
+            QVERIFY(model.setRememberHistory(true));
+            QVERIFY(QFile::exists(path));
+            QVERIFY(!(QFileInfo(path).permissions() & (QFile::ReadGroup | QFile::ReadOther)));
+            model.setExpression("2.5/4");
+            QVERIFY(model.calculate());
+            QVERIFY(model.memoryCommand("store"));
+            model.setExpression("3/0");
+            QVERIFY(!model.calculate());
+        }
+        QLocale::setDefault(QLocale("de_DE"));
+        Calculation reopened(directory.path());
+        QVERIFY(reopened.rememberHistory());
+        QCOMPARE(reopened.history().size(), 2);
+        QVERIFY(reopened.memory().isEmpty());
+        QVERIFY(reopened.restoreEntry(0, false));
+        QCOMPARE(reopened.expression(), "2,5/4");
+        QVERIFY(reopened.restoreEntry(0, true));
+        QCOMPARE(reopened.expression(), "0,625");
+        QVERIFY(reopened.copyEntry(0));
+        QCOMPARE(reopened.pasteText(), "0,625");
+        QVERIFY(!reopened.restoreEntry(-1, false));
+        QVERIFY(!reopened.removeEntry(2));
+        QVERIFY(reopened.removeEntry(1));
+        QVERIFY(reopened.setRememberHistory(false));
+        QVERIFY(!QFile::exists(path));
+        QCOMPARE(reopened.history().size(), 1);
+        QVERIFY(reopened.clearHistory());
+        QVERIFY(reopened.history().isEmpty());
+        Calculation last(directory.path());
+        QVERIFY(last.history().isEmpty());
+    }
+
+    void historyBoundsAndRecovery()
+    {
+        QTemporaryDir directory;
+        Calculation model(directory.path());
+        for (int i = 0; i < 200; ++i) {
+            model.setExpression(QString::number(i));
+            QVERIFY(model.calculate());
+        }
+        QCOMPARE(model.history().size(), 100);
+        QCOMPARE(model.history().last().toMap().value("result"), "100");
+        QVERIFY(model.setRememberHistory(true));
+        Calculation next(directory.path());
+        QCOMPARE(next.history(), model.history());
+        QVERIFY(next.clearHistory());
+        Calculation empty(directory.path());
+        QVERIFY(empty.history().isEmpty());
+        QVERIFY(empty.rememberHistory());
+        QFile file(directory.filePath("history.json"));
+        QVERIFY(file.open(QFile::WriteOnly | QFile::Truncate));
+        file.write("{broken");
+        file.close();
+        Calculation damaged(directory.path());
+        QVERIFY(!damaged.historyError().isEmpty());
+        damaged.setExpression("1+1");
+        QVERIFY(damaged.calculate());
+        QVERIFY(!damaged.setRememberHistory(true));
+        QVERIFY(file.open(QFile::ReadOnly));
+        QCOMPARE(file.readAll(), "{broken");
+    }
+
     void limits()
     {
         Calculation model;

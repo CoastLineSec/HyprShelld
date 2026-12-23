@@ -2,6 +2,7 @@
 
 #include <QLocale>
 #include <QObject>
+#include <QVariantList>
 
 namespace HyprShelld::Calculator {
 
@@ -14,8 +15,22 @@ class Calculation final : public QObject
     Q_PROPERTY(bool approximate READ approximate NOTIFY changed)
     Q_PROPERTY(bool evaluated READ evaluated NOTIFY changed)
     Q_PROPERTY(QString decimalPoint READ decimalPoint CONSTANT)
+    Q_PROPERTY(QString memory READ memory NOTIFY changed)
+    Q_PROPERTY(QVariantList history READ history NOTIFY historyChanged)
+    Q_PROPERTY(bool rememberHistory READ rememberHistory NOTIFY historyChanged)
+    Q_PROPERTY(QString historyError READ historyError NOTIFY historyChanged)
 public:
-    explicit Calculation(QObject *parent = nullptr);
+    explicit Calculation(const QString &directory = {}, QObject *parent = nullptr);
+    QString memory() const { return memory_; }
+    QVariantList history() const { return history_; }
+    bool rememberHistory() const { return remember_; }
+    QString historyError() const { return historyError_; }
+    Q_INVOKABLE bool memoryCommand(const QString &action);
+    Q_INVOKABLE bool setRememberHistory(bool enabled);
+    Q_INVOKABLE bool removeEntry(int index);
+    Q_INVOKABLE bool restoreEntry(int index, bool useResult);
+    Q_INVOKABLE bool copyEntry(int index) const;
+    Q_INVOKABLE bool clearHistory();
     QString expression() const { return expression_; }
     void setExpression(const QString &expression);
     QString decimalPoint() const { return decimal_; }
@@ -29,11 +44,21 @@ public:
     Q_INVOKABLE void clear();
 
 signals:
+    void historyChanged();
     void expressionChanged();
     void changed();
 
 private:
     void refresh(bool commit);
+    bool loadHistory();
+    bool saveHistory(const QVariantList &entries);
+    bool replaceHistory(const QVariantList &entries);
+    void record();
+    const QString directory_;
+    QString memory_;
+    QString historyError_;
+    QVariantList history_;
+    bool remember_ = false, unreadable_ = false;
     QString decimal_;
     QString expression_, result_, error_;
     bool approximate_ = false, evaluated_ = false;
