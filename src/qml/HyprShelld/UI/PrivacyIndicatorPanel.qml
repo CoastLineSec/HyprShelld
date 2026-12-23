@@ -8,10 +8,23 @@ FocusScope {
     id: root
 
     required property PrivacyIndicatorButton trigger
+    property var desktopEntries: []
     property var iconResolver: null
     readonly property color tone: trigger?.tone ?? ShellTheme.onSurfaceMuted
     readonly property list<string> applications: trigger?.applications ?? []
     signal dismissRequested()
+
+    // IDs disambiguate apps with the same name. Only a local desktop entry
+    // supplies an icon, never a path or URL taken from a stream label.
+    function desktopEntry(key: string): var {
+        if (!key)
+            return null;
+        const byId = desktopEntries.find(entry => entry.id === key);
+        if (byId)
+            return byId;
+        const matches = desktopEntries.filter(entry => entry.name === key);
+        return matches.length === 1 ? matches[0] : null;
+    }
 
     objectName: "privacyIndicatorPanel"
     implicitWidth: 326
@@ -108,7 +121,9 @@ FocusScope {
             id: card
             required property string modelData
             required property int index
-            readonly property string name: modelData || qsTr("App unavailable")
+            readonly property var entry: root.desktopEntry(modelData)
+            readonly property string name: entry?.name || modelData || qsTr("App unavailable")
+            readonly property bool showId: entry?.id === modelData && name !== modelData
             objectName: "privacyApplication-" + index
             width: Math.max(0, rows.width - (scroll.visible ? scroll.width : 0))
             height: rows.rowHeight
@@ -130,7 +145,7 @@ FocusScope {
                         anchors.fill: parent
                         sourceSize: Qt.size(36, 36)
                         fillMode: Image.PreserveAspectFit
-                        source: card.modelData && root.iconResolver ? root.iconResolver(card.modelData) : ""
+                        source: card.entry?.icon && root.iconResolver ? root.iconResolver(card.entry.icon) : ""
                     }
                     Rectangle {
                         anchors.fill: parent
@@ -167,16 +182,18 @@ FocusScope {
                     }
                     Text {
                         id: detail
+                        objectName: "privacyAppDetail-" + card.index
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
-                        text: root.trigger?.resource === "microphone" ? qsTr("Using your microphone")
+                        text: card.showId ? card.modelData
+                            : root.trigger?.resource === "microphone" ? qsTr("Using your microphone")
                             : root.trigger?.resource === "camera" ? qsTr("Using your camera")
                             : card.modelData ? qsTr("Capturing your screen") : qsTr("Screen capture detected")
                         textFormat: Text.PlainText
                         font.family: ShellTheme.fontFamily
                         font.pixelSize: 13
                         color: ShellTheme.onSurfaceMuted
-                        elide: Text.ElideRight
+                        elide: card.showId ? Text.ElideMiddle : Text.ElideRight
                         Accessible.ignored: true
                     }
                 }

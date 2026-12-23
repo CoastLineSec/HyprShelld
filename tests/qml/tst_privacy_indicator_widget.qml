@@ -62,6 +62,52 @@ TestCase {
     function test_visibility_data() {
         return ["top", "bottom", "left", "right"].map(edge => ({tag: edge, edge}));
     }
+    function test_sharedActivityAcrossOutputs() {
+        const top = createTemporaryObject(strip, testCase);
+        const details = createTemporaryObject(panel, testCase, {trigger: null, y: 150});
+        const connectPanel = face => {
+            face.selectedTrigger = Qt.binding(() => details.trigger);
+            face.panelRequested.connect(trigger => { details.trigger = trigger; });
+        };
+        const addSide = () => {
+            const face = createTemporaryObject(strip, testCase, {
+                x: 180, edge: "left", monitor: top.monitor,
+                displaySettings: {showIdle: false, idleColor: "gray", captureColor: "#75deeb"}
+            });
+            connectPanel(face);
+            return face;
+        };
+        connectPanel(top);
+        const side = addSide();
+        const topMic = findChild(top, "privacyMicrophoneButton");
+        const sideMic = findChild(side, "privacyMicrophoneButton");
+        compare(top.implicitWidth, 120);
+        compare(side.implicitHeight, 0);
+        top.monitor.microphoneApplications = ["Firefox", "Recorder"];
+        compare(side.implicitHeight, 40);
+        compare(Array.from(sideMic.applications), ["Firefox", "Recorder"]);
+        compare(topMic.tone.toString(), "#ffc375");
+        compare(sideMic.tone.toString(), "#75deeb");
+        mouseClick(topMic);
+        verify(topMic.selected && !sideMic.selected);
+        mouseClick(sideMic);
+        verify(sideMic.selected && !topMic.selected);
+
+        side.destroy();
+        tryCompare(details, "trigger", null);
+        verify(topMic.capturing && !topMic.selected);
+        top.monitor.microphoneApplications = ["Recorder"];
+        mouseClick(topMic);
+        const restored = addSide();
+        const restoredMic = findChild(restored, "privacyMicrophoneButton");
+        compare(Array.from(restoredMic.applications), ["Recorder"]);
+        verify(topMic.selected && !restoredMic.selected);
+        compare(restoredMic.tone.toString(), "#75deeb");
+        top.monitor.microphoneApplications = [];
+        compare(restored.implicitHeight, 0);
+        verify(topMic.shown && !topMic.capturing);
+    }
+
     function test_strip_data() {
         return test_visibility_data();
     }
@@ -257,6 +303,39 @@ TestCase {
         face.monitor.active = false;
         compare(face.tone.toString(), "#ee8899");
         verify(!dot.visible);
+    }
+
+    function test_applicationIdentity() {
+        const face = createTemporaryObject(button, testCase, {resource: "microphone"});
+        const entries = [
+            {id: "org.example.Meeting", name: "Demo Call", icon: "meeting-icon"},
+            {id: "org.example.Recorder", name: "Demo Call", icon: "recorder-icon"},
+            {id: "chromium", name: "Chromium", icon: "chromium-icon"}
+        ];
+        const icons = [];
+        const details = createTemporaryObject(panel, testCase, {
+            trigger: face,
+            desktopEntries: entries,
+            iconResolver: icon => { icons.push(icon); return ""; }
+        });
+        const row = index => findChild(details, "privacyApplication-" + index);
+        const detail = index => findChild(details, "privacyAppDetail-" + index);
+        face.monitor.microphoneApplications = ["org.example.Meeting", "org.example.Recorder"];
+        tryVerify(() => row(0)?.name === "Demo Call" && row(1)?.name === "Demo Call");
+        compare(detail(0).text, "org.example.Meeting");
+        compare(detail(1).text, "org.example.Recorder");
+        compare(row(1).Accessible.description, "org.example.Recorder");
+        verify(icons.includes("meeting-icon") && icons.includes("recorder-icon"));
+
+        face.monitor.microphoneApplications = ["Chromium", "Demo Call"];
+        tryVerify(() => row(0)?.name === "Chromium" && row(1)?.name === "Demo Call");
+        compare(detail(0).text, "Using your microphone");
+        verify(icons.includes("chromium-icon"));
+        compare(row(1).entry, null);
+        face.monitor.microphoneApplications = ["org.example.Unknown"];
+        tryVerify(() => row(0)?.name === "org.example.Unknown");
+        compare(row(0).entry, null);
+        verify(icons.every(icon => entries.some(entry => entry.icon === icon)));
     }
 
     function test_liveDetails() {

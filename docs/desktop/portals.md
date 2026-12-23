@@ -16,15 +16,19 @@ Start and stop an actual share in the calling application. If a picker never app
 
 ## Check screen, microphone and camera use
 
-[Add **Privacy Indicator** to your bar](../bar.md#build-your-bar). Each gray icon turns amber and gains a dot when its resource is in use. Click an icon to see the apps using that resource right now. During a call, for example, your browser can appear under both microphone and camera. An OBS Studio preview can appear under screen capture before you start recording. Stop sharing in the app that started it.
+[Add **Privacy Indicator** to your bar](../bar.md#build-your-bar). A gray icon turns amber and gains a dot when its resource is in use. Click it to see which apps are receiving that stream. Stop sharing in the app that started it.
+
+- A browser can appear under both microphone and camera during a call. The indicator shows the browser's name and leaves out tab titles. An OBS Studio preview can appear under screen capture before you start recording.
+- When PipeWire reports a Flatpak app ID, the panel uses it to look up the installed name and icon. The ID helps distinguish apps with the same name. If the desktop has no matching entry, the panel shows the ID alone.
+- On multiple displays, indicators show the same activity. Details open on the display you clicked. Each widget keeps its own appearance settings.
 
 Under **Desktop & panels → Widgets**, choose **Configure…**. Turn off **Show idle icons** to show only active icons and warnings. Choose **Idle color** and **Capture color** independently, then **Save**. Both colors apply to all three icons on that widget. Theme colors follow your palette. High contrast takes precedence.
 
-- **App unavailable** means the desktop reported activity without identifying the app. Names come from the receiving apps. A browser can appear in place of a specific tab.
-- **Status unavailable** means monitoring is incomplete. Check PipeWire and, for screen sharing, the portal above.
-- The widget follows active PipeWire connections, including virtual audio inputs. It can miss apps that access hardware directly, video sources without camera or screen information, and direct screen shares already running when the bar starts.
+**App unavailable** means the desktop reported activity without identifying the app. A name can appear a moment later. **Status unavailable** means monitoring is incomplete. Check PipeWire and, for screen sharing, the portal above.
 
-The widget reads live status and app labels. It keeps no history and never reads audio, video or shared images.
+The widget follows active PipeWire connections, including virtual audio inputs. Camera support depends on the browser using PipeWire for video. Some browsers use a different camera path by default, even when microphone and screen sharing work. Direct hardware access, unidentified video sources and direct screen shares started before the bar can go undetected.
+
+The widget keeps no history and never reads audio, video or shared images.
 
 ## Check graphical authentication
 

@@ -23,13 +23,16 @@ int endpoint(char **argv)
     // As with an XDPH portal share, the app name belongs to the client,
     // while the input node exposes only its client ID and stream metadata.
     auto *context = pw_context_new(pw_main_loop_get_loop(loop), nullptr, 0);
-    auto *core = pw_context_connect(context, pw_properties_new(PW_KEY_APP_NAME, argv[4], nullptr), 0);
+    auto *client = pw_properties_new(PW_KEY_APP_NAME, argv[4], nullptr);
+    if (argv[7] && QByteArrayView(argv[7]) == "client")
+        pw_properties_set(client, "pipewire.access.portal.app_id", argv[8]);
+    auto *core = pw_context_connect(context, client, 0);
     if (!core)
         return 2;
     auto *props = pw_properties_new(PW_KEY_NODE_NAME, argv[3],
         PW_KEY_MEDIA_CLASS, argv[2], PW_KEY_MEDIA_TYPE, audio ? "Audio" : "Video",
         PW_KEY_MEDIA_ROLE, argv[5], PW_KEY_MEDIA_NAME, argv[6], nullptr);
-    if (argv[7])
+    if (argv[7] && QByteArrayView(argv[7]) != "client")
         pw_properties_set(props, argv[7], argv[8]);
     auto *filter = pw_filter_new(core, argv[6], props);
     if (!filter)
@@ -169,6 +172,46 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(monitor.available(), 8000);
         QVERIFY(!monitor.active() && monitor.devicesAvailable());
         QVERIFY(monitor.microphoneApplications().isEmpty() && monitor.cameraApplications().isEmpty());
+    }
+
+    void browserAndFlatpakIdentities()
+    {
+        Process mic, chromium, screen, browser, firefox, first, second, malformed;
+        mic.start(self, {"endpoint", "Audio/Source/Virtual", "virtual", "Device", "Music", "Source"});
+        chromium.start(self, {"endpoint", "Stream/Input/Audio", "chromemic", "Chromium input",
+            "Communication", "Private call"});
+        screen.start(self, {"endpoint", "Video/Source", "screen", "Portal", "Screen", "Private window"});
+        browser.start(self, {"endpoint", "Stream/Input/Video", "chromeview", "chromium", "Screen", "Private tab"});
+        firefox.start(self, {"endpoint", "Stream/Input/Video", "foxview", "firefox", "Screen", "Private tab"});
+        // Pulse exposes the ID on the stream, whereas native video clients
+        // can expose it only on the PipeWire client. Both apps use one name.
+        first.start(self, {"endpoint", "Stream/Input/Audio", "call1", "Demo Call", "Communication",
+            "Private call", "pipewire.access.portal.app_id", "org.example.Meeting"});
+        second.start(self, {"endpoint", "Stream/Input/Audio", "call2", "Demo Call", "Communication",
+            "Private call", "client", "org.example.Recorder"});
+        malformed.start(self, {"endpoint", "Stream/Input/Audio", "badid", "portal", "Communication",
+            "Private call", "pipewire.access.portal.app_id", "file:///missing.desktop"});
+        for (const auto *name : {"virtual:out", "screen:out", "chromemic:in", "chromeview:in",
+                                 "foxview:in", "call1:in", "call2:in", "badid:in"})
+            QTRY_VERIFY(hasPort(name));
+
+        CaptureMonitor monitor;
+        monitor.setEnabled(true);
+        monitor.setCompositorLive(true);
+        QTRY_VERIFY(monitor.available());
+        for (const auto *port : {"call1:in", "call2:in", "chromemic:in", "badid:in"})
+            QCOMPARE(QProcess::execute("pw-link", {"virtual:out", port}), 0);
+        for (const auto *port : {"chromeview:in", "foxview:in"})
+            QCOMPARE(QProcess::execute("pw-link", {"screen:out", port}), 0);
+        QTRY_COMPARE(monitor.applications(), (QStringList{"Chromium", "Firefox"}));
+        QTRY_COMPARE(monitor.microphoneApplications(),
+            (QStringList{"", "Chromium", "org.example.Meeting", "org.example.Recorder"}));
+        QVERIFY(monitor.cameraApplications().isEmpty());
+        first.stop();
+        malformed.stop();
+        chromium.stop();
+        QTRY_COMPARE(monitor.microphoneApplications(), QStringList{"org.example.Recorder"});
+        QCOMPARE(monitor.applications(), (QStringList{"Chromium", "Firefox"}));
     }
 
     void simultaneousDevices()

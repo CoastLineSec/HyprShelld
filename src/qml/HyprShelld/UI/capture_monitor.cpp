@@ -1,5 +1,6 @@
 #include "capture_monitor.h"
 
+#include <QRegularExpression>
 #include <QSet>
 #include <QSocketNotifier>
 
@@ -19,13 +20,8 @@ QString mediaProperty(const spa_dict *props, const char *key)
     return value ? QString::fromUtf8(value) : QString();
 }
 
-QString appLabel(const spa_dict *props)
+QString appLabel(const QString &name)
 {
-    auto name = mediaProperty(props, PW_KEY_APP_NAME).trimmed();
-    if (name.isEmpty())
-        name = mediaProperty(props, PW_KEY_SEC_APP_ID).trimmed();
-    if (name.isEmpty())
-        name = mediaProperty(props, PW_KEY_APP_ID).trimmed();
     if (name.isEmpty() || name.size() > 96 || name.contains(u'/')
         || std::ranges::any_of(name, [](QChar c) {
             return c.category() == QChar::Other_Control || c.category() == QChar::Other_Format
@@ -39,8 +35,39 @@ QString appLabel(const spa_dict *props)
         return {};
     if (key == "obs" || key == "com.obsproject.studio")
         return QStringLiteral("OBS Studio");
+    if (key == "firefox")
+        return QStringLiteral("Firefox");
+    if (key == "chromium" || key == "chromium input")
+        return QStringLiteral("Chromium");
+    if (key == "google chrome" || key == "google chrome input")
+        return QStringLiteral("Google Chrome");
     return name;
 }
+
+// A Flatpak can share its display name with another app. Keep the desktop
+// ID through deduplication and resolve the local name and icon in the bar.
+struct AppIdentity {
+    QString id;
+    QString label;
+
+    static AppIdentity from(const spa_dict *props)
+    {
+        static const QRegularExpression desktopId(
+            QStringLiteral(R"(\A[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)+\z)"));
+        for (const char *key : {PW_KEY_SEC_APP_ID, "pipewire.access.portal.app_id"}) {
+            const auto id = mediaProperty(props, key);
+            if (!id.isEmpty() && id.size() <= 255 && desktopId.match(id).hasMatch()
+                && !id.startsWith("org.freedesktop.portal.", Qt::CaseInsensitive))
+                return {id, {}};
+        }
+        for (const char *key : {PW_KEY_APP_NAME, PW_KEY_APP_ID}) {
+            const auto name = appLabel(mediaProperty(props, key).trimmed());
+            if (!name.isEmpty())
+                return {{}, name};
+        }
+        return {};
+    }
+};
 
 enum class Source { None, Screen, Camera, Microphone };
 
@@ -93,11 +120,11 @@ struct Subscription {
 };
 
 struct ReceiverClient : Subscription {
-    QString name;
+    AppIdentity identity;
     static void info(void *data, const pw_client_info *info)
     {
         if (info->change_mask & PW_CLIENT_CHANGE_MASK_PROPS)
-            static_cast<ReceiverClient *>(data)->name = appLabel(info->props);
+            static_cast<ReceiverClient *>(data)->identity = AppIdentity::from(info->props);
     }
 };
 
@@ -107,7 +134,7 @@ struct CaptureNode : Subscription {
     bool videoInput = false;
     bool running = false;
     uint32_t client = PW_ID_ANY;
-    QString application;
+    AppIdentity application;
 
     static void info(void *data, const pw_node_info *info)
     {
@@ -121,7 +148,7 @@ struct CaptureNode : Subscription {
         node.videoInput = cls == "Stream/Input/Video";
         node.audioInput = cls == "Stream/Input/Audio"
             && !spa_atob(spa_dict_lookup(info->props, PW_KEY_STREAM_CAPTURE_SINK));
-        node.application = (node.videoInput || node.audioInput) ? appLabel(info->props) : QString();
+        node.application = (node.videoInput || node.audioInput) ? AppIdentity::from(info->props) : AppIdentity{};
         bool valid;
         const auto id = mediaProperty(info->props, PW_KEY_CLIENT_ID).toUInt(&valid);
         node.client = valid ? id : PW_ID_ANY;
@@ -201,7 +228,7 @@ public:
                     for (auto &[nodeId, node] : g.nodes) {
                         if (node.client == id) {
                             node.client = PW_ID_ANY;
-                            node.application.clear();
+                            node.application = {};
                         }
                     }
                 }
@@ -260,13 +287,14 @@ public:
             const auto &receiver = to->second;
             if (source == Source::None || !(source == Source::Microphone ? receiver.audioInput : receiver.videoInput))
                 continue;
-            QString label;
+            AppIdentity client;
             if (clientIds.contains(receiver.client)) {
                 receivingClients.insert(receiver.client);
-                label = clientName(receiver.client);
+                client = clientIdentity(receiver.client);
             }
-            if (label.isEmpty())
-                label = receiver.application;
+            const auto &appId = client.id.isEmpty() ? receiver.application.id : client.id;
+            const auto &name = client.label.isEmpty() ? receiver.application.label : client.label;
+            const auto &label = appId.isEmpty() ? name : appId;
             if (source == Source::Screen) {
                 screens.insert(link.output);
                 result.screen.append(label);
@@ -295,7 +323,7 @@ public:
 private:
     // Portal clients often publish application.name only on the client
     // object. Subscribe to that object only while it receives a capture stream.
-    QString clientName(uint32_t id)
+    AppIdentity clientIdentity(uint32_t id)
     {
         auto [it, added] = clients.try_emplace(id);
         auto &client = it->second;
@@ -310,7 +338,7 @@ private:
                 pw_client_add_listener(proxy, &client.listener, &events, &client);
             }
         }
-        return client.name;
+        return client.identity;
     }
 
     void observe(uint32_t id, const char *type, uint32_t version, const spa_dict *props)

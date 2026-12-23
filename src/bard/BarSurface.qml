@@ -228,13 +228,8 @@ PanelWindow { // qmllint disable uncreatable-type
             visible: SessionLockState.desktopVisible
             enabled: root.popoutOpen && root.widgetsAvailable && SessionLockState.desktopVisible
             onDismissRequested: root.popoutDismissRequested()
-            // Only a local desktop entry supplies an icon. Never load a path from a stream label.
-            iconResolver: name => {
-                const matches = DesktopEntries.applications.values.filter(entry =>
-                    entry.name === name || entry.id === name);
-                const icon = matches.length === 1 ? matches[0].icon : "";
-                return icon ? Quickshell.iconPath(icon, true) : "";
-            }
+            desktopEntries: DesktopEntries.applications.values
+            iconResolver: icon => Quickshell.iconPath(icon, true)
             Binding {
                 target: root
                 property: "privacyPanelHeight"
