@@ -50,6 +50,19 @@ FocusScope {
         return {south, north: south + latSpan, west, east: west + lonSpan};
     }
     readonly property bool imageCurrent: loaded && displayedArea === area && !!result.image
+    property double now: Math.floor(Date.now() / 1000)
+    readonly property var stormFeed: snapshot.explore?.storms
+    // A current NHC advisory is not a predicted position at another map time.
+    readonly property var stormCenters: {
+        if (!imageCurrent || !stormFeed || stormFeed.stale || stormFeed.error
+            || !Number.isFinite(result.frame) || Math.abs(result.frame - now) > 3600)
+            return [];
+        return (stormFeed.items ?? []).filter(storm => Number.isFinite(storm.latitude)
+            && Number.isFinite(storm.longitude) && Number.isFinite(storm.time)
+            && !!storm.name && storm.time > now - 12 * 3600 && storm.time <= now + 60
+            && storm.longitude >= area.west && storm.longitude <= area.east
+            && storm.latitude >= area.south && storm.latitude <= area.north);
+    }
     readonly property string message: snapshot.paused ? qsTr("Updates paused. Resume updates to load a map.")
         : !loaded ? qsTr("Load this view from %1? The map service receives the visible area and requested time.").arg(source)
         : result.error || (busy || reload.running ? qsTr("Loading map…") : "")
@@ -108,6 +121,13 @@ FocusScope {
     Keys.onEscapePressed: closed()
 
     Timer {
+        interval: 60000
+        running: root.active && !!root.stormFeed?.items?.length
+        repeat: true
+        onRunningChanged: if (running) root.now = Math.floor(Date.now() / 1000)
+        onTriggered: root.now = Math.floor(Date.now() / 1000)
+    }
+    Timer {
         id: reload
         interval: 260
         onTriggered: {
@@ -127,6 +147,76 @@ FocusScope {
             }
             root.selectTime(root.times[root.index + 1]);
         }
+    }
+
+    component Geography: Canvas {
+        required property bool outlines
+        anchors.fill: parent
+        property var bounds: root.area
+        onBoundsChanged: requestPaint()
+        onWidthChanged: requestPaint()
+        onHeightChanged: requestPaint()
+
+        function drawPaths(ctx, paths, polygon) {
+            ctx.beginPath();
+            for (const p of paths) {
+                if (p[0] > bounds.east * 100 || p[1] > bounds.north * 100
+                        || p[2] < bounds.west * 100 || p[3] < bounds.south * 100) continue;
+                ctx.moveTo(root.xFor(p[4] / 100), root.yFor(p[5] / 100));
+                for (let j = 6; j < p.length; j += 2)
+                    ctx.lineTo(root.xFor(p[j] / 100), root.yFor(p[j + 1] / 100));
+                if (polygon) ctx.closePath();
+            }
+            if (!outlines) {
+                ctx.fillStyle = "#68988d";
+                ctx.fill();
+                return;
+            }
+            ctx.lineWidth = polygon ? 2.4 : 1.4;
+            ctx.strokeStyle = "rgba(0,12,30,0.65)";
+            ctx.stroke();
+            ctx.lineWidth = polygon ? 1.2 : 0.7;
+            ctx.strokeStyle = polygon ? "rgba(255,255,255,0.9)" : "rgba(255,255,255,0.6)";
+            ctx.stroke();
+        }
+        onPaint: {
+            const ctx = getContext("2d");
+            ctx.clearRect(0, 0, width, height);
+            drawPaths(ctx, Land.countries, true);
+            if (outlines) drawPaths(ctx, Land.provinces, false);
+        }
+    }
+
+    FontMetrics {
+        id: cityFont
+        font.pixelSize: 12
+        font.weight: Font.Medium
+    }
+
+    readonly property var cityLabels: {
+        const labels = [];
+        const px = xFor(place.lon ?? 0);
+        const py = yFor(place.lat ?? 0);
+        const occupied = [{left: px - 14, right: px + pinText.width + 30, y: py}];
+        for (const storm of stormCenters) {
+            const x = xFor(storm.longitude);
+            occupied.push({left: x - 15, right: x + 15, y: yFor(storm.latitude)});
+        }
+        // Labels are local and ordered by population. Reserve each box before
+        // trying smaller cities so the selected place and alerts stay legible.
+        for (const [name, lon, lat] of Land.cities) {
+            if (lon < area.west * 100 || lon > area.east * 100 || lat < area.south * 100
+                || lat > area.north * 100 || name === place.name) continue;
+            const x = xFor(lon / 100);
+            const y = yFor(lat / 100);
+            const right = x + cityFont.advanceWidth(name) + 10;
+            if (x < 7 || right > map.width - 6 || y < 12 || y > map.height - 12) continue;
+            if (occupied.some(box => right + 8 > box.left && x - 12 < box.right && Math.abs(y - box.y) < 38)) continue;
+            labels.push({name, x, y});
+            occupied.push({left: x, right, y});
+            if (labels.length === 8) break;
+        }
+        return labels;
     }
 
     component Note: Label {
@@ -243,49 +333,64 @@ FocusScope {
                         Item {
                             anchors.fill: parent
                             transform: Translate { x: drag.deltaX; y: drag.deltaY }
+                            Geography { outlines: false }
                             Image {
                                 objectName: "mapWeatherImage"
                                 anchors.fill: parent
                                 cache: false
                                 source: root.imageCurrent ? root.result.image : ""
-                                opacity: root.radar ? 1 : 0.94
+                                opacity: root.radar ? 1 : 0.82
                             }
-                            Canvas {
-                                id: geography
-                                anchors.fill: parent
-                                property var bounds: root.area
-                                property bool hasImage: root.imageCurrent
-                                onBoundsChanged: requestPaint()
-                                onHasImageChanged: requestPaint()
-                                onWidthChanged: requestPaint()
-                                onHeightChanged: requestPaint()
-
-                                function drawPaths(ctx, paths, polygon) {
-                                    ctx.beginPath();
-                                    for (const p of paths) {
-                                        if (p[0] > bounds.east * 100 || p[1] > bounds.north * 100
-                                                || p[2] < bounds.west * 100 || p[3] < bounds.south * 100) continue;
-                                        ctx.moveTo(root.xFor(p[4] / 100), root.yFor(p[5] / 100));
-                                        for (let j = 6; j < p.length; j += 2)
-                                            ctx.lineTo(root.xFor(p[j] / 100), root.yFor(p[j + 1] / 100));
-                                        if (polygon) ctx.closePath();
+                            Geography { outlines: true }
+                            Repeater {
+                                model: root.cityLabels
+                                delegate: Rectangle {
+                                    id: city
+                                    required property var modelData
+                                    required property int index
+                                    objectName: "mapCity" + index
+                                    x: modelData.x - 3
+                                    y: modelData.y - 3
+                                    width: 6
+                                    height: 6
+                                    radius: 3
+                                    color: "white"
+                                    border.color: "#162839"
+                                    Label {
+                                        x: 8
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        textFormat: Text.PlainText
+                                        text: city.modelData.name
+                                        color: "white"
+                                        font: cityFont.font
+                                        style: Text.Outline
+                                        styleColor: "#c4122034"
                                     }
-                                    if (polygon) {
-                                        ctx.fillStyle = hasImage ? "rgba(80,115,106,0.12)" : "#32534f";
-                                        ctx.fill();
-                                    }
-                                    ctx.lineWidth = polygon ? 2.4 : 1.4;
-                                    ctx.strokeStyle = "rgba(0,12,30,0.65)";
-                                    ctx.stroke();
-                                    ctx.lineWidth = polygon ? 1.2 : 0.7;
-                                    ctx.strokeStyle = polygon ? "rgba(255,255,255,0.9)" : "rgba(255,255,255,0.6)";
-                                    ctx.stroke();
                                 }
-                                onPaint: {
-                                    const ctx = getContext("2d");
-                                    ctx.clearRect(0, 0, width, height);
-                                    drawPaths(ctx, Land.countries, true);
-                                    drawPaths(ctx, Land.provinces, false);
+                            }
+                            Repeater {
+                                model: root.stormCenters
+                                delegate: Rectangle {
+                                    id: marker
+                                    required property var modelData
+                                    required property int index
+                                    objectName: "mapStorm" + index
+                                    x: root.xFor(modelData.longitude) - width / 2
+                                    y: root.yFor(modelData.latitude) - height / 2
+                                    width: 23
+                                    height: width
+                                    radius: width / 2
+                                    border.color: "white"
+                                    border.width: 2
+                                    color: "#731b52"
+                                    Accessible.ignored: true
+                                    Label {
+                                        anchors.centerIn: parent
+                                        text: String(marker.index + 1)
+                                        color: "white"
+                                        font.bold: true
+                                        font.pixelSize: 12
+                                    }
                                 }
                             }
                             Rectangle {
@@ -448,6 +553,22 @@ FocusScope {
                             root.playing = false;
                             root.selectTime(0);
                         }
+                    }
+                }
+                Note {
+                    visible: root.stormCenters.length > 0
+                    text: qsTr("Latest NOAA National Hurricane Center positions. Each marker shows a storm center at its advisory time. Winds and other hazards can extend far beyond it.")
+                }
+                Repeater {
+                    model: root.stormCenters
+                    delegate: Note {
+                        required property var modelData
+                        required property int index
+                        objectName: "mapStormReport" + index
+                        color: ShellTheme.onSurface
+                        text: qsTr("%1. %2 · %3").arg(index + 1).arg(modelData.name).arg(root.timestamp(modelData.time))
+                            + (Number.isFinite(modelData.wind) ? qsTr(" · Wind %1")
+                                .arg(WeatherFormat.wind(modelData.wind, root.snapshot.units)) : "")
                     }
                 }
                 Note {

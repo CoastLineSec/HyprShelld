@@ -64,6 +64,8 @@ TestCase {
                 property var writes: []
                 property var watches: []
                 property var outlookWatches: []
+                property var requests: []
+                function explore(kind) { requests.push(kind); }
                 function watchOutlook(enabled, notify) {
                     outlookWatches.push({enabled, notify});
                     state = Object.assign({}, state, {outlook: Object.assign({}, state.outlook, {enabled, notify})});
@@ -140,6 +142,53 @@ TestCase {
         compare(win.app.selected, -1);
         mouseClick(item(win, "Source"));
         compare(win.service.credits, 1);
+    }
+
+    function test_exploreOnDemand() {
+        const win = open({width: 380, height: 390});
+        item(win, "Pages").select(5);
+        const picker = item(win, "ExploreKind");
+        const load = item(win, "ExploreLoad");
+        verify(!item(win, "Marine").visible);
+        verify(!item(win, "Tides").visible);
+        compare(win.service.requests.length, 0);
+        load.forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Space);
+        compare(win.service.requests[0], "history");
+        const updated = win.service.state.current.time;
+        const explore = {history: {updated, period: "July 12", items: [{year: 2025, high: 28, low: 0}]},
+            marine: {error: "No ocean nearby."}, tides: {busy: true},
+            storms: {updated, items: []}};
+        win.service.state = Object.assign({}, forecast(), {explore});
+        verify(item(win, "History").visible);
+        verify(item(win, "Year0").text.includes(WeatherFormat.unknown));
+        picker.select(1);
+        compare(item(win, "ExploreError").text, explore.marine.error);
+        picker.select(2);
+        verify(!load.enabled);
+        picker.select(3);
+        verify(item(win, "ExploreEmpty").visible);
+        compare(win.service.requests.length, 1);
+        load.click();
+        compare(win.service.requests[1], "storms");
+        const result = {
+            marine: {updated, time: updated, waveHeight: 0.3048, wavePeriod: 2, waveDirection: 0, seaTemperature: 10},
+            tides: {updated, station: "Station", distance: 18.5, datum: "MLLW", items: [{high: false, height: -0.3, time: updated}]},
+            storms: {updated, items: [{name: "Example", classification: "Synthetic storm", latitude: 28, longitude: -81,
+                url: "https://www.nhc.noaa.gov.test/unsafe", wind: 45, pressure: 1002, time: updated}]}
+        };
+        win.service.state = Object.assign({}, forecast(), {units: "imperial", explore: result});
+        verify(!item(win, "Advisory0").visible);
+        verify(item(win, "Storm0").title.includes("Example"));
+        verify(item(win, "Explore").officialUrl("https://www.nhc.noaa.gov/text/example.shtml"));
+        picker.select(1);
+        verify(item(win, "Marine").facts[0].value.includes("ft"));
+        compare(item(win, "Marine").facts.length, 4);
+        picker.select(2);
+        verify(item(win, "Tides").description.includes("MLLW"));
+        verify(item(win, "Tide0").text.includes("Low tide"));
+        waitForRendering(win.app);
+        verify(item(win, "Tide0").mapToItem(win.app, item(win, "Tide0").width, 0).x <= win.width);
     }
 
     function test_outlook() {

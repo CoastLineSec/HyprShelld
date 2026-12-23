@@ -199,7 +199,7 @@ Item {
             Layout.minimumWidth: 0
             model: [qsTr("Overview"), qsTr("Forecast"),
                 view.warnings.length ? qsTr("Alerts (%1)").arg(view.warnings.length) : qsTr("Alerts"),
-                qsTr("Maps"), qsTr("Air and rain")]
+                qsTr("Maps"), qsTr("Air and rain"), qsTr("Explore")]
             currentIndex: view.page
             Accessible.name: qsTr("Weather view")
             onActivated: index => {
@@ -307,6 +307,13 @@ Item {
                         selectedTime: view.requestedHour
                         onPicked: time => view.requestedHour = time
                     }
+                }
+                Loader {
+                    active: view.page === 5
+                    visible: active
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    sourceComponent: WeatherExplore { weather: view.weather }
                 }
                 RowLayout {
                     Layout.fillWidth: true

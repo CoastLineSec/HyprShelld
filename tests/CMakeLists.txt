@@ -4747,7 +4747,7 @@ qt_add_executable(hyprshelld-weather-places-test weather_places_test.cpp)
 target_link_libraries(hyprshelld-weather-places-test PRIVATE hyprshelld-weather-core Qt6::Test)
 add_test(NAME weather-places COMMAND hyprshelld-weather-places-test)
 
-foreach(name IN ITEMS service live outlook)
+foreach(name IN ITEMS service live outlook explore)
     qt_add_executable(hyprshelld-weather-${name}-test weather_${name}_test.cpp)
     target_link_libraries(hyprshelld-weather-${name}-test PRIVATE hyprshelld-weather-core Qt6::Test)
     add_test(NAME weather-${name} COMMAND hyprshelld-weather-${name}-test)

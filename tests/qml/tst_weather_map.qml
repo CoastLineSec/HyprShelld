@@ -52,6 +52,35 @@ TestCase {
         }
     }
 
+    function test_contemporaryStormPositions() {
+        const win = createTemporaryObject(fixture, null);
+        const page = win.page;
+        const service = win.service;
+        const load = findChild(page, "mapConsent");
+        tryVerify(() => load.visible && load.enabled);
+        load.click();
+        tryCompare(service, "requests", 1);
+        verify(page.cityLabels.length >= 3 && page.cityLabels.length <= 8);
+        verify(!page.cityLabels.some(city => city.name === place.name));
+        const now = Math.floor(Date.now() / 1000);
+        const storm = {time: now - 120, longitude: -80, latitude: 28, name: "<b>Storm</b>", wind: 88};
+        const items = [storm, Object.assign({}, storm, {time: now - 13 * 3600}),
+            Object.assign({}, storm, {longitude: 0}), Object.assign({}, storm, {latitude: undefined})];
+        page.snapshot = Object.assign({}, snapshot, {explore: {storms: {items}}});
+        service.state = Object.assign({}, service.state, {frame: now});
+        compare(page.stormCenters.length, 1);
+        const marker = findChild(page, "mapStorm0");
+        verify(marker.visible && Math.abs(marker.x + marker.width / 2 - page.xFor(-80)) < 1);
+        const note = findChild(page, "mapStormReport0");
+        verify(note.text.includes("88 km/h"));
+        compare(note.textFormat, Text.PlainText);
+        service.state = Object.assign({}, service.state, {frame: now + 7200});
+        compare(page.stormCenters.length, 0);
+        service.state = Object.assign({}, service.state, {frame: now});
+        page.now = now + 12 * 3600;
+        compare(page.stormCenters.length, 0);
+    }
+
     function test_areaAndConsent() {
         const win = createTemporaryObject(fixture, null);
         const page = win.page;

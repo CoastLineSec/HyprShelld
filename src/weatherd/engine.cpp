@@ -68,8 +68,9 @@ QVariantMap failure(const QString &error) { return {{"ok",false},{"error",error}
 }
 
 Engine::Engine(QString directory, QNetworkAccessManager &network)
-    : directory_(std::move(directory)), network_(network), alerts_(directory_,network), outlook_(directory_,network)
+    : directory_(std::move(directory)), network_(network), alerts_(directory_,network), outlook_(directory_,network), explore_(network)
 {
+    connect(&explore_,&Explore::changed,this,&Engine::changed);
     connect(&outlook_,&Outlook::changed,this,&Engine::changed);
     connect(&alerts_,&Alerts::changed,this,&Engine::changed);
     settings_ = validated(readFile(directory_ + "/settings.json", 65536));
@@ -117,6 +118,8 @@ void Engine::reconcile(bool manual)
 {
     const bool running = allowed_ && !settings_.value("paused").toBool()
         && conditions_.online && !conditions_.sleeping;
+    explore_.select(visible_ && allowed_ ? settings_.value("place").toMap() : QVariantMap{},
+                    conditions_.sleeping || settings_.value("paused").toBool());
     outlook_.setWatches(monitored(settings_,"outlookWatches"),running && !conditions_.metered
                         && !conditions_.powerSaver && !conditions_.lowBattery);
     alerts_.setWatches(monitored(settings_,"alertWatches"),running);
@@ -168,6 +171,7 @@ QVariantMap Engine::snapshot() const
         state["units"] = QLocale().measurementSystem() == QLocale::ImperialUSSystem ? "imperial" : "metric";
         state["provider"] = "met";
     }
+    state["explore"] = explore_.snapshot();
     state.remove("outlookWatches");
     auto outlook = outlook_.snapshot(selected);
     auto rain = outlook.value("rain").toMap();
@@ -206,6 +210,12 @@ QVariantMap Engine::request(const QVariantMap &op)
     if (action == "read") return snapshot();
     const auto selected = idOf(settings_.value("place"));
     const auto id = op.value("id", selected).toString();
+    if (action == "explore") {
+        if (selected.isEmpty() || selected != id || settings_.value("paused").toBool() || conditions_.sleeping)
+            return failure(tr("Select a place and resume Weather to explore."));
+        explore_.load(op.value("kind").toString());
+        return snapshot();
+    }
     if (action == "refresh") {
         if (auto *feed = feeds_.value(id)) feed->update(true);
         return snapshot();
@@ -267,6 +277,7 @@ QVariantMap Engine::request(const QVariantMap &op)
         return failure(tr("Weather preferences could not be saved."));
     bool ok = true;
     if (action == "clearCache") {
+        explore_.clear();
         if (!alerts_.clearCache()) ok = false;
         if (!outlook_.clearCache()) ok = false;
     }
