@@ -1,0 +1,18 @@
+[Unit]
+Description=HyprShelld Clock timers
+PartOf=hyprshelld.target graphical-session.target
+Requisite=graphical-session.target hyprshelld.service
+After=graphical-session.target hyprshelld.service
+StartLimitIntervalSec=30s
+StartLimitBurst=5
+
+[Service]
+Type=dbus
+BusName=org.hyprshelld.Clock1
+ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/hyprshelld-clockd
+Slice=session-hyprshelld.slice
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=5s
+UMask=0077
+NoNewPrivileges=yes

@@ -1,5 +1,6 @@
 #include "application/first_party_application_gate.h"
 #include "weatherd/protocol.h"
+#include "clockd/protocol.h"
 
 #include <QDBusConnectionInterface>
 #include <QDBusReply>
@@ -14,6 +15,9 @@
 using namespace HyprShelld;
 
 namespace {
+const bool testingClock = qEnvironmentVariableIsSet("CLOCK_EXECUTABLE");
+const auto &appInfo = firstPartyApplicationDescriptor(testingClock ? FirstPartyApplication::Clock
+                                                                   : FirstPartyApplication::Weather);
 constexpr auto configPath = "/org/hyprshelld/Config1/Components";
 constexpr auto managerPath = "/org/hyprshelld/ComponentManager1";
 
@@ -30,7 +34,7 @@ public:
         const auto reply = [&](const QVariantList &args) { return bus.send(call.createReply(args)); };
         const QString digest(64, u'a');
         const auto revision = QVariant::fromValue<qulonglong>(0);
-        const auto id = QString::fromLatin1(weatherdId);
+        const auto id = QString::fromLatin1(appInfo.componentId);
         auto components = defaults.value("components").toObject();
         auto entry = components.value(id).toObject();
         if (call.path() == configPath && call.member() == "GetAll")
@@ -46,10 +50,10 @@ public:
         if (call.path() == managerPath && call.member() == "GetComponent"
             && call.arguments() == QVariantList{id, digest}) {
             ++catalogReads;
-            return reply({quint32(1), "shell-application", "0.1.0", "Weather", "Weather forecasts",
+            return reply({quint32(1), "shell-application", "0.1.0", appInfo.displayName, appInfo.displayName,
                 QStringList{"CoastLineSec"}, QStringList{}, QStringList{}, "LicenseRef-HyprShelld",
                 QString(), QString(), QString(), "1.0", "process-v1", QString(),
-                "hyprshelld-weather", QStringList{"--run-service"}, schema, QStringList{},
+                appInfo.entrypoint, QStringList{"--run-service"}, schema, QStringList{},
                 QStringList{}, QStringList{}, QStringList{}, entry.value("packageDigest").toString(),
                 "system", false});
         }
@@ -59,14 +63,14 @@ public:
 
 QDBusMessage windowCall(const QString &method)
 {
-    return QDBusMessage::createMethodCall(weatherdBus, weatherdPath, weatherdBus, method);
+    return QDBusMessage::createMethodCall(appInfo.bus, appInfo.path, appInfo.bus, method);
 }
 } // namespace
 
-class WeatherLaunchTest final : public QObject {
+class ApplicationLaunchTest final : public QObject {
     Q_OBJECT
-    const QString app = qEnvironmentVariable("WEATHER_EXECUTABLE");
-    const QString daemon = qEnvironmentVariable("WEATHERD_EXECUTABLE");
+    const QString app = qEnvironmentVariable(testingClock ? "CLOCK_EXECUTABLE" : "WEATHER_EXECUTABLE");
+    const QString daemon = qEnvironmentVariable(testingClock ? "CLOCKD_EXECUTABLE" : "WEATHERD_EXECUTABLE");
     QTemporaryDir home;
     QProcessEnvironment env;
     QDBusConnection bus = QDBusConnection::sessionBus();
@@ -103,9 +107,9 @@ private slots:
         QFile defaults(QStringLiteral(WEATHER_SOURCE_DIRECTORY "/data/defaults/components.json"));
         QVERIFY(defaults.open(QIODevice::ReadOnly));
         desktop.defaults = QJsonDocument::fromJson(defaults.readAll()).object();
-        QVERIFY(desktop.defaults.value("components").toObject().contains(weatherdId));
+        QVERIFY(desktop.defaults.value("components").toObject().contains(appInfo.componentId));
         QFile schema(QStringLiteral(WEATHER_SOURCE_DIRECTORY
-            "/data/components/io.github.coastlinesec.hyprshelld.weatherd/settings.schema.json"));
+            "/data/components/") + appInfo.componentId + "/settings.schema.json");
         QVERIFY(schema.open(QIODevice::ReadOnly));
         desktop.schema = schema.readAll();
         QVERIFY(bus.registerVirtualObject(configPath, &desktop));
@@ -118,6 +122,7 @@ private slots:
     {
         desktop.enabled = false;
         for (const auto *arg : {"--settings", "--run-service"}) {
+            if (testingClock && QByteArrayView(arg) == "--settings") continue;
             const int before = desktop.catalogReads;
             QProcess child;
             start(child, app, {arg});
@@ -126,7 +131,7 @@ private slots:
             QCOMPARE(child.exitStatus(), QProcess::NormalExit);
             QCOMPARE(child.exitCode(), 1);
         }
-        QVERIFY(!bus.interface()->isServiceRegistered(weatherdBus).value());
+        QVERIFY(!bus.interface()->isServiceRegistered(appInfo.bus).value());
     }
 
     void isolatedLaunch()
@@ -135,13 +140,13 @@ private slots:
         const int before = desktop.catalogReads;
         QProcess service;
         start(service, daemon);
-        QTRY_VERIFY_WITH_TIMEOUT(bus.interface()->isServiceRegistered(Weather::busName).value()
+        QTRY_VERIFY_WITH_TIMEOUT(bus.interface()->isServiceRegistered((testingClock ? Clock::busName : Weather::busName)).value()
             && desktop.catalogReads > before, 6000);
         const auto outsider = QDBusConnection::connectToBus(QDBusConnection::SessionBus, "outside");
         QVERIFY(outsider.isConnected());
-        for (const auto *action : {"read", "clearCache"}) {
-            auto request = QDBusMessage::createMethodCall(Weather::busName, Weather::busPath,
-                Weather::busName, "Request");
+        for (const auto *action : {"read", testingClock ? "start" : "clearCache"}) {
+            auto request = QDBusMessage::createMethodCall((testingClock ? Clock::busName : Weather::busName), (testingClock ? Clock::busPath : Weather::busPath),
+                (testingClock ? Clock::busName : Weather::busName), "Request");
             request << Weather::encode({{"action", action}});
             const QDBusReply<QByteArray> reply = outsider.call(request, QDBus::Block, 1000);
             QVERIFY2(reply.isValid(), qPrintable(reply.error().message()));
@@ -151,7 +156,7 @@ private slots:
         QProcess window;
         start(window, app, {"--run-service"});
         // Registration precedes QML loading. Only a constructed application
-        // window (including its MapEngine) can accept Config1's prepare.
+        // window can accept Config1's prepare.
         const auto prepare = windowCall("PrepareDisable");
         bool ready = false;
         QTRY_VERIFY_WITH_TIMEOUT(window.state() == QProcess::NotRunning
@@ -175,5 +180,5 @@ private slots:
     }
 };
 
-QTEST_GUILESS_MAIN(WeatherLaunchTest)
+QTEST_GUILESS_MAIN(ApplicationLaunchTest)
 #include "weather_launch_test.moc"

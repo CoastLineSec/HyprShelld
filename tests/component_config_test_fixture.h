@@ -70,7 +70,7 @@ inline Components::ConfigurationCatalog configurationCatalog(
     for (const auto *application : {Components::calendardComponentId, Components::emaildComponentId,
                                     Components::contactsdComponentId, Components::filesComponentId,
                                     Components::notepaddComponentId,
-                                    Components::weatherdComponentId}) {
+                                    Components::weatherdComponentId, Components::clockdComponentId}) {
         const auto id = QString::fromLatin1(application);
         const auto path = QDir(QFileInfo(schemaFile).absolutePath())
             .filePath(QStringLiteral("../%1/settings.schema.json").arg(id));

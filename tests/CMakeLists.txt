@@ -1902,6 +1902,7 @@ target_compile_definitions(hyprshelld-notification-fixture PRIVATE
     HYPRSHELLD_LOCK_NOTIFICATION_EXECUTABLE="fixture"
     HYPRSHELLD_CONFIGD_EXECUTABLE="fixture"
     HYPRSHELLD_WEATHERD_EXECUTABLE="fixture"
+    HYPRSHELLD_CLOCKD_EXECUTABLE="fixture"
     HYPRSHELLD_BARD_EXECUTABLE="fixture" HYPRSHELLD_EMAILD_EXECUTABLE="fixture")
 target_include_directories(hyprshelld-notification-fixture PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(hyprshelld-notification-fixture PRIVATE Qt6::Core Qt6::DBus PkgConfig::Systemd)
@@ -3137,7 +3138,7 @@ set_tests_properties(
 
 # Keep the generic Basic style in coverage: its larger controls exposed real
 # minimum-window layout loops and clicks outside the scroll viewport.
-foreach(page IN ITEMS locations keyboard_layout_catalog keyboard_layout_preview keyboard_layouts keyboard_layout_widget scratch_pad weather_widget weather_app weather_map keep_awake_widget night_light_widget system_monitor_widget active_window_widget active_window_panel media_widget bluetooth_widget authentication screen_sharing power_widget power_settings bar_popout_focus bar_settings_launch bar_surface_styles bar_widget_styles bar_panel_styles notification_center audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_traffic network_sharing network_ip_page network_credentials storage_credentials file_preferences firewall_settings incoming_firewall system_tray color_palette control_style_picker control_styles settings_styles settings_controls settings_dialogs settings_dropdowns settings_focus settings_numbers settings_selectors hyprtoolkit_card launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts contact_accounts calendard email email_recipients email_attachment_reminder calendar_views calendar_editor)
+foreach(page IN ITEMS locations keyboard_layout_catalog keyboard_layout_preview keyboard_layouts keyboard_layout_widget scratch_pad weather_widget weather_app clock_app weather_map keep_awake_widget night_light_widget system_monitor_widget active_window_widget active_window_panel media_widget bluetooth_widget authentication screen_sharing power_widget power_settings bar_popout_focus bar_settings_launch bar_surface_styles bar_widget_styles bar_panel_styles notification_center audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_traffic network_sharing network_ip_page network_credentials storage_credentials file_preferences firewall_settings incoming_firewall system_tray color_palette control_style_picker control_styles settings_styles settings_controls settings_dialogs settings_dropdowns settings_focus settings_numbers settings_selectors hyprtoolkit_card launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts contact_accounts calendard email email_recipients email_attachment_reminder calendar_views calendar_editor)
     string(REPLACE "_" "-" test_page "${page}")
     add_test(
         NAME "qml-${test_page}-basic"
@@ -3439,6 +3440,8 @@ add_test(
         "-DNOTEPADD_EXECUTABLE=$<TARGET_FILE:hyprshelld-notepadd>"
         "-DWEATHER_EXECUTABLE=$<TARGET_FILE:hyprshelld-weather>"
         "-DWEATHERD_EXECUTABLE=$<TARGET_FILE:hyprshelld-weatherd>"
+        "-DCLOCK_EXECUTABLE=$<TARGET_FILE:hyprshelld-clock>"
+        "-DCLOCKD_EXECUTABLE=$<TARGET_FILE:hyprshelld-clockd>"
         "-DFILESD_EXECUTABLE=$<TARGET_FILE:hyprshelld-filesd>"
         "-DCONTACTSD_EXECUTABLE=$<TARGET_FILE:hyprshelld-contactsd>"
         "-DWALLPAPER_IMAGE_EXECUTABLE=$<TARGET_FILE:hyprshelld-wallpaper-image>"
@@ -4767,7 +4770,7 @@ add_test(NAME weather-map COMMAND hyprshelld-weather-map-test)
 qt_add_executable(hyprshelld-weather-launch-test weather_launch_test.cpp)
 target_link_libraries(hyprshelld-weather-launch-test PRIVATE hyprshelld-application-gate Qt6::Test Qt6::DBus)
 target_compile_definitions(hyprshelld-weather-launch-test PRIVATE WEATHER_SOURCE_DIRECTORY="${PROJECT_SOURCE_DIR}")
-add_dependencies(hyprshelld-weather-launch-test hyprshelld-weather hyprshelld-weatherd)
+add_dependencies(hyprshelld-weather-launch-test hyprshelld-weather hyprshelld-weatherd hyprshelld-clock hyprshelld-clockd)
 add_test(NAME weather-launch COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
     -- "${CMAKE_COMMAND}" -E env "WEATHER_EXECUTABLE=$<TARGET_FILE:hyprshelld-weather>"
@@ -4790,3 +4793,26 @@ add_test(NAME weather-qml-lint COMMAND "$<TARGET_FILE:Qt6::qmllint>" -W 0 --bare
     "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Weather/WeatherPreferences.qml"
     "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Weather/WeatherView.qml"
 )
+
+qt_add_executable(hyprshelld-clock-store-test clock_store_test.cpp)
+target_link_libraries(hyprshelld-clock-store-test PRIVATE hyprshelld-clock-core Qt6::Test)
+add_test(NAME clock-store COMMAND hyprshelld-clock-store-test)
+
+qt_add_executable(hyprshelld-clock-service-test clock_service_test.cpp)
+target_link_libraries(hyprshelld-clock-service-test PRIVATE hyprshelld-clock-core Qt6::Test)
+add_test(NAME clock-service COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- $<TARGET_FILE:hyprshelld-clock-service-test>)
+
+add_test(NAME clock-launch COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- "${CMAKE_COMMAND}" -E env "CLOCK_EXECUTABLE=$<TARGET_FILE:hyprshelld-clock>"
+    "CLOCKD_EXECUTABLE=$<TARGET_FILE:hyprshelld-clockd>"
+    "$<TARGET_FILE:hyprshelld-weather-launch-test>")
+set_tests_properties(clock-launch PROPERTIES TIMEOUT 55)
+add_test(NAME clock-qml-lint COMMAND "$<TARGET_FILE:Qt6::qmllint>" -W 0 --bare
+    -I "${QT_QML_OUTPUT_DIRECTORY}" -I "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_QML}"
+    "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Clock/ClockDial.qml"
+    "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Clock/ClockView.qml"
+    "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Clock/TimerPage.qml"
+    "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Clock/Main.qml")

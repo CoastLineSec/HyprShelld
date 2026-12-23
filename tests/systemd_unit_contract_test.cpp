@@ -221,6 +221,46 @@ private slots:
                  (QStringList{executable, QStringLiteral("--run-service")}));
     }
 
+    void clockRunsTimersIndependentlyOfItsWindow()
+    {
+        const auto units = QStringLiteral(HYPRSHELLD_SYSTEMD_UNIT_DIR) + QLatin1Char('/');
+        const auto executable = QFileInfo(QStringLiteral(HYPRSHELLD_INSTALL_EMAIL)).path()
+            + QStringLiteral("/hyprshelld-clock");
+        const IniFile app(units + QStringLiteral("hyprshelld-clock.service"));
+        const IniFile engine(units + QStringLiteral("hyprshelld-clockd.service"));
+        const IniFile activation(QFileInfo(QStringLiteral(HYPRSHELLD_EMAIL1_ACTIVATION_FILE)).path()
+            + QStringLiteral("/org.hyprshelld.Clock1.service"));
+        for (const auto *unit : {&app, &engine}) {
+            QVERIFY2(unit->error().isEmpty(), qPrintable(unit->error()));
+            QVERIFY(unit->words("Unit", "Requires").isEmpty());
+            QVERIFY(unit->words("Unit", "Wants").isEmpty());
+            QVERIFY(!unit->hasSection("Install"));
+            QCOMPARE(unit->words("Service", "Type"), QStringList{"dbus"});
+            QCOMPARE(unit->words("Service", "UMask"), QStringList{"0077"});
+        }
+        QCOMPARE(app.words("Unit", "PartOf"), QStringList{"graphical-session.target"});
+        QCOMPARE(app.words("Service", "Slice"), QStringList{"app.slice"});
+        QCOMPARE(app.words("Service", "BusName"), QStringList{"org.hyprshelld.ClockApp1"});
+        QCOMPARE(app.words("Service", "Restart"), QStringList{"no"});
+        QCOMPARE(app.words("Service", "ExecStart"),
+                 (QStringList{executable, QStringLiteral("--run-service")}));
+        QCOMPARE(engine.words("Unit", "PartOf"),
+                 QStringList({"hyprshelld.target", "graphical-session.target"}));
+        QCOMPARE(engine.words("Unit", "Requisite"),
+                 QStringList({"graphical-session.target", "hyprshelld.service"}));
+        QCOMPARE(engine.words("Unit", "After"), engine.words("Unit", "Requisite"));
+        QCOMPARE(engine.words("Service", "Slice"), QStringList{"session-hyprshelld.slice"});
+        QCOMPARE(engine.words("Service", "BusName"), QStringList{"org.hyprshelld.Clock1"});
+        QCOMPARE(engine.words("Service", "ExecStart"), QStringList{executable + "d"});
+        QCOMPARE(engine.words("Service", "Restart"), QStringList{"on-failure"});
+        QCOMPARE(engine.words("Service", "NoNewPrivileges"), QStringList{"yes"});
+        QVERIFY2(activation.error().isEmpty(), qPrintable(activation.error()));
+        QCOMPARE(activation.values("D-BUS Service", "Name"), engine.words("Service", "BusName"));
+        QCOMPARE(activation.values("D-BUS Service", "SystemdService"),
+                 QStringList{"hyprshelld-clockd.service"});
+        QCOMPARE(activation.words("D-BUS Service", "Exec"), engine.words("Service", "ExecStart"));
+    }
+
     void filesAndItsWorkerStartOnDemand()
     {
         const auto unitRoot = QStringLiteral(HYPRSHELLD_SYSTEMD_UNIT_DIR) + QLatin1Char('/');
@@ -386,6 +426,7 @@ private slots:
                 QStringLiteral("hyprshelld-configd.service"),
                 QStringLiteral("hyprshelld-network-usage-expire.timer"),
                 QStringLiteral("hyprshelld-weatherd.service"),
+                QStringLiteral("hyprshelld-clockd.service"),
                 QStringLiteral("hyprshelld-componentd.service"),
                 QStringLiteral("hyprshelld-compositord.service"),
                 QStringLiteral("hyprshelld-searchd.service"),

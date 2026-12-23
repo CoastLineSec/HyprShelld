@@ -60,6 +60,12 @@
       "grantedCapabilities": [],
       "settings": {}
     },
+    "io.github.coastlinesec.hyprshelld.clockd": {
+      "packageDigest": "897099b2f0784efef7551e5a5a1a053b52fb7bdc815c67bd594f364ee4c13f43",
+      "enabled": true,
+      "grantedCapabilities": [],
+      "settings": {}
+    },
     "io.github.coastlinesec.hyprshelld.system-tray": {
       "packageDigest": "9db4b318c70a214d9dee13c4e3a09c121c142ce8a0065a63dc8123ac4f5a5d77",
       "enabled": true,

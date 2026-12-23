@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.hyprshelld.Clock1
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/hyprshelld-clockd
+SystemdService=hyprshelld-clockd.service

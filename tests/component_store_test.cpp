@@ -163,6 +163,7 @@ Components::ComponentConfiguration preLauncherProtectedDefaultConfiguration()
     state.components.remove(QString::fromLatin1(Components::filesComponentId));
     state.components.remove(QString::fromLatin1(Components::notepaddComponentId));
     state.components.remove(QString::fromLatin1(Components::weatherdComponentId));
+    state.components.remove(QString::fromLatin1(Components::clockdComponentId));
     state.components.remove(notificationsId);
     state.instances.remove(bellInstanceId);
     state.bars[mainLayoutId].end.clear();
@@ -461,7 +462,7 @@ private slots:
         verifyPrivate(paths.activeFile);
         verifyPrivate(paths.recoveryFile);
         QCOMPARE(loaded.state.revision, quint64(0));
-        QCOMPARE(loaded.state.components.size(), 17);
+        QCOMPARE(loaded.state.components.size(), 18);
         QCOMPARE(loaded.state.instances.size(), 11);
         QCOMPARE(loaded.state.bars.first().center, QStringList{timeInstanceId});
         QCOMPARE(loaded.state.bars.first().end, QStringList({trayInstanceId, networkInstanceId, bluetoothInstanceId, audioInstanceId, microphoneInstanceId, bellInstanceId, powerInstanceId}));
@@ -585,12 +586,14 @@ private slots:
         const auto filesId = QString::fromLatin1(Components::filesComponentId);
         const auto notepaddId = QString::fromLatin1(Components::notepaddComponentId);
         const auto weatherdId = QString::fromLatin1(Components::weatherdComponentId);
+        const auto clockdId = QString::fromLatin1(Components::clockdComponentId);
         expected.components.insert(calendardId, defaults.components.value(calendardId));
         expected.components.insert(emaildId, defaults.components.value(emaildId));
         expected.components.insert(contactsdId, defaults.components.value(contactsdId));
         expected.components.insert(filesId, defaults.components.value(filesId));
         expected.components.insert(notepaddId, defaults.components.value(notepaddId));
         expected.components.insert(weatherdId, defaults.components.value(weatherdId));
+        expected.components.insert(clockdId, defaults.components.value(clockdId));
         expected.components.insert(timeId, defaults.components.value(timeId));
         expected.instances.insert(timeInstanceId, defaults.instances.value(timeInstanceId));
         expected.bars[mainLayoutId].center.append(timeInstanceId);

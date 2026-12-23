@@ -153,6 +153,19 @@
           "required": ["id", "type", "runtime"]
         },
         {
+          "properties": {
+            "id": {"const": "io.github.coastlinesec.hyprshelld.clockd"},
+            "type": {"const": "shell-application"},
+            "runtime": {
+              "oneOf": [
+                {"$ref": "#/$defs/runtime"},
+                {"$ref": "#/$defs/clockdRuntime"}
+              ]
+            }
+          },
+          "required": ["id", "type", "runtime"]
+        },
+        {
           "not": {
             "anyOf": [
               {
@@ -193,6 +206,13 @@
               {
                 "properties": {
                   "id": {"const": "io.github.coastlinesec.hyprshelld.weatherd"},
+                  "type": {"const": "shell-application"}
+                },
+                "required": ["id", "type"]
+              },
+              {
+                "properties": {
+                  "id": {"const": "io.github.coastlinesec.hyprshelld.clockd"},
                   "type": {"const": "shell-application"}
                 },
                 "required": ["id", "type"]
@@ -357,6 +377,17 @@
       "properties": {
         "kind": {"const": "process-v1"},
         "entrypoint": {"const": "hyprshelld-weather"},
+        "arguments": {"const": ["--run-service"]}
+      }
+    },
+    "clockdRuntime": {
+      "description": "Compiled first-party Clock only. The native validator additionally requires protected system origin, which a manifest cannot claim.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "entrypoint", "arguments"],
+      "properties": {
+        "kind": {"const": "process-v1"},
+        "entrypoint": {"const": "hyprshelld-clock"},
         "arguments": {"const": ["--run-service"]}
       }
     },

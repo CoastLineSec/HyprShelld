@@ -63,6 +63,12 @@ inline QString weatherdComponentDirectory(const QString &catalogRoot)
         + QString::fromLatin1(Components::weatherdComponentId);
 }
 
+inline QString clockdComponentDirectory(const QString &catalogRoot)
+{
+    return catalogRoot + QLatin1Char('/')
+        + QString::fromLatin1(Components::clockdComponentId);
+}
+
 inline bool copyFile(
     const QString &source,
     const QString &destination,
@@ -135,6 +141,7 @@ inline bool createValidCatalog(
     const auto filesDestination = filesComponentDirectory(catalogRoot);
     const auto notepaddDestination = notepaddComponentDirectory(catalogRoot);
     const auto weatherdDestination = weatherdComponentDirectory(catalogRoot);
+    const auto clockdDestination = clockdComponentDirectory(catalogRoot);
     if (!QDir().mkpath(workspaceDestination)
         || !QDir().mkpath(launcherDestination)
         || !QDir().mkpath(notificationsDestination)
@@ -158,6 +165,7 @@ inline bool createValidCatalog(
         || !QDir().mkpath(contactsdDestination)
         || !QDir().mkpath(filesDestination)
         || !QDir().mkpath(weatherdDestination)
+        || !QDir().mkpath(clockdDestination)
         || !QDir().mkpath(notepaddDestination)) {
         error = QStringLiteral("Cannot create fixture directory: %1")
                     .arg(catalogRoot);
@@ -183,6 +191,8 @@ inline bool createValidCatalog(
         + QLatin1Char('/') + QString::fromLatin1(Components::notepaddComponentId);
     const auto sourceWeatherDirectory = sourceCatalogDirectory
         + QLatin1Char('/') + QString::fromLatin1(Components::weatherdComponentId);
+    const auto sourceClockDirectory = sourceCatalogDirectory
+        + QLatin1Char('/') + QString::fromLatin1(Components::clockdComponentId);
     const auto sourceEmaildDirectory = sourceCatalogDirectory
         + QLatin1Char('/') + QString::fromLatin1(Components::emaildComponentId);
 
@@ -382,6 +392,16 @@ inline bool createValidCatalog(
         && copyFile(
                sourceWeatherDirectory + QStringLiteral("/settings.schema.json"),
                weatherdDestination + QStringLiteral("/settings.schema.json"),
+               error
+           )
+        && copyFile(
+               sourceClockDirectory + QStringLiteral("/manifest.json"),
+               clockdDestination + QStringLiteral("/manifest.json"),
+               error
+           )
+        && copyFile(
+               sourceClockDirectory + QStringLiteral("/settings.schema.json"),
+               clockdDestination + QStringLiteral("/settings.schema.json"),
                error
            );
 }

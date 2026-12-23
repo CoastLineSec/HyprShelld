@@ -104,6 +104,7 @@ private slots:
             first.catalog->componentIds(),
             QStringList({activeWindowId, audioId, bluetoothId,
                          QString::fromLatin1(HyprShelld::Components::calendardComponentId),
+                         QString::fromLatin1(HyprShelld::Components::clockdComponentId),
                          QString::fromLatin1(HyprShelld::Components::contactsdComponentId),
                          QString::fromLatin1(HyprShelld::Components::emaildComponentId),
                          QString::fromLatin1(HyprShelld::Components::filesComponentId),
@@ -186,10 +187,12 @@ private slots:
         );
     }
 
-    void missingProtectedStatusWidgetIsRejected_data()
+    void missingProtectedComponentIsRejected_data()
     {
         QTest::addColumn<QString>("id");
         QTest::addColumn<QString>("message");
+        QTest::newRow("clockd") << QString::fromLatin1(HyprShelld::Components::clockdComponentId)
+                                  << QStringLiteral("missing Clock application");
         QTest::newRow("bell") << QString::fromLatin1(HyprShelld::Components::notificationsComponentId)
                               << QStringLiteral("missing Notifications");
         QTest::newRow("network") << QString::fromLatin1(HyprShelld::Components::networkComponentId)
@@ -222,7 +225,7 @@ private slots:
                               << QStringLiteral("missing Microphone");
     }
 
-    void missingProtectedStatusWidgetIsRejected()
+    void missingProtectedComponentIsRejected()
     {
         QFETCH(QString, id);
         QFETCH(QString, message);

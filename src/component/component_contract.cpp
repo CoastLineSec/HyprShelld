@@ -393,6 +393,8 @@ void validateOptionalUrl(
         return notepaddComponentEntrypoint;
     if (manifest.id == QLatin1StringView(weatherdComponentId))
         return weatherdComponentEntrypoint;
+    if (manifest.id == QLatin1StringView(clockdComponentId))
+        return clockdComponentEntrypoint;
     return nullptr;
 }
 

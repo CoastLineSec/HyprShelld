@@ -32,6 +32,10 @@ inline constexpr auto weatherdId = "io.github.coastlinesec.hyprshelld.weatherd";
 inline constexpr auto weatherdBus = "org.hyprshelld.WeatherApp1";
 inline constexpr auto weatherdPath = "/org/hyprshelld/WeatherApp1";
 
+inline constexpr auto clockdId = "io.github.coastlinesec.hyprshelld.clockd";
+inline constexpr auto clockdBus = "org.hyprshelld.ClockApp1";
+inline constexpr auto clockdPath = "/org/hyprshelld/ClockApp1";
+
 enum class FirstPartyApplication {
     Calendard,
     Emaild,
@@ -39,6 +43,7 @@ enum class FirstPartyApplication {
     Files,
     Notepadd,
     Weather,
+    Clock,
 };
 
 enum class FirstPartyDisableProtocol {

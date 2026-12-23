@@ -1,0 +1,10 @@
+qt_add_executable(hyprshelld-clock main.cpp)
+qt_add_qml_module(hyprshelld-clock
+    URI HyprShelld.Clock
+    QML_FILES Main.qml ClockView.qml TimerPage.qml ClockDial.qml)
+target_link_libraries(hyprshelld-clock PRIVATE
+    Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2
+    hyprshelld-application-lifecycle hyprshelld-client hyprshelld-ui)
+file(RELATIVE_PATH clock_library_path "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_FULL_LIBDIR}")
+set_target_properties(hyprshelld-clock PROPERTIES INSTALL_RPATH "$ORIGIN/${clock_library_path}")
+install(TARGETS hyprshelld-clock RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")

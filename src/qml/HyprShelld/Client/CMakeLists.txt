@@ -86,6 +86,7 @@ qt_add_qml_module(
         scratch_pad_client.cpp
         scratch_pad_client.h
         weather_client.h weather_client.cpp
+        clock_client.h clock_client.cpp
         ${PROJECT_SOURCE_DIR}/src/configd/geoclue_client.h
         ${PROJECT_SOURCE_DIR}/src/configd/geoclue_client.cpp
         component_config_client.cpp
@@ -245,6 +246,7 @@ target_compile_definitions(
         HYPRCTL_EXECUTABLE="${HYPRCTL_EXECUTABLE}"
         HYPRSHELLD_SETTINGS_DESKTOP_ID="${HYPRSHELLD_SETTINGS_DESKTOP_ID}"
         WEATHER_INSTALL_DIR="${CMAKE_INSTALL_FULL_BINDIR}"
+        CLOCK_INSTALL_DIR="${CMAKE_INSTALL_FULL_BINDIR}"
         HYPRSHELLD_NOTEPADD_INSTALL_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-notepadd"
         HYPRSHELLD_HYPRPICKER_EXECUTABLE="${HYPRPICKER_EXECUTABLE}"
         HYPRSHELLD_CLIENT_BUILD_DIRECTORY="$<TARGET_FILE_DIR:hyprshelld-client>"

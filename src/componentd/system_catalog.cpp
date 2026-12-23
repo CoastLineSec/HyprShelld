@@ -448,6 +448,12 @@ CatalogLoadResult SystemCatalog::load(const QString &rootPath)
             QStringLiteral("System component catalog is missing Weather application"),
         };
     }
+    if (!catalog.entries_.contains(QString::fromLatin1(clockdComponentId))) {
+        return {
+            std::nullopt,
+            QStringLiteral("System component catalog is missing Clock application"),
+        };
+    }
 
     catalog.catalogDigest_ = deriveCatalogDigest(catalog.entries_);
     return {std::move(catalog), QString()};

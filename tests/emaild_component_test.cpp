@@ -21,6 +21,7 @@ const QString filesComponentId =
 const QString filesDesktopId =
     QString::fromLatin1(Searchd::filesDesktopId);
 const QString weatherdComponentId = QString::fromLatin1(Components::weatherdComponentId);
+const QString clockdComponentId = QString::fromLatin1(Components::clockdComponentId);
 const QString notepaddComponentId =
     QString::fromLatin1(Components::notepaddComponentId);
 const QString notepaddDesktopId =
@@ -130,6 +131,10 @@ public:
                 .name = QStringLiteral("Weather"),
             })),
             Searchd::GioApplicationEntry(Searchd::ApplicationRecord({
+                .desktopId = QString::fromLatin1(Searchd::clockdDesktopId),
+                .name = QStringLiteral("Clock"),
+            })),
+            Searchd::GioApplicationEntry(Searchd::ApplicationRecord({
                 .desktopId = notepaddDesktopId,
                 .name = QStringLiteral("Notepadd"),
             })),
@@ -173,7 +178,7 @@ class EmaildComponentTest final : public QObject {
 private slots:
     void protectedCatalogIsClosedAndExact()
     {
-        QCOMPARE(firstPartyApplications().size(), std::size_t{6});
+        QCOMPARE(firstPartyApplications().size(), std::size_t{7});
         const auto &descriptor = firstPartyApplicationDescriptor(
             FirstPartyApplication::Emaild
         );
@@ -311,6 +316,35 @@ private slots:
         const auto *entry = loaded.catalog->find(weatherdComponentId);
         QVERIFY(entry);
         QCOMPARE(entry->packageDigest, defaultState().components.value(weatherdComponentId).packageDigest);
+        auto nearby = entry->manifest;
+        QVERIFY(Components::validateCurrentHostSupport(nearby).isEmpty());
+        nearby.origin = Components::ComponentOrigin::User;
+        QVERIFY(!Components::validateCurrentHostSupport(nearby).isEmpty());
+        nearby.origin = Components::ComponentOrigin::System;
+        nearby.id = contactsComponentId;
+        QVERIFY(!Components::validateCurrentHostSupport(nearby).isEmpty());
+    }
+
+    void clockdHasOnlyItsProtectedApplicationEndpoint()
+    {
+        constexpr auto app = FirstPartyApplication::Clock;
+        const auto &descriptor = firstPartyApplicationDescriptor(app);
+        QCOMPARE(descriptor.componentId, Components::clockdComponentId);
+        QCOMPARE(descriptor.entrypoint, Components::clockdComponentEntrypoint);
+        QCOMPARE(descriptor.systemdUnit, "hyprshelld-clock.service");
+        QCOMPARE(descriptor.desktopId, Searchd::clockdDesktopId);
+        const auto endpoints = firstPartyApplicationDisableEndpoints(app);
+        QCOMPARE(endpoints.size(), std::size_t{1});
+        QCOMPARE(endpoints[0].bus, "org.hyprshelld.ClockApp1");
+        QCOMPARE(endpoints[0].path, "/org/hyprshelld/ClockApp1");
+        QCOMPARE(endpoints[0].disableProtocol, FirstPartyDisableProtocol::ApplicationBooleanV1);
+
+        const auto loaded = Components::SystemCatalog::load(
+            QFileInfo(componentDirectory()).absolutePath());
+        QVERIFY2(loaded.ok(), qPrintable(loaded.error));
+        const auto *entry = loaded.catalog->find(clockdComponentId);
+        QVERIFY(entry);
+        QCOMPARE(entry->packageDigest, defaultState().components.value(clockdComponentId).packageDigest);
         auto nearby = entry->manifest;
         QVERIFY(Components::validateCurrentHostSupport(nearby).isEmpty());
         nearby.origin = Components::ComponentOrigin::User;
@@ -458,6 +492,7 @@ private slots:
         QTest::newRow("Contactsd") << FirstPartyApplication::Contactsd;
         QTest::newRow("Files") << FirstPartyApplication::Files;
         QTest::newRow("Weather") << FirstPartyApplication::Weather;
+        QTest::newRow("Clock") << FirstPartyApplication::Clock;
         QTest::newRow("Notepadd") << FirstPartyApplication::Notepadd;
     }
 
@@ -530,6 +565,7 @@ private slots:
         QTest::newRow("Contactsd") << contactsComponentId;
         QTest::newRow("Files") << filesComponentId;
         QTest::newRow("Weather") << weatherdComponentId;
+        QTest::newRow("Clock") << clockdComponentId;
         QTest::newRow("Notepadd") << notepaddComponentId;
     }
 

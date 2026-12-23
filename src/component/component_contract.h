@@ -72,6 +72,9 @@ inline constexpr auto notepaddComponentEntrypoint = "hyprshelld-notepadd";
 inline constexpr auto weatherdComponentId =
     "io.github.coastlinesec.hyprshelld.weatherd";
 inline constexpr auto weatherdComponentEntrypoint = "hyprshelld-weather";
+inline constexpr auto clockdComponentId =
+    "io.github.coastlinesec.hyprshelld.clockd";
+inline constexpr auto clockdComponentEntrypoint = "hyprshelld-clock";
 inline constexpr auto emaildComponentId =
     "io.github.coastlinesec.hyprshelld.emaild";
 inline constexpr auto emaildComponentEntrypoint = "hyprshelld-email";

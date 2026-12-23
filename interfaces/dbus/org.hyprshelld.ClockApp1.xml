@@ -1,0 +1,7 @@
+<node name="/org/hyprshelld/ClockApp1">
+  <interface name="org.hyprshelld.ClockApp1">
+    <method name="Activate"/>
+    <method name="PrepareDisable"><arg name="ready" type="b" direction="out"/></method>
+    <method name="CancelDisable"/>
+  </interface>
+</node>

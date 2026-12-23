@@ -44,6 +44,8 @@ set(
     hyprshelld-notepadd.service.in
     hyprshelld-weather.service.in
     hyprshelld-weatherd.service.in
+    hyprshelld-clock.service.in
+    hyprshelld-clockd.service.in
     hyprshelld-filesd.timer
     hyprshelld-filesd.service.in
     hyprshelld-notificationd.service.in
@@ -152,6 +154,8 @@ configure_file(dbus/org.hyprshelld.Contacts1.service.in
     "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Contacts1.service" @ONLY)
 configure_file(dbus/org.hyprshelld.Weather1.service.in
     "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Weather1.service" @ONLY)
+configure_file(dbus/org.hyprshelld.Clock1.service.in
+    "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Clock1.service" @ONLY)
 
 install(
     FILES
@@ -159,6 +163,7 @@ install(
         "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Email1.service"
         "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Contacts1.service"
         "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Weather1.service"
+        "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Clock1.service"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/dbus-1/services"
 )
 
@@ -238,6 +243,8 @@ install(
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Notepadd1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.WeatherApp1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Weather1.xml"
+        "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.ClockApp1.xml"
+        "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Clock1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Files1.xml"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/dbus"
 )
@@ -407,6 +414,15 @@ install(FILES
     components/io.github.coastlinesec.hyprshelld.weatherd/manifest.json
     components/io.github.coastlinesec.hyprshelld.weatherd/settings.schema.json
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.weatherd")
+
+configure_file(applications/hyprshelld-clock.desktop.in
+    "${CMAKE_CURRENT_BINARY_DIR}/io.github.CoastLineSec.HyprShelld.Clock.desktop" @ONLY)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/io.github.CoastLineSec.HyprShelld.Clock.desktop"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
+install(FILES
+    components/io.github.coastlinesec.hyprshelld.clockd/manifest.json
+    components/io.github.coastlinesec.hyprshelld.clockd/settings.schema.json
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.clockd")
 
 install(
     FILES "${CMAKE_CURRENT_SOURCE_DIR}/mime/org.hyprshelld.component.xml"

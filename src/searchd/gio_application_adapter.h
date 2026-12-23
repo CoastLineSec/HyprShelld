@@ -26,6 +26,8 @@ inline constexpr auto notepaddDesktopId =
     "io.github.CoastLineSec.HyprShelld.Notepadd.desktop";
 inline constexpr auto weatherdDesktopId =
     "io.github.CoastLineSec.HyprShelld.Weather.desktop";
+inline constexpr auto clockdDesktopId =
+    "io.github.CoastLineSec.HyprShelld.Clock.desktop";
 
 // An immutable GIO catalog entry. Its native handle is intentionally opaque:
 // callers can inspect typed launcher data but cannot obtain an Exec line or a

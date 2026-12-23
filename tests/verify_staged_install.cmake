@@ -157,10 +157,12 @@ set(required_files
     "${bin_root}/hyprshelld-files"
     "${bin_root}/hyprshelld-notepadd"
     "${bin_root}/hyprshelld-weather"
+    "${bin_root}/hyprshelld-clock"
     "${bin_root}/hyprshelld-filesd"
     "${bin_root}/hyprshelld-emaild"
     "${bin_root}/hyprshelld-contactsd"
     "${bin_root}/hyprshelld-weatherd"
+    "${bin_root}/hyprshelld-clockd"
     "${bin_root}/hyprshelld-colors"
     "${bin_root}/hyprshelld-settings"
     "${bin_root}/hyprshelld-lock"
@@ -275,11 +277,13 @@ set(required_files
     "${systemd_root}/hyprshelld-files.service"
     "${systemd_root}/hyprshelld-notepadd.service"
     "${systemd_root}/hyprshelld-weather.service"
+    "${systemd_root}/hyprshelld-clock.service"
     "${systemd_root}/hyprshelld-filesd.timer"
     "${systemd_root}/hyprshelld-filesd.service"
     "${systemd_root}/hyprshelld-emaild.service"
     "${systemd_root}/hyprshelld-contactsd.service"
     "${systemd_root}/hyprshelld-weatherd.service"
+    "${systemd_root}/hyprshelld-clockd.service"
     "${systemd_root}/hyprshelld-notificationd.service"
     "${systemd_root}/hyprshelld-bard.service"
     "${systemd_root}/hyprshelld-launcherd.service"
@@ -293,6 +297,7 @@ set(required_files
     "${data_root}/dbus-1/services/org.hyprshelld.Email1.service"
     "${data_root}/dbus-1/services/org.hyprshelld.Contacts1.service"
     "${data_root}/dbus-1/services/org.hyprshelld.Weather1.service"
+    "${data_root}/dbus-1/services/org.hyprshelld.Clock1.service"
     "${data_root}/applications/${SETTINGS_DESKTOP_ID}.desktop"
     "${data_root}/applications/io.github.CoastLineSec.HyprShelld.Calendard.desktop"
     "${data_root}/applications/io.github.CoastLineSec.HyprShelld.Email.desktop"
@@ -300,6 +305,7 @@ set(required_files
     "${data_root}/applications/io.github.CoastLineSec.HyprShelld.Files.desktop"
     "${data_root}/applications/io.github.CoastLineSec.HyprShelld.Notepadd.desktop"
     "${data_root}/applications/io.github.CoastLineSec.HyprShelld.Weather.desktop"
+    "${data_root}/applications/io.github.CoastLineSec.HyprShelld.Clock.desktop"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.calendard/manifest.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.calendard/settings.schema.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.emaild/manifest.json"
@@ -307,11 +313,13 @@ set(required_files
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.files/manifest.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.notepadd/manifest.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.weatherd/manifest.json"
+    "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.clockd/manifest.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.emaild/settings.schema.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.contactsd/settings.schema.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.files/settings.schema.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.notepadd/settings.schema.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.weatherd/settings.schema.json"
+    "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.clockd/settings.schema.json"
     "${data_root}/mime/packages/org.hyprshelld.component.xml"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.launcher/manifest.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.notifications/manifest.json"
@@ -363,10 +371,12 @@ set(required_files
     "${data_root}/hyprshelld/dbus/org.hyprshelld.Accounts.Contacts1.xml"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.Contacts1.xml"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.Weather1.xml"
+    "${data_root}/hyprshelld/dbus/org.hyprshelld.Clock1.xml"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.ContactsApp1.xml"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.FilesApp1.xml"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.Notepadd1.xml"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.WeatherApp1.xml"
+    "${data_root}/hyprshelld/dbus/org.hyprshelld.ClockApp1.xml"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.Files1.xml"
     "${data_root}/hyprshelld/hyprland/action-catalog-v1.json"
     "${data_root}/hyprshelld/hyprland/action-catalog-v2.json"
@@ -767,6 +777,25 @@ file(GET_RUNTIME_DEPENDENCIES
     UNRESOLVED_DEPENDENCIES_VAR weather_unresolved_dependencies)
 if(weather_unresolved_dependencies)
     message(FATAL_ERROR "Unresolved Weather dependencies. ${weather_unresolved_dependencies}")
+endif()
+
+set(clock_desktop_file "${data_root}/applications/io.github.CoastLineSec.HyprShelld.Clock.desktop")
+execute_process(COMMAND "${DESKTOP_FILE_VALIDATE}" "${clock_desktop_file}"
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0)
+    message(FATAL_ERROR "The staged Clock desktop entry is invalid. ${output} ${error}")
+endif()
+execute_process(COMMAND "${bin_root}/hyprshelld-clock" --help
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0 OR NOT output MATCHES "Usage: hyprshelld-clock")
+    message(FATAL_ERROR "The staged Clock help command failed. ${output} ${error}")
+endif()
+file(GET_RUNTIME_DEPENDENCIES
+    EXECUTABLES "${bin_root}/hyprshelld-clock" "${bin_root}/hyprshelld-clockd"
+    RESOLVED_DEPENDENCIES_VAR clock_resolved_dependencies
+    UNRESOLVED_DEPENDENCIES_VAR clock_unresolved_dependencies)
+if(clock_unresolved_dependencies)
+    message(FATAL_ERROR "Unresolved Clock dependencies. ${clock_unresolved_dependencies}")
 endif()
 
 set(notepadd_desktop_file
