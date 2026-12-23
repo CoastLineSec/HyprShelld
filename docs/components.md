@@ -56,6 +56,8 @@ Applications**, turn **Files** on or off without changing the default file
 manager or your documents. Finish or cancel active transfers before disabling
 Files. Closing the window lets accepted transfers continue in the background.
 
+[Weather](weather.md) shares a forecast between the application and bar widgets. Enable Weather under Shell Applications and choose **Weather settings…** to select a place.
+
 [Notepadd](notepadd.md) opens text documents on demand. Save or discard
 changes and close any open dialogs before disabling it. Your files and
 preferred text editor stay unchanged. Other applications may still list

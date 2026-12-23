@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "settings": [
+    {
+      "key": "display",
+      "scope": "instance",
+      "type": "enum",
+      "label": "Bar display",
+      "description": "Choose the temperature beside the weather icon. A dash means the reading is unavailable.",
+      "group": "appearance",
+      "order": 10,
+      "default": "temperature",
+      "options": [
+        {"value": "icon", "label": "Icon only"},
+        {"value": "temperature", "label": "Temperature"},
+        {"value": "feels", "label": "Feels like"}
+      ]
+    },
+    {
+      "key": "showUnit",
+      "scope": "instance",
+      "type": "boolean",
+      "label": "Show temperature unit",
+      "description": "Show °C or °F using the units selected in Weather.",
+      "group": "appearance",
+      "order": 20,
+      "default": false
+    },
+    {
+      "key": "layout",
+      "scope": "instance",
+      "type": "enum",
+      "label": "Layout",
+      "description": "Arrange the icon and value side by side or on separate lines.",
+      "group": "appearance",
+      "order": 30,
+      "default": "inline",
+      "options": [
+        {"value": "inline", "label": "Side by side"},
+        {"value": "stacked", "label": "Stacked"}
+      ]
+    },
+    {
+      "key": "order",
+      "scope": "instance",
+      "type": "enum",
+      "label": "Order",
+      "description": "Choose which part appears first.",
+      "group": "appearance",
+      "order": 40,
+      "default": "icon-first",
+      "options": [
+        {"value": "icon-first", "label": "Icon first"},
+        {"value": "value-first", "label": "Value first"}
+      ]
+    },
+    {
+      "key": "stackAlignment",
+      "scope": "instance",
+      "type": "enum",
+      "label": "Stack alignment",
+      "description": "Align stacked items within the width of this widget.",
+      "group": "appearance",
+      "order": 45,
+      "default": "center",
+      "options": [
+        {"value": "left", "label": "Left"},
+        {"value": "center", "label": "Center"},
+        {"value": "right", "label": "Right"}
+      ],
+      "visibleWhen": {"key": "layout", "equals": "stacked"}
+    },
+    {
+      "key": "emphasis",
+      "scope": "instance",
+      "type": "enum",
+      "label": "Emphasis",
+      "description": "Choose the relative sizes of the icon and value.",
+      "group": "appearance",
+      "order": 50,
+      "default": "equal",
+      "options": [
+        {"value": "equal", "label": "Equal size"},
+        {"value": "icon", "label": "Larger icon"},
+        {"value": "value", "label": "Larger value"}
+      ]
+    }
+  ]
+}

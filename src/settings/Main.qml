@@ -2929,6 +2929,7 @@ ApplicationWindow {
                 ComponentsPage {
                     id: componentsPage
                     onFilesRequested: root.currentPage = "files"
+                    onWeatherRequested: WeatherClient.openSettings()
                     objectName: "componentsPage"
                     mapSettings: ConfigClient
                     managerAvailable: ComponentManagerClient.available

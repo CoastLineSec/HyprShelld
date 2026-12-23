@@ -1,0 +1,223 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Controls
+import QtTest
+import HyprShelld.UI
+import "../../src/weather" as Weather
+
+TestCase {
+    id: test
+    name: "WeatherApplication"
+    when: windowShown
+
+    readonly property var city: ({id: "fl", label: "Orlando, Florida", zone: "America/New_York", lat: 28.5, lon: -81.4})
+    function forecast() {
+        const hours = [];
+        for (let i = 0; i < 30; ++i) {
+            const hour = (i + 14) % 24;
+            hours.push({
+                date: i < 10 ? "2026-07-12" : "2026-07-13", timeLabel: (hour < 10 ? "0" : "") + hour + ":00",
+                time: 1783879200 + i * 3600, temp: 29 - i / 2, feels: 32 - i / 2, humidity: 68,
+                interval: i === 22 ? 6 : 1, wind: 18, direction: 100, gust: 31, dew: 18,
+                pressure: 1018, precip: i === 3 ? 5 : 0, probability: i === 3 ? 76 : 0, isDay: hour < 20 && hour > 5,
+                icon: i === 3 ? "rain" : "partly-cloudy", condition: i === 3 ? "Showers" : "Partly cloudy"
+            });
+        }
+        return {configured: true, provider: "met", units: "metric", paused: false, stale: false,
+            place: city, current: hours[0], hourly: hours, updatedLabel: "14:00",
+            daily: [{date: "2026-07-12", high: 31, low: 18, partial: true}, {date: "2026-07-13", high: 24, low: 15}]};
+    }
+
+    Component {
+        id: application
+        ApplicationWindow {
+            width: 920
+            height: 650
+            visible: true
+            color: ShellTheme.canvas
+            palette: ShellPalette {}
+            property alias app: app
+            property alias service: weather
+            QtObject {
+                id: weather
+                property var state: test.forecast()
+                property bool busy: false
+                property bool available: true
+                property string error: ""
+                property int refreshes: 0
+                property int credits: 0
+                property var writes: []
+                signal configurationFinished(bool ok)
+                function refresh() { ++refreshes; }
+                function setPaused(value) { state = Object.assign({}, state, {paused: value}); }
+                function openSource() { ++credits; }
+                function forget() { state = {configured: false}; }
+                function search(term) { return term === "or" ? [test.city] : []; }
+                function place(lat, lon) { return {label: "Custom place", lat, lon, zone: "UTC"}; }
+                function configure(place, provider, units) { writes.push({place, provider, units}); }
+            }
+            Weather.WeatherView {
+                id: app
+                anchors.fill: parent
+                weather: weather
+            }
+        }
+    }
+
+    function open(properties = {}) {
+        const win = createTemporaryObject(application, null, properties);
+        verify(win);
+        win.requestActivate();
+        tryCompare(win, "active", true);
+        waitForRendering(win.app);
+        return win;
+    }
+
+    function item(win, suffix) {
+        const result = findChild(win.app, "weather" + suffix);
+        verify(result, suffix);
+        return result;
+    }
+
+    function test_liveAndSelectedHour() {
+        const win = open();
+        compare(item(win, "Temperature").text, WeatherFormat.temperature(29, "metric", true));
+        compare(item(win, "Hours").count, 23);
+        compare(item(win, "Precipitation").value, WeatherFormat.percent(0));
+        mouseClick(item(win, "Hour3"));
+        compare(win.app.selected, 3);
+        compare(item(win, "Condition").text, "Showers");
+        compare(item(win, "Precipitation").value, WeatherFormat.percent(76));
+        keyClick(Qt.Key_Right);
+        compare(win.app.selected, 4);
+        keyClick(Qt.Key_End);
+        compare(win.app.selected, 22);
+        verify(item(win, "Range").text.includes(WeatherFormat.temperature(24, "metric")));
+        keyClick(Qt.Key_Escape);
+        compare(win.app.requestedHour, 0);
+        win.app.requestedHour = win.service.state.hourly[3].time;
+        tryCompare(win.app, "selected", 3);
+        mouseClick(item(win, "Now"));
+        compare(win.app.selected, -1);
+        mouseClick(item(win, "Source"));
+        compare(win.service.credits, 1);
+    }
+
+    function test_unavailableAndStale() {
+        const win = open();
+        mouseClick(item(win, "Refresh"));
+        compare(win.service.refreshes, 1);
+        win.service.busy = true;
+        verify(!item(win, "Refresh").enabled);
+        win.service.busy = false;
+        win.service.error = "<b>Connection failed</b>";
+        win.service.state = Object.assign({}, win.service.state, {stale: true, current: {temp: 0}});
+        verify(item(win, "Notice").text.includes(win.service.error));
+        compare(item(win, "Notice").textFormat, Text.PlainText);
+        compare(item(win, "Humidity").value, WeatherFormat.unknown);
+        compare(item(win, "Wind").value, WeatherFormat.unknown);
+        win.service.available = false;
+        win.service.state = {};
+        verify(!item(win, "Conditions").visible);
+        verify(!win.app.setup);
+        win.service.available = true;
+        tryVerify(() => win.app.setup);
+    }
+
+    function test_setupAndSaveFailure() {
+        const win = open();
+        win.service.state = {configured: false};
+        const query = item(win, "City");
+        verify(!item(win, "Apply").enabled);
+        query.forceActiveFocus();
+        keyClick(Qt.Key_O);
+        keyClick(Qt.Key_R);
+        compare(item(win, "Matches").count, 1);
+        keyClick(Qt.Key_Return);
+        compare(item(win, "Chosen").text, city.label);
+        item(win, "Provider").select(1);
+        item(win, "Units").select(1);
+        verify(item(win, "Disclosure").text.includes("Open-Meteo"));
+        compare(win.service.writes.length, 0);
+        mouseClick(item(win, "Apply"));
+        compare(win.service.writes.length, 1);
+        compare(win.service.writes[0].place.id, "fl");
+        compare(win.service.writes[0].provider, "openmeteo");
+        compare(win.service.writes[0].units, "imperial");
+        verify(!item(win, "Apply").enabled);
+        win.service.configurationFinished(false);
+        verify(item(win, "Problem").visible);
+        verify(item(win, "Apply").enabled);
+        compare(item(win, "Chosen").text, city.label);
+    }
+
+    function test_settingsBeforeFirstSnapshot() {
+        const win = open();
+        win.service.available = false;
+        win.service.state = {};
+        win.app.settingsOpen = true;
+        verify(!item(win, "Apply").enabled);
+        win.service.state = {configured: false, provider: "met", units: "imperial"};
+        win.service.available = true;
+        compare(item(win, "Units").currentIndex, 1);
+        win.service.state = forecast();
+        compare(item(win, "Chosen").text, city.label);
+        verify(item(win, "Apply").enabled);
+        item(win, "Latitude").text = "10";
+        win.service.state = Object.assign({}, forecast(), {stale: true});
+        compare(item(win, "Latitude").text, "10");
+    }
+
+    function test_manualPauseAndForget() {
+        const win = open();
+        mouseClick(item(win, "Settings"));
+        const apply = item(win, "Apply");
+        item(win, "LocationMode").select(1);
+        verify(!apply.enabled);
+        item(win, "Latitude").text = "91";
+        item(win, "Longitude").text = "-81.5";
+        verify(!apply.enabled);
+        item(win, "Latitude").text = "28,5";
+        verify(apply.enabled);
+        mouseClick(apply);
+        compare(win.service.writes[0].place.lat, 28.5);
+        compare(win.service.writes[0].place.lon, -81.5);
+        win.service.configurationFinished(true);
+        verify(!win.app.settingsOpen);
+        mouseClick(item(win, "Settings"));
+        mouseClick(item(win, "Pause"));
+        verify(win.service.state.paused);
+        mouseClick(item(win, "Forget"));
+        mouseClick(item(win, "Cancel"));
+        verify(win.service.state.configured);
+        mouseClick(item(win, "Forget"));
+        mouseClick(item(win, "Apply"));
+        verify(!win.service.state.configured);
+        verify(!item(win, "Apply").enabled);
+    }
+
+    function test_layout_data() {
+        return ["fluid", "structured", "precise", "simple"].map(tag => ({tag}));
+    }
+    function test_layout(data) {
+        ShellTheme.appearanceProvider = {controlStyle: data.tag, appearanceMode: "light",
+            appearanceAutomationSource: "desktop", scheduledAppearanceMode: ""};
+        ControlMetrics.active = true;
+        const win = open({width: 380, height: 390});
+        for (const width of [380, 572, 680, 1024]) {
+            win.width = width;
+            waitForRendering(win.app);
+            for (const suffix of ["Conditions", "Temperature", "Precipitation", "Hourly", "Refresh", "Settings"]) {
+                const control = item(win, suffix);
+                const pos = control.mapToItem(win.app, 0, 0);
+                verify(pos.x >= 0 && pos.x + control.width <= win.width, data.tag + suffix);
+            }
+        }
+    }
+
+    function cleanup() {
+        ShellTheme.appearanceProvider = null;
+        ControlMetrics.active = false;
+    }
+}

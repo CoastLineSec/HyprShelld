@@ -1,0 +1,359 @@
+#include "weatherd/engine.h"
+#include "weatherd/places.h"
+#include "weatherd/protocol.h"
+
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QNetworkReply>
+#include <QTemporaryDir>
+#include <QTest>
+
+#include <cstring>
+
+namespace {
+
+using namespace HyprShelld::Weather;
+using HyprShelld::SyncConditions;
+
+const SyncConditions online{.online = true, .meteringKnown = true, .powerKnown = true};
+const QVariantMap refresh{{"action", "refresh"}};
+const QVariantMap forget{{"action", "forget"}};
+const QByteArray modified("Wed, 23 Dec 2020 01:15:08 GMT");
+
+QVariantMap configure(double lat = 28.5, QString units = "metric", QString provider = "met")
+{
+    return {{"action", "configure"}, {"place", coordinates(lat, -81.3)},
+            {"units", units}, {"provider", provider}};
+}
+
+QByteArray forecast(double temp = 23)
+{
+    const auto now = QDateTime::currentDateTimeUtc();
+    const auto start = QDateTime(now.date(), QTime(now.time().hour(), 0), QTimeZone::UTC);
+    QJsonArray rows;
+    for (int i = 0; i < 26; ++i) {
+        const QJsonObject instant{{"details", QJsonObject{{"air_temperature", temp}}}};
+        const QJsonObject period{{"summary", QJsonObject{{"symbol_code", "fair_day"}}}};
+        rows.append(QJsonObject{{"time", start.addSecs(i * 3600).toString(Qt::ISODate)},
+                                {"data", QJsonObject{{"instant", instant}, {"next_1_hours", period}}}});
+    }
+    return QJsonDocument(QJsonObject{{"properties", QJsonObject{{"timeseries", rows}}}}).toJson();
+}
+
+// Keep completion under test control even after cancellation. A queued
+// result can arrive after the next city's request is already in flight.
+class Reply final : public QNetworkReply {
+public:
+    Reply(const QNetworkRequest &request, QObject *parent) : QNetworkReply(parent)
+    {
+        setRequest(request);
+        setUrl(request.url());
+        open(ReadOnly | Unbuffered);
+    }
+
+    void complete(int status, const QByteArray &body = {}, NetworkError error = NoError)
+    {
+        setAttribute(QNetworkRequest::HttpStatusCodeAttribute, status);
+        if (error != NoError)
+            setError(error, "private diagnostic");
+        setRawHeader("Last-Modified", modified);
+        if (status == 429)
+            setRawHeader("Retry-After", "1800");
+        bytes = body;
+        emit readyRead();
+        if (aborted)
+            setError(OperationCanceledError, "cancelled");
+        setFinished(true);
+        emit finished();
+    }
+
+    void abort() override { aborted = true; }
+    bool aborted = false;
+    qint64 bytesAvailable() const override { return bytes.size() + QIODevice::bytesAvailable(); }
+
+private:
+    qint64 readData(char *target, qint64 limit) override
+    {
+        const auto count = qMin(limit, bytes.size());
+        if (count <= 0)
+            return -1;
+        std::memcpy(target, bytes.constData(), size_t(count));
+        bytes.remove(0, count);
+        return count;
+    }
+    QByteArray bytes;
+};
+
+class Network final : public QNetworkAccessManager {
+public:
+    QList<Reply *> requests;
+private:
+    QNetworkReply *createRequest(Operation, const QNetworkRequest &request, QIODevice *) override
+    {
+        auto *reply = new Reply(request, this);
+        requests.append(reply);
+        return reply;
+    }
+};
+
+QVariantMap state(const Engine &engine)
+{
+    return engine.snapshot().value("state").toMap();
+}
+
+QVariantMap current(const Engine &engine)
+{
+    return state(engine).value("current").toMap();
+}
+
+QVariantMap readObject(const QString &path)
+{
+    QFile file(path);
+    return file.open(QFile::ReadOnly) ? QJsonDocument::fromJson(file.readAll()).object().toVariantMap()
+                                      : QVariantMap{};
+}
+
+void writeObject(const QString &path, const QVariantMap &data)
+{
+    QFile file(path);
+    QVERIFY(file.open(QFile::WriteOnly | QFile::Truncate));
+    const auto body = encode(data);
+    QCOMPARE(file.write(body), body.size());
+}
+
+class WeatherServiceTest final : public QObject {
+    Q_OBJECT
+private slots:
+    void onlyRequestsSelectedPlace()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Network network;
+        Engine engine(dir.path(), network);
+        engine.setConditions(online);
+        QCOMPARE(engine.request(configure()).value("ok"), false);
+        engine.setAllowed(true);
+        engine.tick();
+        engine.request(refresh);
+        QCOMPARE(state(engine).value("configured"), false);
+        QCOMPARE(engine.request(configure(100)).value("ok"), false);
+        QCOMPARE(engine.request(configure(30, "unknown")).value("ok"), false);
+        QCOMPARE(engine.request(configure(30, "metric", "other")).value("ok"), false);
+        QVERIFY(network.requests.isEmpty());
+
+        QCOMPARE(engine.request(configure()).value("ok"), true);
+        QCOMPARE(network.requests.size(), 1);
+        const auto request = network.requests.first()->request();
+        QCOMPARE(request.url().toString(), "https://api.met.no/weatherapi/locationforecast/2.0/complete?lat=28.5000&lon=-81.3000");
+        QVERIFY(request.rawHeader("User-Agent").contains("HyprShelld"));
+        QCOMPARE(request.attribute(QNetworkRequest::RedirectPolicyAttribute).toInt(),
+                 int(QNetworkRequest::ManualRedirectPolicy));
+        QVERIFY(!request.hasRawHeader("Authorization"));
+        QVERIFY(!request.hasRawHeader("Cookie"));
+        for (int i = 0; i < 10; ++i) {
+            engine.tick();
+            QCOMPARE(engine.request(refresh).value("busy"), true);
+        }
+        QCOMPARE(network.requests.size(), 1);
+        network.requests.first()->complete(200, forecast());
+        QCOMPARE(current(engine).value("temp"), 23.);
+        QVERIFY(!current(engine).value("timeLabel").toString().isEmpty());
+        QVERIFY(state(engine).value("hourly").toList().size() >= 24);
+        QCOMPARE(state(engine).value("stale"), false);
+        QCOMPARE(engine.request(configure(28.5, "imperial")).value("ok"), true);
+        QCOMPARE(state(engine).value("units"), "imperial");
+        engine.request(refresh);
+        QCOMPARE(network.requests.size(), 1);
+        engine.setAllowed(false);
+        QVERIFY(state(engine).isEmpty());
+    }
+
+    void changedCityCancelsOldResults()
+    {
+        QTemporaryDir dir;
+        Network network;
+        Engine engine(dir.path(), network);
+        engine.setConditions(online);
+        engine.setAllowed(true);
+        engine.request(configure());
+        engine.request(configure(44));
+        QCOMPARE(network.requests.size(), 2);
+        QVERIFY(network.requests.first()->aborted);
+        network.requests.first()->complete(200, forecast(-20));
+        QCOMPARE(engine.snapshot().value("busy"), true);
+        QVERIFY(engine.snapshot().value("error").toString().isEmpty());
+        QVERIFY(current(engine).isEmpty());
+        network.requests.last()->complete(200, forecast(31));
+        QCOMPARE(current(engine).value("temp"), 31.);
+        QCOMPARE(state(engine).value("place").toMap(), coordinates(44, -81.3));
+        engine.request(configure(44, "metric", "openmeteo"));
+        QCOMPARE(network.requests.size(), 3);
+        QVERIFY(current(engine).isEmpty());
+        QCOMPARE(network.requests.last()->url().host(), "api.open-meteo.com");
+        engine.request(forget);
+        QVERIFY(network.requests.last()->aborted);
+        network.requests.last()->complete(200, forecast());
+        QCOMPARE(state(engine).value("configured"), false);
+        QVERIFY(current(engine).isEmpty());
+        QVERIFY(readObject(dir.filePath("settings.json")).isEmpty());
+        QVERIFY(!QFileInfo::exists(dir.filePath("forecast.json")));
+    }
+
+    void sleepPauseAndPowerRestrictions()
+    {
+        QTemporaryDir dir;
+        Network network;
+        Engine engine(dir.path(), network);
+        engine.setConditions(online);
+        engine.setAllowed(true);
+        engine.request(configure());
+        QCOMPARE(network.requests.size(), 1);
+        engine.setConditions({.sleeping = true});
+        QVERIFY(network.requests.last()->aborted);
+        network.requests.last()->complete(200, forecast());
+        engine.request(refresh);
+        auto restricted = online;
+        restricted.online = false;
+        engine.setConditions(restricted);
+        restricted = online;
+        restricted.metered = true;
+        engine.setConditions(restricted);
+        restricted = online;
+        restricted.powerSaver = true;
+        engine.setConditions(restricted);
+        restricted = online;
+        restricted.lowBattery = true;
+        engine.setConditions(restricted);
+        QCOMPARE(network.requests.size(), 1);
+        engine.setConditions(online);
+        QCOMPARE(network.requests.size(), 2);
+        engine.request({{"action", "pause"}, {"paused", true}});
+        QVERIFY(network.requests.last()->aborted);
+        network.requests.last()->complete(200, forecast());
+        engine.request(refresh);
+        engine.tick();
+        QCOMPARE(network.requests.size(), 2);
+        QCOMPARE(state(engine).value("paused"), true);
+        engine.request({{"action", "pause"}, {"paused", false}});
+        QCOMPARE(network.requests.size(), 3);
+        engine.setAllowed(false);
+        QVERIFY(network.requests.last()->aborted);
+        network.requests.last()->complete(200, forecast());
+        QVERIFY(state(engine).isEmpty());
+    }
+
+    void ignoresRedirectedStorage()
+    {
+        QTemporaryDir dir, other;
+        Network network;
+        const auto foreign = other.filePath("settings.json");
+        const auto original = configure();
+        writeObject(foreign, original);
+        const auto persisted = readObject(foreign);
+        QVERIFY(QFile::link(foreign, dir.filePath("settings.json")));
+        QVERIFY(QFile::link(other.path(), dir.filePath("alias")));
+        for (const auto &location : {dir.path(), dir.filePath("alias")}) {
+            Engine engine(location, network);
+            engine.setConditions(online);
+            engine.setAllowed(true);
+            QCOMPARE(state(engine).value("configured"), false);
+            QCOMPARE(engine.request(configure(44)).value("ok"), false);
+            QCOMPARE(readObject(foreign), persisted);
+            QVERIFY(network.requests.isEmpty());
+        }
+    }
+
+    void privateCacheAndRefreshCadence()
+    {
+        QTemporaryDir dir;
+        Network network;
+        const auto path = dir.filePath("forecast.json");
+        {
+            Engine engine(dir.path(), network);
+            engine.setConditions(online);
+            engine.setAllowed(true);
+            engine.request(configure());
+            QCOMPARE(network.requests.size(), 1);
+            network.requests.first()->complete(200, forecast());
+        }
+        for (const auto &name : {path, dir.filePath("settings.json")}) {
+            QVERIFY(QFileInfo::exists(name));
+            const auto flags = QFile::permissions(name);
+            QVERIFY(!flags.testAnyFlags(QFile::ReadGroup | QFile::WriteGroup
+                                        | QFile::ReadOther | QFile::WriteOther));
+        }
+        auto cache = readObject(path);
+        QVERIFY(cache.value("next").toLongLong() - cache.value("updated").toLongLong() >= 10800);
+        {
+            Engine engine(dir.path(), network);
+            engine.setConditions(online);
+            engine.setAllowed(true);
+            QCOMPARE(current(engine).value("temp"), 23.);
+            engine.request(refresh);
+            QCOMPARE(network.requests.size(), 1);
+        }
+        cache["updated"] = QDateTime::currentSecsSinceEpoch() - 15000;
+        cache["next"] = QDateTime::currentSecsSinceEpoch() - 1;
+        writeObject(path, cache);
+        {
+            Engine engine(dir.path(), network);
+            engine.setConditions(online);
+            engine.setAllowed(true);
+            QCOMPARE(state(engine).value("stale"), true);
+            QCOMPARE(network.requests.size(), 2);
+            QCOMPARE(network.requests.last()->request().rawHeader("If-Modified-Since"), modified);
+            network.requests.last()->complete(304);
+            QCOMPARE(current(engine).value("temp"), 23.);
+            QCOMPARE(state(engine).value("stale"), false);
+        }
+        cache["key"] = "different-location";
+        writeObject(path, cache);
+        Engine engine(dir.path(), network);
+        engine.setConditions(online);
+        engine.setAllowed(true);
+        QVERIFY(current(engine).isEmpty());
+        QCOMPARE(network.requests.size(), 3);
+        QVERIFY(!network.requests.last()->request().hasRawHeader("If-Modified-Since"));
+    }
+
+    void rejectsFailedUpdates_data()
+    {
+        QTest::addColumn<int>("status");
+        QTest::addColumn<QByteArray>("bytes");
+        QTest::newRow("offline") << 0 << QByteArray{};
+        QTest::newRow("malformed") << 200 << QByteArray("{");
+        QTest::newRow("oversized") << 200 << QByteArray(2 * 1024 * 1024 + 1, 'x');
+        QTest::newRow("redirect") << 302 << forecast();
+        QTest::newRow("quota") << 429 << forecast();
+    }
+
+    void rejectsFailedUpdates()
+    {
+        QFETCH(int, status);
+        QFETCH(QByteArray, bytes);
+        QTemporaryDir dir;
+        Network network;
+        Engine engine(dir.path(), network);
+        engine.setConditions(online);
+        engine.setAllowed(true);
+        engine.request(configure());
+        QCOMPARE(network.requests.size(), 1);
+        auto *reply = network.requests.last();
+        reply->complete(status, bytes, status ? QNetworkReply::NoError : QNetworkReply::HostNotFoundError);
+        if (bytes.size() > 2 * 1024 * 1024)
+            QVERIFY(reply->aborted);
+        QVERIFY(current(engine).isEmpty());
+        QVERIFY(!engine.snapshot().value("error").toString().isEmpty());
+        QVERIFY(!encode(engine.snapshot()).contains("private diagnostic"));
+        engine.request(refresh);
+        engine.tick();
+        QCOMPARE(network.requests.size(), 1);
+        QVERIFY(!QFileInfo::exists(dir.filePath("forecast.json")));
+    }
+};
+
+} // namespace
+
+QTEST_GUILESS_MAIN(WeatherServiceTest)
+#include "weather_service_test.moc"

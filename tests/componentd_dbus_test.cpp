@@ -346,7 +346,9 @@ private slots:
                          QString::fromLatin1(HyprShelld::Components::powerComponentId),
                          QString::fromLatin1(HyprShelld::Components::scratchPadComponentId),
                          QString::fromLatin1(HyprShelld::Components::systemMonitorComponentId),
-                         QString::fromLatin1(HyprShelld::Components::systemTrayComponentId), timeId, id})
+                         QString::fromLatin1(HyprShelld::Components::systemTrayComponentId), timeId,
+                         QString::fromLatin1(HyprShelld::Components::weatherComponentId),
+                         QString::fromLatin1(HyprShelld::Components::weatherdComponentId), id})
         );
         const auto catalogDigest = listReply.arguments().at(1).toString();
         QVERIFY(

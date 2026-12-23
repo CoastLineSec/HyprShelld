@@ -55,10 +55,12 @@ set(units
     hyprshelld-contacts.service
     hyprshelld-files.service
     hyprshelld-notepadd.service
+    hyprshelld-weather.service
     hyprshelld-filesd.timer
     hyprshelld-filesd.service
     hyprshelld-emaild.service
     hyprshelld-contactsd.service
+    hyprshelld-weatherd.service
     hyprshelld-bard.service
     hyprshelld-launcherd.service
     hyprshelld-dockd.service
@@ -102,9 +104,11 @@ quoted_systemd_argument(email "${EMAIL_EXECUTABLE}")
 quoted_systemd_argument(contacts "${CONTACTS_EXECUTABLE}")
 quoted_systemd_argument(files "${FILES_EXECUTABLE}")
 quoted_systemd_argument(notepadd "${NOTEPADD_EXECUTABLE}")
+quoted_systemd_argument(weather "${WEATHER_EXECUTABLE}")
 quoted_systemd_argument(filesd "${FILESD_EXECUTABLE}")
 quoted_systemd_argument(emaild "${EMAILD_EXECUTABLE}")
 quoted_systemd_argument(contactsd "${CONTACTSD_EXECUTABLE}")
+quoted_systemd_argument(weatherd "${WEATHERD_EXECUTABLE}")
 quoted_systemd_argument(wallpaper_image "${WALLPAPER_IMAGE_EXECUTABLE}")
 quoted_systemd_argument(hyprpaper "${HYPRPAPER_EXECUTABLE}")
 quoted_systemd_argument(lock "${LOCK_EXECUTABLE}")
@@ -129,9 +133,11 @@ foreach(service IN ITEMS
     hyprshelld-contacts
     hyprshelld-files
     hyprshelld-notepadd
+    hyprshelld-weather
     hyprshelld-filesd
     hyprshelld-emaild
     hyprshelld-contactsd
+    hyprshelld-weatherd
     hyprshelld-bard
     hyprshelld-launcherd
     hyprshelld-dockd
@@ -187,10 +193,14 @@ file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-files.service.d/verify.conf"
     "ExecStopPost=\nExecStopPost=${files} --lock-secret\n")
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-notepadd.service.d/verify.conf"
     "[Service]\nExecStart=\nExecStart=${notepadd} --run-service\n")
+file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-weather.service.d/verify.conf"
+    "[Service]\nExecStart=\nExecStart=${weather} --run-service\n")
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-filesd.service.d/verify.conf"
     "[Service]\nExecStart=\nExecStart=${filesd}\n")
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-contactsd.service.d/verify.conf"
     "[Service]\nExecStart=\nExecStart=${contactsd}\n")
+file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-weatherd.service.d/verify.conf"
+    "[Service]\nExecStart=\nExecStart=${weatherd}\n")
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-bard.service.d/verify.conf"
     "[Service]\nExecStart=\nExecStart=${quickshell} --path ${bard}\n"
 )

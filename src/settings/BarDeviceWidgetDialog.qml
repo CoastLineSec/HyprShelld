@@ -19,6 +19,7 @@ BarWidgetSettingsDialog {
     readonly property bool keepAwake: factory === "keep-awake"
     readonly property bool nightLight: factory === "night-light"
     readonly property bool scratchPad: factory === "scratch-pad"
+    readonly property bool weather: factory === "weather"
     readonly property bool keyboardLayout: factory === "keyboard-layout"
     readonly property bool systemMonitor: factory === "system-monitor"
     readonly property bool miniGraphs: systemMonitor && ["graph", "graph-percent"].includes(draft.display)
@@ -36,15 +37,18 @@ BarWidgetSettingsDialog {
     readonly property string widgetName: systemMonitor ? "SystemMonitor" : windowWidget ? "ActiveWindow"
         : keepAwake ? "KeepAwake" : nightLight ? "NightLight"
         : scratchPad ? "ScratchPad"
+        : weather ? "Weather"
         : keyboardLayout ? "KeyboardLayout" : media ? "Media" : bluetooth ? "Bluetooth" : "Audio"
     readonly property var defaults: systemMonitor ? SystemMonitorWidgetSettings.defaults
         : keepAwake ? KeepAwakeWidgetSettings.defaults
         : nightLight ? NightLightWidgetSettings.defaults
         : scratchPad ? ScratchPadWidgetSettings.defaults
+        : weather ? WeatherWidgetSettings.defaults
         : keyboardLayout ? KeyboardLayoutWidgetSettings.defaults
         : windowWidget ? ActiveWindowWidgetSettings.defaults : media ? MediaWidgetSettings.defaults
         : bluetooth ? BluetoothWidgetSettings.defaults : AudioWidgetSettings.defaults
     readonly property bool stackedReadout: systemMonitor ? (preview.item as SystemMonitorButton)?.stackedReadout ?? false
+        : weather ? (preview.item as WeatherButton)?.stackedReadout ?? false
         : bluetooth ? (preview.item as BluetoothButton)?.stackedReadout ?? false
         : (preview.item as AudioButton)?.stackedReadout ?? false
 
@@ -53,6 +57,7 @@ BarWidgetSettingsDialog {
         : keepAwake ? qsTr("Keep Awake widget")
         : nightLight ? qsTr("Night Light widget")
         : scratchPad ? qsTr("Scratch Pad widget")
+        : weather ? qsTr("Weather widget")
         : keyboardLayout ? qsTr("Keyboard Layout widget")
         : windowWidget ? qsTr("Active Window widget") : media ? qsTr("Media Player widget")
         : bluetooth ? qsTr("Bluetooth widget") : factory === "microphone" ? qsTr("Microphone") : qsTr("Audio")
@@ -117,6 +122,7 @@ BarWidgetSettingsDialog {
             : keepAwake ? KeepAwakeWidgetSettings.valid(values)
             : nightLight ? NightLightWidgetSettings.valid(values)
             : scratchPad ? ScratchPadWidgetSettings.valid(values)
+            : weather ? WeatherWidgetSettings.valid(values)
             : keyboardLayout ? KeyboardLayoutWidgetSettings.valid(values)
             : windowWidget ? ActiveWindowWidgetSettings.valid(values) : media ? MediaWidgetSettings.valid(values)
             : bluetooth ? BluetoothWidgetSettings.valid(values) : AudioWidgetSettings.valid(values);
@@ -158,7 +164,7 @@ BarWidgetSettingsDialog {
             return choosesStorage && draft.showDriveHealth === true && draft.driveWarnings === true;
         if (systemMonitor && (definition.type === "boolean" || ["metrics", "refresh"].includes(definition.key)))
             return true;
-        if (bluetooth || systemMonitor)
+        if (bluetooth || weather || systemMonitor)
             return definition.key === "display" || draft.display !== "icon";
         const condition = definition.visibleWhen;
         return !condition || draft[condition.key] === condition.equals;
@@ -207,12 +213,14 @@ BarWidgetSettingsDialog {
         Label {
             objectName: root.keepAwake ? "barKeepAwakePreviewCaption"
                 : root.scratchPad ? "barScratchPadPreviewCaption"
+                : root.weather ? "barWeatherPreviewCaption"
                 : root.nightLight ? "barNightLightPreviewCaption" : "barKeyboardPreviewCaption"
             Layout.alignment: Qt.AlignHCenter
             Layout.maximumWidth: root.availableWidth
-            visible: root.keyboardLayout || root.nightLight || root.keepAwake || root.scratchPad
+            visible: root.keyboardLayout || root.nightLight || root.keepAwake || root.scratchPad || root.weather
             text: root.keepAwake ? qsTr("Example with Keep Awake on")
                 : root.scratchPad ? qsTr("Example with a note in the Scratch Pad")
+                : root.weather ? qsTr("Sample forecast · Change units in Weather")
                 : root.nightLight ? qsTr("Example at 4000 K") : qsTr("Example using the US layout")
             wrapMode: Text.Wrap
             font.pixelSize: 12
@@ -230,6 +238,7 @@ BarWidgetSettingsDialog {
                 : root.keepAwake ? keepAwakeSample
                 : root.nightLight ? nightLightSample
                 : root.scratchPad ? scratchPadSample
+                : root.weather ? weatherSample
                 : root.keyboardLayout ? keyboardLayoutSample
                 : root.windowWidget ? activeWindowSample : root.media ? mediaSample
                 : root.bluetooth ? bluetoothSample : audioSample
@@ -264,6 +273,16 @@ BarWidgetSettingsDialog {
                 objectName: "barNightLightDraftPreview"
                 settings: root.draft
                 edge: root.barEdge
+            }
+        }
+        Component {
+            id: weatherSample
+            WeatherButton {
+                objectName: "barWeatherDraftPreview"
+                enabled: false
+                edge: root.barEdge
+                displaySettings: Object.assign({}, WeatherWidgetSettings.defaults, root.draft)
+                forecast: WeatherFormat.sample
             }
         }
         Component {
@@ -590,7 +609,7 @@ BarWidgetSettingsDialog {
                 ShellButton {
                     objectName: "bar" + root.widgetName + "Reset"
                     visible: root.media || root.windowWidget || root.keyboardLayout || root.nightLight
-                        || root.keepAwake || root.scratchPad || root.systemMonitor
+                        || root.keepAwake || root.scratchPad || root.weather || root.systemMonitor
                     enabled: root.editable && !root.same(root.draft, root.defaults)
                     text: qsTr("Restore defaults")
                     onClicked: root.draft = Object.assign({}, root.defaults)

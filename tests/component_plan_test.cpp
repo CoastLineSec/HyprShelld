@@ -184,6 +184,9 @@ private slots:
         QTest::newRow("scratch-pad") << QStringLiteral("9af4cde7-703f-4735-bb1e-acaa76a1f90b")
                                       << QString::fromLatin1(scratchPadComponentId)
                                       << QString::fromLatin1(scratchPadComponentFactory);
+        QTest::newRow("weather") << QStringLiteral("f7cd77d2-180a-4f82-a829-0333e65a9cbe")
+                                      << QString::fromLatin1(weatherComponentId)
+                                      << QString::fromLatin1(weatherComponentFactory);
         QTest::newRow("keyboard-layout") << QStringLiteral("5bf1b129-5319-46d7-a84f-19d838db4ef6")
                                           << QString::fromLatin1(keyboardLayoutComponentId)
                                           << QString::fromLatin1(keyboardLayoutComponentFactory);
@@ -264,7 +267,8 @@ private slots:
         const bool keepAwake = component == QLatin1StringView(keepAwakeComponentId);
         const bool nightLight = component == QLatin1StringView(nightLightComponentId);
         const bool scratchPad = component == QLatin1StringView(scratchPadComponentId);
-        if (activeWindow || keyboardLayout || keepAwake || nightLight || scratchPad || systemMonitor
+        const bool weather = component == QLatin1StringView(weatherComponentId);
+        if (activeWindow || keyboardLayout || keepAwake || nightLight || scratchPad || weather || systemMonitor
             || media || isAudioWidget(component)
             || component == QLatin1StringView(bluetoothComponentId)) {
             auto settings = statusWidgetDefaults(component);
@@ -280,6 +284,8 @@ private slots:
                 settings[QStringLiteral("display")] = QStringLiteral("icon-remaining");
             } else if (nightLight) {
                 settings[QStringLiteral("display")] = QStringLiteral("icon-temperature");
+            } else if (weather) {
+                settings[QStringLiteral("showUnit")] = true;
             } else if (scratchPad) {
                 settings[QStringLiteral("showIndicator")] = false;
             } else if (keyboardLayout) {

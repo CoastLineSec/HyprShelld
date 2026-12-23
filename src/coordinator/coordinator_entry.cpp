@@ -55,9 +55,11 @@ int HyprShelld::runCoordinator(int argc, char **argv, PluginPermissionService::A
             return launch(FirstPartyApplication::Files);
         if (command == QStringLiteral("--launch-notepadd"))
             return launch(FirstPartyApplication::Notepadd);
+        if (command == QStringLiteral("--launch-weather"))
+            return launch(FirstPartyApplication::Weather);
     }
     if (arguments.size() != 1) {
-        qCritical() << "Usage: hyprshelld [--launch-calendard|--launch-email|--launch-contacts|--launch-files|--launch-notepadd]";
+        qCritical() << "Usage: hyprshelld [--launch-calendard|--launch-email|--launch-contacts|--launch-files|--launch-notepadd|--launch-weather]";
         return EXIT_FAILURE;
     }
 

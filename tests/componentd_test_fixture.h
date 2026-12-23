@@ -57,6 +57,12 @@ inline QString notepaddComponentDirectory(const QString &catalogRoot)
         + QString::fromLatin1(Components::notepaddComponentId);
 }
 
+inline QString weatherdComponentDirectory(const QString &catalogRoot)
+{
+    return catalogRoot + QLatin1Char('/')
+        + QString::fromLatin1(Components::weatherdComponentId);
+}
+
 inline bool copyFile(
     const QString &source,
     const QString &destination,
@@ -110,6 +116,8 @@ inline bool createValidCatalog(
         QString::fromLatin1(Components::nightLightComponentId));
     const auto scratchPadDestination = QDir(catalogRoot).filePath(
         QString::fromLatin1(Components::scratchPadComponentId));
+    const auto weatherDestination = QDir(catalogRoot).filePath(
+        QString::fromLatin1(Components::weatherComponentId));
     const auto systemMonitorDestination = QDir(catalogRoot).filePath(
         QString::fromLatin1(Components::systemMonitorComponentId));
     const auto mediaDestination = QDir(catalogRoot).filePath(
@@ -126,6 +134,7 @@ inline bool createValidCatalog(
     const auto contactsdDestination = contactsdComponentDirectory(catalogRoot);
     const auto filesDestination = filesComponentDirectory(catalogRoot);
     const auto notepaddDestination = notepaddComponentDirectory(catalogRoot);
+    const auto weatherdDestination = weatherdComponentDirectory(catalogRoot);
     if (!QDir().mkpath(workspaceDestination)
         || !QDir().mkpath(launcherDestination)
         || !QDir().mkpath(notificationsDestination)
@@ -136,6 +145,7 @@ inline bool createValidCatalog(
         || !QDir().mkpath(keepAwakeDestination)
         || !QDir().mkpath(nightLightDestination)
         || !QDir().mkpath(scratchPadDestination)
+        || !QDir().mkpath(weatherDestination)
         || !QDir().mkpath(systemMonitorDestination)
         || !QDir().mkpath(mediaDestination)
         || !QDir().mkpath(powerDestination)
@@ -147,6 +157,7 @@ inline bool createValidCatalog(
         || !QDir().mkpath(emaildDestination)
         || !QDir().mkpath(contactsdDestination)
         || !QDir().mkpath(filesDestination)
+        || !QDir().mkpath(weatherdDestination)
         || !QDir().mkpath(notepaddDestination)) {
         error = QStringLiteral("Cannot create fixture directory: %1")
                     .arg(catalogRoot);
@@ -170,6 +181,8 @@ inline bool createValidCatalog(
         + QLatin1Char('/') + QString::fromLatin1(Components::filesComponentId);
     const auto sourceNotepaddDirectory = sourceCatalogDirectory
         + QLatin1Char('/') + QString::fromLatin1(Components::notepaddComponentId);
+    const auto sourceWeatherDirectory = sourceCatalogDirectory
+        + QLatin1Char('/') + QString::fromLatin1(Components::weatherdComponentId);
     const auto sourceEmaildDirectory = sourceCatalogDirectory
         + QLatin1Char('/') + QString::fromLatin1(Components::emaildComponentId);
 
@@ -233,6 +246,14 @@ inline bool createValidCatalog(
                QDir(sourceCatalogDirectory).filePath(QString::fromLatin1(Components::scratchPadComponentId)
                    + QStringLiteral("/settings.schema.json")),
                scratchPadDestination + QStringLiteral("/settings.schema.json"), error)
+        && copyFile(
+               QDir(sourceCatalogDirectory).filePath(QString::fromLatin1(Components::weatherComponentId)
+                   + QStringLiteral("/manifest.json")),
+               weatherDestination + QStringLiteral("/manifest.json"), error)
+        && copyFile(
+               QDir(sourceCatalogDirectory).filePath(QString::fromLatin1(Components::weatherComponentId)
+                   + QStringLiteral("/settings.schema.json")),
+               weatherDestination + QStringLiteral("/settings.schema.json"), error)
         && copyFile(
                QDir(sourceCatalogDirectory).filePath(QString::fromLatin1(Components::systemMonitorComponentId)
                    + QStringLiteral("/manifest.json")),
@@ -351,6 +372,16 @@ inline bool createValidCatalog(
         && copyFile(
                sourceNotepaddDirectory + QStringLiteral("/settings.schema.json"),
                notepaddDestination + QStringLiteral("/settings.schema.json"),
+               error
+           )
+        && copyFile(
+               sourceWeatherDirectory + QStringLiteral("/manifest.json"),
+               weatherdDestination + QStringLiteral("/manifest.json"),
+               error
+           )
+        && copyFile(
+               sourceWeatherDirectory + QStringLiteral("/settings.schema.json"),
+               weatherdDestination + QStringLiteral("/settings.schema.json"),
                error
            );
 }

@@ -395,6 +395,10 @@ add_test(
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/KeyboardLayoutPanel.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/ScratchPadButton.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/ScratchPadPanel.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/WeatherButton.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/WeatherPanel.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/WeatherFormat.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/WeatherIcon.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/KeepAwakeButton.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/KeepAwakePanel.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/NightLightButton.qml"
@@ -3130,7 +3134,7 @@ set_tests_properties(
 
 # Keep the generic Basic style in coverage: its larger controls exposed real
 # minimum-window layout loops and clicks outside the scroll viewport.
-foreach(page IN ITEMS locations keyboard_layout_catalog keyboard_layout_preview keyboard_layouts keyboard_layout_widget scratch_pad keep_awake_widget night_light_widget system_monitor_widget active_window_widget active_window_panel media_widget bluetooth_widget authentication screen_sharing power_widget power_settings bar_popout_focus bar_settings_launch bar_surface_styles bar_widget_styles bar_panel_styles notification_center audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_traffic network_sharing network_ip_page network_credentials storage_credentials file_preferences firewall_settings incoming_firewall system_tray color_palette control_style_picker control_styles settings_styles settings_controls settings_dialogs settings_dropdowns settings_focus settings_numbers settings_selectors hyprtoolkit_card launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts contact_accounts calendard email email_recipients email_attachment_reminder calendar_views calendar_editor)
+foreach(page IN ITEMS locations keyboard_layout_catalog keyboard_layout_preview keyboard_layouts keyboard_layout_widget scratch_pad weather_widget weather_app keep_awake_widget night_light_widget system_monitor_widget active_window_widget active_window_panel media_widget bluetooth_widget authentication screen_sharing power_widget power_settings bar_popout_focus bar_settings_launch bar_surface_styles bar_widget_styles bar_panel_styles notification_center audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_traffic network_sharing network_ip_page network_credentials storage_credentials file_preferences firewall_settings incoming_firewall system_tray color_palette control_style_picker control_styles settings_styles settings_controls settings_dialogs settings_dropdowns settings_focus settings_numbers settings_selectors hyprtoolkit_card launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts contact_accounts calendard email email_recipients email_attachment_reminder calendar_views calendar_editor)
     string(REPLACE "_" "-" test_page "${page}")
     add_test(
         NAME "qml-${test_page}-basic"
@@ -3430,6 +3434,8 @@ add_test(
         "-DCONTACTS_EXECUTABLE=$<TARGET_FILE:hyprshelld-contacts>"
         "-DFILES_EXECUTABLE=$<TARGET_FILE:hyprshelld-files>"
         "-DNOTEPADD_EXECUTABLE=$<TARGET_FILE:hyprshelld-notepadd>"
+        "-DWEATHER_EXECUTABLE=$<TARGET_FILE:hyprshelld-weather>"
+        "-DWEATHERD_EXECUTABLE=$<TARGET_FILE:hyprshelld-weatherd>"
         "-DFILESD_EXECUTABLE=$<TARGET_FILE:hyprshelld-filesd>"
         "-DCONTACTSD_EXECUTABLE=$<TARGET_FILE:hyprshelld-contactsd>"
         "-DWALLPAPER_IMAGE_EXECUTABLE=$<TARGET_FILE:hyprshelld-wallpaper-image>"
@@ -4731,3 +4737,17 @@ add_test(NAME notepadd-view COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     -- "$<TARGET_FILE:hyprshelld-notepadd-view-test>")
 set_tests_properties(notepadd-view PROPERTIES TIMEOUT 120 ENVIRONMENT
     "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=generic;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=Basic;QT_FATAL_WARNINGS=1;QTEST_DISABLE_STACK_DUMP=1")
+
+qt_add_executable(hyprshelld-weather-forecast-test weather_forecast_test.cpp)
+target_link_libraries(hyprshelld-weather-forecast-test PRIVATE hyprshelld-weather-core Qt6::Test)
+add_test(NAME weather-forecast COMMAND hyprshelld-weather-forecast-test)
+
+qt_add_executable(hyprshelld-weather-places-test weather_places_test.cpp)
+target_link_libraries(hyprshelld-weather-places-test PRIVATE hyprshelld-weather-core Qt6::Test)
+add_test(NAME weather-places COMMAND hyprshelld-weather-places-test)
+
+foreach(name IN ITEMS service live)
+    qt_add_executable(hyprshelld-weather-${name}-test weather_${name}_test.cpp)
+    target_link_libraries(hyprshelld-weather-${name}-test PRIVATE hyprshelld-weather-core Qt6::Test)
+    add_test(NAME weather-${name} COMMAND hyprshelld-weather-${name}-test)
+endforeach()

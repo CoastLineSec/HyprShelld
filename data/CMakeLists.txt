@@ -42,6 +42,8 @@ set(
     hyprshelld-contactsd.service.in
     hyprshelld-files.service.in
     hyprshelld-notepadd.service.in
+    hyprshelld-weather.service.in
+    hyprshelld-weatherd.service.in
     hyprshelld-filesd.timer
     hyprshelld-filesd.service.in
     hyprshelld-notificationd.service.in
@@ -148,12 +150,15 @@ configure_file(dbus/org.hyprshelld.Email1.service.in
 
 configure_file(dbus/org.hyprshelld.Contacts1.service.in
     "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Contacts1.service" @ONLY)
+configure_file(dbus/org.hyprshelld.Weather1.service.in
+    "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Weather1.service" @ONLY)
 
 install(
     FILES
         "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Accounts1.service"
         "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Email1.service"
         "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Contacts1.service"
+        "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Weather1.service"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/dbus-1/services"
 )
 
@@ -231,6 +236,8 @@ install(
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.ContactsApp1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.FilesApp1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Notepadd1.xml"
+        "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.WeatherApp1.xml"
+        "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Weather1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Files1.xml"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/dbus"
 )
@@ -294,6 +301,9 @@ install(FILES "components/io.github.coastlinesec.hyprshelld.night-light/manifest
 install(FILES "components/io.github.coastlinesec.hyprshelld.scratch-pad/manifest.json"
               "components/io.github.coastlinesec.hyprshelld.scratch-pad/settings.schema.json"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.scratch-pad")
+install(FILES "components/io.github.coastlinesec.hyprshelld.weather/manifest.json"
+              "components/io.github.coastlinesec.hyprshelld.weather/settings.schema.json"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.weather")
 install(FILES "components/io.github.coastlinesec.hyprshelld.system-monitor/manifest.json"
               "components/io.github.coastlinesec.hyprshelld.system-monitor/settings.schema.json"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.system-monitor")
@@ -389,6 +399,14 @@ install(FILES
     components/io.github.coastlinesec.hyprshelld.notepadd/manifest.json
     components/io.github.coastlinesec.hyprshelld.notepadd/settings.schema.json
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.notepadd")
+configure_file(applications/hyprshelld-weather.desktop.in
+    "${CMAKE_CURRENT_BINARY_DIR}/io.github.CoastLineSec.HyprShelld.Weather.desktop" @ONLY)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/io.github.CoastLineSec.HyprShelld.Weather.desktop"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
+install(FILES
+    components/io.github.coastlinesec.hyprshelld.weatherd/manifest.json
+    components/io.github.coastlinesec.hyprshelld.weatherd/settings.schema.json
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.weatherd")
 
 install(
     FILES "${CMAKE_CURRENT_SOURCE_DIR}/mime/org.hyprshelld.component.xml"

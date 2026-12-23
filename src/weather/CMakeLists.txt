@@ -1,0 +1,10 @@
+qt_add_executable(hyprshelld-weather main.cpp)
+qt_add_qml_module(hyprshelld-weather
+    URI HyprShelld.Weather
+    QML_FILES Main.qml WeatherView.qml WeatherPreferences.qml HourlyStrip.qml Conditions.qml)
+target_link_libraries(hyprshelld-weather PRIVATE
+    Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2
+    hyprshelld-application-lifecycle hyprshelld-client hyprshelld-ui)
+file(RELATIVE_PATH weather_library_path "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_FULL_LIBDIR}")
+set_target_properties(hyprshelld-weather PROPERTIES INSTALL_RPATH "$ORIGIN/${weather_library_path}")
+install(TARGETS hyprshelld-weather RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")

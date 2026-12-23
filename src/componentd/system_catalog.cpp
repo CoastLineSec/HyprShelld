@@ -376,6 +376,9 @@ CatalogLoadResult SystemCatalog::load(const QString &rootPath)
     if (!catalog.entries_.contains(QString::fromLatin1(scratchPadComponentId))) {
         return {std::nullopt, QStringLiteral("System component catalog is missing Scratch Pad")};
     }
+    if (!catalog.entries_.contains(QString::fromLatin1(weatherComponentId))) {
+        return {std::nullopt, QStringLiteral("System component catalog is missing Weather")};
+    }
     if (!catalog.entries_.contains(QString::fromLatin1(systemMonitorComponentId))) {
         return {std::nullopt, QStringLiteral("System component catalog is missing System Monitor")};
     }
@@ -437,6 +440,12 @@ CatalogLoadResult SystemCatalog::load(const QString &rootPath)
         return {
             std::nullopt,
             QStringLiteral("System component catalog is missing Notepadd"),
+        };
+    }
+    if (!catalog.entries_.contains(QString::fromLatin1(weatherdComponentId))) {
+        return {
+            std::nullopt,
+            QStringLiteral("System component catalog is missing Weather application"),
         };
     }
 

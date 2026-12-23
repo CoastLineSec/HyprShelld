@@ -1,0 +1,13 @@
+[Unit]
+Description=HyprShelld Weather application
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=org.hyprshelld.WeatherApp1
+ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/hyprshelld-weather --run-service
+Slice=app.slice
+Restart=no
+TimeoutStopSec=15s
+UMask=0077

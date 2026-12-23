@@ -391,6 +391,8 @@ void validateOptionalUrl(
         return filesComponentEntrypoint;
     if (manifest.id == QLatin1StringView(notepaddComponentId))
         return notepaddComponentEntrypoint;
+    if (manifest.id == QLatin1StringView(weatherdComponentId))
+        return weatherdComponentEntrypoint;
     return nullptr;
 }
 
@@ -1129,6 +1131,8 @@ QLatin1StringView statusWidgetFactory(QStringView componentId)
         return QLatin1StringView(nightLightComponentFactory);
     if (componentId == QLatin1StringView(scratchPadComponentId))
         return QLatin1StringView(scratchPadComponentFactory);
+    if (componentId == QLatin1StringView(weatherComponentId))
+        return QLatin1StringView(weatherComponentFactory);
     if (componentId == QLatin1StringView(systemMonitorComponentId))
         return QLatin1StringView(systemMonitorComponentFactory);
     if (componentId == QLatin1StringView(mediaComponentId))
@@ -1178,6 +1182,7 @@ ValidationErrors validateCurrentHostSupport(const ComponentManifest &manifest)
             || manifest.id == QLatin1StringView(keepAwakeComponentId)
             || manifest.id == QLatin1StringView(nightLightComponentId)
             || manifest.id == QLatin1StringView(scratchPadComponentId)
+            || manifest.id == QLatin1StringView(weatherComponentId)
             || manifest.id == QLatin1StringView(systemMonitorComponentId)
             || manifest.id == QLatin1StringView(mediaComponentId)
             || manifest.id == QLatin1StringView(bluetoothComponentId)

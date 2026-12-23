@@ -3337,7 +3337,8 @@ TestCase {
         return [{tag: "bluetooth", name: "Bluetooth"}, {tag: "media", name: "Media Player"},
             {tag: "active-window", name: "Active Window"}, {tag: "system-monitor", name: "System Monitor"},
             {tag: "keyboard-layout", name: "Keyboard Layout"}, {tag: "night-light", name: "Night Light"},
-            {tag: "keep-awake", name: "Keep Awake"}, {tag: "scratch-pad", name: "Scratch Pad"}];
+            {tag: "keep-awake", name: "Keep Awake"}, {tag: "scratch-pad", name: "Scratch Pad"},
+            {tag: "weather", name: "Weather"}];
     }
 
     function test_unplacedSystemWidgetOffersAddEvenInThirdPartySafeMode(data) {
@@ -7688,6 +7689,58 @@ TestCase {
         compare(sample().displaySettings, defaults);
         page.componentWritable = false;
         verify(!findChild(page, "barConfigureDevice-first").enabled);
+    }
+
+    function test_weatherWidgetAppearance() {
+        const window = createTemporaryObject(widgetOrderWindow, this);
+        const page = createTemporaryObject(pageComponent, window.contentItem, {width: 520, standaloneBarEdge: "right"});
+        enableCoreSettings(page);
+        enableWorkspaceSettings(page);
+        const id = "io.github.coastlinesec.hyprshelld.weather";
+        const defaults = ShellUI.WeatherWidgetSettings.defaults;
+        const options = choices => choices.map(value => ({value, label: value}));
+        page.widgetCatalog = [{id, name: "Weather", origin: "system", runtime: {factory: "weather"},
+            packageDigest: "aa", settingsDefinitions: [
+                {key: "display", type: "enum", label: "Display", options: options(["icon", "temperature", "feels"])},
+                {key: "showUnit", type: "boolean", label: "Show temperature unit"},
+                {key: "stackAlignment", type: "enum", label: "Alignment", options: options(["left", "center", "right"])}
+            ]}];
+        page.widgetSnapshot = {
+            revision: "17", components: {[id]: {enabled: true, packageDigest: "aa"}},
+            instances: {first: {componentId: id, enabled: true, settings: {}}},
+            layouts: {bars: {main: {regions: {start: [], center: [], end: ["first"]}}}}
+        };
+        let submitted = null;
+        page.widgetOrderSaveRequested.connect(next => { submitted = next; });
+        const sample = () => findChild(page, "barPreviewWidget-first").widget;
+        compare(sample().displaySettings, defaults);
+        compare(sample().edge, "right");
+        verify(!sample().enabled && sample().stackedReadout);
+        compare(sample().readout, "21°");
+        findChild(page, "barConfigureDevice-first").click();
+        const dialog = findChild(page, "barWeatherWidgetDialog");
+        tryCompare(dialog, "opened", true);
+        const preview = findChild(dialog.contentItem, "barWeatherDraftPreview");
+        const display = findChild(dialog.contentItem, "componentSettingEnum-display");
+        const unit = findChild(dialog.contentItem, "componentSettingBoolean-showUnit");
+        const alignment = findChild(dialog.contentItem, "componentSettingEnum-stackAlignment");
+        const save = findChild(dialog.footer, "saveBarWeatherWidget");
+        verify(!preview.enabled && !save.enabled && alignment.visible);
+        display.activated(0);
+        verify(!unit.visible && !alignment.visible);
+        display.activated(2);
+        unit.click();
+        alignment.activated(2);
+        compare(preview.readout, "19°C");
+        compare(sample().readout, "21°");
+        findChild(dialog.contentItem, "barWeatherReset").click();
+        compare(dialog.draft, defaults);
+        unit.click();
+        save.click();
+        compare(submitted.instances.first.settings, Object.assign({}, defaults, {showUnit: true}));
+        page.widgetSnapshot = submitted;
+        tryCompare(dialog, "visible", false);
+        compare(sample().readout, "21°C");
     }
 
     function test_scratchPadWidgetIndicator_data() {

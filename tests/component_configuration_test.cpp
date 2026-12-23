@@ -217,6 +217,32 @@ private slots:
         QVERIFY(!Components::isValidNightLightWidgetSettings(extra));
     }
 
+    void weatherSchemaMatchesBarSettings()
+    {
+        const auto id = QString::fromLatin1(Components::weatherComponentId);
+        const auto schema = catalog().entries.value(id).settingsSchema;
+        constexpr auto scope = Components::SettingScope::Instance;
+        const auto defaults = Components::normalizeSettings(schema, scope, {});
+        QVERIFY(defaults);
+        QCOMPARE(*defaults.value, Components::weatherWidgetDefaults());
+        QCOMPARE(*defaults.value, Components::statusWidgetDefaults(id));
+        QVERIFY(!Components::normalizeSettings(schema, Components::SettingScope::Component, *defaults.value));
+        QJsonObject candidate = *defaults.value;
+        candidate.insert(QStringLiteral("showUnit"), true);
+        candidate.insert(QStringLiteral("stackAlignment"), QStringLiteral("right"));
+        candidate.insert(QStringLiteral("layout"), QStringLiteral("stacked"));
+        for (const auto &v : QJsonArray{"temperature", "feels", "icon", "invalid", 3, QJsonValue::Null}) {
+            candidate.insert(QStringLiteral("display"), v);
+            const bool valid = v.isString() && v.toString() != u"invalid";
+            QCOMPARE(bool(Components::normalizeSettings(schema, scope, candidate)), valid);
+            QCOMPARE(Components::isValidStatusWidgetSettings(id, candidate), valid);
+        }
+        candidate = *defaults.value;
+        candidate.insert(QStringLiteral("latitude"), 40.0);
+        QVERIFY(!Components::normalizeSettings(schema, scope, candidate));
+        QVERIFY(!Components::isValidWeatherWidgetSettings(candidate));
+    }
+
     void scratchPadSettingsContainOnlyTheIndicatorPreference()
     {
         const auto id = QString::fromLatin1(Components::scratchPadComponentId);
@@ -707,7 +733,7 @@ private slots:
         QVERIFY2(parsed, qPrintable(parsed.errors.isEmpty()
             ? QString() : parsed.errors.front().message));
         QCOMPARE(parsed.value->revision, quint64(0));
-        QCOMPARE(parsed.value->components.size(), 16);
+        QCOMPARE(parsed.value->components.size(), 17);
         QCOMPARE(parsed.value->instances.size(), 11);
         const auto tray = QString::fromLatin1(Components::systemTrayDefaultInstanceId);
         const auto trayId = QString::fromLatin1(Components::systemTrayComponentId);
@@ -790,6 +816,7 @@ private slots:
         QVERIFY(preconfigured.removeOne(QString::fromLatin1(Components::keepAwakeComponentId)));
         QVERIFY(preconfigured.removeOne(QString::fromLatin1(Components::nightLightComponentId)));
         QVERIFY(preconfigured.removeOne(QString::fromLatin1(Components::scratchPadComponentId)));
+        QVERIFY(preconfigured.removeOne(QString::fromLatin1(Components::weatherComponentId)));
         QVERIFY(preconfigured.removeOne(QString::fromLatin1(Components::systemMonitorComponentId)));
         QCOMPARE(defaults.keys(), preconfigured);
         for (const auto &id : defaults.keys()) {

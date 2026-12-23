@@ -35,6 +35,8 @@ inline constexpr auto nightLightComponentId = "io.github.coastlinesec.hyprshelld
 inline constexpr auto nightLightComponentFactory = "night-light";
 inline constexpr auto scratchPadComponentId = "io.github.coastlinesec.hyprshelld.scratch-pad";
 inline constexpr auto scratchPadComponentFactory = "scratch-pad";
+inline constexpr auto weatherComponentId = "io.github.coastlinesec.hyprshelld.weather";
+inline constexpr auto weatherComponentFactory = "weather";
 inline constexpr auto systemMonitorComponentId = "io.github.coastlinesec.hyprshelld.system-monitor";
 inline constexpr auto systemMonitorComponentFactory = "system-monitor";
 inline constexpr auto mediaComponentId = "io.github.coastlinesec.hyprshelld.media";
@@ -67,6 +69,9 @@ inline constexpr auto filesComponentEntrypoint = "hyprshelld-files";
 inline constexpr auto notepaddComponentId =
     "io.github.coastlinesec.hyprshelld.notepadd";
 inline constexpr auto notepaddComponentEntrypoint = "hyprshelld-notepadd";
+inline constexpr auto weatherdComponentId =
+    "io.github.coastlinesec.hyprshelld.weatherd";
+inline constexpr auto weatherdComponentEntrypoint = "hyprshelld-weather";
 inline constexpr auto emaildComponentId =
     "io.github.coastlinesec.hyprshelld.emaild";
 inline constexpr auto emaildComponentEntrypoint = "hyprshelld-email";

@@ -81,6 +81,7 @@ Item {
     readonly property bool nightLightFactorySupported: matchesStatusWidget("night-light")
     readonly property bool keyboardFactorySupported: matchesStatusWidget("keyboard-layout")
     readonly property bool scratchPadFactorySupported: matchesStatusWidget("scratch-pad")
+    readonly property bool weatherFactorySupported: matchesStatusWidget("weather")
     readonly property bool systemMonitorFactorySupported: matchesStatusWidget("system-monitor")
     readonly property bool networkFactorySupported: matchesStatusWidget("network")
     readonly property bool trayFactorySupported: matchesStatusWidget("system-tray")
@@ -95,6 +96,7 @@ Item {
                 : factory === "night-light" ? NightLightWidgetSettings.valid(root.settings)
                 : factory === "keyboard-layout" ? KeyboardLayoutWidgetSettings.valid(root.settings)
                 : factory === "scratch-pad" ? ScratchPadWidgetSettings.valid(root.settings)
+                : factory === "weather" ? WeatherWidgetSettings.valid(root.settings)
                 : factory === "system-monitor" ? SystemMonitorWidgetSettings.valid(root.settings)
                 : factory === "bluetooth" ? BluetoothWidgetSettings.valid(root.settings)
                 : factory === "active-window" ? ActiveWindowWidgetSettings.valid(root.settings)
@@ -171,6 +173,7 @@ Item {
             || root.timeFactorySupported || root.notificationsFactorySupported
             || root.activeWindowFactorySupported || root.mediaFactorySupported || root.keyboardFactorySupported
             || root.scratchPadFactorySupported
+            || root.weatherFactorySupported
             || root.nightLightFactorySupported || root.keepAwakeFactorySupported || root.systemMonitorFactorySupported
             || root.bluetoothFactorySupported || root.powerFactorySupported || root.networkFactorySupported || root.trayFactorySupported || root.audioFactorySupported || root.microphoneFactorySupported
         sourceComponent: root.workspaceFactorySupported
@@ -187,6 +190,7 @@ Item {
                 : root.nightLightFactorySupported ? nightLightComponent
                 : root.keyboardFactorySupported ? keyboardComponent
                 : root.scratchPadFactorySupported ? scratchPadComponent
+                : root.weatherFactorySupported ? weatherComponent
                 : root.systemMonitorFactorySupported ? monitorComponent
                 : root.networkFactorySupported ? networkComponent
                 : root.trayFactorySupported ? trayComponent : notificationsComponent
@@ -291,6 +295,22 @@ Item {
             focusPolicy: root.keyboardNavigationEnabled ? Qt.StrongFocus : Qt.NoFocus
             selected: root.selectedTrigger === nightLightButton
             onMenuRequested: if (enabled) root.panelRequested(nightLightButton, BarWidgetPopout.NightLight)
+        }
+    }
+
+    Component {
+        id: weatherComponent
+        WeatherButton {
+            id: weatherButton
+            displaySettings: root.settings
+            edge: root.barEdge
+            enabled: root.interactive && SessionLockState.desktopVisible
+            forecast: SessionLockState.desktopVisible ? WeatherClient.state : ({})
+            focusPolicy: root.keyboardNavigationEnabled ? Qt.StrongFocus : Qt.NoFocus
+            selected: root.selectedTrigger === weatherButton
+            onClicked: if (enabled) root.panelRequested(weatherButton, BarWidgetPopout.Weather)
+            Component.onCompleted: WeatherClient.subscribe()
+            Component.onDestruction: WeatherClient.unsubscribe()
         }
     }
 

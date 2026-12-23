@@ -1,0 +1,9 @@
+<node name="/org/hyprshelld/Weather1">
+  <interface name="org.hyprshelld.Weather1">
+    <method name="Request">
+      <arg name="request" type="ay" direction="in"/>
+      <arg name="result" type="ay" direction="out"/>
+    </method>
+    <signal name="Changed"/>
+  </interface>
+</node>

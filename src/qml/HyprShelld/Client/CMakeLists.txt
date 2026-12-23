@@ -85,6 +85,7 @@ qt_add_qml_module(
         screen_portal.h
         scratch_pad_client.cpp
         scratch_pad_client.h
+        weather_client.h weather_client.cpp
         component_config_client.cpp
         component_config_client.h
         component_manager_client.cpp
@@ -241,6 +242,7 @@ target_compile_definitions(
         HYPRSHELLD_AGENDA_EDITOR="${CMAKE_INSTALL_FULL_LIBEXECDIR}/hyprshelld/hyprshelld-agenda-edit"
         HYPRCTL_EXECUTABLE="${HYPRCTL_EXECUTABLE}"
         HYPRSHELLD_SETTINGS_DESKTOP_ID="${HYPRSHELLD_SETTINGS_DESKTOP_ID}"
+        WEATHER_INSTALL_DIR="${CMAKE_INSTALL_FULL_BINDIR}"
         HYPRSHELLD_NOTEPADD_INSTALL_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-notepadd"
         HYPRSHELLD_HYPRPICKER_EXECUTABLE="${HYPRPICKER_EXECUTABLE}"
         HYPRSHELLD_CLIENT_BUILD_DIRECTORY="$<TARGET_FILE_DIR:hyprshelld-client>"
@@ -271,6 +273,7 @@ target_link_libraries(
         hyprshelld-calendar-app-preference
         hyprshelld-application-gate
         hyprshelld-scratch-pad
+        hyprshelld-weather-core
         hyprshelld-time-zones
         Qt6::Concurrent
         Qt6::Network

@@ -1,0 +1,148 @@
+#include "weather_client.h"
+#include "application/session_bus_peer.h"
+#include "weatherd/places.h"
+#include "weatherd/protocol.h"
+
+#include <QDBusConnectionInterface>
+#include <QDesktopServices>
+#include <QJsonObject>
+#include <QProcess>
+#include <QUrl>
+#include <QtConcurrentRun>
+
+namespace HyprShelld {
+namespace {
+QVariantMap invoke(const QVariantMap &op)
+{
+    const auto bus = QDBusConnection::sessionBus();
+    auto *registry = bus.interface();
+    if (!registry) return {};
+    QString owner = registry->serviceOwner(Weather::busName).value();
+    if (owner.isEmpty()) {
+        if (op.value("action") == "leave" || !registry->startService(Weather::busName).isValid()) return {};
+        owner = registry->serviceOwner(Weather::busName).value();
+    }
+    if (!isSessionBusPeer(bus,owner,"hyprshelld-weatherd.service",WEATHER_INSTALL_DIR "/hyprshelld-weatherd")) return {};
+    auto call = QDBusMessage::createMethodCall(owner,Weather::busPath,Weather::busName,"Request");
+    call << Weather::encode(op);
+    const QDBusReply<QByteArray> reply = bus.call(call,QDBus::Block,7000);
+    if (!reply.isValid() || reply.value().size() > 1024*1024) return {};
+    return QJsonDocument::fromJson(reply.value()).object().toVariantMap();
+}
+}
+
+WeatherClient::WeatherClient(QObject *parent) : QObject(parent),
+    watcher_(Weather::busName,QDBusConnection::sessionBus(),QDBusServiceWatcher::WatchForOwnerChange)
+{
+    retry_.setSingleShot(true);
+    connect(&retry_, &QTimer::timeout, this, &WeatherClient::read);
+    connect(&worker_, &QFutureWatcher<QVariantMap>::finished, this, &WeatherClient::finished);
+    connect(&watcher_, &QDBusServiceWatcher::serviceOwnerChanged, this, [this](const QString &, const QString &, const QString &owner) {
+        if (!subscribers_) return;
+        available_ = false;
+        busy_ = false;
+        if (owner.isEmpty()) {
+            state_.clear();
+            retry_.start(2500);
+            emit changed();
+        } else read();
+    });
+    QDBusConnection::sessionBus().connect(Weather::busName,Weather::busPath,Weather::busName,
+        "Changed",this,SLOT(read()));
+}
+
+void WeatherClient::subscribe()
+{
+    if (++subscribers_ == 1) read();
+}
+
+void WeatherClient::unsubscribe()
+{
+    if (subscribers_ && --subscribers_ == 0) {
+        retry_.stop();
+        reading_ = available_ = busy_ = false;
+        state_.clear();
+        error_.clear();
+        emit changed();
+        send({{"action","leave"}});
+    }
+}
+
+void WeatherClient::read()
+{
+    if (!subscribers_) return;
+    reading_ = true;
+    dispatch();
+}
+
+void WeatherClient::send(const QVariantMap &op)
+{
+    requests_.enqueue(op);
+    dispatch();
+}
+
+void WeatherClient::dispatch()
+{
+    if (pending_) return;
+    if (requests_.isEmpty()) {
+        if (!reading_) return;
+        requests_.enqueue({{"action","read"}});
+        reading_ = false;
+    }
+    pending_ = true;
+    worker_.setFuture(QtConcurrent::run(invoke,requests_.head()));
+}
+
+void WeatherClient::finished()
+{
+    const auto op = requests_.dequeue().value("action").toString();
+    const auto result = worker_.result();
+    pending_ = false;
+    if (op != "leave" && subscribers_) {
+        const bool ok = result.value("ok").toBool();
+        const bool config = op != "read" && op != "refresh";
+        if (!ok) {
+            if (result.isEmpty() || result.value("retry").toBool() || !config) {
+                available_ = false;
+                busy_ = false;
+                state_.clear();
+                if (result.isEmpty() || result.value("retry").toBool())
+                    retry_.start(result.isEmpty()?30000:1500);
+            }
+            error_ = result.value("error",tr("Weather service unavailable.")).toString();
+        } else {
+            retry_.stop();
+            state_ = result.value("state").toMap();
+            error_ = result.value("error").toString();
+            busy_ = result.value("busy").toBool();
+            available_ = true;
+        }
+        emit changed();
+        if (config) emit configurationFinished(ok);
+    }
+    dispatch();
+}
+
+QVariantList WeatherClient::search(const QString &query) const { return Weather::searchPlaces(query); }
+QVariantMap WeatherClient::place(double lat,double lon) const { return Weather::coordinates(lat,lon); }
+void WeatherClient::refresh() { if (!busy_) send({{"action","refresh"}}); }
+void WeatherClient::setPaused(bool paused) { send({{"action","pause"},{"paused",paused}}); }
+void WeatherClient::forget() { send({{"action","forget"}}); }
+void WeatherClient::configure(const QVariantMap &place,const QString &provider,const QString &units)
+{
+    send({{"action","configure"},{"place",place},{"provider",provider},{"units",units}});
+}
+void WeatherClient::openApp(qint64 hour)
+{
+    QProcess::startDetached(WEATHER_INSTALL_DIR "/hyprshelld-weather",{"--hour",QString::number(hour)});
+}
+void WeatherClient::openSettings()
+{
+    QProcess::startDetached(WEATHER_INSTALL_DIR "/hyprshelld-weather",{"--settings"});
+}
+void WeatherClient::openSource()
+{
+    QDesktopServices::openUrl(QUrl(state_.value("provider") == "openmeteo"
+        ? "https://open-meteo.com/" : "https://www.met.no/en"));
+}
+}

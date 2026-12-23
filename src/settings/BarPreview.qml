@@ -188,6 +188,7 @@ Control {
                 : modelData.factory === "keep-awake" ? instanceKeepAwake
                 : modelData.factory === "night-light" ? instanceNightLight
                 : modelData.factory === "scratch-pad" ? instanceScratchPad
+                : modelData.factory === "weather" ? instanceWeather
                 : modelData.factory === "system-monitor" ? instanceSystemMonitor
                 : modelData.factory === "network" ? instanceNetwork : region.factories[modelData.factory] || null
             uprightOnSide: region.verticalBar && builtin !== null
@@ -249,6 +250,15 @@ Control {
                     edge: root.barEdge
                     displaySettings: Object.assign({}, ScratchPadWidgetSettings.defaults, widget.modelData.settings)
                     hasText: true
+                }
+            }
+            Component {
+                id: instanceWeather
+                WeatherButton {
+                    enabled: false
+                    edge: root.barEdge
+                    displaySettings: Object.assign({}, WeatherWidgetSettings.defaults, widget.modelData.settings)
+                    forecast: WeatherFormat.sample
                 }
             }
 

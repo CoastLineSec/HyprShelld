@@ -211,6 +211,27 @@ bool isValidScratchPadWidgetSettings(const QJsonObject &settings)
     return settings.size() == 1 && settings.value(QStringLiteral("showIndicator")).isBool();
 }
 
+QJsonObject weatherWidgetDefaults()
+{
+    return {
+        {QStringLiteral("display"), QStringLiteral("temperature")},
+        {QStringLiteral("showUnit"), false},
+        {QStringLiteral("layout"), QStringLiteral("inline")},
+        {QStringLiteral("order"), QStringLiteral("icon-first")},
+        {QStringLiteral("stackAlignment"), QStringLiteral("center")},
+        {QStringLiteral("emphasis"), QStringLiteral("equal")},
+    };
+}
+
+bool isValidWeatherWidgetSettings(const QJsonObject &settings)
+{
+    const auto display = settings.value(QStringLiteral("display")).toString();
+    return settings.size() == 6 && (display == u"icon" || display == u"temperature" || display == u"feels")
+        && settings.value(QStringLiteral("showUnit")).isBool()
+        && isStackAlignment(settings.value(QStringLiteral("stackAlignment")))
+        && hasValidIconLayout(settings);
+}
+
 QJsonObject systemMonitorWidgetDefaults()
 {
     return {
@@ -436,6 +457,8 @@ QJsonObject statusWidgetDefaults(QStringView componentId)
         return nightLightWidgetDefaults();
     if (componentId == QLatin1StringView(scratchPadComponentId))
         return scratchPadWidgetDefaults();
+    if (componentId == QLatin1StringView(weatherComponentId))
+        return weatherWidgetDefaults();
     if (componentId == QLatin1StringView(systemMonitorComponentId))
         return systemMonitorWidgetDefaults();
     if (componentId == QLatin1StringView(mediaComponentId))
@@ -461,6 +484,8 @@ bool isValidStatusWidgetSettings(QStringView componentId, const QJsonObject &set
         return isValidNightLightWidgetSettings(settings);
     if (componentId == QLatin1StringView(scratchPadComponentId))
         return isValidScratchPadWidgetSettings(settings);
+    if (componentId == QLatin1StringView(weatherComponentId))
+        return isValidWeatherWidgetSettings(settings);
     if (componentId == QLatin1StringView(systemMonitorComponentId))
         return isValidSystemMonitorWidgetSettings(settings);
     if (componentId == QLatin1StringView(mediaComponentId))

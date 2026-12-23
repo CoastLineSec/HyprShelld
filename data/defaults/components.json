@@ -54,6 +54,12 @@
       "grantedCapabilities": [],
       "settings": {}
     },
+    "io.github.coastlinesec.hyprshelld.weatherd": {
+      "packageDigest": "e2c24910c5e68843e15f253f4f9766632d9b7589619fb32e2e76e4c597c5a79b",
+      "enabled": true,
+      "grantedCapabilities": [],
+      "settings": {}
+    },
     "io.github.coastlinesec.hyprshelld.system-tray": {
       "packageDigest": "9db4b318c70a214d9dee13c4e3a09c121c142ce8a0065a63dc8123ac4f5a5d77",
       "enabled": true,

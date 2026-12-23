@@ -31,6 +31,7 @@ constexpr std::array protectedApplications{
     FirstPartyApplication::Contactsd,
     FirstPartyApplication::Files,
     FirstPartyApplication::Notepadd,
+    FirstPartyApplication::Weather,
 };
 constexpr std::array descriptors{
     FirstPartyApplicationDescriptor{
@@ -83,6 +84,16 @@ constexpr std::array descriptors{
         notepaddPath,
         "io.github.CoastLineSec.HyprShelld.Notepadd.desktop",
     },
+    FirstPartyApplicationDescriptor{
+        FirstPartyApplication::Weather,
+        weatherdId,
+        "Weather",
+        Components::weatherdComponentEntrypoint,
+        "hyprshelld-weather.service",
+        weatherdBus,
+        weatherdPath,
+        "io.github.CoastLineSec.HyprShelld.Weather.desktop",
+    },
 };
 constexpr std::array calendardDisableEndpoints{
     FirstPartyApplicationEndpoint{
@@ -131,6 +142,15 @@ constexpr std::array notepaddDisableEndpoints{
         notepaddPath,
         notepaddBus,
         "Notepadd",
+        FirstPartyDisableProtocol::ApplicationBooleanV1,
+    },
+};
+constexpr std::array weatherdDisableEndpoints{
+    FirstPartyApplicationEndpoint{
+        weatherdBus,
+        weatherdPath,
+        weatherdBus,
+        "Weather",
         FirstPartyDisableProtocol::ApplicationBooleanV1,
     },
 };
@@ -256,6 +276,8 @@ const FirstPartyApplicationDescriptor &firstPartyApplicationDescriptor(
         return descriptors[3];
     case FirstPartyApplication::Notepadd:
         return descriptors[4];
+    case FirstPartyApplication::Weather:
+        return descriptors[5];
     }
     Q_UNREACHABLE_RETURN(descriptors[0]);
 }
@@ -279,6 +301,8 @@ std::span<const FirstPartyApplicationEndpoint> firstPartyApplicationDisableEndpo
         return filesDisableEndpoints;
     case FirstPartyApplication::Notepadd:
         return notepaddDisableEndpoints;
+    case FirstPartyApplication::Weather:
+        return weatherdDisableEndpoints;
     }
     Q_UNREACHABLE_RETURN(std::span<const FirstPartyApplicationEndpoint>{});
 }

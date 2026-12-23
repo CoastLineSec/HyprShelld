@@ -4,6 +4,7 @@ set_source_files_properties(
     ShellTheme.qml
     ShellTime.qml
     FrameGeometry.qml
+    WeatherFormat.qml
     PROPERTIES QT_QML_SINGLETON_TYPE TRUE
 )
 
@@ -32,6 +33,7 @@ qt_add_qml_module(
         keyboard_layout_catalog.h
         keyboard_layout_widget_settings.h
         scratch_pad_widget_settings.h
+        weather_widget_settings.h
         keep_awake_widget_settings.h
         night_light_widget_settings.h
         media_widget_settings.h
@@ -102,6 +104,10 @@ qt_add_qml_module(
         KeyboardLayoutPanel.qml
         ScratchPadButton.qml
         ScratchPadPanel.qml
+        WeatherButton.qml
+        WeatherFormat.qml
+        WeatherIcon.qml
+        WeatherPanel.qml
         KeepAwakeButton.qml
         KeepAwakePanel.qml
         NightLightButton.qml

@@ -12,6 +12,7 @@ Page {
     property var mapSettings: null
 
     signal filesRequested()
+    signal weatherRequested()
 
     function revealMaps() {
         const section = categoriesRepeater.itemAt(categories.findIndex(item => item.type === "shell-application"));
@@ -255,6 +256,7 @@ Page {
                     "io.github.coastlinesec.hyprshelld.keep-awake",
                     "io.github.coastlinesec.hyprshelld.night-light",
                     "io.github.coastlinesec.hyprshelld.scratch-pad",
+                    "io.github.coastlinesec.hyprshelld.weather",
                     "io.github.coastlinesec.hyprshelld.system-monitor"
                 ].includes(component.id)))
             && component.type === "bar-widget"
@@ -731,6 +733,13 @@ Page {
                         objectName: parent.modelData.type === "shell-application" ? "filesSettingsButton" : ""
                         text: qsTr("Files settings…")
                         onClicked: root.filesRequested()
+                    }
+
+                    ShellButton {
+                        visible: parent.modelData.type === "shell-application"
+                        objectName: visible ? "weatherSettingsButton" : ""
+                        text: qsTr("Weather settings…")
+                        onClicked: root.weatherRequested()
                     }
 
                     Loader {

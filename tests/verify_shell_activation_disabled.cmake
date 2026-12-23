@@ -19,7 +19,7 @@ foreach(name IN ITEMS org.hyprshelld.Accounts1 org.hyprshelld.Email1 org.hyprshe
 endforeach()
 
 # These applications start only through their checked launchers.
-foreach(name IN ITEMS org.hyprshelld.FilesApp1 org.hyprshelld.Notepadd1)
+foreach(name IN ITEMS org.hyprshelld.FilesApp1 org.hyprshelld.Notepadd1 org.hyprshelld.WeatherApp1)
     string(FIND "${activatable}" "\"${name}\"" name_position)
     if(NOT name_position EQUAL -1)
         message(FATAL_ERROR "${name} must not be directly activatable over D-Bus")

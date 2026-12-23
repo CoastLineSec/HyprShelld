@@ -42,6 +42,8 @@ inline constexpr auto defaultBarLayoutId = "main";
 [[nodiscard]] bool isValidNightLightWidgetSettings(const QJsonObject &settings);
 [[nodiscard]] QJsonObject scratchPadWidgetDefaults();
 [[nodiscard]] bool isValidScratchPadWidgetSettings(const QJsonObject &settings);
+[[nodiscard]] QJsonObject weatherWidgetDefaults();
+[[nodiscard]] bool isValidWeatherWidgetSettings(const QJsonObject &settings);
 [[nodiscard]] QJsonObject systemMonitorWidgetDefaults();
 [[nodiscard]] bool isValidSystemMonitorSections(const QJsonObject &settings);
 [[nodiscard]] bool isValidStorageSelection(QStringView selection);

@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.hyprshelld.Weather1
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/hyprshelld-weatherd
+SystemdService=hyprshelld-weatherd.service

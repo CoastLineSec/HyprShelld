@@ -34,6 +34,7 @@ PanelWindow { // qmllint disable uncreatable-type
         || popoutKind === BarWidgetPopout.UnitConverter
     readonly property bool panelTakesKeyboard: popoutKind === BarWidgetPopout.Notifications
         || popoutKind === BarWidgetPopout.ScratchPad
+        || popoutKind === BarWidgetPopout.Weather
         || popoutKind === BarWidgetPopout.NightLight || popoutKind === BarWidgetPopout.KeepAwake
         || popoutKind === BarWidgetPopout.KeyboardLayout || popoutKind === BarWidgetPopout.SystemMonitor
         || popoutKind === BarWidgetPopout.Media || popoutKind === BarWidgetPopout.ActiveWindow
@@ -82,6 +83,7 @@ PanelWindow { // qmllint disable uncreatable-type
         : popoutKind === BarWidgetPopout.NightLight ? nightLightContent
         : popoutKind === BarWidgetPopout.KeyboardLayout ? keyboardContent
         : popoutKind === BarWidgetPopout.ScratchPad ? scratchPadContent
+        : popoutKind === BarWidgetPopout.Weather ? weatherContent
         : popoutKind === BarWidgetPopout.SystemMonitor ? monitorContent
         : popoutKind === BarWidgetPopout.Network ? networkContent
         : popoutKind === BarWidgetPopout.Audio ? audioContent
@@ -90,7 +92,7 @@ PanelWindow { // qmllint disable uncreatable-type
         : popoutKind === BarWidgetPopout.UnitConverter ? converterContent
         : popoutKind === BarWidgetPopout.Sample ? sampleContent : null
     readonly property int panelWidth: popoutKind === BarWidgetPopout.Calendar ? FrameGeometry.calendarPanelWidth
-        : popoutKind === BarWidgetPopout.ScratchPad ? 384
+        : [BarWidgetPopout.ScratchPad, BarWidgetPopout.Weather].includes(popoutKind) ? 384
         : popoutKind === BarWidgetPopout.ActiveWindow ? 264
         : [BarWidgetPopout.KeepAwake, BarWidgetPopout.NightLight, BarWidgetPopout.KeyboardLayout, BarWidgetPopout.Power, BarWidgetPopout.Bluetooth].includes(popoutKind) ? 312
         : popoutKind === BarWidgetPopout.SystemMonitor || popoutKind === BarWidgetPopout.Network || popoutKind === BarWidgetPopout.Media ? 348
@@ -106,6 +108,7 @@ PanelWindow { // qmllint disable uncreatable-type
     property int monitorPanelHeight: 310
     property int powerPanelHeight: 300
     readonly property int panelHeight: popoutKind === BarWidgetPopout.Calendar ? FrameGeometry.calendarPanelHeight
+        : popoutKind === BarWidgetPopout.Weather ? 356
         : popoutKind === BarWidgetPopout.ScratchPad ? 320
         : popoutKind === BarWidgetPopout.ActiveWindow ? 274
         : popoutKind === BarWidgetPopout.Bluetooth ? bluetoothPanelHeight
@@ -207,6 +210,16 @@ PanelWindow { // qmllint disable uncreatable-type
                 property: "nightLightPanelHeight"
                 value: Math.ceil(panel.implicitHeight)
             }
+        }
+    }
+
+    Component {
+        id: weatherContent
+        WeatherPanel {
+            weather: WeatherClient
+            visible: SessionLockState.desktopVisible
+            enabled: root.popoutOpen && root.widgetsAvailable && SessionLockState.desktopVisible
+            onDismissRequested: root.popoutDismissRequested()
         }
     }
 

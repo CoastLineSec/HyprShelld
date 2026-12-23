@@ -28,12 +28,17 @@ inline constexpr auto notepaddId = "io.github.coastlinesec.hyprshelld.notepadd";
 inline constexpr auto notepaddBus = "org.hyprshelld.Notepadd1";
 inline constexpr auto notepaddPath = "/org/hyprshelld/Notepadd1";
 
+inline constexpr auto weatherdId = "io.github.coastlinesec.hyprshelld.weatherd";
+inline constexpr auto weatherdBus = "org.hyprshelld.WeatherApp1";
+inline constexpr auto weatherdPath = "/org/hyprshelld/WeatherApp1";
+
 enum class FirstPartyApplication {
     Calendard,
     Emaild,
     Contactsd,
     Files,
     Notepadd,
+    Weather,
 };
 
 enum class FirstPartyDisableProtocol {

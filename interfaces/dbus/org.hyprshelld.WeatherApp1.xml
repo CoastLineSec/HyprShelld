@@ -1,0 +1,11 @@
+<node name="/org/hyprshelld/WeatherApp1">
+  <interface name="org.hyprshelld.WeatherApp1">
+    <method name="Activate"/>
+    <method name="Show">
+      <arg name="hour" type="x" direction="in"/>
+      <arg name="settings" type="b" direction="in"/>
+    </method>
+    <method name="PrepareDisable"><arg name="ready" type="b" direction="out"/></method>
+    <method name="CancelDisable"/>
+  </interface>
+</node>

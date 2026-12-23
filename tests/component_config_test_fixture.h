@@ -69,7 +69,8 @@ inline Components::ConfigurationCatalog configurationCatalog(
     catalog.digest = QString(64, QLatin1Char('a'));
     for (const auto *application : {Components::calendardComponentId, Components::emaildComponentId,
                                     Components::contactsdComponentId, Components::filesComponentId,
-                                    Components::notepaddComponentId}) {
+                                    Components::notepaddComponentId,
+                                    Components::weatherdComponentId}) {
         const auto id = QString::fromLatin1(application);
         const auto path = QDir(QFileInfo(schemaFile).absolutePath())
             .filePath(QStringLiteral("../%1/settings.schema.json").arg(id));
@@ -106,6 +107,7 @@ inline Components::ConfigurationCatalog configurationCatalog(
                                Components::keepAwakeComponentId,
                                Components::nightLightComponentId,
                                Components::scratchPadComponentId,
+                               Components::weatherComponentId,
                                Components::systemMonitorComponentId}) {
         const auto id = QString::fromLatin1(widget);
         const auto path = QDir(QFileInfo(schemaFile).absolutePath())

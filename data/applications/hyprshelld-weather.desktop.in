@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Weather
+Comment=Explore current weather and hourly forecasts
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/hyprshelld-weather
+Icon=weather-few-clouds
+Terminal=false
+Categories=Utility;Qt;
+Keywords=forecast;weather;rain;wind;temperature;
+StartupNotify=true

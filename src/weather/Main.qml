@@ -1,0 +1,48 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Controls
+import HyprShelld.Client
+import HyprShelld.UI
+
+ApplicationWindow {
+    id: root
+
+    required property var weather
+    property alias requestedHour: view.requestedHour
+    property alias settingsOpen: view.settingsOpen
+    property bool lifecycleBlocked: false
+    readonly property bool unsavedChanges: false
+
+    function openSettings() { view.settingsOpen = true; }
+    function requestClose(): bool { return true; }
+
+    title: qsTr("Weather")
+    width: 920
+    height: 650
+    minimumWidth: 380
+    minimumHeight: 390
+    visible: true
+    color: ShellTheme.canvas
+    palette: ShellPalette {}
+    font.family: ShellTheme.fontFamily
+    LayoutMirroring.enabled: Application.layoutDirection === Qt.RightToLeft
+    LayoutMirroring.childrenInherit: true
+
+    Binding { target: ShellTheme; property: "appearanceProvider"; value: ConfigClient }
+    Binding { target: ShellTheme; property: "paletteProvider"; value: ColorClient }
+    Binding { target: ShellTime; property: "preferenceProvider"; value: ConfigClient }
+    Binding { target: ControlMetrics; property: "active"; value: true }
+    Binding {
+        target: ControlMetrics
+        property: "animationsEnabled"
+        value: CompositorClient.appearanceValues["hyprland.animations.enabled"] !== false
+    }
+
+    WeatherView {
+        id: view
+        anchors.fill: parent
+        enabled: !root.lifecycleBlocked
+        weather: root.weather
+    }
+}
