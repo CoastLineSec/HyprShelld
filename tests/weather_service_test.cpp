@@ -416,7 +416,19 @@ private slots:
         engine.request(refresh);
         engine.tick();
         QCOMPARE(network.requests.size(), 1);
-        QVERIFY(QDir(dir.path()).entryList({"met-*.json", "openmeteo-*.json"}, QDir::Files).isEmpty());
+        const auto files = QDir(dir.path()).entryList({"met-*.json", "openmeteo-*.json"}, QDir::Files);
+        QCOMPARE(files.size(), 1);
+        const auto path = dir.filePath(files.first());
+        const auto cache = readObject(path);
+        QVERIFY(cache.value("retry").toLongLong() > QDateTime::currentSecsSinceEpoch());
+        QVERIFY(!cache.contains("body"));
+        QVERIFY(!QFile::permissions(path).testAnyFlags(QFile::ReadGroup | QFile::ReadOther));
+        Engine restarted(dir.path(), network);
+        restarted.setConditions(online);
+        restarted.setAllowed(true);
+        restarted.request(refresh);
+        QCOMPARE(network.requests.size(), 1);
+        QVERIFY(current(restarted).isEmpty());
     }
 };
 

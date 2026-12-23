@@ -26,6 +26,7 @@ ShellRoot {
     property int launcherRequestCount: 0
     property string launcherRequestOutput: ""
     property int timeRequestCount: 0
+    property Item weatherTrigger
     property Item calendarTrigger
     property Item microphoneTrigger
     property Item bluetoothTrigger
@@ -210,6 +211,16 @@ ShellRoot {
             if (!root.check(tray && tray.vertical && tray.implicitHeight === 0 && launcherHost.implicitWidth === 376,
                     "empty tray did not collapse between launcher and audio; region width " + launcherHost.implicitWidth))
                 return;
+            const weather = root.findNamed(weatherHost, "weatherButton");
+            if (!root.check(weather && weather.width === 64 && weather.stackedReadout
+                    && weather.readout === "—" && weather.placeId === "c-0123456789abcdef0123",
+                    "Weather did not receive its pinned side-bar settings"))
+                return;
+            weather.enabled = true;
+            weather.click();
+            if (!root.check(root.weatherTrigger === weather, "Weather lost its panel anchor"))
+                return;
+            weatherHost.instances = [];
             const audio = root.findNamed(launcherHost, "audioButton");
             if (!root.check(audio && audio.width === 64 && audio.height === 40,
                     "side-bar audio did not retain its upright hit area"))
@@ -223,6 +234,8 @@ ShellRoot {
             if (!root.check(mic && mic.width === 64 && mic.height === 40,
                     "microphone lost its upright side-bar target"))
                 return;
+            // The reflow check below exercises the missing device readout.
+            mic.audio = ({available: false, devices: []});
             mic.enabled = true;
             mic.click();
             if (!root.check(root.microphoneTrigger === mic && root.audioTrigger === audio,
@@ -346,6 +359,9 @@ ShellRoot {
         }
 
         if (root.stage === 1) {
+            if (!root.check(!root.findNamed(weatherHost, "weatherButton"),
+                    "Removing Weather left a button in the host"))
+                return;
             const monitor = root.findNamed(launcherHost, "systemMonitorButton");
             if (!root.check(monitor && monitor.graphMode && monitor.width === 64
                     && Math.abs(monitor.implicitHeight - monitor.height - 110) < 0.01,
@@ -530,6 +546,31 @@ ShellRoot {
         interactive: false
         animationsEnabled: false
         instances: root.instances
+    }
+
+    SurfaceComponents.BarComponentHost {
+        id: weatherHost
+        width: implicitWidth
+        height: 64
+        verticalBar: true
+        outputName: "DP-4"
+        workspaceSource: workspaceSource
+        animationsEnabled: false
+        instances: [{
+            instanceId: "test-weather",
+            componentId: "io.github.coastlinesec.hyprshelld.weather",
+            componentType: "bar-widget",
+            packageDigest: "a".repeat(64),
+            runtimeKind: "builtin-v1",
+            factory: "weather",
+            compiledFallback: false,
+            settings: Object.assign({}, WeatherWidgetSettings.defaults,
+                {placeId: "c-0123456789abcdef0123", layout: "stacked"})
+        }]
+        onPanelRequested: (trigger, kind) => {
+            if (kind === BarWidgetPopout.Weather)
+                root.weatherTrigger = trigger;
+        }
     }
 
     SurfaceComponents.BarComponentHost {

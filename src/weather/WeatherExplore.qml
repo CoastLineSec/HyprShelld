@@ -222,4 +222,16 @@ ColumnLayout {
             }
         }
     }
+
+    WeatherDetails {
+        readonly property var place: explore.weather.state.place ?? ({})
+        visible: Number.isFinite(place.lat) && Number.isFinite(place.lon)
+        title: qsTr("Location")
+        description: place.label ?? ""
+        LocationActions {
+            destination: Number.isFinite(explore.weather.state.place?.lat)
+                && Number.isFinite(explore.weather.state.place?.lon)
+                ? explore.weather.state.place.lat.toFixed(4) + ", " + explore.weather.state.place.lon.toFixed(4) : ""
+        }
+    }
 }

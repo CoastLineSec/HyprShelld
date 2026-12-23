@@ -1,16 +1,18 @@
 #pragma once
 
-#include "feed.h"
 #include "alerts.h"
-#include "outlook.h"
 #include "explore.h"
+#include "feed.h"
+#include "outlook.h"
 #include <QSet>
 
-namespace HyprShelld::Weather {
+namespace HyprShelld::Weather
+{
 
-class Engine final : public QObject {
+class Engine final : public QObject
+{
     Q_OBJECT
-public:
+  public:
     explicit Engine(QString directory, QNetworkAccessManager &network);
     void setAllowed(bool enabled, bool visible = true);
     bool background() const;
@@ -21,10 +23,10 @@ public:
     QVariantMap snapshot() const;
     void tick();
 
-signals:
+  signals:
     void changed();
 
-private:
+  private:
     void reconcile(bool manual = false);
     bool clearFiles(const QString &id);
     QString directory_;

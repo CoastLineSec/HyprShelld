@@ -51,6 +51,17 @@ TestCase {
         }
     }
 
+    function test_weatherModulesStartWithoutARequest() {
+        compare(WeatherClient.available, false);
+        compare(WeatherClient.busy, false);
+        compare(Object.keys(WeatherClient.state).length, 0);
+        verify(WeatherWidgetSettings.valid(WeatherWidgetSettings.defaults));
+        compare(WeatherFormat.temperature(0, "imperial", true),
+                (32).toLocaleString(Qt.locale(), "f", 0) + "°F");
+        const location = WeatherClient.place(28.54, -81.38);
+        compare(location.zone, "America/New_York");
+    }
+
     function test_pluginsLoadFromStagedTree() {
         const control = createTemporaryObject(controlComponent, this);
         verify(control !== null);

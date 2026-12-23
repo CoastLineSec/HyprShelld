@@ -7,8 +7,10 @@
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
 
-namespace HyprShelld {
-class WeatherClient : public QObject {
+namespace HyprShelld
+{
+class WeatherClient : public QObject
+{
     Q_OBJECT
     QML_NAMED_ELEMENT(WeatherClient)
     QML_SINGLETON
@@ -16,7 +18,7 @@ class WeatherClient : public QObject {
     Q_PROPERTY(bool available READ available NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
     Q_PROPERTY(QString error READ error NOTIFY changed)
-public:
+  public:
     explicit WeatherClient(QObject *parent = nullptr);
     QVariantMap state() const { return state_; }
     bool available() const { return available_; }
@@ -46,19 +48,22 @@ public:
     Q_INVOKABLE void openSettings();
     Q_INVOKABLE void openSource();
 
-signals:
+  signals:
     void changed();
     void located(QVariantMap place, QString error);
     void configurationFinished(bool ok);
-private slots:
+  private slots:
     void read();
-private:
+
+  private:
     void dispatch();
     void send(const QVariantMap &request);
     void finished();
-    QHash<QString,int> pins_;
+    QHash<QString, int> pins_;
     bool locating_ = false;
-    int subscribers_ = 0;
+    int subscribers_ = 0, authorityRetries_ = 0;
+    quint64 generation_ = 0, sentGeneration_ = 0;
+    QTimer resume_;
     bool available_ = false, busy_ = false, pending_ = false, reading_ = false;
     QString error_;
     QVariantMap state_;
@@ -67,4 +72,4 @@ private:
     QTimer retry_;
     QDBusServiceWatcher watcher_;
 };
-}
+} // namespace HyprShelld

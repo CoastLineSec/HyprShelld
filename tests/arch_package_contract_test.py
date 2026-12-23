@@ -81,6 +81,18 @@ class ArchPackageContract(unittest.TestCase):
                     "data/components/io.github.coastlinesec.hyprshelld.files/manifest.json",
                     "data/components/io.github.coastlinesec.hyprshelld.files/settings.schema.json",
                     "data/systemd/hyprshelld-files.service.in",
+                    "src/weather/main.cpp",
+                    "src/weather/Main.qml",
+                    "src/weather/MapLand.js",
+                    "src/weatherd/main.cpp",
+                    "src/qml/HyprShelld/UI/WeatherPanel.qml",
+                    "data/applications/hyprshelld-weather.desktop.in",
+                    "data/components/io.github.coastlinesec.hyprshelld.weatherd/manifest.json",
+                    "data/components/io.github.coastlinesec.hyprshelld.weather/manifest.json",
+                    "data/dbus/org.hyprshelld.Weather1.service.in",
+                    "data/systemd/hyprshelld-weather.service.in",
+                    "data/systemd/hyprshelld-weatherd.service.in",
+                    "docs/weather.md",
                     "src/notepadd/main.cpp",
                     "src/notepadd/Main.qml",
                     "data/applications/hyprshelld-notepadd.desktop.in",
@@ -173,7 +185,7 @@ class ArchPackageContract(unittest.TestCase):
 
     def test_dependencies_and_no_live_hooks(self):
         recipe = (ROOT / "packaging/arch/PKGBUILD.in").read_text()
-        for dependency in ("hyprland=0.57.2", "hyprland-guiutils>=0.2.2", "hyprsunset=0.4.0", "quickshell=0.3.2",
+        for dependency in ("gweather-locations", "hyprland=0.57.2", "hyprland-guiutils>=0.2.2", "hyprsunset=0.4.0", "quickshell=0.3.2",
                            "procps-ng", "hyprlock>=0.9.6", "hypridle>=0.1.8", "hyprshutdown>=0.1.2", "hyprpaper>=0.8.4", "hyprwire>=0.3.1", "hyprpicker>=0.4.7", "poppler>=26.08", "libcups>=2.4", "md4c>=0.5", "exiv2>=0.28", "taglib>=2.0",
                            "attr>=2.5", "glib2>=2.80", "qt6-wayland>=6.8", "wayland", "qt6-shadertools>=6.8", "python-jsonschema",
                            "syntax-highlighting", "pcre2>=10.47"):
@@ -235,6 +247,10 @@ class ArchPackageContract(unittest.TestCase):
                       "qml-notification-center-basic", "qml-audio-osd-basic", "qml-audio-widget-basic", "qml-audio-settings-basic", "qml-playback-mixer-basic", "qml-microphone-widget-basic", "network-client", "networkd-links", "nm-wifi", "iwd-wifi", "qml-network-ip-page-basic", "network-ip-client", "networkd-profile", "nm-ip-fields", "qml-network-widget-basic", "firewall-client", "qml-firewall-settings-basic", "tray-dbus", "tray-client", "qml-system-tray-basic"):
             self.assertIn(f"|{check}|", recipe)
         for check in ("files-view", "files-model", "files-opener",
+                      "weather-forecast", "weather-service", "weather-places", "weather-map",
+                      "weather-alerts", "weather-launch", "weather-outlook", "weather-explore",
+                      "weather-resilience", "qml-weather-widget-basic", "qml-weather-app-basic",
+                      "qml-weather-map-basic",
                       "notepadd-document", "notepadd-view", "notepadd-launch",
                       "notepadd-image", "notepadd-markup", "notepadd-preview",
                       "notepadd-image-import", "notepadd-image-export", "notepadd-local-images",

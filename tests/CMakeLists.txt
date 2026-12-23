@@ -298,6 +298,8 @@ set(
 add_test(
     NAME quickshell-component-hosts
     COMMAND
+        "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+        "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
         "${CMAKE_COMMAND}"
         "-DQUICKSHELL_EXECUTABLE=${QUICKSHELL_EXECUTABLE}"
         "-DQML_IMPORT_PATH=${QT_QML_OUTPUT_DIRECTORY}"
@@ -4747,7 +4749,7 @@ qt_add_executable(hyprshelld-weather-places-test weather_places_test.cpp)
 target_link_libraries(hyprshelld-weather-places-test PRIVATE hyprshelld-weather-core Qt6::Test)
 add_test(NAME weather-places COMMAND hyprshelld-weather-places-test)
 
-foreach(name IN ITEMS service live outlook explore)
+foreach(name IN ITEMS service live outlook explore resilience)
     qt_add_executable(hyprshelld-weather-${name}-test weather_${name}_test.cpp)
     target_link_libraries(hyprshelld-weather-${name}-test PRIVATE hyprshelld-weather-core Qt6::Test)
     add_test(NAME weather-${name} COMMAND hyprshelld-weather-${name}-test)
@@ -4761,3 +4763,30 @@ qt_add_executable(hyprshelld-weather-map-test weather_map_test.cpp ../src/weathe
 target_include_directories(hyprshelld-weather-map-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(hyprshelld-weather-map-test PRIVATE Qt6::Gui Qt6::Network Qt6::Qml Qt6::Test)
 add_test(NAME weather-map COMMAND hyprshelld-weather-map-test)
+
+qt_add_executable(hyprshelld-weather-launch-test weather_launch_test.cpp)
+target_link_libraries(hyprshelld-weather-launch-test PRIVATE hyprshelld-application-gate Qt6::Test Qt6::DBus)
+target_compile_definitions(hyprshelld-weather-launch-test PRIVATE WEATHER_SOURCE_DIRECTORY="${PROJECT_SOURCE_DIR}")
+add_dependencies(hyprshelld-weather-launch-test hyprshelld-weather hyprshelld-weatherd)
+add_test(NAME weather-launch COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- "${CMAKE_COMMAND}" -E env "WEATHER_EXECUTABLE=$<TARGET_FILE:hyprshelld-weather>"
+    "WEATHERD_EXECUTABLE=$<TARGET_FILE:hyprshelld-weatherd>"
+    "$<TARGET_FILE:hyprshelld-weather-launch-test>")
+set_tests_properties(weather-launch PROPERTIES TIMEOUT 55)
+
+add_test(NAME weather-qml-lint COMMAND "$<TARGET_FILE:Qt6::qmllint>" -W 0 --bare
+    -I "${QT_QML_OUTPUT_DIRECTORY}" -I "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_QML}"
+    "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Weather/Conditions.qml"
+    "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Weather/Forecast.qml"
+    "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Weather/ForecastGraph.qml"
+    "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Weather/HourlyStrip.qml"
+    "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Weather/Main.qml"
+    "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Weather/WeatherAlerts.qml"
+    "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Weather/WeatherDetails.qml"
+    "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Weather/WeatherExplore.qml"
+    "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Weather/WeatherMap.qml"
+    "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Weather/WeatherOutlook.qml"
+    "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Weather/WeatherPreferences.qml"
+    "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Weather/WeatherView.qml"
+)

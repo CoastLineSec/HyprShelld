@@ -750,6 +750,25 @@ if(NOT result EQUAL 0 OR NOT output MATCHES "Usage: hyprshelld-contacts")
     message(FATAL_ERROR "The staged Contacts help command failed\n${output}\n${error}")
 endif()
 
+set(weather_desktop_file "${data_root}/applications/io.github.CoastLineSec.HyprShelld.Weather.desktop")
+execute_process(COMMAND "${DESKTOP_FILE_VALIDATE}" "${weather_desktop_file}"
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0)
+    message(FATAL_ERROR "The staged Weather desktop entry is invalid. ${output} ${error}")
+endif()
+execute_process(COMMAND "${bin_root}/hyprshelld-weather" --help
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0 OR NOT output MATCHES "Usage: hyprshelld-weather")
+    message(FATAL_ERROR "The staged Weather help command failed. ${output} ${error}")
+endif()
+file(GET_RUNTIME_DEPENDENCIES
+    EXECUTABLES "${bin_root}/hyprshelld-weather" "${bin_root}/hyprshelld-weatherd"
+    RESOLVED_DEPENDENCIES_VAR weather_resolved_dependencies
+    UNRESOLVED_DEPENDENCIES_VAR weather_unresolved_dependencies)
+if(weather_unresolved_dependencies)
+    message(FATAL_ERROR "Unresolved Weather dependencies. ${weather_unresolved_dependencies}")
+endif()
+
 set(notepadd_desktop_file
     "${data_root}/applications/io.github.CoastLineSec.HyprShelld.Notepadd.desktop")
 execute_process(

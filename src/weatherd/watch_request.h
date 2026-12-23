@@ -10,11 +10,13 @@
 namespace HyprShelld::Weather {
 
 inline QNetworkReply *requestWatch(QNetworkAccessManager &network, const QUrl &url,
-                                   int maximum, const QByteArray &accept)
+                                   int maximum, const QByteArray &accept,
+                                   const QByteArray &modified = {})
 {
     QNetworkRequest request(url);
     request.setHeader(QNetworkRequest::UserAgentHeader, "HyprShelld/0.1 (https://github.com/CoastLineSec/HyprShelld)");
     request.setRawHeader("Accept", accept);
+    if (!modified.isEmpty()) request.setRawHeader("If-Modified-Since", modified);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
     request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
