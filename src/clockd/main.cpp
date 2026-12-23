@@ -20,6 +20,8 @@ int main(int argc, char **argv)
     if (!bus.isConnected() || state.isEmpty())
         return 1;
     Service service(bus, state + "/hyprshelld/clockd", [bus](const QString &owner, Peer peer) {
+        if (peer == Peer::Bar)
+            return isSessionBusPeer(bus, owner, "hyprshelld-bard.service", CLOCK_BAR_PATH);
         if (peer == Peer::Notifications)
             return isSessionBusPeer(bus, owner, "hyprshelld-notificationd.service", CLOCK_NOTIFICATION_PATH);
         return isSessionBusPeer(bus, owner, "hyprshelld-clock.service", CLOCK_APP_PATH);

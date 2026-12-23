@@ -373,6 +373,8 @@ PanelWindow { // qmllint disable uncreatable-type
         BarCalendarMonth {
             id: calendar
             active: root.popoutOpen && SessionLockState.desktopVisible
+            clockSummary: root.calendarTrigger?.clockSummary ?? null
+            initialClock: root.calendarTrigger?.quickClock ?? false
             localEventsVisible: !!root.calendarTrigger
                 && root.calendarTrigger.faceSettings.showLocalEvents !== false
             agendaStatus: reader.status
@@ -392,7 +394,8 @@ PanelWindow { // qmllint disable uncreatable-type
                 sharedCalendars: root.calendarTrigger?.faceSettings?.sharedCalendars ?? []
                 nativeDefault: handoff.active && handoff.route === "calendard"
                 onMutationSucceeded: calendar.finishMutation()
-                query: calendar.active && calendar.visible && root.calendarTrigger && calendar.firstDate && calendar.lastDate
+                query: calendar.active && calendar.visible && !calendar.showingClock
+                    && root.calendarTrigger && calendar.firstDate && calendar.lastDate
                     ? (calendar.agendaDate ? [calendar.firstDate, calendar.lastDate, calendar.agendaDate]
                         : [calendar.firstDate, calendar.lastDate]) : []
             }
@@ -419,7 +422,7 @@ PanelWindow { // qmllint disable uncreatable-type
                 target: root
                 function onPopoutTriggerChanged() {
                     if (calendar.active)
-                        calendar.resetToToday();
+                        calendar.resetForOpening();
                 }
             }
         }

@@ -14,7 +14,7 @@
 #include <functional>
 
 namespace HyprShelld::Clock {
-enum class Peer { Application, Notifications };
+enum class Peer { Application, Bar, Notifications };
 using Authorized = std::function<bool(const QString &, Peer)>;
 
 class Service final : public QObject, protected QDBusContext
@@ -50,7 +50,7 @@ private:
     void send(const Notice &notice);
     void receipt(const QVariantMap &ack);
     void retireBanners(const QSet<QString> &active);
-    QVariantMap snapshot();
+    QVariantMap snapshot(bool bar = false);
 
     QDBusConnection bus_;
     Store store_;

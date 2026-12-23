@@ -22,7 +22,7 @@ public:
     explicit ClockClient(QObject *parent = nullptr);
     QVariantMap state() const { return state_; }
     bool available() const { return available_; }
-    bool busy() const { return !commands_.isEmpty() || writing_; }
+    bool busy() const { return !commands_.isEmpty() || writing_ || opening_; }
     QString error() const { return error_; }
     qint64 nowMs() const;
     Q_INVOKABLE qint64 remaining(const QVariantMap &timer, qint64 now) const;
@@ -30,6 +30,9 @@ public:
     Q_INVOKABLE void smooth(bool active);
     Q_INVOKABLE void subscribe();
     Q_INVOKABLE void unsubscribe();
+    Q_INVOKABLE void subscribeBar();
+    Q_INVOKABLE void unsubscribeBar();
+    Q_INVOKABLE void openApp();
     Q_INVOKABLE void request(const QVariantMap &command);
 signals:
     void changed();
@@ -43,11 +46,13 @@ private:
     void invalidate();
     QDBusServiceWatcher owner_;
     QFutureWatcher<QVariantMap> task_;
+    QFutureWatcher<QString> launch_;
     QTimer ticker_, retry_;
     QQueue<QVariantMap> commands_;
     QVariantMap state_;
     QString error_;
-    int subscriptions_ = 0;
+    int subscriptions_ = 0, appSubscriptions_ = 0;
+    bool opening_ = false;
     bool available_ = false, reading_ = false, writing_ = false;
     bool invalidated_ = false, pending_ = false;
 };

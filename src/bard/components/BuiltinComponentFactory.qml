@@ -448,11 +448,15 @@ Item {
         TimeComponent {
             id: clock
             selected: root.selectedTrigger === clock
+            clockService: SessionLockState.desktopVisible && ComponentConfigClient.available
+                && ComponentConfigClient.snapshot.components?.["io.github.coastlinesec.hyprshelld.clockd"]?.enabled === true
+                ? ClockClient : null
             vertical: root.verticalBar
             activation: root.activation
             interactive: root.interactive
             keyboardNavigationEnabled: root.keyboardNavigationEnabled
             animationsEnabled: root.animationsEnabled
+            onClockRequested: root.panelRequested(clock, BarWidgetPopout.Calendar)
             onRequested: {
                 if (opensCalendar)
                     root.panelRequested(clock, BarWidgetPopout.Calendar);

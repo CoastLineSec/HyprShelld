@@ -13,6 +13,43 @@ namespace HyprShelld::Clock {
 namespace {
 constexpr auto notificationsPath = "/org/freedesktop/Notifications";
 const QVariantMap readOp{{"action", "read"}};
+
+bool barCommand(const QVariantMap &op, const QString &name)
+{
+    if (name == "read" || name == "focusPause" || name == "focusResume" || name == "focusDismiss")
+        return op.size() == 1;
+    if (name == "start") {
+        const auto ms = QJsonValue::fromVariant(op.value("durationMs")).toInteger();
+        return op.size() == 3 && op.contains("label") && op.value("label").toString().isEmpty() &&
+               (ms == 60000 || ms == 300000 || ms == 900000);
+    }
+    if (op.value("id").toString().isEmpty())
+        return false;
+    if (name == "pause" || name == "resume" || name == "dismiss")
+        return op.size() == 2;
+    if (!op.contains("occurrence"))
+        return false;
+    if (name == "alarmDismiss")
+        return op.size() == 3;
+    return name == "alarmSnooze" && op.size() == 4 && !op.value("occurrence").toString().isEmpty() &&
+           QJsonValue::fromVariant(op.value("minutes")).toInt() == 9;
+}
+
+QVariantMap selectFields(const QVariantMap &row, const QStringList &names)
+{
+    QVariantMap fields;
+    for (const auto &name : names)
+        fields.insert(name, row.value(name));
+    return fields;
+}
+
+QVariantList selectRows(const QVariantList &rows, const QStringList &names)
+{
+    QVariantList result;
+    for (const auto &row : rows)
+        result.append(selectFields(row.toMap(), names));
+    return result;
+}
 } // namespace
 
 Service::Service(QDBusConnection bus, const QString &directory, Authorized authorized)
@@ -43,13 +80,21 @@ void Service::setEnabled(bool enabled)
     emit Changed();
 }
 
-QVariantMap Service::snapshot()
+QVariantMap Service::snapshot(bool bar)
 {
     auto state = store_.request(readOp);
     state.insert(alarms_.request(readOp));
-    state.insert(sound_.request(readOp));
-    state.insert(stopwatch_.request(readOp));
+    if (!bar) {
+        state.insert(sound_.request(readOp));
+        state.insert(stopwatch_.request(readOp));
+    }
     state.insert(focus_.request(readOp));
+    if (bar) {
+        state["timers"] = selectRows(state.value("timers").toList(), {"id", "status", "remainingMs"});
+        state["alarms"] = selectRows(state.value("alarms").toList(),
+                                     {"id", "enabled", "ringing", "snoozed", "nextMs", "occurrence"});
+        state["focus"] = selectFields(state.value("focus").toMap(), {"status", "phase", "remainingMs"});
+    }
     state.insert("sampleMs", elapsedMs());
     return state;
 }
@@ -71,12 +116,13 @@ QByteArray Service::Request(const QByteArray &data)
                            session.value("remainingMs").toLongLong() > 0;
         return encode({{"quiet", quiet}});
     }
-    if (!authorized_(sender, Peer::Application))
+    const bool bar = !authorized_(sender, Peer::Application);
+    if (bar && (!authorized_(sender, Peer::Bar) || !barCommand(request, command)))
         return {};
     if (!enabled_)
         return encode({{"unavailable", true}});
     if (command == "read")
-        return encode(snapshot());
+        return encode(snapshot(bar));
     static const QSet<QString> timers{"start", "restart", "pause", "resume", "remove", "dismiss"};
     static const QSet<QString> alarms{"alarmSave", "alarmEnable", "alarmRemove", "alarmDismiss",
                                       "alarmSnooze"};
@@ -97,7 +143,7 @@ QByteArray Service::Request(const QByteArray &data)
             const QUrl url(path, QUrl::TolerantMode);
             if (!url.isValid() || !url.isLocalFile() || !url.host().isEmpty() || url.hasQuery() ||
                 url.hasFragment()) {
-                auto result = snapshot();
+                auto result = snapshot(bar);
                 result["error"] = tr("Choose a local WAV file.");
                 return encode(result);
             }
@@ -107,7 +153,7 @@ QByteArray Service::Request(const QByteArray &data)
     } else
         return {};
     reconcile();
-    auto result = snapshot();
+    auto result = snapshot(bar);
     if (update.contains("error"))
         result["error"] = update.value("error");
     else

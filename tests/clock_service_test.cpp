@@ -32,6 +32,7 @@ class ClockServiceTest final : public QObject
     QTemporaryDir directory;
     QDBusConnection host = QDBusConnection::sessionBus();
     QDBusConnection app = QDBusConnection::connectToBus(QDBusConnection::SessionBus, "clock-app");
+    QDBusConnection bar = QDBusConnection::connectToBus(QDBusConnection::SessionBus, "clock-bar");
     QDBusConnection server =
         QDBusConnection::connectToBus(QDBusConnection::SessionBus, "clock-notifications");
     Notifications notifications;
@@ -41,8 +42,9 @@ class ClockServiceTest final : public QObject
     void launch()
     {
         service = std::make_unique<Service>(host, directory.path(), [this](const QString &sender, Peer role) {
-            return authorized &&
-                   sender == (role == Peer::Notifications ? server.baseService() : app.baseService());
+            return authorized && sender == (role == Peer::Notifications ? server.baseService()
+                                            : role == Peer::Bar         ? bar.baseService()
+                                                                        : app.baseService());
         });
         QVERIFY(host.registerObject(busPath, service.get(),
                                     QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals));
@@ -218,6 +220,44 @@ private slots:
         launch();
         QCOMPARE(call({{"action", "focusStop"}}).value("focus").toMap().value("status"), "idle");
         QCOMPARE(notifications.messages.size(), before + 1);
+    }
+
+    void barControlsAreScoped()
+    {
+        const QVariantMap preset{{"action", "start"}, {"durationMs", 300000}, {"label", ""}};
+        QVERIFY(send(bar, {{"action", "quiet"}}).isEmpty());
+        QVERIFY(send(bar, {{"action", "stopwatchStart"}}).isEmpty());
+        QVERIFY(send(bar, {{"action", "start"}, {"durationMs", 60001}, {"label", ""}}).isEmpty());
+        QVERIFY(send(bar, {{"action", "start"}, {"durationMs", 60000}, {"label", "Personal"}}).isEmpty());
+        QVERIFY(send(bar, {{"action", "alarmSave"}, {"hour", 8}, {"minute", 15}}).isEmpty());
+        auto alarm = call({{"action", "alarmSave"},
+                           {"hour", 8},
+                           {"minute", 15},
+                           {"label", "Personal"},
+                           {"enabled", false}})
+                         .value("alarms")
+                         .toList()
+                         .first()
+                         .toMap();
+        const auto id = alarm.value("id");
+        const auto started = send(bar, preset);
+        QVERIFY(!started.contains("sound"));
+        QVERIFY(!started.contains("stopwatch"));
+        QVERIFY(!started.value("focus").toMap().contains("quiet"));
+        QVERIFY(!started.value("alarms").toList().first().toMap().contains("label"));
+        QCOMPARE(started.value("timers").toList().size(), 1);
+        auto timer = started.value("timers").toList().first().toMap();
+        QVERIFY(!timer.contains("label"));
+        QVERIFY(send(bar, {{"action", "remove"}, {"id", timer.value("id")}}).isEmpty());
+        QVERIFY(send(bar, {{"action", "alarmDismiss"}, {"id", id}}).isEmpty());
+        for (auto action : {"pause", "resume"}) {
+            const auto response = send(bar, {{"action", action}, {"id", timer.value("id")}});
+            QVERIFY(!response.contains("error"));
+            QVERIFY(!response.contains("sound"));
+            QVERIFY(!response.value("timers").toList().first().toMap().contains("label"));
+        }
+        QVERIFY(!call({{"action", "remove"}, {"id", timer.value("id")}}).contains("error"));
+        QVERIFY(!call({{"action", "alarmRemove"}, {"id", id}}).contains("error"));
     }
 
     void noClientNeeded()

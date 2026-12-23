@@ -1,5 +1,6 @@
 #include "clock_client.h"
 #include "application/session_bus_peer.h"
+#include "application/first_party_application_gate.h"
 #include "clockd/protocol.h"
 #include <QDateTime>
 #include <QDBusConnectionInterface>
@@ -40,6 +41,12 @@ ClockClient::ClockClient(QObject *parent)
     retry_.setSingleShot(true);
     connect(&retry_, &QTimer::timeout, this, &ClockClient::read);
     connect(&task_, &QFutureWatcher<QVariantMap>::finished, this, &ClockClient::finished);
+    connect(&launch_, &QFutureWatcher<QString>::finished, this, [this] {
+        opening_ = false;
+        if (subscriptions_)
+            error_ = launch_.result();
+        emit changed();
+    });
     connect(&owner_, &QDBusServiceWatcher::serviceOwnerChanged, this,
             [this](const QString &, const QString &before, const QString &after) {
                 if (!subscriptions_)
@@ -75,18 +82,49 @@ void ClockClient::smooth(bool active) { ticker_.setInterval(active ? 50 : 250); 
 
 void ClockClient::subscribe()
 {
-    if (++subscriptions_ == 1) {
+    if (++appSubscriptions_ == 1)
         ticker_.start();
-        read();
-    }
+    subscribeBar();
 }
+
 void ClockClient::unsubscribe()
 {
-    if (subscriptions_ && --subscriptions_ == 0) {
+    if (!appSubscriptions_)
+        return;
+    if (--appSubscriptions_ == 0)
         ticker_.stop();
-        invalidate();
-    }
+    unsubscribeBar();
 }
+
+// The bar already owns a clock tick. Multiple outputs share a single subscription.
+void ClockClient::subscribeBar()
+{
+    if (++subscriptions_ == 1)
+        read();
+}
+
+void ClockClient::unsubscribeBar()
+{
+    if (subscriptions_ && --subscriptions_ == 0)
+        invalidate();
+}
+
+void ClockClient::openApp()
+{
+    if (!subscriptions_ || busy())
+        return;
+    opening_ = true;
+    emit changed();
+    launch_.setFuture(QtConcurrent::run([] {
+        QString error;
+        if (!launchFirstPartyApplication(FirstPartyApplication::Clock, QDBusConnection::sessionBus(),
+                                         error) &&
+            error.isEmpty())
+            error = tr("Could not open Clock.");
+        return error;
+    }));
+}
+
 void ClockClient::invalidate()
 {
     retry_.stop();

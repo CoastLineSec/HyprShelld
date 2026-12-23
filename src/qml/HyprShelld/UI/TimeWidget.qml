@@ -15,12 +15,25 @@ Item {
     property bool animationsEnabled: true
     property bool clockRunning: true
     property date currentTime: clock.now
+    property var clockService: null
+    property bool quickClock: false
+    // The timer changes the face size, so its subscription cannot depend on
+    // the measured width or height.
+    readonly property bool onScreen: visible && clockRunning && Window.window !== null
+        && Window.window.visibility !== Window.Hidden && Window.window.visibility !== Window.Minimized
+    readonly property BarClockSummary clockSummary: BarClockSummary {
+        service: root.onScreen ? root.clockService : null
+        now: root.currentTime
+    }
     property var widgetSettings: TimeWidgetSettings.legacyDefaults
     readonly property var faceSettings: root.widgetSettings?.displayMode
         ? root.widgetSettings : TimeWidgetSettings.legacyDefaults
     readonly property bool opensCalendar: faceSettings.clickAction === "calendar"
     readonly property string actionText: opensCalendar
         ? (selected ? qsTr("Close calendar") : qsTr("Open calendar")) : qsTr("Open Time settings")
+    readonly property string description: !clockSummary.service ? actionText
+        : [clockSummary.description, actionText, qsTr("Right-click or press Shift+F10 for Clock")]
+            .filter(line => line.length).join("\n")
     readonly property bool showsTime: faceSettings.displayMode !== "date"
     readonly property bool showsDate: faceSettings.displayMode !== "time"
     readonly property bool combined: showsTime && showsDate
@@ -56,23 +69,29 @@ Item {
     }
 
     signal requested()
+    signal clockRequested()
+
+    function openClock() {
+        if (!interactive || !clockSummary.service)
+            return;
+        quickClock = true;
+        clockRequested();
+    }
 
     objectName: "timeWidget"
-    implicitWidth: vertical ? 40 : Math.max(44, 20 + (stackedFace
+    implicitWidth: vertical ? 40 : timerWidth + Math.max(44, 20 + (stackedFace
         ? Math.max(timeLabel.implicitWidth, dateLabel.implicitWidth)
         : timeLabel.implicitWidth + dateLabel.implicitWidth + (combined ? face.inlineGap : 0)))
-    implicitHeight: vertical ? Math.max(44, 8 + face.height) : 40
-    readonly property real horizontalSpace: Math.max(0, width - 20)
+    implicitHeight: vertical ? Math.max(44, 8 + face.height) + timerHeight : 40
+    readonly property real timerWidth: !vertical && countdown.text ? countdown.implicitWidth + 14 : 0
+    readonly property real timerHeight: vertical && countdown.text ? countdown.implicitHeight + 10 : 0
+    readonly property real horizontalSpace: Math.max(0, width - 20 - button.rightPadding)
 
     TimeClock {
         id: clock
         objectName: "timeWidgetClock"
-        running: root.visible && root.clockRunning && root.width > 0
-            && root.height > 0
-            && root.Window.window !== null
-            && root.Window.window.visibility !== Window.Hidden
-            && root.Window.window.visibility !== Window.Minimized
-        seconds: root.showSeconds
+        running: root.onScreen && root.width > 0 && root.height > 0
+        seconds: root.showSeconds || !!root.clockSummary.nearest
     }
 
     AbstractButton {
@@ -85,12 +104,59 @@ Item {
         focusPolicy: root.keyboardNavigationEnabled && enabled
             ? Qt.StrongFocus : Qt.NoFocus
         padding: 0
+        rightPadding: countdown.visible ? root.timerWidth : 0
+        bottomPadding: countdown.visible ? root.timerHeight : 0
         Accessible.role: Accessible.Button
         Accessible.name: root.fullDateTime || (root.opensCalendar ? qsTr("Calendar") : qsTr("Time settings"))
-        Accessible.description: root.actionText
+        Accessible.description: root.description
         Accessible.checkable: root.opensCalendar
         Accessible.checked: root.opensCalendar && root.selected
-        onClicked: root.requested()
+        onClicked: {
+            root.quickClock = false;
+            root.requested();
+        }
+        Keys.onPressed: event => {
+            if (root.clockSummary.service && (event.key === Qt.Key_Menu
+                    || (event.key === Qt.Key_F10 && event.modifiers === Qt.ShiftModifier))) {
+                root.openClock();
+                event.accepted = true;
+            }
+        }
+        TapHandler {
+            enabled: !!root.clockSummary.service
+            acceptedButtons: Qt.RightButton
+            onTapped: root.openClock()
+        }
+
+        Text {
+            id: countdown
+            objectName: "timeWidgetCountdown"
+            text: !root.showsTime ? "" : root.vertical
+                ? root.clockSummary.countdown.split(":").join("\n") : root.clockSummary.countdown
+            visible: text.length > 0 && (root.vertical
+                ? root.width >= implicitWidth + 6 && root.height >= root.timerHeight + face.height + 8
+                : root.width >= root.timerWidth + timeLabel.implicitWidth + 20)
+            x: root.vertical ? (root.width - width) / 2 : root.width - width - 10
+            y: root.vertical ? root.height - height - 6 : (root.height - height) / 2
+            color: ShellTheme.accentText
+            font.family: ShellTheme.fontFamily
+            font.weight: Font.DemiBold
+            font.pixelSize: 12
+            font.features: { "tnum": 1 }
+            textFormat: Text.PlainText
+            horizontalAlignment: Text.AlignHCenter
+            Accessible.ignored: true
+            Rectangle {
+                z: -1
+                anchors.centerIn: parent
+                width: parent.width + (root.vertical ? 6 : 10)
+                height: parent.height + 4
+                radius: Math.min(ControlMetrics.menuRadius, 6)
+                color: Qt.alpha(ShellTheme.primary, 0.13)
+                border.width: ControlMetrics.highContrast ? 1 : 0
+                border.color: countdown.color
+            }
+        }
 
         background: BarWidgetBackground {
             control: button
@@ -150,9 +216,9 @@ Item {
                 }
             }
         }
-        ToolTip.visible: hovered && enabled && !(root.opensCalendar && root.selected)
+        ToolTip.visible: hovered && enabled && !root.selected
         ToolTip.text: root.fullDateTime.length
-            ? qsTr("%1\n%2").arg(root.fullDateTime).arg(root.actionText) : root.actionText
+            ? qsTr("%1\n%2").arg(root.fullDateTime).arg(root.description) : root.description
         ToolTip.delay: 500
     }
 

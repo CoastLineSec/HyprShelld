@@ -85,6 +85,8 @@ qt_add_qml_module(
         CalendarMonth.qml
         BarCalendarAction.qml
         BarCalendarMonth.qml
+        BarClockPanel.qml
+        BarClockSummary.qml
         BarCalendarQuickEvent.qml
         ColorPicker.qml
         Bar.qml

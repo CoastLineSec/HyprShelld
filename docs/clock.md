@@ -37,3 +37,9 @@ Select **World** and search for a city or time zone. You can compare up to 24 lo
 Start with four 25-minute rounds separated by five-minute breaks, or set your own plan. Choose 1–180 minutes per round, 1–60 minutes per break and up to 12 rounds. The next interval starts automatically, even with Clock closed. Use **Pause**, **Resume**, **Skip** or **Finish** to adjust the session. **Stop** asks before discarding progress. After a sleep or restart, Clock announces only the latest transition.
 
 **Quiet while focusing** is off by default. When turned on, it hides routine HyprShelld notification banners during active work intervals. Urgent alerts and Clock notices still appear. Normal notification history rules apply. Pausing, taking a break or ending the session brings new banners back without replaying missed ones. This option does not mute other applications or control external notification servers.
+
+## Date & Time on the bar
+
+Right-click the Date & Time widget or focus it and press **Shift+F10** or the **Menu** key. You can also choose **Clock** in the calendar panel. Your normal primary click stays the same.
+
+Start a one-, five- or fifteen-minute timer, pause or resume a countdown, dismiss finished timers, manage a focus interval, or snooze or dismiss a ringing alarm. **Open Clock** brings up the full application. The bar shows the nearest active countdown and includes the next alarm in its tooltip. Personal timer and alarm names stay inside Clock. Turning off Clock in Settings leaves the usual Date & Time widget available.

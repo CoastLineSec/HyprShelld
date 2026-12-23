@@ -12,6 +12,10 @@ FocusScope {
     property date currentTime: clock.now
     property date selection: currentTime
     property date browsedMonth: currentTime
+    property BarClockSummary clockSummary: null
+    property bool initialClock: false
+    property bool showingClock: false
+    readonly property bool canShowClock: !!clockSummary?.service
     property bool showingAgenda: false
     property string agendaStatus: "idle"
     property bool agendaCached: false
@@ -59,7 +63,9 @@ FocusScope {
     function focusCurrentPage() {
         if (!active || !enabled || !visible)
             return;
-        if (showingAgenda)
+        if (showingClock)
+            (clockPage.item as Item)?.forceActiveFocus(Qt.OtherFocusReason);
+        else if (showingAgenda)
             (agendaPage.item as Item)?.forceActiveFocus(Qt.OtherFocusReason);
         else
             grid.focusSelectedDay();
@@ -96,6 +102,10 @@ FocusScope {
         selection = currentTime;
         Qt.callLater(focusCurrentPage);
     }
+    function resetForOpening() {
+        showingClock = initialClock && canShowClock;
+        resetToToday();
+    }
     function shiftMonth(offset) {
         if ((offset < 0 && !canGoBack) || (offset > 0 && !canGoForward))
             return;
@@ -119,15 +129,19 @@ FocusScope {
         showingAgenda = false;
         Qt.callLater(focusCurrentPage);
     }
+    onCanShowClockChanged: if (!canShowClock) showingClock = false
+    onShowingClockChanged: Qt.callLater(focusCurrentPage)
     onActiveChanged: {
         if (active)
-            resetToToday();
-        else
+            resetForOpening();
+        else {
+            showingClock = false;
             showingAgenda = false;
+        }
     }
     // The host enables the controls when its opening animation finishes.
     onEnabledChanged: { if (active && enabled) Qt.callLater(focusCurrentPage); }
-    Component.onCompleted: { if (active) resetToToday(); }
+    Component.onCompleted: { if (active) resetForOpening(); }
 
     TimeClock {
         id: clock
@@ -135,7 +149,7 @@ FocusScope {
     }
 
     Keys.onPressed: event => {
-        if (!root.active || root.showingAgenda || event.modifiers !== Qt.NoModifier)
+        if (!root.active || root.showingAgenda || root.showingClock || event.modifiers !== Qt.NoModifier)
             return;
         switch (event.key) {
         case Qt.Key_PageUp: root.shiftMonth(-1); break;
@@ -149,7 +163,7 @@ FocusScope {
     ShellScrollView {
         id: viewport
         objectName: "calendarMonthScroll"
-        visible: !root.showingAgenda
+        visible: !root.showingAgenda && !root.showingClock
         anchors.fill: parent
         padding: 10
         clip: true
@@ -237,6 +251,12 @@ FocusScope {
                     enabled: root.selectedDate !== root.today
                     onClicked: root.resetToToday()
                 }
+                BarCalendarAction {
+                    objectName: "calendarClock"
+                    visible: root.canShowClock
+                    text: qsTr("Clock")
+                    onClicked: root.showingClock = true
+                }
                 Item { Layout.fillWidth: true }
                 BarCalendarAction {
                     objectName: "calendarTimeSettings"
@@ -244,6 +264,17 @@ FocusScope {
                     onClicked: root.timeSettingsRequested()
                 }
             }
+        }
+    }
+
+    Loader {
+        id: clockPage
+        anchors.fill: parent
+        anchors.margins: 10
+        active: root.active && root.showingClock && root.canShowClock
+        sourceComponent: BarClockPanel {
+            summary: root.clockSummary
+            onBackRequested: root.showingClock = false
         }
     }
 
