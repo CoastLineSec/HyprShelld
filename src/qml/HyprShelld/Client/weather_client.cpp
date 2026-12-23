@@ -1,4 +1,6 @@
 #include "weather_client.h"
+#include "configd/geoclue_client.h"
+#include <cmath>
 #include "application/session_bus_peer.h"
 #include "weatherd/places.h"
 #include "weatherd/protocol.h"
@@ -86,7 +88,7 @@ void WeatherClient::dispatch()
     if (pending_) return;
     if (requests_.isEmpty()) {
         if (!reading_) return;
-        requests_.enqueue({{"action","read"}});
+        requests_.enqueue({{"action","read"},{"pins",pins_.keys()}});
         reading_ = false;
     }
     pending_ = true;
@@ -131,6 +133,51 @@ void WeatherClient::forget() { send({{"action","forget"}}); }
 void WeatherClient::configure(const QVariantMap &place,const QString &provider,const QString &units)
 {
     send({{"action","configure"},{"place",place},{"provider",provider},{"units",units}});
+}
+void WeatherClient::removePlace(const QString &id) { send({{"action","remove"},{"id",id}}); }
+void WeatherClient::movePlace(const QString &id,int offset) { send({{"action","move"},{"id",id},{"offset",offset}}); }
+void WeatherClient::clearCache() { send({{"action","clearCache"}}); }
+void WeatherClient::selectPlace(const QString &id) { send({{"action","select"},{"id",id}}); }
+void WeatherClient::pin(const QString &id)
+{
+    if (!id.isEmpty() && ++pins_[id] == 1) read();
+}
+void WeatherClient::unpin(const QString &id)
+{
+    if (pins_.contains(id) && --pins_[id] == 0) {
+        pins_.remove(id);
+        read();
+    }
+}
+void WeatherClient::refreshPlace(const QString &id) { send({{"action","refresh"},{"id",id}}); }
+void WeatherClient::openPlace(const QString &id,qint64 hour)
+{
+    QProcess::startDetached(WEATHER_INSTALL_DIR "/hyprshelld-weather",{"--place",id,QString::number(hour)});
+}
+void WeatherClient::locate()
+{
+    if (locating_) return;
+    locating_ = true;
+    GeoClueClient::Options options;
+    options.desktopId = "io.github.CoastLineSec.HyprShelld.Weather";
+    options.maximumAttempts = 1;
+    auto *client = new GeoClueClient(QDBusConnection::systemBus(),options,this);
+    auto finish = [this,client](bool timeout) {
+        if (!locating_) return;
+        QVariantMap place;
+        if (client->available()) {
+            place = Weather::coordinates(std::round(client->latitude()*10)/10,
+                                          std::round(client->longitude()*10)/10);
+        } else if (!timeout && (client->status() == "locating" || client->status() == "idle")) return;
+        locating_ = false;
+        client->disconnect(this);
+        client->stop();
+        client->deleteLater();
+        emit located(place, place.isEmpty() ? tr("Could not get an approximate location. Choose a city or check location permissions.") : QString{});
+    };
+    connect(client,&GeoClueClient::changed,this,[finish]{finish(false);},Qt::QueuedConnection);
+    QTimer::singleShot(30000,client,[finish]{finish(true);});
+    client->start();
 }
 void WeatherClient::openApp(qint64 hour)
 {

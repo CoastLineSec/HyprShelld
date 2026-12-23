@@ -2,6 +2,18 @@
   "schemaVersion": 1,
   "settings": [
     {
+      "key": "placeId",
+      "scope": "instance",
+      "type": "string",
+      "label": "Forecast location",
+      "description": "Follow Weather or pin a saved place to this widget. Manage saved places in Weather.",
+      "group": "location",
+      "order": 0,
+      "minimumLength": 0,
+      "maximumLength": 22,
+      "default": ""
+    },
+    {
       "key": "display",
       "scope": "instance",
       "type": "enum",

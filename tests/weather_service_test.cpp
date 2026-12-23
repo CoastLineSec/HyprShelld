@@ -197,7 +197,7 @@ private slots:
         QCOMPARE(state(engine).value("configured"), false);
         QVERIFY(current(engine).isEmpty());
         QVERIFY(readObject(dir.filePath("settings.json")).isEmpty());
-        QVERIFY(!QFileInfo::exists(dir.filePath("forecast.json")));
+        QVERIFY(QDir(dir.path()).entryList({"met-*.json", "openmeteo-*.json"}, QDir::Files).isEmpty());
     }
 
     void sleepPauseAndPowerRestrictions()
@@ -264,11 +264,50 @@ private slots:
         }
     }
 
+    void independentPinsAndReordering()
+    {
+        QTemporaryDir dir;
+        Network network;
+        Engine engine(dir.path(), network);
+        engine.setConditions(online);
+        engine.setAllowed(true);
+        const auto first = coordinates(28.5,-81.3).value("id").toString();
+        const auto second = coordinates(44,-81.3).value("id").toString();
+        engine.request(configure());
+        engine.setPins({first});
+        engine.request(configure(44));
+        QCOMPARE(network.requests.size(),2);
+        QVERIFY(!network.requests.first()->aborted);
+        network.requests.last()->complete(200,forecast(4));
+        network.requests.first()->complete(200,forecast(29));
+        QCOMPARE(current(engine).value("temp"),4);
+        const auto pin = state(engine).value("pinned").toMap().value(first).toMap();
+        QCOMPARE(pin.value("current").toMap().value("temp"),29);
+        QCOMPARE(engine.request({{"action","move"},{"id",second},{"offset",-1}}).value("ok"),true);
+        QCOMPARE(state(engine).value("places").toList().first().toMap().value("id"),second);
+        engine.setPins({});
+        engine.request(configure());
+        QCOMPARE(current(engine).value("temp"),29);
+        QCOMPARE(network.requests.size(),2);
+        engine.request({{"action","remove"},{"id",first}});
+        QCOMPARE(current(engine).value("temp"),4);
+        QCOMPARE(engine.request({{"action","select"},{"id",first}}).value("ok"),false);
+        engine.request({{"action","pause"},{"paused",true}});
+        engine.request({{"action","clearCache"}});
+        QVERIFY(current(engine).isEmpty());
+        Engine restarted(dir.path(),network);
+        restarted.setAllowed(true);
+        QCOMPARE(state(restarted).value("places").toList().size(),1);
+        QVERIFY(current(restarted).isEmpty());
+        restarted.request({{"action","remove"},{"id",second}});
+        QVERIFY(!state(restarted).value("configured").toBool());
+    }
+
     void privateCacheAndRefreshCadence()
     {
         QTemporaryDir dir;
         Network network;
-        const auto path = dir.filePath("forecast.json");
+        const auto path = dir.filePath("met-" + coordinates(28.5,-81.3).value("id").toString() + ".json");
         {
             Engine engine(dir.path(), network);
             engine.setConditions(online);
@@ -349,7 +388,7 @@ private slots:
         engine.request(refresh);
         engine.tick();
         QCOMPARE(network.requests.size(), 1);
-        QVERIFY(!QFileInfo::exists(dir.filePath("forecast.json")));
+        QVERIFY(QDir(dir.path()).entryList({"met-*.json", "openmeteo-*.json"}, QDir::Files).isEmpty());
     }
 };
 

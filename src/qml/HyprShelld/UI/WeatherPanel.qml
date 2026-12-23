@@ -17,7 +17,11 @@ FocusScope {
     clip: true
     Keys.onEscapePressed: dismissRequested()
 
-    readonly property var forecast: weather.state
+    property string pinnedPlace: ""
+    readonly property var forecast: WeatherFormat.forecastFor(weather.state, pinnedPlace)
+    readonly property bool independent: !!pinnedPlace && weather.state.place?.id !== pinnedPlace
+    readonly property bool busy: independent ? !!forecast.busy : weather.busy
+    readonly property string error: independent ? forecast.error ?? "" : weather.error
     readonly property bool configured: forecast.configured === true
     readonly property var current: configured ? forecast.current : null
     readonly property var today: configured ? forecast.daily?.[0] : null
@@ -26,13 +30,15 @@ FocusScope {
     readonly property string status: {
         if (!weather.available)
             return qsTr("Weather service unavailable");
+        if (forecast.missingPlace)
+            return qsTr("Saved place unavailable. Choose a place in this widget’s settings.");
         if (forecast.paused)
             return qsTr("Updates paused");
-        if (weather.error)
-            return weather.error;
+        if (error)
+            return error;
         if (!configured)
             return qsTr("Choose a place and a provider in Weather. Forecasts stay off until you save your choice.");
-        if (weather.busy)
+        if (busy)
             return qsTr("Updating…");
         if (forecast.stale)
             return qsTr("Outdated forecast");
@@ -56,7 +62,10 @@ FocusScope {
     onPageSizeChanged: start = 0
 
     function launch(time) {
-        weather.openApp(time);
+        if (pinnedPlace && configured)
+            weather.openPlace(pinnedPlace, time);
+        else
+            weather.openApp(time);
         dismissRequested();
     }
 
@@ -82,8 +91,13 @@ FocusScope {
                 objectName: "weatherRefresh"
                 text: qsTr("Refresh")
                 visible: root.configured
-                enabled: root.weather.available && !root.forecast.paused && !root.weather.busy
-                onClicked: root.weather.refresh()
+                enabled: root.weather.available && !root.forecast.paused && !root.busy
+                onClicked: {
+                    if (root.pinnedPlace)
+                        root.weather.refreshPlace(root.pinnedPlace);
+                    else
+                        root.weather.refresh();
+                }
             }
         }
         Item { Layout.fillHeight: true; visible: !root.readings }
@@ -101,7 +115,7 @@ FocusScope {
             maximumLineCount: root.readings ? 1 : 5
             wrapMode: Text.Wrap
             horizontalAlignment: root.readings ? Text.AlignLeft : Text.AlignHCenter
-            color: root.forecast.stale || root.weather.error ? ShellTheme.warning : ShellTheme.onSurfaceMuted
+            color: root.forecast.stale || root.error ? ShellTheme.warning : ShellTheme.onSurfaceMuted
         }
         BarPanelCard {
             Layout.fillWidth: true
@@ -265,7 +279,7 @@ FocusScope {
             Item { Layout.fillWidth: true }
             ShellButton {
                 objectName: "weatherOpen"
-                text: root.configured ? qsTr("Open Weather") : qsTr("Set up Weather")
+                text: root.configured || root.pinnedPlace ? qsTr("Open Weather") : qsTr("Set up Weather")
                 focus: true
                 highlighted: !root.configured
                 onClicked: root.launch(0)

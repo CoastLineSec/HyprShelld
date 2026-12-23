@@ -30,12 +30,22 @@ public:
     Q_INVOKABLE void configure(const QVariantMap &place, const QString &provider, const QString &units);
     Q_INVOKABLE void setPaused(bool paused);
     Q_INVOKABLE void forget();
+    Q_INVOKABLE void removePlace(const QString &id);
+    Q_INVOKABLE void movePlace(const QString &id, int offset);
+    Q_INVOKABLE void clearCache();
+    Q_INVOKABLE void locate();
+    Q_INVOKABLE void pin(const QString &id);
+    Q_INVOKABLE void unpin(const QString &id);
+    Q_INVOKABLE void refreshPlace(const QString &id);
+    Q_INVOKABLE void openPlace(const QString &id, qint64 hour);
+    void selectPlace(const QString &id);
     Q_INVOKABLE void openApp(qint64 hour);
     Q_INVOKABLE void openSettings();
     Q_INVOKABLE void openSource();
 
 signals:
     void changed();
+    void located(QVariantMap place, QString error);
     void configurationFinished(bool ok);
 private slots:
     void read();
@@ -43,6 +53,8 @@ private:
     void dispatch();
     void send(const QVariantMap &request);
     void finished();
+    QHash<QString,int> pins_;
+    bool locating_ = false;
     int subscribers_ = 0;
     bool available_ = false, busy_ = false, pending_ = false, reading_ = false;
     QString error_;

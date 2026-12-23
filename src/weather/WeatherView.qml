@@ -13,6 +13,8 @@ Item {
     // Keep an app activation from the bar until the first snapshot arrives.
     property double requestedHour: 0
     readonly property var snapshot: weather.state
+    readonly property var places: snapshot.places ?? []
+    property bool switching: false
     readonly property bool setup: settingsOpen || (!snapshot.configured && weather.available)
     readonly property string units: snapshot.units || "metric"
     readonly property var hours: {
@@ -30,6 +32,8 @@ Item {
         const messages = [];
         if (!weather.available)
             messages.push(qsTr("Weather service unavailable."));
+        if (snapshot.offline)
+            messages.push(hasForecast ? qsTr("Offline. Showing a saved forecast.") : qsTr("Offline."));
         if (snapshot.paused)
             messages.push(qsTr("Updates paused."));
         if (snapshot.stale && hasForecast)
@@ -45,6 +49,14 @@ Item {
         if (!weather.busy && !snapshot.paused)
             weather.refresh();
     }
+    Connections {
+        target: view.weather
+        function onConfigurationFinished(ok) {
+            if (view.switching && ok)
+                view.requestedHour = 0;
+            view.switching = false;
+        }
+    }
     Shortcut {
         sequence: "F5"
         enabled: !view.setup && view.enabled
@@ -52,7 +64,7 @@ Item {
     }
     Shortcut {
         sequence: "Ctrl+,"
-        enabled: !view.setup && view.enabled
+        enabled: !view.setup && view.enabled && !view.switching
         onActivated: view.settingsOpen = true
     }
     Shortcut {
@@ -90,6 +102,7 @@ Item {
                 spacing: 2
                 Label {
                     objectName: "weatherPlace"
+                    visible: view.places.length < 2
                     text: view.snapshot.place?.label || qsTr("Weather")
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
@@ -101,6 +114,26 @@ Item {
                     font.pixelSize: view.width < 600 ? 18 : 24
                     font.weight: Font.DemiBold
                     Accessible.role: Accessible.Heading
+                }
+                ShellComboBox {
+                    id: cities
+                    objectName: "weatherSwitch"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    visible: view.places.length >= 2
+                    enabled: view.weather.available && !view.switching
+                    model: view.places
+                    textRole: "label"
+                    Accessible.name: qsTr("Saved places")
+                    readonly property int activePlace: view.places.findIndex(place => place.id === view.snapshot.place?.id)
+                    currentIndex: activePlace
+                    onActivated: index => {
+                        currentIndex = Qt.binding(() => cities.activePlace);
+                        if (index >= 0 && index < view.places.length && index !== activePlace) {
+                            view.switching = true;
+                            view.weather.configure(view.places[index], view.snapshot.provider, view.units);
+                        }
+                    }
                 }
                 Label {
                     text: view.snapshot.place?.zone ?? ""
@@ -121,6 +154,7 @@ Item {
             ShellToolButton {
                 objectName: "weatherSettings"
                 text: qsTr("Settings")
+                enabled: !view.switching
                 onClicked: view.settingsOpen = true
             }
         }
@@ -174,8 +208,12 @@ Item {
                         objectName: "weatherUpdated"
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
-                        text: view.snapshot.updatedLabel
-                            ? qsTr("Forecast updated %1").arg(view.snapshot.updatedLabel)
+                        readonly property string stamp: view.snapshot.updatedDate && view.snapshot.updatedTime
+                            ? WeatherFormat.date({date: view.snapshot.updatedDate}) + "  "
+                                + WeatherFormat.hour({timeLabel: view.snapshot.updatedTime})
+                            : view.snapshot.updatedLabel || ""
+                        text: stamp
+                            ? qsTr("Forecast updated %1").arg(stamp)
                             : qsTr("Model forecast")
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap

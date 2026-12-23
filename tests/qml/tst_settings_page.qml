@@ -7701,6 +7701,7 @@ TestCase {
         const options = choices => choices.map(value => ({value, label: value}));
         page.widgetCatalog = [{id, name: "Weather", origin: "system", runtime: {factory: "weather"},
             packageDigest: "aa", settingsDefinitions: [
+                {key: "placeId", type: "string", label: "Forecast location"},
                 {key: "display", type: "enum", label: "Display", options: options(["icon", "temperature", "feels"])},
                 {key: "showUnit", type: "boolean", label: "Show temperature unit"},
                 {key: "stackAlignment", type: "enum", label: "Alignment", options: options(["left", "center", "right"])}
@@ -7721,13 +7722,24 @@ TestCase {
         const dialog = findChild(page, "barWeatherWidgetDialog");
         tryCompare(dialog, "opened", true);
         const preview = findChild(dialog.contentItem, "barWeatherDraftPreview");
+        const placeId = "c-0123456789abcdef0123";
+        dialog.weatherPlaces = [{id: placeId, name: "Dublin", label: "Dublin, Ireland"}];
+        const place = findChild(dialog.contentItem, "componentSettingEnum-placeId");
+        compare(place.textAt(0), "Follow Weather");
+        compare(place.textAt(1), "Dublin, Ireland");
+        place.activated(1);
+        compare(dialog.draft.placeId, placeId);
+        dialog.weatherPlaces = [];
+        compare(place.textAt(1), "Saved place unavailable");
+        compare(dialog.draft.placeId, placeId);
+        findChild(dialog.contentItem, "barWeatherReset").click();
         const display = findChild(dialog.contentItem, "componentSettingEnum-display");
         const unit = findChild(dialog.contentItem, "componentSettingBoolean-showUnit");
         const alignment = findChild(dialog.contentItem, "componentSettingEnum-stackAlignment");
         const save = findChild(dialog.footer, "saveBarWeatherWidget");
         verify(!preview.enabled && !save.enabled && alignment.visible);
         display.activated(0);
-        verify(!unit.visible && !alignment.visible);
+        verify(!unit.visible && !alignment.visible && place.visible);
         display.activated(2);
         unit.click();
         alignment.activated(2);

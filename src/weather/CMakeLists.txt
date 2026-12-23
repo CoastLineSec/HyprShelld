@@ -1,4 +1,5 @@
 qt_add_executable(hyprshelld-weather main.cpp)
+target_compile_definitions(hyprshelld-weather PRIVATE WEATHER_LAUNCHER_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-weather")
 qt_add_qml_module(hyprshelld-weather
     URI HyprShelld.Weather
     QML_FILES Main.qml WeatherView.qml WeatherPreferences.qml HourlyStrip.qml Conditions.qml)

@@ -10,6 +10,7 @@
 #include <QTextStream>
 #include <QThread>
 #include <QTimer>
+#include <QRegularExpression>
 
 namespace HyprShelld {
 constexpr auto appId = FirstPartyApplication::Weather;
@@ -23,6 +24,10 @@ public:
     {
         connect(this, &FirstPartyApplicationLifecycle::activationReady, this, [this](QObject *window) {
             if (!pending_) return;
+            if (!place_.isEmpty()) {
+                auto *client = window->property("weather").value<WeatherClient *>();
+                if (client) client->selectPlace(place_);
+            }
             window->setProperty("settingsOpen", settings_);
             window->setProperty("requestedHour", hour_);
             pending_ = false;
@@ -30,9 +35,12 @@ public:
     }
 
 public slots:
-    void Show(qint64 hour, bool settings)
+    void Show(qint64 hour, bool settings, const QString &place)
     {
         if (hour < 0 || hour > 253402300799LL) return;
+        if (!place.isEmpty() && (!calledFromDBus() || !isSessionBusPeer(connection(),message().service(),
+                nullptr,WEATHER_LAUNCHER_PATH))) return;
+        place_ = place;
         pending_ = true;
         hour_ = hour;
         settings_ = settings;
@@ -40,6 +48,7 @@ public slots:
     }
 
 private:
+    QString place_;
     bool settings_ = false;
     bool pending_ = false;
     qint64 hour_ = 0;
@@ -51,8 +60,10 @@ static int openWeather(int argc, char **argv)
     QCoreApplication application(count, argv);
     bool valid = false;
     const bool settings = argc == 2 && QByteArrayView(argv[1]) == "--settings";
-    const auto hour = argc == 3 && QByteArrayView(argv[1]) == "--hour"
-        ? QByteArray(argv[2]).toLongLong(&valid) : 0;
+    const bool pinned = argc == 4 && QByteArrayView(argv[1]) == "--place"
+        && QRegularExpression("^[cp]-[0-9a-f]{20}$").match(QString::fromLatin1(argv[2])).hasMatch();
+    const auto hour = pinned || (argc == 3 && QByteArrayView(argv[1]) == "--hour")
+        ? QByteArray(argv[argc-1]).toLongLong(&valid) : 0;
     if (argc != 1 && !settings && (!valid || hour < 0 || hour > 253402300799LL)) {
         QTextStream(stdout) << "Usage: hyprshelld-weather [--settings | --hour SECONDS]\n";
         return argc == 2 && QByteArrayView(argv[1]) == "--help" ? 0 : 2;
@@ -71,7 +82,7 @@ static int openWeather(int argc, char **argv)
         if (!owner.isEmpty()) {
             if (!isSessionBusPeer(bus, owner, "hyprshelld-weather.service", nullptr)) return 1;
             auto call = QDBusMessage::createMethodCall(owner, weatherdPath, weatherdBus, "Show");
-            call << hour << settings;
+            call << hour << settings << (pinned ? QString::fromLatin1(argv[2]) : QString{});
             return bus.call(call, QDBus::Block, 3000).type() == QDBusMessage::ReplyMessage ? 0 : 1;
         }
         QThread::msleep(60);

@@ -251,7 +251,7 @@ void GeoClueClient::configureClient(const QDBusObjectPath &path,
       clientInterface,
       QStringLiteral("DesktopId"),
       QVariant::fromValue(QDBusVariant(
-          QStringLiteral("io.github.CoastLineSec.HyprShelld.Settings"))),
+          options_.desktopId)),
   });
   auto *watcher =
       new QDBusPendingCallWatcher(connection_.asyncCall(setDesktopId), this);

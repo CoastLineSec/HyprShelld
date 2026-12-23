@@ -97,6 +97,25 @@ BarWidgetSettingsDialog {
         }
     }
 
+    readonly property bool weatherSettingsOpen: visible && weather
+    property var weatherPlaces: weatherSettingsOpen ? WeatherClient.state.places ?? [] : []
+    onWeatherSettingsOpenChanged: {
+        if (weatherSettingsOpen)
+            WeatherClient.subscribe();
+        else
+            WeatherClient.unsubscribe();
+    }
+    Component.onDestruction: if (weatherSettingsOpen) WeatherClient.unsubscribe()
+
+    function weatherOptions() {
+        const options = [{ value: "", label: qsTr("Follow Weather") }];
+        for (const place of weatherPlaces)
+            options.push({ value: place.id, label: place.label || place.name });
+        if (draft.placeId && !options.some(option => option.value === draft.placeId))
+            options.push({ value: draft.placeId, label: qsTr("Saved place unavailable") });
+        return options;
+    }
+
     function gpuOptions() {
         const options = [{ value: "auto", label: qsTr("Automatic") }];
         for (const card of gpuDevices) {
@@ -164,6 +183,8 @@ BarWidgetSettingsDialog {
             return choosesStorage && draft.showDriveHealth === true && draft.driveWarnings === true;
         if (systemMonitor && (definition.type === "boolean" || ["metrics", "refresh"].includes(definition.key)))
             return true;
+        if (weather && definition.key === "placeId")
+            return true;
         if (bluetooth || weather || systemMonitor)
             return definition.key === "display" || draft.display !== "icon";
         const condition = definition.visibleWhen;
@@ -171,6 +192,8 @@ BarWidgetSettingsDialog {
     }
 
     function displayDefinition(definition) {
+        if (weather && definition.key === "placeId")
+            return Object.assign({}, definition, { type: "enum", options: weatherOptions() });
         if (systemMonitor && definition.key === "gpuDevice")
             return Object.assign({}, definition, { type: "enum", options: gpuOptions() });
         if (systemMonitor && definition.key === "storageDevice")

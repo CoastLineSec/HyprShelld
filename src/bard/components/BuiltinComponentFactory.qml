@@ -305,12 +305,32 @@ Item {
             displaySettings: root.settings
             edge: root.barEdge
             enabled: root.interactive && SessionLockState.desktopVisible
-            forecast: SessionLockState.desktopVisible ? WeatherClient.state : ({})
+            property bool subscribed: false
+            property string pinnedPlace: ""
+            forecast: SessionLockState.desktopVisible ? WeatherFormat.forecastFor(WeatherClient.state, placeId) : ({})
             focusPolicy: root.keyboardNavigationEnabled ? Qt.StrongFocus : Qt.NoFocus
             selected: root.selectedTrigger === weatherButton
             onClicked: if (enabled) root.panelRequested(weatherButton, BarWidgetPopout.Weather)
-            Component.onCompleted: WeatherClient.subscribe()
-            Component.onDestruction: WeatherClient.unsubscribe()
+            function setPin(next: string) {
+                if (pinnedPlace === next)
+                    return;
+                if (pinnedPlace)
+                    WeatherClient.unpin(pinnedPlace);
+                pinnedPlace = next;
+                if (pinnedPlace)
+                    WeatherClient.pin(pinnedPlace);
+            }
+            onPlaceIdChanged: if (subscribed) setPin(placeId)
+            Component.onCompleted: {
+                WeatherClient.subscribe();
+                subscribed = true;
+                setPin(placeId);
+            }
+            Component.onDestruction: {
+                subscribed = false;
+                setPin("");
+                WeatherClient.unsubscribe();
+            }
         }
     }
 

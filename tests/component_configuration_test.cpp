@@ -228,6 +228,7 @@ private slots:
         QCOMPARE(*defaults.value, Components::statusWidgetDefaults(id));
         QVERIFY(!Components::normalizeSettings(schema, Components::SettingScope::Component, *defaults.value));
         QJsonObject candidate = *defaults.value;
+        candidate.insert(QStringLiteral("placeId"), QStringLiteral("c-0123456789abcdef0123"));
         candidate.insert(QStringLiteral("showUnit"), true);
         candidate.insert(QStringLiteral("stackAlignment"), QStringLiteral("right"));
         candidate.insert(QStringLiteral("layout"), QStringLiteral("stacked"));
@@ -240,6 +241,11 @@ private slots:
         candidate = *defaults.value;
         candidate.insert(QStringLiteral("latitude"), 40.0);
         QVERIFY(!Components::normalizeSettings(schema, scope, candidate));
+        QVERIFY(!Components::isValidWeatherWidgetSettings(candidate));
+        candidate = *defaults.value;
+        candidate.insert(QStringLiteral("placeId"), QStringLiteral("p-0123456789abcdef0123"));
+        QVERIFY(Components::isValidWeatherWidgetSettings(candidate));
+        candidate.insert(QStringLiteral("placeId"), QStringLiteral("42.34,-90.64"));
         QVERIFY(!Components::isValidWeatherWidgetSettings(candidate));
     }
 

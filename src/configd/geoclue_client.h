@@ -19,6 +19,7 @@ public:
     int maximumAttempts = 4;
     int retryBaseDelayMs = 1000;
     int maximumRetryDelayMs = 30000;
+    QString desktopId = QStringLiteral("io.github.CoastLineSec.HyprShelld.Settings");
   };
 
   explicit GeoClueClient(

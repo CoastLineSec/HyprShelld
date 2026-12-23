@@ -12,6 +12,7 @@ TestCase {
     when: windowShown
 
     readonly property var city: ({id: "fl", label: "Orlando, Florida", zone: "America/New_York", lat: 28.5, lon: -81.4})
+    readonly property var secondCity: ({id: "ok", label: "Orlando, Oklahoma", zone: "America/Chicago", lat: 36.1, lon: -97.3})
     function forecast() {
         const hours = [];
         for (let i = 0; i < 30; ++i) {
@@ -25,7 +26,7 @@ TestCase {
             });
         }
         return {configured: true, provider: "met", units: "metric", paused: false, stale: false,
-            place: city, current: hours[0], hourly: hours, updatedLabel: "14:00",
+            place: city, places: [city], current: hours[0], hourly: hours, updatedLabel: "14:00",
             daily: [{date: "2026-07-12", high: 31, low: 18, partial: true}, {date: "2026-07-13", high: 24, low: 15}]};
     }
 
@@ -47,12 +48,27 @@ TestCase {
                 property string error: ""
                 property int refreshes: 0
                 property int credits: 0
+                property int clearances: 0
+                property int lookups: 0
                 property var writes: []
                 signal configurationFinished(bool ok)
+                signal located(var place, string error)
+                function locate() { ++lookups; }
+                function clearCache() { ++clearances; }
+                function removePlace(id) {
+                    const places = state.places.filter(place => place.id !== id);
+                    state = places.length ? Object.assign({}, state, {places, place: places[0]}) : {configured: false};
+                }
+                function movePlace(id, offset) {
+                    const places = state.places.slice();
+                    const index = places.findIndex(place => place.id === id);
+                    const [place] = places.splice(index, 1);
+                    places.splice(index + offset, 0, place);
+                    state = Object.assign({}, state, {places});
+                }
                 function refresh() { ++refreshes; }
                 function setPaused(value) { state = Object.assign({}, state, {paused: value}); }
                 function openSource() { ++credits; }
-                function forget() { state = {configured: false}; }
                 function search(term) { return term === "or" ? [test.city] : []; }
                 function place(lat, lon) { return {label: "Custom place", lat, lon, zone: "UTC"}; }
                 function configure(place, provider, units) { writes.push({place, provider, units}); }
@@ -111,6 +127,8 @@ TestCase {
         win.service.busy = true;
         verify(!item(win, "Refresh").enabled);
         win.service.busy = false;
+        win.service.state = Object.assign({}, win.service.state, {offline: true});
+        verify(item(win, "Notice").text.includes("Offline"));
         win.service.error = "<b>Connection failed</b>";
         win.service.state = Object.assign({}, win.service.state, {stale: true, current: {temp: 0}});
         verify(item(win, "Notice").text.includes(win.service.error));
@@ -186,15 +204,73 @@ TestCase {
         win.service.configurationFinished(true);
         verify(!win.app.settingsOpen);
         mouseClick(item(win, "Settings"));
+        waitForRendering(win.app);
         mouseClick(item(win, "Pause"));
         verify(win.service.state.paused);
-        mouseClick(item(win, "Forget"));
+        waitForRendering(win.app);
+        mouseClick(item(win, "Remove0"));
         mouseClick(item(win, "Cancel"));
         verify(win.service.state.configured);
-        mouseClick(item(win, "Forget"));
+        mouseClick(item(win, "Remove0"));
         mouseClick(item(win, "Apply"));
         verify(!win.service.state.configured);
         verify(!item(win, "Apply").enabled);
+    }
+
+    function test_oneTimeLocationRequiresConsentAndApply() {
+        const win = open();
+        win.service.state = {configured: false};
+        const apply = item(win, "Apply");
+        const locate = item(win, "Locate");
+        mouseClick(locate);
+        compare(win.service.lookups, 0);
+        mouseClick(item(win, "Cancel"));
+        compare(win.service.lookups, 0);
+        mouseClick(locate);
+        mouseClick(apply);
+        compare(win.service.lookups, 1);
+        win.service.located({}, "Access denied");
+        compare(item(win, "Problem").text, "Access denied");
+        verify(!apply.enabled);
+        mouseClick(locate);
+        mouseClick(apply);
+        mouseClick(item(win, "Cancel"));
+        win.service.located(city, "");
+        verify(!apply.enabled);
+        mouseClick(locate);
+        mouseClick(apply);
+        win.service.located(secondCity, "");
+        compare(item(win, "Chosen").text, secondCity.label);
+        compare(win.service.writes.length, 0);
+        mouseClick(apply);
+        compare(win.service.writes[0].place.id, secondCity.id);
+    }
+
+    function test_switchReorderAndClear() {
+        const win = open();
+        win.service.state = Object.assign({}, forecast(), {places: [city, secondCity]});
+        const picker = item(win, "Switch");
+        compare(picker.currentIndex, 0);
+        picker.activated(1);
+        compare(win.service.writes[0].place.id, secondCity.id);
+        win.service.configurationFinished(false);
+        compare(picker.currentIndex, 0);
+        mouseClick(item(win, "Settings"));
+        verify(!item(win, "Up0").enabled);
+        item(win, "Down0").click();
+        compare(win.service.state.places[0].id, secondCity.id);
+        item(win, "Saved0").click();
+        compare(item(win, "Chosen").text, secondCity.label);
+        item(win, "Remove0").click();
+        verify(item(win, "Confirmation").text.includes(secondCity.label));
+        mouseClick(item(win, "Apply"));
+        compare(win.service.state.places.length, 1);
+        compare(item(win, "Chosen").text, city.label);
+        item(win, "Clear").click();
+        compare(win.service.clearances, 0);
+        mouseClick(item(win, "Apply"));
+        compare(win.service.clearances, 1);
+        compare(win.service.state.place.id, city.id);
     }
 
     function test_layout_data() {

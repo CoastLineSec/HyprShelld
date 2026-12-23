@@ -17,4 +17,12 @@ No account or key is required. Searching the catalog stays on the computer. Afte
 
 Use **Refresh** to check again. Weather reuses a recent response during the provider's refresh interval. Automatic downloads wait on metered networks, low battery and power saver. If a download fails, Weather keeps the last usable forecast and backs off before retrying. It never switches providers automatically.
 
-Use **Settings → Pause updates** in Weather to stop requests. The place, preferences and recent forecast are stored privately under `$XDG_STATE_HOME/hyprshelld/weather` (normally `~/.local/state/hyprshelld/weather`). **Forget location** removes the saved place and its forecast.
+Use **Settings → Pause updates** in Weather to stop requests. The place, preferences and recent forecast are stored privately under `$XDG_STATE_HOME/hyprshelld/weather` (normally `~/.local/state/hyprshelld/weather`). **Clear cache** removes downloaded forecasts while keeping saved places. Pause first to keep active forecasts from downloading again.
+
+## Use several locations
+
+Save up to 16 places by choosing another city or coordinates in Weather settings and selecting **Apply**. Use **Saved places** to switch, reorder or remove them. Removing a place deletes its saved forecasts.
+
+Select **Use approximate location…** for a single city-level request through GeoClue. Weather rounds the result to a tenth of a degree. Review the coordinates and choose **Apply** or **Show forecast** to use them. If the system cannot provide a location or access is denied, use city search.
+
+Choose a saved place for each Weather widget in bar settings or let it follow the active location. Two widgets can show different cities. If you remove a pinned city, choose a new one in that widget’s settings. Selecting an hour opens the Weather app at that place and hour.

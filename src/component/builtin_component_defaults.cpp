@@ -215,6 +215,7 @@ QJsonObject weatherWidgetDefaults()
 {
     return {
         {QStringLiteral("display"), QStringLiteral("temperature")},
+        {QStringLiteral("placeId"), QStringLiteral("")},
         {QStringLiteral("showUnit"), false},
         {QStringLiteral("layout"), QStringLiteral("inline")},
         {QStringLiteral("order"), QStringLiteral("icon-first")},
@@ -226,7 +227,11 @@ QJsonObject weatherWidgetDefaults()
 bool isValidWeatherWidgetSettings(const QJsonObject &settings)
 {
     const auto display = settings.value(QStringLiteral("display")).toString();
-    return settings.size() == 6 && (display == u"icon" || display == u"temperature" || display == u"feels")
+    static const QRegularExpression placePattern(QStringLiteral(R"(\A(?:[cp]-[0-9a-f]{20})?\z)"));
+    const auto placeId = settings.value(QStringLiteral("placeId"));
+    return settings.size() == (placeId.isUndefined() ? 6 : 7)
+        && (placeId.isUndefined() || (placeId.isString() && placePattern.match(placeId.toString()).hasMatch()))
+        && (display == u"icon" || display == u"temperature" || display == u"feels")
         && settings.value(QStringLiteral("showUnit")).isBool()
         && isStackAlignment(settings.value(QStringLiteral("stackAlignment")))
         && hasValidIconLayout(settings);

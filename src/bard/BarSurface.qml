@@ -216,6 +216,8 @@ PanelWindow { // qmllint disable uncreatable-type
     Component {
         id: weatherContent
         WeatherPanel {
+            readonly property WeatherButton button: root.popoutTrigger as WeatherButton
+            pinnedPlace: button?.placeId ?? ""
             weather: WeatherClient
             visible: SessionLockState.desktopVisible
             enabled: root.popoutOpen && root.widgetsAvailable && SessionLockState.desktopVisible

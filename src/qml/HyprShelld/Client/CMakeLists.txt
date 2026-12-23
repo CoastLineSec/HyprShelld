@@ -86,6 +86,8 @@ qt_add_qml_module(
         scratch_pad_client.cpp
         scratch_pad_client.h
         weather_client.h weather_client.cpp
+        ${PROJECT_SOURCE_DIR}/src/configd/geoclue_client.h
+        ${PROJECT_SOURCE_DIR}/src/configd/geoclue_client.cpp
         component_config_client.cpp
         component_config_client.h
         component_manager_client.cpp

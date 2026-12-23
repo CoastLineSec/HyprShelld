@@ -1,10 +1,11 @@
-qt_add_library(hyprshelld-weather-core STATIC forecast.h forecast.cpp places.cpp places.h engine.cpp engine.h)
+qt_add_library(hyprshelld-weather-core STATIC forecast.h forecast.cpp places.cpp places.h engine.cpp engine.h feed.h feed.cpp storage.h storage.cpp)
 set_target_properties(hyprshelld-weather-core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(hyprshelld-weather-core PUBLIC "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(hyprshelld-weather-core PUBLIC Qt6::Core Qt6::Network hyprshelld-time-zones hyprshelld-sync-conditions)
 
 qt_add_executable(hyprshelld-weatherd main.cpp)
 target_compile_definitions(hyprshelld-weatherd PRIVATE
+    WEATHER_SETTINGS_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-settings"
     WEATHER_APP_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-weather")
 target_link_libraries(hyprshelld-weatherd PRIVATE hyprshelld-application-gate hyprshelld-weather-core)
 install(TARGETS hyprshelld-weatherd RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")

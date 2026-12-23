@@ -43,18 +43,23 @@ TestCase {
                 property int refreshes: 0
                 property int sources: 0
                 property double launch: -1
+                property string launchedPlace: ""
+                property string refreshedPlace: ""
+                function refreshPlace(placeId) { refreshedPlace = placeId; }
+                function openPlace(placeId, hour) { launchedPlace = placeId; launch = hour; }
                 function refresh() { ++refreshes; }
                 function openApp(hour) { launch = hour; }
                 function openSource() { ++sources; }
             }
             WeatherButton {
                 id: trigger
-                forecast: client.state
+                forecast: WeatherFormat.forecastFor(client.state, placeId)
             }
             WeatherPanel {
                 id: panel
                 y: 68
                 weather: client
+                pinnedPlace: trigger.placeId
                 onDismissRequested: ++output.dismissed
             }
         }
@@ -159,6 +164,39 @@ TestCase {
         tryCompare(win.panel, "activeFocus", true);
         keyClick(Qt.Key_Escape);
         tryCompare(win, "dismissed", 2);
+    }
+
+    function test_pinnedWidgetTracksOnlyItsSavedPlace() {
+        const win = createTemporaryObject(fixture, null);
+        const here = forecast();
+        const there = forecast();
+        there.place = {id: "c-0123456789abcdef0123", name: "Dublin"};
+        there.current.temp = 9;
+        here.places = [here.place, there.place];
+        win.client.state = here;
+        const id = there.place.id;
+        win.button.displaySettings = Object.assign({}, WeatherWidgetSettings.defaults, {placeId: id});
+        compare(win.button.readout, WeatherFormat.unknown);
+        compare(win.panel.status, "Updating…");
+        win.client.state = Object.assign({}, here, {pinned: {[id]: there}});
+        compare(win.button.readout, "9°");
+        compare(findChild(win.panel, "weatherPlace").text, "Dublin");
+        win.client.busy = true;
+        const refresh = findChild(win.panel, "weatherRefresh");
+        verify(refresh.enabled);
+        refresh.click();
+        compare(win.client.refreshedPlace, id);
+        compare(win.client.refreshes, 0);
+        findChild(win.panel, "weatherHour1").click();
+        compare(win.client.launchedPlace, id);
+        compare(win.client.launch, there.hourly[1].time);
+        win.client.state = Object.assign({}, here, {places: [here.place], pinned: {[id]: there}});
+        verify(win.panel.status.includes("unavailable"));
+        verify(!refresh.visible && !win.button.summary.includes("Dublin"));
+        compare(win.button.readout, WeatherFormat.unknown);
+        win.button.displaySettings = WeatherWidgetSettings.defaults;
+        compare(win.button.readout, "0°");
+        compare(findChild(win.panel, "weatherPlace").text, "Oslo");
     }
 
     function test_hourly() {

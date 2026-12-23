@@ -8,6 +8,7 @@ AbstractButton {
 
     property var forecast: ({})
     property var displaySettings: WeatherWidgetSettings.defaults
+    readonly property string placeId: displaySettings.placeId ?? ""
     property string edge: "top"
     property bool selected: false
     readonly property bool vertical: FrameGeometry.vertical(edge)
@@ -17,6 +18,8 @@ AbstractButton {
     readonly property string readout: displaySettings.display === "icon" ? ""
         : WeatherFormat.temperature(feels ? current?.feels : current?.temp, forecast.units, displaySettings.showUnit)
     readonly property string summary: {
+        if (forecast.missingPlace)
+            return qsTr("Saved place unavailable. Choose a place in this widget’s settings.");
         if (!forecast.configured)
             return qsTr("Choose a place in Weather");
         const place = forecast.place?.label || forecast.place?.name || qsTr("Weather");

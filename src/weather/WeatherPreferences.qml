@@ -13,9 +13,14 @@ FocusScope {
     // A settings activation can arrive before the first service snapshot.
     readonly property var configurationStatus: snapshot.configured
     readonly property bool configured: configurationStatus === true
-    readonly property bool editable: weather.available && !saving && !confirming
+    readonly property var places: snapshot.places ?? []
+    readonly property bool editable: weather.available && !saving && !confirming && !locating
     property bool saving: false
-    property bool confirming: false
+    property bool locating: false
+    property bool locationPending: false
+    property string action: ""
+    readonly property bool confirming: action.length > 0
+    property var removing: null
     property bool manual: false
     property var chosen: null
     property var matches: []
@@ -29,7 +34,7 @@ FocusScope {
         units = snapshot.units || "metric";
         chosen = snapshot.place ?? null;
         manual = false;
-        confirming = false;
+        action = "";
         problem = "";
         query.clear();
         matches = [];
@@ -38,10 +43,40 @@ FocusScope {
     }
 
     function selectPlace(place) {
+        manual = false;
         chosen = place;
         matches = [];
         query.clear();
         save.forceActiveFocus(Qt.TabFocusReason);
+    }
+
+    function confirm(actionName, place = null) {
+        action = actionName;
+        removing = place;
+        problem = "";
+        keep.forceActiveFocus(Qt.TabFocusReason);
+    }
+
+    function apply() {
+        const request = action;
+        action = "";
+        problem = "";
+        switch (request) {
+        case "locate":
+            locationPending = true;
+            locating = true;
+            weather.locate();
+            break;
+        case "remove":
+            weather.removePlace(removing.id);
+            break;
+        case "clear":
+            weather.clearCache();
+            break;
+        default:
+            saving = true;
+            weather.configure(target, provider, units);
+        }
     }
 
     function updateMatches() {
@@ -71,6 +106,16 @@ FocusScope {
     }
     Connections {
         target: prefs.weather
+        function onLocated(place, error) {
+            prefs.locationPending = false;
+            if (!prefs.locating)
+                return;
+            prefs.locating = false;
+            if (!place?.label || error)
+                prefs.problem = error || qsTr("Location unavailable. Search for a city or enter coordinates.");
+            else
+                prefs.selectPlace(place);
+        }
         function onConfigurationFinished(ok) {
             if (!prefs.saving)
                 return;
@@ -83,7 +128,9 @@ FocusScope {
     }
     Keys.onEscapePressed: {
         if (confirming)
-            confirming = false;
+            action = "";
+        else if (locating)
+            locating = false;
         else if (configured && !saving)
             finished(false);
     }
@@ -244,6 +291,12 @@ FocusScope {
                                 visible: prefs.valid
                                 text: prefs.target?.zone || ""
                             }
+                            ShellToolButton {
+                                objectName: "weatherLocate"
+                                enabled: !prefs.locationPending
+                                text: qsTr("Use approximate location…")
+                                onClicked: prefs.confirm("locate")
+                            }
                         }
                     }
 
@@ -302,25 +355,84 @@ FocusScope {
                         onClicked: prefs.weather.setPaused(!prefs.snapshot.paused)
                     }
                     ShellButton {
-                        objectName: "weatherForget"
-                        text: qsTr("Forget location…")
-                        onClicked: {
-                            prefs.confirming = true;
-                            keep.forceActiveFocus(Qt.TabFocusReason);
+                        objectName: "weatherClear"
+                        text: qsTr("Clear cache…")
+                        onClicked: prefs.confirm("clear")
+                    }
+                }
+                Heading {
+                    visible: prefs.places.length > 0
+                    text: qsTr("Saved places")
+                }
+                Repeater {
+                    model: prefs.places
+                    delegate: RowLayout {
+                        id: saved
+                        required property int index
+                        required property var modelData
+                        Layout.fillWidth: true
+                        enabled: prefs.editable
+                        spacing: 4
+                        ShellItemDelegate {
+                            objectName: "weatherSaved" + saved.index
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            text: saved.modelData.label
+                            highlighted: prefs.target?.id === saved.modelData.id
+                            Accessible.name: qsTr("Select %1").arg(text)
+                            Accessible.selected: highlighted
+                            contentItem: Note {
+                                text: saved.modelData.label
+                                color: ShellTheme.onSurface
+                            }
+                            onClicked: prefs.selectPlace(saved.modelData)
+                        }
+                        ShellToolButton {
+                            objectName: "weatherUp" + saved.index
+                            visible: prefs.places.length > 1
+                            text: "↑"
+                            enabled: saved.index > 0
+                            Accessible.name: qsTr("Move %1 up").arg(saved.modelData.label)
+                            onClicked: prefs.weather.movePlace(saved.modelData.id, -1)
+                        }
+                        ShellToolButton {
+                            objectName: "weatherDown" + saved.index
+                            visible: prefs.places.length > 1
+                            text: "↓"
+                            enabled: saved.index + 1 < prefs.places.length
+                            Accessible.name: qsTr("Move %1 down").arg(saved.modelData.label)
+                            onClicked: prefs.weather.movePlace(saved.modelData.id, 1)
+                        }
+                        ShellToolButton {
+                            objectName: "weatherRemove" + saved.index
+                            text: qsTr("Remove…")
+                            Accessible.name: qsTr("Remove %1").arg(saved.modelData.label)
+                            onClicked: prefs.confirm("remove", saved.modelData)
                         }
                     }
                 }
-                Note {
-                    visible: prefs.confirming
-                    text: qsTr("Remove %1 and its saved forecast from this computer?").arg(prefs.snapshot.place?.label ?? "")
-                }
-                Note {
-                    objectName: "weatherProblem"
-                    visible: text.length > 0
-                    text: prefs.problem || prefs.weather.error || (!prefs.weather.available ? qsTr("Waiting for the weather service…") : "")
-                    color: ShellTheme.error
-                }
             }
+        }
+        Note {
+            objectName: "weatherConfirmation"
+            visible: text.length > 0
+            text: {
+                if (prefs.action === "locate")
+                    return qsTr("Ask the system for an approximate location once? Review the result before sending it to the weather provider.");
+                if (prefs.action === "remove")
+                    return qsTr("Remove %1 and its saved forecast from this computer?").arg(prefs.removing?.label ?? "");
+                if (prefs.action === "clear")
+                    return qsTr("Remove downloaded forecasts while keeping saved locations?");
+                return prefs.locating ? qsTr("Finding your approximate location…") : "";
+            }
+        }
+        Note {
+            objectName: "weatherProblem"
+            visible: text.length > 0 && !prefs.confirming
+            text: prefs.problem || prefs.weather.error || (!prefs.weather.available ? qsTr("Waiting for the weather service…") : "")
+            color: ShellTheme.error
+            maximumLineCount: 3
+            elide: Text.ElideRight
         }
         RowLayout {
             Layout.fillWidth: true
@@ -328,12 +440,14 @@ FocusScope {
             ShellToolButton {
                 id: keep
                 objectName: "weatherCancel"
-                visible: prefs.configured
+                visible: prefs.configured || prefs.confirming || prefs.locating
                 enabled: !prefs.saving
-                text: prefs.confirming ? qsTr("Keep location") : qsTr("Cancel")
+                text: qsTr("Cancel")
                 onClicked: {
                     if (prefs.confirming)
-                        prefs.confirming = false;
+                        prefs.action = "";
+                    else if (prefs.locating)
+                        prefs.locating = false;
                     else
                         prefs.finished(false);
                 }
@@ -341,19 +455,15 @@ FocusScope {
             ShellButton {
                 id: save
                 objectName: "weatherApply"
-                text: prefs.confirming ? qsTr("Forget") : prefs.configured ? qsTr("Apply") : qsTr("Show forecast")
-                highlighted: !prefs.confirming
-                enabled: prefs.weather.available && !prefs.saving && (prefs.confirming || prefs.valid)
-                onClicked: {
-                    if (prefs.confirming) {
-                        prefs.confirming = false;
-                        prefs.weather.forget();
-                        return;
-                    }
-                    prefs.saving = true;
-                    prefs.problem = "";
-                    prefs.weather.configure(prefs.target, prefs.provider, prefs.units);
+                text: {
+                    if (prefs.action === "remove") return qsTr("Remove");
+                    if (prefs.action === "clear") return qsTr("Clear cache");
+                    if (prefs.action === "locate") return qsTr("Allow once");
+                    return prefs.configured ? qsTr("Apply") : qsTr("Show forecast");
                 }
+                highlighted: !prefs.confirming
+                enabled: prefs.weather.available && !prefs.saving && !prefs.locating && (prefs.confirming || prefs.valid)
+                onClicked: prefs.apply()
             }
         }
     }
@@ -361,5 +471,14 @@ FocusScope {
     onConfigurationStatusChanged: {
         if (!saving && configurationStatus !== undefined)
             reset();
+    }
+    onPlacesChanged: {
+        if (removing && !places.some(place => place.id === removing.id)) {
+            if (action === "remove")
+                action = "";
+            if (chosen?.id === removing.id)
+                chosen = snapshot.place ?? null;
+            removing = null;
+        }
     }
 }

@@ -10,6 +10,20 @@ QtObject {
         current: { temp: 21, feels: 19, icon: "partly-cloudy", isDay: true }
     })
 
+    function forecastFor(state, placeId) {
+        if (!placeId || state.place?.id === placeId)
+            return state;
+        // Never substitute another city's forecast for a removed or pending pin.
+        const place = state.places?.find(row => row.id === placeId);
+        if (!place)
+            return {missingPlace: true};
+        const pinned = state.pinned?.[placeId];
+        if (pinned?.place?.id === placeId)
+            return pinned;
+        return {configured: true, place, provider: state.provider, units: state.units,
+            paused: state.paused, busy: true};
+    }
+
     function temperature(value, units, suffix = false) {
         if (!Number.isFinite(value))
             return unknown;

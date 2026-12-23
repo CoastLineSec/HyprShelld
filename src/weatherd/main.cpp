@@ -56,9 +56,18 @@ public slots:
             return {};
         }
         const bool reader = name == "read" || name == "refresh";
-        if (!(reader && isSessionBusPeer(bus,sender,"hyprshelld-bard.service"))
+        const bool bar = reader && isSessionBusPeer(bus,sender,"hyprshelld-bard.service");
+        const bool settings = name == "read" && !bar && isSessionBusPeer(bus,sender,nullptr,WEATHER_SETTINGS_PATH);
+        if (!bar && !settings
             && !isSessionBusPeer(bus,sender,"hyprshelld-weather.service",WEATHER_APP_PATH))
             return {};
+        if (bar && name == "read") {
+            QSet<QString> ids;
+            for (const auto &id : action.value("pins").toList())
+                if (id.toString().size() == 22) ids.insert(id.toString());
+            pins_[sender] = ids;
+            updatePins();
+        }
         if (!clients_.watchedServices().contains(sender)) {
             clients_.addWatchedService(sender);
             if (!bus.interface()->isServiceRegistered(sender).value()) {
@@ -74,7 +83,16 @@ public slots:
 private:
     void remove(const QString &name)
     {
-        if (clients_.removeWatchedService(name)) reconcile();
+        if (clients_.removeWatchedService(name)) {
+            if (pins_.remove(name)) updatePins();
+            reconcile();
+        }
+    }
+    void updatePins()
+    {
+        QSet<QString> ids;
+        for (const auto &group : std::as_const(pins_)) ids.unite(group);
+        engine_.setPins(ids);
     }
     void reconcile()
     {
@@ -83,6 +101,7 @@ private:
         if (active) idle_.stop();
         else idle_.start();
     }
+    QHash<QString,QSet<QString>> pins_;
     QDBusServiceWatcher clients_;
     ApplicationAvailabilityObserver authority_;
     QTimer idle_;

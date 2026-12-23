@@ -1559,7 +1559,8 @@ private slots:
         QTest::newRow("scratch-pad") << QString::fromLatin1(Components::scratchPadComponentId)
             << QJsonObject{{QStringLiteral("showIndicator"), false}};
         QTest::newRow("weather") << QString::fromLatin1(Components::weatherComponentId)
-            << QJsonObject{{QStringLiteral("showUnit"), true},
+            << QJsonObject{{QStringLiteral("placeId"), QStringLiteral("c-0123456789abcdef0123")},
+                           {QStringLiteral("showUnit"), true},
                            {QStringLiteral("display"), QStringLiteral("feels")}};
         QTest::newRow("keyboard-layout") << QString::fromLatin1(Components::keyboardLayoutComponentId)
             << QJsonObject{{QStringLiteral("display"), QStringLiteral("name")},
