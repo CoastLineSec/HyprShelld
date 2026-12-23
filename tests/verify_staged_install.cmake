@@ -158,6 +158,7 @@ set(required_files
     "${bin_root}/hyprshelld-notepadd"
     "${bin_root}/hyprshelld-weather"
     "${bin_root}/hyprshelld-clock"
+    "${bin_root}/hyprshelld-calculatord"
     "${bin_root}/hyprshelld-filesd"
     "${bin_root}/hyprshelld-emaild"
     "${bin_root}/hyprshelld-contactsd"
@@ -278,6 +279,7 @@ set(required_files
     "${systemd_root}/hyprshelld-notepadd.service"
     "${systemd_root}/hyprshelld-weather.service"
     "${systemd_root}/hyprshelld-clock.service"
+    "${systemd_root}/hyprshelld-calculatord.service"
     "${systemd_root}/hyprshelld-filesd.timer"
     "${systemd_root}/hyprshelld-filesd.service"
     "${systemd_root}/hyprshelld-emaild.service"
@@ -306,6 +308,7 @@ set(required_files
     "${data_root}/applications/io.github.CoastLineSec.HyprShelld.Notepadd.desktop"
     "${data_root}/applications/io.github.CoastLineSec.HyprShelld.Weather.desktop"
     "${data_root}/applications/io.github.CoastLineSec.HyprShelld.Clock.desktop"
+    "${data_root}/applications/io.github.CoastLineSec.HyprShelld.Calculator.desktop"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.calendard/manifest.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.calendard/settings.schema.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.emaild/manifest.json"
@@ -314,12 +317,14 @@ set(required_files
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.notepadd/manifest.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.weatherd/manifest.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.clockd/manifest.json"
+    "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.calculatord/manifest.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.emaild/settings.schema.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.contactsd/settings.schema.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.files/settings.schema.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.notepadd/settings.schema.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.weatherd/settings.schema.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.clockd/settings.schema.json"
+    "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.calculatord/settings.schema.json"
     "${data_root}/mime/packages/org.hyprshelld.component.xml"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.launcher/manifest.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.notifications/manifest.json"
@@ -377,6 +382,7 @@ set(required_files
     "${data_root}/hyprshelld/dbus/org.hyprshelld.Notepadd1.xml"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.WeatherApp1.xml"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.ClockApp1.xml"
+    "${data_root}/hyprshelld/dbus/org.hyprshelld.CalculatorApp1.xml"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.Files1.xml"
     "${data_root}/hyprshelld/hyprland/action-catalog-v1.json"
     "${data_root}/hyprshelld/hyprland/action-catalog-v2.json"
@@ -796,6 +802,25 @@ file(GET_RUNTIME_DEPENDENCIES
     UNRESOLVED_DEPENDENCIES_VAR clock_unresolved_dependencies)
 if(clock_unresolved_dependencies)
     message(FATAL_ERROR "Unresolved Clock dependencies. ${clock_unresolved_dependencies}")
+endif()
+
+set(calculator_desktop_file "${data_root}/applications/io.github.CoastLineSec.HyprShelld.Calculator.desktop")
+execute_process(COMMAND "${DESKTOP_FILE_VALIDATE}" "${calculator_desktop_file}"
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0)
+    message(FATAL_ERROR "The staged Calculator desktop entry is invalid. ${output} ${error}")
+endif()
+execute_process(COMMAND "${bin_root}/hyprshelld-calculatord" --help
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0 OR NOT output MATCHES "Usage: hyprshelld-calculatord")
+    message(FATAL_ERROR "The staged Calculator help command failed. ${output} ${error}")
+endif()
+file(GET_RUNTIME_DEPENDENCIES
+    EXECUTABLES "${bin_root}/hyprshelld-calculatord"
+    RESOLVED_DEPENDENCIES_VAR calculator_resolved_dependencies
+    UNRESOLVED_DEPENDENCIES_VAR calculator_unresolved_dependencies)
+if(calculator_unresolved_dependencies)
+    message(FATAL_ERROR "Unresolved Calculator dependencies. ${calculator_unresolved_dependencies}")
 endif()
 
 set(notepadd_desktop_file

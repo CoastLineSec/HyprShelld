@@ -16,8 +16,10 @@ using namespace HyprShelld;
 
 namespace {
 const bool testingClock = qEnvironmentVariableIsSet("CLOCK_EXECUTABLE");
-const auto &appInfo = firstPartyApplicationDescriptor(testingClock ? FirstPartyApplication::Clock
-                                                                   : FirstPartyApplication::Weather);
+const bool testingCalculator = qEnvironmentVariableIsSet("CALCULATOR_EXECUTABLE");
+const auto &appInfo = firstPartyApplicationDescriptor(
+    testingCalculator ? FirstPartyApplication::Calculatord :
+    testingClock ? FirstPartyApplication::Clock : FirstPartyApplication::Weather);
 constexpr auto configPath = "/org/hyprshelld/Config1/Components";
 constexpr auto managerPath = "/org/hyprshelld/ComponentManager1";
 
@@ -69,7 +71,7 @@ QDBusMessage windowCall(const QString &method)
 
 class ApplicationLaunchTest final : public QObject {
     Q_OBJECT
-    const QString app = qEnvironmentVariable(testingClock ? "CLOCK_EXECUTABLE" : "WEATHER_EXECUTABLE");
+    const QString app = qEnvironmentVariable(testingCalculator ? "CALCULATOR_EXECUTABLE" : testingClock ? "CLOCK_EXECUTABLE" : "WEATHER_EXECUTABLE");
     const QString daemon = qEnvironmentVariable(testingClock ? "CLOCKD_EXECUTABLE" : "WEATHERD_EXECUTABLE");
     QTemporaryDir home;
     QProcessEnvironment env;
@@ -89,7 +91,7 @@ private slots:
     void initTestCase()
     {
         QVERIFY(home.isValid());
-        QVERIFY(QFileInfo(app).isExecutable() && QFileInfo(daemon).isExecutable());
+        QVERIFY(QFileInfo(app).isExecutable() && (testingCalculator || QFileInfo(daemon).isExecutable()));
         const auto address = qEnvironmentVariable("DBUS_SESSION_BUS_ADDRESS");
         QVERIFY(!address.isEmpty() && bus.isConnected());
         // The test bus has no service activation. Keep system state observers
@@ -122,7 +124,7 @@ private slots:
     {
         desktop.enabled = false;
         for (const auto *arg : {"--settings", "--run-service"}) {
-            if (testingClock && QByteArrayView(arg) == "--settings") continue;
+            if ((testingClock || testingCalculator) && QByteArrayView(arg) == "--settings") continue;
             const int before = desktop.catalogReads;
             QProcess child;
             start(child, app, {arg});
@@ -134,25 +136,33 @@ private slots:
         QVERIFY(!bus.interface()->isServiceRegistered(appInfo.bus).value());
     }
 
-    void isolatedLaunch()
+private:
+    void verifyEngine(QProcess &service, const QDBusConnection &outsider)
     {
-        desktop.enabled = true;
         const int before = desktop.catalogReads;
-        QProcess service;
         start(service, daemon);
-        QTRY_VERIFY_WITH_TIMEOUT(bus.interface()->isServiceRegistered((testingClock ? Clock::busName : Weather::busName)).value()
+        const auto *name = testingClock ? Clock::busName : Weather::busName;
+        const auto *path = testingClock ? Clock::busPath : Weather::busPath;
+        QTRY_VERIFY_WITH_TIMEOUT(bus.interface()->isServiceRegistered(name).value()
             && desktop.catalogReads > before, 6000);
-        const auto outsider = QDBusConnection::connectToBus(QDBusConnection::SessionBus, "outside");
-        QVERIFY(outsider.isConnected());
         for (const auto *action : {"read", testingClock ? "start" : "clearCache", "cached"}) {
-            auto request = QDBusMessage::createMethodCall((testingClock ? Clock::busName : Weather::busName), (testingClock ? Clock::busPath : Weather::busPath),
-                (testingClock ? Clock::busName : Weather::busName), "Request");
+            auto request = QDBusMessage::createMethodCall(name, path, name, "Request");
             request << Weather::encode({{"action", action}});
             const QDBusReply<QByteArray> reply = outsider.call(request, QDBus::Block, 1000);
             QVERIFY2(reply.isValid(), qPrintable(reply.error().message()));
             QVERIFY(reply.value().isEmpty());
         }
+    }
 
+private slots:
+    void isolatedLaunch()
+    {
+        desktop.enabled = true;
+        const auto outsider = QDBusConnection::connectToBus(QDBusConnection::SessionBus, "outside");
+        QVERIFY(outsider.isConnected());
+        QProcess service;
+        if (!testingCalculator)
+            verifyEngine(service, outsider);
         QProcess window;
         start(window, app, {"--run-service"});
         // Registration precedes QML loading. Only a constructed application
@@ -174,6 +184,8 @@ private slots:
         QVERIFY2(!output.contains("QQmlApplicationEngine") && !output.contains(".qml:"), output.constData());
         QCOMPARE(window.exitStatus(), QProcess::NormalExit);
         QCOMPARE(window.exitCode(), 0);
+        if (testingCalculator)
+            return;
         QCOMPARE(service.state(), QProcess::Running);
         service.terminate();
         QVERIFY(service.waitForFinished(3000));

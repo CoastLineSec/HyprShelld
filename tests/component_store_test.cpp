@@ -164,6 +164,7 @@ Components::ComponentConfiguration preLauncherProtectedDefaultConfiguration()
     state.components.remove(QString::fromLatin1(Components::notepaddComponentId));
     state.components.remove(QString::fromLatin1(Components::weatherdComponentId));
     state.components.remove(QString::fromLatin1(Components::clockdComponentId));
+    state.components.remove(QString::fromLatin1(Components::calculatordComponentId));
     state.components.remove(notificationsId);
     state.instances.remove(bellInstanceId);
     state.bars[mainLayoutId].end.clear();
@@ -462,7 +463,7 @@ private slots:
         verifyPrivate(paths.activeFile);
         verifyPrivate(paths.recoveryFile);
         QCOMPARE(loaded.state.revision, quint64(0));
-        QCOMPARE(loaded.state.components.size(), 18);
+        QCOMPARE(loaded.state.components.size(), 19);
         QCOMPARE(loaded.state.instances.size(), 11);
         QCOMPARE(loaded.state.bars.first().center, QStringList{timeInstanceId});
         QCOMPARE(loaded.state.bars.first().end, QStringList({trayInstanceId, networkInstanceId, bluetoothInstanceId, audioInstanceId, microphoneInstanceId, bellInstanceId, powerInstanceId}));
@@ -587,6 +588,7 @@ private slots:
         const auto notepaddId = QString::fromLatin1(Components::notepaddComponentId);
         const auto weatherdId = QString::fromLatin1(Components::weatherdComponentId);
         const auto clockdId = QString::fromLatin1(Components::clockdComponentId);
+        const auto calculatordId = QString::fromLatin1(Components::calculatordComponentId);
         expected.components.insert(calendardId, defaults.components.value(calendardId));
         expected.components.insert(emaildId, defaults.components.value(emaildId));
         expected.components.insert(contactsdId, defaults.components.value(contactsdId));
@@ -594,6 +596,7 @@ private slots:
         expected.components.insert(notepaddId, defaults.components.value(notepaddId));
         expected.components.insert(weatherdId, defaults.components.value(weatherdId));
         expected.components.insert(clockdId, defaults.components.value(clockdId));
+        expected.components.insert(calculatordId, defaults.components.value(calculatordId));
         expected.components.insert(timeId, defaults.components.value(timeId));
         expected.instances.insert(timeInstanceId, defaults.instances.value(timeInstanceId));
         expected.bars[mainLayoutId].center.append(timeInstanceId);
@@ -617,6 +620,38 @@ private slots:
             reloaded.state.bars.value(mainLayoutId).center,
             QStringList({workspaceInstanceId, timeInstanceId})
         );
+    }
+
+    void calculatorMigrationPreservesUserChoices()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto paths = Tests::componentPathsFor(directory.path(), defaultsFile());
+        const auto id = QString::fromLatin1(Components::calculatordComponentId);
+        auto previous = protectedDefaultConfiguration();
+        const auto calculator = previous.components.take(id);
+        previous.components[QString::fromLatin1(Components::clockdComponentId)].enabled = false;
+        previous.bars[mainLayoutId].start.move(0, 1);
+        previous.revision = 42;
+        const auto save = [&](const Components::ComponentConfiguration &state) {
+            const auto bytes = Components::serializeComponentConfiguration(state);
+            return Tests::writeBytes(paths.activeFile, bytes) && Tests::writeBytes(paths.recoveryFile, bytes);
+        };
+        QVERIFY(save(previous));
+        const auto loaded = ComponentStore(paths).load(catalog());
+        QVERIFY2(loaded.available, qPrintable(loaded.error));
+        auto expected = previous;
+        expected.components.insert(id, calculator);
+        ++expected.revision;
+        QCOMPARE(loaded.state, expected);
+        QVERIFY(loaded.state.components.value(id).enabled);
+
+        expected.components[id].enabled = false;
+        ++expected.revision;
+        QVERIFY(save(expected));
+        const auto disabled = ComponentStore(paths).load(catalog());
+        QVERIFY2(disabled.available, qPrintable(disabled.error));
+        QCOMPARE(disabled.state, expected);
     }
 
     void introducesBellOnlyOnPreviousStockLayout_data()

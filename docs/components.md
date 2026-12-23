@@ -58,6 +58,8 @@ Files. Closing the window lets accepted transfers continue in the background.
 
 [Clock](clock.md) keeps alarms, timers, the stopwatch and focus sessions running when you close the window. Enable Clock under Shell Applications to restore its bar shortcuts and alerts.
 
+[Calculator](calculator.md) opens on demand. Turn it on or off under Shell Applications.
+
 [Weather](weather.md) shares a forecast between the application and bar widgets. Enable Weather under Shell Applications and choose **Weather settings…** to select a place.
 
 [Notepadd](notepadd.md) opens text documents on demand. Save or discard

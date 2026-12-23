@@ -19,6 +19,7 @@ MANIFESTS = {
     "notepadd": json.loads((COMPONENTS / "io.github.coastlinesec.hyprshelld.notepadd/manifest.json").read_text()),
     "weatherd": json.loads((COMPONENTS / "io.github.coastlinesec.hyprshelld.weatherd/manifest.json").read_text()),
     "clockd": json.loads((COMPONENTS / "io.github.coastlinesec.hyprshelld.clockd/manifest.json").read_text()),
+    "calculatord": json.loads((COMPONENTS / "io.github.coastlinesec.hyprshelld.calculatord/manifest.json").read_text()),
 }
 
 

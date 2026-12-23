@@ -116,6 +116,8 @@ constexpr auto weatherdInitialPackageDigest =
     "e2c24910c5e68843e15f253f4f9766632d9b7589619fb32e2e76e4c597c5a79b";
 constexpr auto clockdInitialPackageDigest =
     "897099b2f0784efef7551e5a5a1a053b52fb7bdc815c67bd594f364ee4c13f43";
+constexpr auto calculatordInitialPackageDigest =
+    "9bfb94b6f0438034709065d27f87da559c2a9786e8e564998572741b9b7d5e9e";
 constexpr auto emaildInitialPackageDigest =
     "39c35b6b5caad8944041dc4e383c967bc6f24ddda9103d82cf26c2a22ee7a92c";
 
@@ -818,6 +820,7 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
     addApplication(Components::notepaddComponentId, notepaddInitialPackageDigest, {});
     addApplication(Components::weatherdComponentId, weatherdInitialPackageDigest, {});
     addApplication(Components::clockdComponentId, clockdInitialPackageDigest, {});
+    addApplication(Components::calculatordComponentId, calculatordInitialPackageDigest, {});
     if (next == current) {
         return std::nullopt;
     }
@@ -983,18 +986,21 @@ bool protectedDefaultMatchesCatalog(
     const auto notepaddId = QString::fromLatin1(Components::notepaddComponentId);
     const auto weatherdId = QString::fromLatin1(Components::weatherdComponentId);
     const auto clockdId = QString::fromLatin1(Components::clockdComponentId);
+    const auto calculatordId = QString::fromLatin1(Components::calculatordComponentId);
     const auto emaildDesired = state.components.constFind(emaildId);
     const auto contactsdDesired = state.components.constFind(contactsdId);
     const auto filesDesired = state.components.constFind(filesId);
     const auto notepaddDesired = state.components.constFind(notepaddId);
     const auto weatherdDesired = state.components.constFind(weatherdId);
     const auto clockdDesired = state.components.constFind(clockdId);
+    const auto calculatordDesired = state.components.constFind(calculatordId);
     const auto emaildCatalog = catalog.entries.constFind(emaildId);
     const auto contactsdCatalog = catalog.entries.constFind(contactsdId);
     const auto filesCatalog = catalog.entries.constFind(filesId);
     const auto notepaddCatalog = catalog.entries.constFind(notepaddId);
     const auto weatherdCatalog = catalog.entries.constFind(weatherdId);
     const auto clockdCatalog = catalog.entries.constFind(clockdId);
+    const auto calculatordCatalog = catalog.entries.constFind(calculatordId);
     const auto timeId = QString::fromLatin1(Components::timeComponentId);
     const auto timeInstanceId = QString::fromLatin1(Components::timeDefaultInstanceId);
     const auto timeDesired = state.components.constFind(timeId);
@@ -1047,18 +1053,21 @@ bool protectedDefaultMatchesCatalog(
         || notepaddDesired == state.components.cend()
         || weatherdDesired == state.components.cend()
         || clockdDesired == state.components.cend()
+        || calculatordDesired == state.components.cend()
         || emaildCatalog == catalog.entries.cend()
         || contactsdCatalog == catalog.entries.cend()
         || filesCatalog == catalog.entries.cend()
         || notepaddCatalog == catalog.entries.cend()
         || weatherdCatalog == catalog.entries.cend()
         || clockdCatalog == catalog.entries.cend()
+        || calculatordCatalog == catalog.entries.cend()
         || emaildDesired->packageDigest != emaildCatalog->packageDigest
         || contactsdDesired->packageDigest != contactsdCatalog->packageDigest
         || filesDesired->packageDigest != filesCatalog->packageDigest
         || notepaddDesired->packageDigest != notepaddCatalog->packageDigest
         || weatherdDesired->packageDigest != weatherdCatalog->packageDigest
         || clockdDesired->packageDigest != clockdCatalog->packageDigest
+        || calculatordDesired->packageDigest != calculatordCatalog->packageDigest
         || timeDesired == state.components.cend()
         || timeCatalog == catalog.entries.cend()
         || timeDesired->packageDigest != timeCatalog->packageDigest
@@ -1088,7 +1097,7 @@ bool protectedDefaultMatchesCatalog(
     const auto layout = state.bars.constFind(QString::fromLatin1(
         Components::defaultBarLayoutId
     ));
-    if (state.revision != 0 || state.components.size() != 18
+    if (state.revision != 0 || state.components.size() != 19
         || !calendardDesired->enabled
         || !calendardDesired->grantedCapabilities.isEmpty()
         || calendardDesired->settings != Components::calendardDefaultSettings()
@@ -1098,18 +1107,21 @@ bool protectedDefaultMatchesCatalog(
         || !notepaddDesired->enabled
         || !weatherdDesired->enabled
         || !clockdDesired->enabled
+        || !calculatordDesired->enabled
         || !emaildDesired->grantedCapabilities.isEmpty()
         || !contactsdDesired->grantedCapabilities.isEmpty()
         || !filesDesired->grantedCapabilities.isEmpty()
         || !notepaddDesired->grantedCapabilities.isEmpty()
         || !weatherdDesired->grantedCapabilities.isEmpty()
         || !clockdDesired->grantedCapabilities.isEmpty()
+        || !calculatordDesired->grantedCapabilities.isEmpty()
         || emaildDesired->settings != Components::emaildDefaultSettings()
         || !contactsdDesired->settings.isEmpty()
         || !filesDesired->settings.isEmpty()
         || !notepaddDesired->settings.isEmpty()
         || !weatherdDesired->settings.isEmpty()
         || !clockdDesired->settings.isEmpty()
+        || !calculatordDesired->settings.isEmpty()
         || !timeDesired->enabled
         || !timeDesired->grantedCapabilities.isEmpty()
         || !timeDesired->settings.isEmpty()

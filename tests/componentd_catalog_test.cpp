@@ -103,6 +103,7 @@ private slots:
         QCOMPARE(
             first.catalog->componentIds(),
             QStringList({activeWindowId, audioId, bluetoothId,
+                         QString::fromLatin1(HyprShelld::Components::calculatordComponentId),
                          QString::fromLatin1(HyprShelld::Components::calendardComponentId),
                          QString::fromLatin1(HyprShelld::Components::clockdComponentId),
                          QString::fromLatin1(HyprShelld::Components::contactsdComponentId),
@@ -193,6 +194,8 @@ private slots:
         QTest::addColumn<QString>("message");
         QTest::newRow("clockd") << QString::fromLatin1(HyprShelld::Components::clockdComponentId)
                                   << QStringLiteral("missing Clock application");
+        QTest::newRow("calculatord") << QString::fromLatin1(HyprShelld::Components::calculatordComponentId)
+                                  << QStringLiteral("missing Calculator application");
         QTest::newRow("bell") << QString::fromLatin1(HyprShelld::Components::notificationsComponentId)
                               << QStringLiteral("missing Notifications");
         QTest::newRow("network") << QString::fromLatin1(HyprShelld::Components::networkComponentId)

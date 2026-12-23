@@ -33,6 +33,7 @@ constexpr std::array protectedApplications{
     FirstPartyApplication::Notepadd,
     FirstPartyApplication::Weather,
     FirstPartyApplication::Clock,
+    FirstPartyApplication::Calculatord,
 };
 constexpr std::array descriptors{
     FirstPartyApplicationDescriptor{
@@ -105,6 +106,16 @@ constexpr std::array descriptors{
         clockdPath,
         "io.github.CoastLineSec.HyprShelld.Clock.desktop",
     },
+    FirstPartyApplicationDescriptor{
+        FirstPartyApplication::Calculatord,
+        calculatordId,
+        "Calculator",
+        Components::calculatordComponentEntrypoint,
+        "hyprshelld-calculatord.service",
+        calculatordBus,
+        calculatordPath,
+        "io.github.CoastLineSec.HyprShelld.Calculator.desktop",
+    },
 };
 constexpr std::array calendardDisableEndpoints{
     FirstPartyApplicationEndpoint{
@@ -171,6 +182,15 @@ constexpr std::array clockdDisableEndpoints{
         clockdPath,
         clockdBus,
         "Clock",
+        FirstPartyDisableProtocol::ApplicationBooleanV1,
+    },
+};
+constexpr std::array calculatordDisableEndpoints{
+    FirstPartyApplicationEndpoint{
+        calculatordBus,
+        calculatordPath,
+        calculatordBus,
+        "Calculator",
         FirstPartyDisableProtocol::ApplicationBooleanV1,
     },
 };
@@ -300,6 +320,8 @@ const FirstPartyApplicationDescriptor &firstPartyApplicationDescriptor(
         return descriptors[5];
     case FirstPartyApplication::Clock:
         return descriptors[6];
+    case FirstPartyApplication::Calculatord:
+        return descriptors[7];
     }
     Q_UNREACHABLE_RETURN(descriptors[0]);
 }
@@ -327,6 +349,8 @@ std::span<const FirstPartyApplicationEndpoint> firstPartyApplicationDisableEndpo
         return weatherdDisableEndpoints;
     case FirstPartyApplication::Clock:
         return clockdDisableEndpoints;
+    case FirstPartyApplication::Calculatord:
+        return calculatordDisableEndpoints;
     }
     Q_UNREACHABLE_RETURN(std::span<const FirstPartyApplicationEndpoint>{});
 }

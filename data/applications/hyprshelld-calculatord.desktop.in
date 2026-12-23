@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Calculator
+Comment=Calculate expressions and copy results
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/hyprshelld-calculatord
+Icon=accessories-calculator
+Terminal=false
+Categories=Utility;Calculator;Qt;
+Keywords=math;arithmetic;expression;calculate;
+StartupNotify=true

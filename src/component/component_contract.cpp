@@ -395,6 +395,8 @@ void validateOptionalUrl(
         return weatherdComponentEntrypoint;
     if (manifest.id == QLatin1StringView(clockdComponentId))
         return clockdComponentEntrypoint;
+    if (manifest.id == QLatin1StringView(calculatordComponentId))
+        return calculatordComponentEntrypoint;
     return nullptr;
 }
 

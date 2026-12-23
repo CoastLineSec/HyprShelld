@@ -66,6 +66,12 @@
       "grantedCapabilities": [],
       "settings": {}
     },
+    "io.github.coastlinesec.hyprshelld.calculatord": {
+      "packageDigest": "9bfb94b6f0438034709065d27f87da559c2a9786e8e564998572741b9b7d5e9e",
+      "enabled": true,
+      "grantedCapabilities": [],
+      "settings": {}
+    },
     "io.github.coastlinesec.hyprshelld.system-tray": {
       "packageDigest": "9db4b318c70a214d9dee13c4e3a09c121c142ce8a0065a63dc8123ac4f5a5d77",
       "enabled": true,

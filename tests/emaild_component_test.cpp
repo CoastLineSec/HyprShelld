@@ -22,6 +22,7 @@ const QString filesDesktopId =
     QString::fromLatin1(Searchd::filesDesktopId);
 const QString weatherdComponentId = QString::fromLatin1(Components::weatherdComponentId);
 const QString clockdComponentId = QString::fromLatin1(Components::clockdComponentId);
+const QString calculatordComponentId = QString::fromLatin1(Components::calculatordComponentId);
 const QString notepaddComponentId =
     QString::fromLatin1(Components::notepaddComponentId);
 const QString notepaddDesktopId =
@@ -135,6 +136,10 @@ public:
                 .name = QStringLiteral("Clock"),
             })),
             Searchd::GioApplicationEntry(Searchd::ApplicationRecord({
+                .desktopId = QString::fromLatin1(Searchd::calculatordDesktopId),
+                .name = QStringLiteral("Calculator"),
+            })),
+            Searchd::GioApplicationEntry(Searchd::ApplicationRecord({
                 .desktopId = notepaddDesktopId,
                 .name = QStringLiteral("Notepadd"),
             })),
@@ -178,7 +183,7 @@ class EmaildComponentTest final : public QObject {
 private slots:
     void protectedCatalogIsClosedAndExact()
     {
-        QCOMPARE(firstPartyApplications().size(), std::size_t{7});
+        QCOMPARE(firstPartyApplications().size(), std::size_t{8});
         const auto &descriptor = firstPartyApplicationDescriptor(
             FirstPartyApplication::Emaild
         );
@@ -354,6 +359,35 @@ private slots:
         QVERIFY(!Components::validateCurrentHostSupport(nearby).isEmpty());
     }
 
+    void calculatordHasOnlyItsProtectedApplicationEndpoint()
+    {
+        constexpr auto app = FirstPartyApplication::Calculatord;
+        const auto &descriptor = firstPartyApplicationDescriptor(app);
+        QCOMPARE(descriptor.componentId, Components::calculatordComponentId);
+        QCOMPARE(descriptor.entrypoint, Components::calculatordComponentEntrypoint);
+        QCOMPARE(descriptor.systemdUnit, "hyprshelld-calculatord.service");
+        QCOMPARE(descriptor.desktopId, Searchd::calculatordDesktopId);
+        const auto endpoints = firstPartyApplicationDisableEndpoints(app);
+        QCOMPARE(endpoints.size(), std::size_t{1});
+        QCOMPARE(endpoints[0].bus, "org.hyprshelld.CalculatorApp1");
+        QCOMPARE(endpoints[0].path, "/org/hyprshelld/CalculatorApp1");
+        QCOMPARE(endpoints[0].disableProtocol, FirstPartyDisableProtocol::ApplicationBooleanV1);
+
+        const auto loaded = Components::SystemCatalog::load(
+            QFileInfo(componentDirectory()).absolutePath());
+        QVERIFY2(loaded.ok(), qPrintable(loaded.error));
+        const auto *entry = loaded.catalog->find(calculatordComponentId);
+        QVERIFY(entry);
+        QCOMPARE(entry->packageDigest, defaultState().components.value(calculatordComponentId).packageDigest);
+        auto nearby = entry->manifest;
+        QVERIFY(Components::validateCurrentHostSupport(nearby).isEmpty());
+        nearby.origin = Components::ComponentOrigin::User;
+        QVERIFY(!Components::validateCurrentHostSupport(nearby).isEmpty());
+        nearby.origin = Components::ComponentOrigin::System;
+        nearby.id = contactsComponentId;
+        QVERIFY(!Components::validateCurrentHostSupport(nearby).isEmpty());
+    }
+
     void exactProtectedManifestAndDigestAreSupported()
     {
         const auto value = manifest();
@@ -493,6 +527,7 @@ private slots:
         QTest::newRow("Files") << FirstPartyApplication::Files;
         QTest::newRow("Weather") << FirstPartyApplication::Weather;
         QTest::newRow("Clock") << FirstPartyApplication::Clock;
+        QTest::newRow("Calculator") << FirstPartyApplication::Calculatord;
         QTest::newRow("Notepadd") << FirstPartyApplication::Notepadd;
     }
 
@@ -566,6 +601,7 @@ private slots:
         QTest::newRow("Files") << filesComponentId;
         QTest::newRow("Weather") << weatherdComponentId;
         QTest::newRow("Clock") << clockdComponentId;
+        QTest::newRow("Calculator") << calculatordComponentId;
         QTest::newRow("Notepadd") << notepaddComponentId;
     }
 

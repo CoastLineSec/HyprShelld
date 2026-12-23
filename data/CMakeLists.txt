@@ -45,6 +45,7 @@ set(
     hyprshelld-weather.service.in
     hyprshelld-weatherd.service.in
     hyprshelld-clock.service.in
+    hyprshelld-calculatord.service.in
     hyprshelld-clockd.service.in
     hyprshelld-filesd.timer
     hyprshelld-filesd.service.in
@@ -244,6 +245,7 @@ install(
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.WeatherApp1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Weather1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.ClockApp1.xml"
+        "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.CalculatorApp1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Clock1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Files1.xml"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/dbus"
@@ -423,6 +425,15 @@ install(FILES
     components/io.github.coastlinesec.hyprshelld.clockd/manifest.json
     components/io.github.coastlinesec.hyprshelld.clockd/settings.schema.json
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.clockd")
+
+configure_file(applications/hyprshelld-calculatord.desktop.in
+    "${CMAKE_CURRENT_BINARY_DIR}/io.github.CoastLineSec.HyprShelld.Calculator.desktop" @ONLY)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/io.github.CoastLineSec.HyprShelld.Calculator.desktop"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
+install(FILES
+    components/io.github.coastlinesec.hyprshelld.calculatord/manifest.json
+    components/io.github.coastlinesec.hyprshelld.calculatord/settings.schema.json
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.calculatord")
 
 install(
     FILES "${CMAKE_CURRENT_SOURCE_DIR}/mime/org.hyprshelld.component.xml"

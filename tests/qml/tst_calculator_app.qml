@@ -1,0 +1,227 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Controls
+import QtTest
+import HyprShelld.UI
+import "../../src/calculatord" as Calculator
+
+TestCase {
+    id: test
+    name: "CalculatorApp"
+    when: windowShown
+
+    Component {
+        id: app
+        ApplicationWindow {
+            width: 420
+            height: 540
+            visible: true
+            color: ShellTheme.canvas
+            palette: ShellPalette {}
+            property alias page: page
+            property alias model: model
+
+            QtObject {
+                id: model
+                property string expression: ""
+                property string result: ""
+                property string decimalPoint: "."
+                property string error: ""
+                property string clipboard: ""
+                property bool approximate: false
+                property bool evaluated: false
+                property int evaluations: 0
+
+                onExpressionChanged: {
+                    evaluated = false;
+                    error = "";
+                    result = expression === "2+3" ? "5" : expression === "5×4" ? "20" : "";
+                }
+                function copyResult() { clipboard = result; }
+                function pasteText() { return clipboard; }
+                function clear() { expression = ""; }
+                function calculate() {
+                    ++evaluations;
+                    evaluated = !!result;
+                    if (!evaluated)
+                        error = "Invalid calculation";
+                    return evaluated;
+                }
+            }
+
+            Calculator.StandardPage {
+                id: page
+                anchors.fill: parent
+                calculator: model
+            }
+        }
+    }
+
+    function open(properties = {}) {
+        const win = createTemporaryObject(app, null, properties);
+        verify(win);
+        win.requestActivate();
+        tryCompare(win, "active", true);
+        waitForRendering(win.page, 100);
+        tryVerify(() => item(win, "Expression").activeFocus);
+        return win;
+    }
+
+    function item(win, suffix) {
+        const control = findChild(win.page, "calculator" + suffix);
+        verify(control, suffix);
+        return control;
+    }
+
+    function test_livePreviewAndContinue() {
+        const win = open();
+        for (const suffix of ["2", "Plus", "3"])
+            mouseClick(item(win, suffix));
+        compare(win.model.expression, "2+3");
+        compare(item(win, "Result").text, "5");
+        compare(win.model.evaluations, 0);
+        mouseClick(item(win, "Equals"));
+        compare(win.model.evaluations, 1);
+        verify(win.model.evaluated);
+        mouseClick(item(win, "Multiply"));
+        mouseClick(item(win, "4"));
+        compare(win.model.expression, "5×4");
+        keyClick(Qt.Key_Return);
+        compare(win.model.evaluations, 2);
+        keyClick(Qt.Key_C, Qt.ControlModifier);
+        compare(win.model.clipboard, "20");
+        keyClick(Qt.Key_9);
+        compare(win.model.expression, "9");
+        keyClick(Qt.Key_Escape);
+        compare(win.model.expression, "");
+    }
+
+    function test_keyboardAndUndo() {
+        const win = open();
+        const field = item(win, "Expression");
+        keyClick(Qt.Key_2, Qt.KeypadModifier);
+        keyClick(Qt.Key_Plus, Qt.KeypadModifier);
+        keyClick(Qt.Key_3, Qt.KeypadModifier);
+        compare(win.model.expression, "2+3");
+        keyClick(Qt.Key_Enter, Qt.KeypadModifier);
+        verify(win.model.evaluated);
+        compare(win.model.evaluations, 1);
+        keyClick(Qt.Key_Asterisk);
+        keyClick(Qt.Key_4);
+        compare(win.model.expression, "5×4");
+        keyClick(Qt.Key_Equal);
+        compare(win.model.evaluations, 2);
+        keyClick(Qt.Key_Left);
+        keyClick(Qt.Key_Backspace);
+        compare(win.model.expression, "54");
+        keyClick(Qt.Key_Z, Qt.ControlModifier);
+        compare(win.model.expression, "5×4");
+        keyClick(Qt.Key_A, Qt.ControlModifier);
+        compare(field.selectedText, "5×4");
+        mouseClick(item(win, "7"));
+        compare(win.model.expression, "7");
+        mouseClick(item(win, "Erase"));
+        compare(win.model.expression, "");
+    }
+
+    function test_editSelectionAndOperators() {
+        const win = open();
+        const field = item(win, "Expression");
+        win.model.expression = "8+144";
+        compare(field.text, win.model.expression);
+        field.select(2, 5);
+        mouseClick(item(win, "Root"));
+        compare(win.model.expression, "8+sqrt(144)");
+        mouseClick(item(win, "Square"));
+        compare(win.model.expression, "8+(sqrt(144))^2");
+        win.model.expression = "8+2";
+        mouseClick(item(win, "Sign"));
+        compare(win.model.expression, "8+-(2)");
+        win.model.expression = "1.25e-3";
+        mouseClick(item(win, "Inverse"));
+        compare(win.model.expression, "1/(1.25e-3)");
+        mouseClick(item(win, "Clear"));
+        mouseClick(item(win, "Root"));
+        mouseClick(item(win, "9"));
+        compare(win.model.expression, "sqrt(9)");
+        mouseClick(item(win, "Clear"));
+        win.model.decimalPoint = ",";
+        mouseClick(item(win, "2"));
+        keyClick(Qt.Key_Period, Qt.KeypadModifier);
+        mouseClick(item(win, "7"));
+        compare(win.model.expression, "2,7");
+    }
+
+    function test_pasteGuardsAndCopy() {
+        const win = open();
+        const model = win.model;
+        model.expression = "89";
+        keyClick(Qt.Key_A, Qt.ControlModifier);
+        for (const pasted of ["2\n3", "7".repeat(1025), "", "2\u20293"]) {
+            model.clipboard = pasted;
+            keyClick(Qt.Key_V, Qt.ControlModifier);
+            compare(model.expression, "89");
+            verify(win.page.problem.length > 0);
+        }
+        model.clipboard = "2+3";
+        keyClick(Qt.Key_V, Qt.ControlModifier);
+        compare(model.expression, "2+3");
+        compare(win.page.problem, "");
+        mouseClick(item(win, "Copy"));
+        compare(model.clipboard, "5");
+        model.expression = "4".repeat(1023);
+        model.clipboard = "22";
+        item(win, "Expression").forceActiveFocus();
+        keyClick(Qt.Key_V, Qt.ControlModifier);
+        compare(model.expression.length, 1023);
+        verify(win.page.problem.length > 0);
+    }
+
+    function test_errorRecovery() {
+        const win = open();
+        win.model.expression = "2+";
+        keyClick(Qt.Key_Return);
+        compare(item(win, "Result").text, "Invalid calculation");
+        verify(!item(win, "Copy").enabled);
+        keyClick(Qt.Key_3);
+        compare(item(win, "Result").text, "5");
+        win.model.approximate = true;
+        compare(item(win, "Result").text, "≈ 5");
+    }
+
+    function test_styles_data() {
+        return ["fluid", "structured", "precise", "simple"].map(tag => ({tag}));
+    }
+    function test_styles(data) {
+        ControlMetrics.active = true;
+        ShellTheme.appearanceProvider = {controlStyle: data.tag, appearanceMode: "light",
+            appearanceAutomationSource: "desktop", scheduledAppearanceMode: ""};
+        const win = open({width: 328, height: 438});
+        win.model.expression = "1/7";
+        win.model.approximate = true;
+        win.model.result = "-1.428571428571428571428571428571429e-4096";
+        for (const [width, height] of [[328,438], [420,540], [700,680]]) {
+            win.width = width;
+            win.height = height;
+            waitForRendering(win.page, 100);
+            for (const id of ["Expression", "Copy", "Result", "Clear", "Erase", "Divide", "0", "Equals"]) {
+                const child = item(win, id);
+                const pos = child.mapToItem(win.page, 0, 0);
+                verify(pos.x >= 0 && pos.x + child.width <= width + 1, id + " width");
+                verify(pos.y >= 0 && pos.y + child.height <= height + 1, id + " height");
+                verify(child.width > 30 && child.height >= 30, id + " size");
+            }
+            const result = item(win, "Result");
+            verify(!result.truncated);
+            verify(result.contentWidth <= result.width + 1);
+            verify(result.contentHeight <= result.height + 1);
+            verify(item(win, "Equals").Accessible.name.length > 0);
+        }
+    }
+
+    function cleanup() {
+        ShellTheme.appearanceProvider = null;
+        ControlMetrics.active = false;
+    }
+}

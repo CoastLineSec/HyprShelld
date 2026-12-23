@@ -57,6 +57,7 @@ set(units
     hyprshelld-notepadd.service
     hyprshelld-weather.service
     hyprshelld-clock.service
+    hyprshelld-calculatord.service
     hyprshelld-filesd.timer
     hyprshelld-filesd.service
     hyprshelld-emaild.service
@@ -108,6 +109,7 @@ quoted_systemd_argument(files "${FILES_EXECUTABLE}")
 quoted_systemd_argument(notepadd "${NOTEPADD_EXECUTABLE}")
 quoted_systemd_argument(weather "${WEATHER_EXECUTABLE}")
 quoted_systemd_argument(clock "${CLOCK_EXECUTABLE}")
+quoted_systemd_argument(calculatord "${CALCULATOR_EXECUTABLE}")
 quoted_systemd_argument(filesd "${FILESD_EXECUTABLE}")
 quoted_systemd_argument(emaild "${EMAILD_EXECUTABLE}")
 quoted_systemd_argument(contactsd "${CONTACTSD_EXECUTABLE}")
@@ -139,6 +141,7 @@ foreach(service IN ITEMS
     hyprshelld-notepadd
     hyprshelld-weather
     hyprshelld-clock
+    hyprshelld-calculatord
     hyprshelld-filesd
     hyprshelld-emaild
     hyprshelld-contactsd
@@ -203,6 +206,8 @@ file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-weather.service.d/verify.conf"
     "[Service]\nExecStart=\nExecStart=${weather} --run-service\n")
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-clock.service.d/verify.conf"
     "[Service]\nExecStart=\nExecStart=${clock} --run-service\n")
+file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-calculatord.service.d/verify.conf"
+    "[Service]\nExecStart=\nExecStart=${calculatord} --run-service\n")
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-filesd.service.d/verify.conf"
     "[Service]\nExecStart=\nExecStart=${filesd}\n")
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-contactsd.service.d/verify.conf"

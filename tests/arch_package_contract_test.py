@@ -105,6 +105,16 @@ class ArchPackageContract(unittest.TestCase):
                     "interfaces/dbus/org.hyprshelld.Clock1.xml",
                     "interfaces/dbus/org.hyprshelld.ClockApp1.xml",
                     "docs/clock.md",
+                    "src/calculatord/main.cpp",
+                    "src/calculatord/Main.qml",
+                    "src/calculatord/expression.cpp",
+                    "src/calculatord/StandardPage.qml",
+                    "data/applications/hyprshelld-calculatord.desktop.in",
+                    "data/components/io.github.coastlinesec.hyprshelld.calculatord/manifest.json",
+                    "data/components/io.github.coastlinesec.hyprshelld.calculatord/settings.schema.json",
+                    "data/systemd/hyprshelld-calculatord.service.in",
+                    "interfaces/dbus/org.hyprshelld.CalculatorApp1.xml",
+                    "docs/calculator.md",
                     "src/notepadd/main.cpp",
                     "src/notepadd/Main.qml",
                     "data/applications/hyprshelld-notepadd.desktop.in",
@@ -216,7 +226,7 @@ class ArchPackageContract(unittest.TestCase):
             self.assertNotIn(f"'{dependency}:", optional)
         for dependency in ("hunspell", "pipewire-pulse", "wireplumber"):
             self.assertIn(f"'{dependency}'", checks)
-        for dependency in ("tzdata", "polkit", "libpulse"):
+        for dependency in ("tzdata", "polkit", "libpulse", "gmp", "mpfr"):
             self.assertIn(f"'{dependency}'", recipe.split("depends=(", 1)[1].split(")", 1)[0])
         self.assertIn("'enchant>=2'", runtime)
         self.assertIn("'hyprpolkitagent>=0.2.0'", runtime)
@@ -262,7 +272,8 @@ class ArchPackageContract(unittest.TestCase):
                       "weather-forecast", "weather-service", "weather-places", "weather-map",
                       "weather-alerts", "weather-launch", "weather-outlook", "weather-explore",
                       "weather-resilience", "qml-weather-widget-basic", "qml-weather-app-basic",
-                      "qml-weather-map-basic", "clock-store", "clock-service", "qml-clock-app-basic",
+                      "qml-weather-map-basic", "calculator-expression", "calculator-model", "calculator-launch",
+                      "calculator-qml-lint", "qml-calculator-app-basic", "clock-store", "clock-service", "qml-clock-app-basic",
                       "notepadd-document", "notepadd-view", "notepadd-launch",
                       "notepadd-image", "notepadd-markup", "notepadd-preview",
                       "notepadd-image-import", "notepadd-image-export", "notepadd-local-images",

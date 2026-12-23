@@ -57,11 +57,13 @@ int HyprShelld::runCoordinator(int argc, char **argv, PluginPermissionService::A
             return launch(FirstPartyApplication::Notepadd);
         if (command == QStringLiteral("--launch-clock"))
             return launch(FirstPartyApplication::Clock);
+        if (command == QStringLiteral("--launch-calculatord"))
+            return launch(FirstPartyApplication::Calculatord);
         if (command == QStringLiteral("--launch-weather"))
             return launch(FirstPartyApplication::Weather);
     }
     if (arguments.size() != 1) {
-        qCritical() << "Usage: hyprshelld [--launch-calendard|--launch-email|--launch-contacts|--launch-files|--launch-notepadd|--launch-weather|--launch-clock]";
+        qCritical() << "Usage: hyprshelld [--launch-calendard|--launch-email|--launch-contacts|--launch-files|--launch-notepadd|--launch-weather|--launch-clock|--launch-calculatord]";
         return EXIT_FAILURE;
     }
 
