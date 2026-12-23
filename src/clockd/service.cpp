@@ -16,7 +16,8 @@ const QVariantMap readOp{{"action", "read"}};
 } // namespace
 
 Service::Service(QDBusConnection bus, const QString &directory, Authorized authorized)
-    : bus_(bus), store_(directory), alarms_(directory), sound_(directory), authorized_(std::move(authorized))
+    : bus_(bus), store_(directory), alarms_(directory), sound_(directory), stopwatch_(directory),
+      authorized_(std::move(authorized))
 {
     connect(&sound_, &Sound::changed, this, &Service::Changed);
     wake_.setSingleShot(true);
@@ -47,6 +48,7 @@ QVariantMap Service::snapshot()
     auto state = store_.request(readOp);
     state.insert(alarms_.request(readOp));
     state.insert(sound_.request(readOp));
+    state.insert(stopwatch_.request(readOp));
     state.insert("sampleMs", elapsedMs());
     return state;
 }
@@ -69,6 +71,8 @@ QByteArray Service::Request(const QByteArray &data)
         update = store_.request(request);
     else if (alarms.contains(command))
         update = alarms_.request(request);
+    else if (command.startsWith("stopwatch"))
+        update = stopwatch_.request(request);
     else if (command == "soundSave" || command == "soundPreview" || command == "soundStop") {
         const auto path = request.value("path").toString();
         if (!path.isEmpty()) {

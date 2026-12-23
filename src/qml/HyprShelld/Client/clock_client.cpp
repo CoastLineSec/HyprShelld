@@ -64,6 +64,15 @@ qint64 ClockClient::remaining(const QVariantMap &timer, qint64) const
     return qMax<qint64>(0, timer.value("remainingMs").toLongLong() - qMax<qint64>(0, elapsed));
 }
 
+qint64 ClockClient::elapsed(const QVariantMap &watch, qint64) const
+{
+    const auto delta =
+        watch.value("status") == "running" ? Clock::elapsedMs() - state_.value("sampleMs").toLongLong() : 0;
+    return watch.value("elapsedMs").toLongLong() + qMax<qint64>(0, delta);
+}
+
+void ClockClient::smooth(bool active) { ticker_.setInterval(active ? 50 : 250); }
+
 void ClockClient::subscribe()
 {
     if (++subscriptions_ == 1) {

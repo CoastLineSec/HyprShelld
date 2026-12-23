@@ -26,6 +26,8 @@ public:
     QString error() const { return error_; }
     qint64 nowMs() const;
     Q_INVOKABLE qint64 remaining(const QVariantMap &timer, qint64 now) const;
+    Q_INVOKABLE qint64 elapsed(const QVariantMap &watch, qint64 now) const;
+    Q_INVOKABLE void smooth(bool active);
     Q_INVOKABLE void subscribe();
     Q_INVOKABLE void unsubscribe();
     Q_INVOKABLE void request(const QVariantMap &command);

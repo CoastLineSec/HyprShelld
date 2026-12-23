@@ -2,6 +2,7 @@
 
 #include "alarms.h"
 #include "sound.h"
+#include "stopwatch.h"
 #include "store.h"
 
 #include <QDBusContext>
@@ -54,6 +55,7 @@ private:
     Store store_;
     Alarms alarms_;
     Sound sound_;
+    Stopwatch stopwatch_;
     Authorized authorized_;
     QTimer wake_;
     bool enabled_ = false;

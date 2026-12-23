@@ -21,3 +21,7 @@ Use **Snooze 9 min** or **Dismiss** in Clock or the alarm notification. Snooze m
 Select **Alarms → Sound…** to choose Chime, Pulse, a custom WAV or Silent for all alarms. Choose a volume, optionally fade in over 30 seconds, then select **Apply**. **Preview** plays the saved choice for up to five seconds. Clock uses the default audio output and respects system mute and volume. A ringing sound stops after one minute or when dismissed or snoozed.
 
 For custom sounds, choose a local 16-bit PCM WAV file, mono or stereo, 8–48 kHz, between 0.1 and 15 seconds and at most 2 MiB. Clock stores a private copy for playback after a restart. Moving the original file will not affect it.
+
+## Stopwatch
+
+Start the stopwatch and select **Lap** or press **Ctrl+L** to record a split. The list shows both the time since the previous lap and the total at that split. You can record up to 200 laps. Pause to resume later or choose **Reset** to save the run. Closing Clock leaves the stopwatch running. The last 20 saved runs stay on this device. Clearing history requires confirmation and leaves the current run alone.

@@ -98,6 +98,7 @@ ColumnLayout {
         Layout.rightMargin: view.margin
         ShellTabButton { text: qsTr("Timers") }
         ShellTabButton { text: qsTr("Alarms") }
+        ShellTabButton { text: qsTr("Stopwatch") }
     }
 
     StackLayout {
@@ -111,5 +112,6 @@ ColumnLayout {
         currentIndex: navigation.currentIndex
         TimerPage { clock: view.clock }
         AlarmPage { clock: view.clock }
+        StopwatchPage { clock: view.clock }
     }
 }

@@ -152,6 +152,22 @@ private slots:
         QVERIFY(!call({{"action", "alarmRemove"}, {"id", id}}).contains("error"));
     }
 
+    void stopwatchPersistsSplits()
+    {
+        auto run = [this](const QString &action) {
+            return call({{"action", action}}).value("stopwatch").toMap();
+        };
+        QCOMPARE(run("stopwatchStart").value("status"), "running");
+        QTest::qWait(50);
+        QCOMPARE(run("stopwatchLap").value("laps").toList().size(), 1);
+        const auto paused = run("stopwatchPause");
+        service.reset();
+        launch();
+        QCOMPARE(run("read"), paused);
+        QCOMPARE(run("stopwatchReset").value("history").toList().size(), 1);
+        QCOMPARE(run("stopwatchClear").value("history").toList().size(), 0);
+    }
+
     void noClientNeeded()
     {
         const auto initial = notifications.messages.size();
