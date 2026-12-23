@@ -305,15 +305,14 @@ Item {
 
     Component {
         id: privacyComponent
-        PrivacyIndicatorButton {
-            id: privacyButton
+        PrivacyIndicatorStrip {
             displaySettings: root.settings
             monitor: root.captureMonitor
             edge: root.barEdge
-            enabled: root.interactive && shown && SessionLockState.desktopVisible
-            focusPolicy: root.keyboardNavigationEnabled ? Qt.StrongFocus : Qt.NoFocus
-            selected: root.selectedTrigger === privacyButton
-            onClicked: if (enabled) root.panelRequested(privacyButton, BarWidgetPopout.PrivacyIndicator)
+            interactive: root.interactive && SessionLockState.desktopVisible
+            keyboardNavigationEnabled: root.keyboardNavigationEnabled
+            selectedTrigger: root.selectedTrigger
+            onPanelRequested: trigger => root.panelRequested(trigger, BarWidgetPopout.PrivacyIndicator)
         }
     }
 

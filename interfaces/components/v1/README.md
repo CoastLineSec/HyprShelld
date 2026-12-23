@@ -30,7 +30,8 @@ the `privacy-indicator` factory. Its instance settings are `showIdle` (default
 `true`), `idleColor` (`gray`) and `captureColor` (`amber`). The color values
 accept lowercase `#rrggbb` or `gray`, `amber`, `primary`, `secondary`,
 `tertiary`, `companion`, `monochrome`, `success`, `warning` and `error`.
-Capture state and app labels stay in the bar process.
+All three icons share those settings. Screen, microphone and camera activity
+and their separate lists of receiving apps stay in the bar process.
 
 The optional `io.github.coastlinesec.hyprshelld.scratch-pad` widget uses the
 `scratch-pad` factory. Its only instance setting is the boolean

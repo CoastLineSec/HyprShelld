@@ -11,7 +11,7 @@
 namespace HyprShelld {
 
 // One metadata-only observer shared by all bars in a shell process.
-class ScreenCaptureMonitor : public QObject {
+class CaptureMonitor : public QObject {
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(bool enabled READ enabled WRITE setEnabled NOTIFY enabledChanged)
@@ -19,16 +19,23 @@ class ScreenCaptureMonitor : public QObject {
     Q_PROPERTY(bool available READ available NOTIFY changed)
     Q_PROPERTY(bool active READ active NOTIFY changed)
     Q_PROPERTY(QStringList applications READ applications NOTIFY changed)
+    Q_PROPERTY(bool devicesAvailable READ devicesAvailable NOTIFY changed)
+    Q_PROPERTY(QStringList microphoneApplications READ microphoneApplications NOTIFY changed)
+    Q_PROPERTY(QStringList cameraApplications READ cameraApplications NOTIFY changed)
 
 public:
-    explicit ScreenCaptureMonitor(QObject *parent = nullptr);
-    ~ScreenCaptureMonitor() override;
+    explicit CaptureMonitor(QObject *parent = nullptr);
+    ~CaptureMonitor() override;
 
     bool enabled() const { return enabled_; }
     bool compositorLive() const { return compositorLive_; }
     bool available() const { return available_; }
-    bool active() const { return !applications_.isEmpty(); }
-    const QStringList &applications() const { return applications_; }
+    bool active() const { return !activity_.screen.isEmpty(); }
+    const QStringList &applications() const { return activity_.screen; }
+
+    bool devicesAvailable() const { return devicesAvailable_; }
+    const QStringList &microphoneApplications() const { return activity_.microphone; }
+    const QStringList &cameraApplications() const { return activity_.camera; }
 
     void setEnabled(bool enabled);
     void setCompositorLive(bool live);
@@ -41,6 +48,12 @@ signals:
     void changed();
 
 private:
+    struct Activity {
+        QStringList screen;
+        QStringList microphone;
+        QStringList camera;
+        bool operator==(const Activity &) const = default;
+    };
     class Graph;
     void connectGraph();
     void disconnectGraph();
@@ -50,7 +63,8 @@ private:
     QTimer retry_;
     QTimer startup_;
     QHash<QString, int> captures_;
-    QStringList applications_;
+    Activity activity_;
+    bool devicesAvailable_ = false;
     bool enabled_ = false;
     bool compositorLive_ = false;
     bool available_ = false;

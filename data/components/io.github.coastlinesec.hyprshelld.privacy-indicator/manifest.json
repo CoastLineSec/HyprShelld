@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "type": "bar-widget",
   "name": "Privacy Indicator",
-  "description": "Show screen capture activity and identify the apps receiving your screen when available.",
+  "description": "See which apps are using your screen, microphone or camera.",
   "authors": [
     {
       "name": "CoastLineSec",

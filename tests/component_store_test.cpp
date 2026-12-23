@@ -847,6 +847,49 @@ private slots:
         QCOMPARE(Tests::readBytes(paths.recoveryFile), Components::serializeComponentConfiguration(expected));
     }
 
+    void privacyUpgradeRetainsPlacementAndAppearance()
+    {
+        QTemporaryDir directory;
+        const auto paths = Tests::componentPathsFor(directory.path(), defaultsFile());
+        const auto live = catalog();
+        ComponentStore store(paths);
+        const auto id = QString::fromLatin1(Components::privacyIndicatorComponentId);
+        const auto first = QStringLiteral("74d87475-d3c3-46e8-9124-e6eb79e7816a");
+        const auto second = QStringLiteral("387c8554-c657-4b45-93ed-735b4305dbfe");
+        auto previous = protectedDefaultConfiguration();
+        previous.revision = 8;
+        previous.components.insert(id, {
+            .packageDigest = QStringLiteral("ed8e2bc7ff8e31a8052dd3f6256195162b681b5b54fd939f4d33aadac2c72194"),
+            .enabled = true,
+        });
+        previous.instances.insert(first, {.componentId = id, .enabled = true, .settings = {
+            {QStringLiteral("showIdle"), false},
+            {QStringLiteral("idleColor"), QStringLiteral("secondary")},
+            {QStringLiteral("captureColor"), QStringLiteral("#4597bd")},
+        }});
+        previous.instances.insert(second, {.componentId = id, .enabled = false});
+        previous.bars[mainLayoutId].start.prepend(first);
+        previous.bars[mainLayoutId].end.append(second);
+
+        auto malformed = previous;
+        malformed.instances[second].settings.insert(QStringLiteral("idleColor"), QStringLiteral("other"));
+        QVERIFY(!store.migrate(malformed, live).changed);
+
+        const auto bytes = Components::serializeComponentConfiguration(previous);
+        QVERIFY(Tests::writeBytes(paths.activeFile, bytes));
+        QVERIFY(Tests::writeBytes(paths.recoveryFile, bytes));
+        auto expected = previous;
+        ++expected.revision;
+        expected.components[id].packageDigest = live.entries.value(id).packageDigest;
+        expected.instances[second].settings = Components::privacyIndicatorWidgetDefaults();
+        const auto loaded = store.load(live);
+        QVERIFY2(loaded.writable, qPrintable(loaded.error));
+        QCOMPARE(loaded.state, expected);
+        QVERIFY(store.recognizesMigration(previous, expected, live));
+        QCOMPARE(store.load(live).state, expected);
+        QCOMPARE(Tests::readBytes(paths.recoveryFile), Components::serializeComponentConfiguration(expected));
+    }
+
     void keyboardLayoutUpgradePreservesEveryInstance()
     {
         QTemporaryDir directory;

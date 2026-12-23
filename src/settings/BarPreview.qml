@@ -265,11 +265,14 @@ Control {
 
             Component {
                 id: instancePrivacy
-                PrivacyIndicatorButton {
-                    enabled: false
+                PrivacyIndicatorStrip {
+                    interactive: false
                     edge: root.barEdge
                     displaySettings: Object.assign({}, PrivacyIndicatorWidgetSettings.defaults, widget.modelData.settings)
-                    monitor: ({available: true, active: true})
+                    monitor: ({
+                        available: true, active: true, applications: ["Preview"],
+                        devicesAvailable: true, microphoneApplications: ["Preview"], cameraApplications: []
+                    })
                 }
             }
 
@@ -643,8 +646,9 @@ Control {
                 readonly property real length: Math.max(560, availableLength,
                     root.widgetOrder ? previewBar.preferredPreviewLength : 0, root.connectedFrameEnabled && availableDepth > 0
                     ? availableLength * minimumDepth / availableDepth : 0)
-                width: root.verticalBar ? previewBar.implicitHeight : length
-                height: root.verticalBar ? length : previewBar.implicitHeight
+                // Change axes with the bar itself so wrapped side labels never measure against its new length.
+                width: previewBar.vertical ? previewBar.implicitHeight : length
+                height: previewBar.vertical ? length : previewBar.implicitHeight
                 scale: Math.min(1, availableLength / length)
                 transformOrigin: Item.TopLeft
 

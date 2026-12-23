@@ -25,14 +25,24 @@ TestCase {
     Binding { target: ControlMetrics; property: "active"; value: true }
     Binding { target: ControlMetrics; property: "contrastPreference"; value: 0 }
 
+    component Activity: QtObject {
+        property bool available: true
+        property bool active: false
+        property list<string> applications: []
+        property bool devicesAvailable: true
+        property list<string> microphoneApplications: []
+        property list<string> cameraApplications: []
+    }
+
     Component {
         id: button
-        PrivacyIndicatorButton {
-            monitor: QtObject {
-                property bool available: true
-                property bool active: false
-                property list<string> applications: []
-            }
+        PrivacyIndicatorButton { monitor: Activity {} }
+    }
+    Component {
+        id: strip
+        PrivacyIndicatorStrip {
+            keyboardNavigationEnabled: true
+            monitor: Activity {}
         }
     }
     Component {
@@ -52,6 +62,150 @@ TestCase {
     function test_visibility_data() {
         return ["top", "bottom", "left", "right"].map(edge => ({tag: edge, edge}));
     }
+    function test_strip_data() {
+        return test_visibility_data();
+    }
+    function test_strip(data) {
+        const face = createTemporaryObject(strip, testCase, {edge: data.edge});
+        const screen = findChild(face, "privacyIndicatorButton");
+        const mic = findChild(face, "privacyMicrophoneButton");
+        const camera = findChild(face, "privacyCameraButton");
+        const vertical = data.edge === "left" || data.edge === "right";
+        const position = item => vertical ? item.y : item.x;
+        const length = () => vertical ? face.implicitHeight : face.implicitWidth;
+        compare(length(), 120);
+        compare(position(screen), 0);
+        compare(position(mic), 40);
+        compare(position(camera), 80);
+        compare(mic.Accessible.name, "Microphone");
+        compare(camera.Accessible.name, "Camera");
+        for (const indicator of [screen, mic, camera]) {
+            verify(indicator.shown && !indicator.capturing && !indicator.unavailable);
+            compare(indicator.tone, ShellTheme.onSurfaceMuted);
+            compare(indicator.Accessible.description, "No current activity");
+            verify(!findChild(indicator, "privacyCaptureDot").visible);
+        }
+        face.displaySettings = {showIdle: false, idleColor: "gray", captureColor: "secondary"};
+        compare(length(), 0);
+        compare(face.implicitWidth, 0);
+        compare(face.implicitHeight, 0);
+        verify(!mic.visible && !camera.visible && mic.Accessible.ignored && camera.Accessible.ignored);
+        face.monitor.cameraApplications = [""];
+        compare(length(), 40);
+        compare(position(camera), 0);
+        compare(camera.tone, ShellTheme.secondary);
+        verify(findChild(camera, "privacyCaptureDot").visible);
+        face.monitor.microphoneApplications = ["Browser"];
+        compare(length(), 80);
+        compare(position(mic), 0);
+        compare(position(camera), 40);
+        verify(mic.enabled && !mic.Accessible.ignored && findChild(mic, "privacyCaptureDot").visible);
+        compare(mic.tone, ShellTheme.secondary);
+        face.monitor.active = true;
+        face.monitor.microphoneApplications = [];
+        compare(length(), 80);
+        compare(position(camera), 40);
+        face.monitor.active = false;
+        compare(position(camera), 0);
+        face.monitor.cameraApplications = [];
+        compare(length(), 0);
+    }
+
+    function test_simultaneousActivity() {
+        const face = createTemporaryObject(strip, testCase);
+        const screen = findChild(face, "privacyIndicatorButton");
+        const mic = findChild(face, "privacyMicrophoneButton");
+        const camera = findChild(face, "privacyCameraButton");
+        const details = createTemporaryObject(panel, testCase, {trigger: null});
+        const heading = findChild(details, "barPanelHeading");
+        const rows = findChild(details, "privacyApplications");
+        const first = () => findChild(details, "privacyApplication-0");
+        face.panelRequested.connect(trigger => {
+            face.selectedTrigger = trigger;
+            details.trigger = trigger;
+        });
+        face.monitor.applications = ["OBS Studio"];
+        face.monitor.active = true;
+        face.monitor.microphoneApplications = ["Firefox", "OBS Studio"];
+        face.monitor.cameraApplications = [""];
+        for (const indicator of [screen, mic, camera]) {
+            verify(indicator.capturing && findChild(indicator, "privacyCaptureDot").visible);
+            compare(indicator.tone.toString(), "#ffc375");
+        }
+        mouseClick(screen);
+        tryVerify(() => first()?.name === "OBS Studio");
+        compare(heading.text, "Screen capture");
+        mouseClick(mic);
+        compare(heading.text, "Microphone");
+        verify(!screen.selected && mic.selected && !camera.selected);
+        tryVerify(() => first()?.name === "Firefox" && rows.count === 2);
+        compare(first().Accessible.description, "Using your microphone");
+        tryVerify(() => findChild(details, "privacyApplication-1")?.name === "OBS Studio");
+        face.monitor.microphoneApplications = ["Recorder"];
+        tryVerify(() => first()?.name === "Recorder" && rows.count === 1);
+        camera.forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Return);
+        compare(heading.text, "Camera");
+        verify(!screen.selected && !mic.selected && camera.selected);
+        tryVerify(() => first()?.name === "App unavailable");
+        compare(first().Accessible.description, "Using your camera");
+        face.monitor.cameraApplications = ["Video call"];
+        tryVerify(() => first()?.name === "Video call");
+        face.monitor.cameraApplications = [];
+        tryCompare(rows, "count", 0);
+        compare(findChild(details, "privacyStatus").text, "No current activity");
+        verify(camera.selected && camera.shown && !camera.capturing && mic.capturing && screen.capturing);
+        face.displaySettings = {showIdle: false, idleColor: "gray", captureColor: "amber"};
+        verify(!camera.shown && !camera.enabled && mic.shown && screen.shown);
+    }
+
+    function test_partialAndOffline() {
+        const face = createTemporaryObject(strip, testCase);
+        const screen = findChild(face, "privacyIndicatorButton");
+        const mic = findChild(face, "privacyMicrophoneButton");
+        const camera = findChild(face, "privacyCameraButton");
+        face.monitor.available = false;
+        face.monitor.microphoneApplications = ["Recorder"];
+        const details = createTemporaryObject(panel, testCase, {trigger: mic});
+        const state = findChild(details, "privacyStatus");
+        verify(screen.unavailable && mic.capturing && !camera.unavailable);
+        compare(state.text, "In use now");
+        details.trigger = screen;
+        verify(state.text.includes("Screen capture status is unavailable"));
+        face.monitor.devicesAvailable = false;
+        verify(!mic.shown && !camera.shown && screen.shown);
+        compare(face.implicitWidth, 40);
+        verify(state.text.includes("microphone and camera") && state.text.includes("unavailable"));
+        face.monitor.active = true;
+        verify(screen.capturing && !screen.unavailable && state.text.includes("missing"));
+        compare(details.applications.length, 1);
+        face.monitor.active = false;
+        face.monitor.devicesAvailable = true;
+        face.monitor.available = true;
+        verify(!screen.unavailable && mic.capturing && !camera.unavailable);
+        compare(face.implicitWidth, 120);
+    }
+
+    function test_unrelatedActivityKeepsPosition() {
+        const face = createTemporaryObject(strip, testCase);
+        const mic = findChild(face, "privacyMicrophoneButton");
+        const camera = findChild(face, "privacyCameraButton");
+        const apps = Array.from({length: 10}, (_, i) => "Recorder " + i);
+        face.monitor = {available: true, devicesAvailable: true, microphoneApplications: apps};
+        const details = createTemporaryObject(panel, testCase, {trigger: mic});
+        const rows = findChild(details, "privacyApplications");
+        tryCompare(rows, "count", 10);
+        rows.forceActiveFocus(Qt.TabFocusReason);
+        rows.currentIndex = 9;
+        tryVerify(() => rows.contentY > 0);
+        // A shared monitor notification invalidates all three application bindings.
+        face.monitor = {available: true, devicesAvailable: true, microphoneApplications: apps.slice(),
+            cameraApplications: ["Camera app"]};
+        verify(camera.capturing);
+        compare(rows.currentIndex, 9);
+        verify(rows.activeFocus && rows.contentY > 0);
+    }
+
     function test_visibility(data) {
         const face = createTemporaryObject(button, testCase, {edge: data.edge});
         const dot = findChild(face, "privacyCaptureDot");

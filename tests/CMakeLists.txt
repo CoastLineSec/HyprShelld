@@ -404,6 +404,7 @@ add_test(
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/ScratchPadButton.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/ScratchPadPanel.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/PrivacyIndicatorButton.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/PrivacyIndicatorStrip.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/PrivacyIndicatorIcon.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/PrivacyIndicatorPanel.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/WeatherButton.qml"

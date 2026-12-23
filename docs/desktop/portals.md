@@ -14,15 +14,17 @@ Open **Settings → Network & sharing → Screen sharing**. **Refresh** checks w
 
 Start and stop an actual share in the calling application. If a picker never appears, see [Troubleshooting](../troubleshooting.md).
 
-## See who is capturing your screen
+## Check screen, microphone and camera use
 
-[Add **Privacy Indicator** to your bar](../bar.md#build-your-bar). A gray monitor turns amber and gains a dot during capture. Click it for a live list of receiving apps. An OBS Studio preview can appear here even when you aren't recording. Stop sharing in the app that started it.
+[Add **Privacy Indicator** to your bar](../bar.md#build-your-bar). Each gray icon turns amber and gains a dot when its resource is in use. Click an icon to see the apps using that resource right now. During a call, for example, your browser can appear under both microphone and camera. An OBS Studio preview can appear under screen capture before you start recording. Stop sharing in the app that started it.
 
-- **App unavailable** means the desktop reported capture without identifying a recipient. A browser may appear under its own name for a tab's share.
-- **Status unavailable** means monitoring is incomplete. Check the portal and PipeWire connection above. A direct capture already running when the bar starts may be missed if it bypasses PipeWire.
-- Under **Desktop & panels → Widgets**, choose **Configure…**. Turn off **Show idle icons** to hide the monitor between captures. Choose **Idle color** and **Capture color** independently, then **Save**. Theme colors follow your palette. High contrast takes precedence.
+Under **Desktop & panels → Widgets**, choose **Configure…**. Turn off **Show idle icons** to show only active icons and warnings. Choose **Idle color** and **Capture color** independently, then **Save**. Both colors apply to all three icons on that widget. Theme colors follow your palette. High contrast takes precedence.
 
-The widget reads live status and app labels. It keeps no capture history and never reads the shared image.
+- **App unavailable** means the desktop reported activity without identifying the app. Names come from the receiving apps. A browser can appear in place of a specific tab.
+- **Status unavailable** means monitoring is incomplete. Check PipeWire and, for screen sharing, the portal above.
+- The widget follows active PipeWire connections, including virtual audio inputs. It can miss apps that access hardware directly, video sources without camera or screen information, and direct screen shares already running when the bar starts.
+
+The widget reads live status and app labels. It keeps no history and never reads audio, video or shared images.
 
 ## Check graphical authentication
 

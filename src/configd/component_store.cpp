@@ -60,6 +60,10 @@ constexpr auto systemMonitorSectionsPackageDigest =
     "c8d3be24c1200ae1210efa9530e541a72e47e9ec5610b24790e8cd2f165145f4";
 constexpr auto systemMonitorGraphsPackageDigest =
     "398a14eba8bd95431293ec970b6295e0dae4fc0675cc24c62783c30b2c35eb8e";
+constexpr auto privacyScreenPackageDigest =
+    "ed8e2bc7ff8e31a8052dd3f6256195162b681b5b54fd939f4d33aadac2c72194";
+constexpr auto privacyDevicesPackageDigest =
+    "a80efc095bd17a9db962c2e9467d953543d299c5d9bda886af21660a4187151c";
 constexpr auto keyboardLayoutInitialPackageDigest =
     "6be393b1f6283a8d1f2745c5254784974fb1dafa2220270bb4d2ea365cc2c6de";
 constexpr auto keyboardLayoutSelectorPackageDigest =
@@ -542,7 +546,10 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
             || entry->runtimeKind != Components::RuntimeKind::BuiltinV1 || !entry->activationSupported
             || !entry->requestedCapabilities.isEmpty())
             return;
-        const bool expectsEmptySettings = newSettings.size() == 0 || desired->packageDigest == emptySettingsDigest;
+        // Privacy Indicator updated its manifest without changing the existing settings.
+        const bool privacy = QLatin1StringView(id) == QLatin1StringView(Components::privacyIndicatorComponentId);
+        const bool expectsEmptySettings = (!privacy && newSettings.isEmpty())
+            || desired->packageDigest == emptySettingsDigest;
         auto migrated = next.instances;
         for (auto &instance : migrated) {
             if (instance.componentId != QLatin1StringView(id))
@@ -566,7 +573,7 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
             }
             const auto settings = Components::normalizeSettings(
                 entry->settingsSchema, Components::SettingScope::Instance, instance.settings);
-            if (!settings)
+            if (!settings || (privacy && !Components::isValidPrivacyIndicatorWidgetSettings(*settings.value)))
                 return;
             instance.settings = *settings.value;
         }
@@ -580,6 +587,7 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
                           {"stackAlignment"}, QLatin1StringView(microphoneInitialPackageDigest));
     upgradeWidgetSettings(Components::powerComponentId, powerInitialPackageDigest, powerHibernatePackageDigest,
                           {"showHibernate"});
+    upgradeWidgetSettings(Components::privacyIndicatorComponentId, privacyScreenPackageDigest, privacyDevicesPackageDigest);
     upgradeWidgetSettings(Components::keyboardLayoutComponentId, keyboardLayoutInitialPackageDigest,
                           keyboardLayoutSelectorPackageDigest, {"keyboard"});
     // Walk backwards so each older package rejects all keys introduced after it.

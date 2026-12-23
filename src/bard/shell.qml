@@ -179,8 +179,8 @@ ShellRoot {
     }
 
     // Keep watching across temporary bar hides, including fullscreen shares.
-    ScreenCaptureMonitor {
-        id: screenCapture
+    CaptureMonitor {
+        id: privacyCapture
         compositorLive: hyprlandWorkspaceSource.live
         enabled: root.desktopVisible && bars.instances.some(output => (output as BarOutput)?.hasPrivacyIndicator)
     }
@@ -414,7 +414,7 @@ ShellRoot {
         eventSocketPath: Hyprland.eventSocketPath
         onDispatchRequested: command => Hyprland.dispatch(command)
         onKeyboardChanged: keyboardLayouts.layoutChanged()
-        onCaptureChanged: (started, kind) => screenCapture.captureChanged(started, kind)
+        onCaptureChanged: (started, kind) => privacyCapture.captureChanged(started, kind)
         onDockLayersChanged: closing => root.panelLayers?.refreshAfterLayerEvent(closing)
     }
 
@@ -636,7 +636,7 @@ ShellRoot {
             bluetooth: bluetoothStatus
             media: mediaSession
             keyboardSource: keyboardLayouts
-            captureMonitor: screenCapture
+            captureMonitor: privacyCapture
             systemMonitor: hardware.reading
             network: networkStatus
             connectedFrameEnabled: root.frameScreens.includes(barSurface.modelData)

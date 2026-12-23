@@ -112,27 +112,39 @@ BarWidgetSettingsDialog {
 
         RowLayout {
             Layout.alignment: Qt.AlignHCenter
-            spacing: 24
+            uniformCellSizes: true
+            spacing: root.vertical ? 48 : 24
             Repeater {
                 model: [false, true]
-                delegate: RowLayout {
+                delegate: ColumnLayout {
                     id: example
                     required property bool modelData
+                    readonly property var apps: modelData ? ["Preview"] : []
+                    Layout.fillHeight: true
                     Label {
+                        Layout.alignment: Qt.AlignHCenter
                         text: example.modelData ? qsTr("Capturing") : qsTr("Idle")
                         color: ShellTheme.onSurfaceMuted
                     }
-                    PrivacyIndicatorButton {
+                    PrivacyIndicatorStrip {
                         objectName: example.modelData ? "privacyCapturePreview" : "privacyIdlePreview"
+                        visible: length > 0
+                        Layout.alignment: Qt.AlignHCenter
                         Layout.preferredWidth: root.vertical ? root.barHeight : implicitWidth
                         Layout.preferredHeight: root.vertical ? implicitHeight : root.barHeight
-                        enabled: false
+                        interactive: false
                         edge: root.barEdge
-                        monitor: ({available: true, active: example.modelData})
+                        monitor: ({
+                            available: true, active: example.modelData, applications: example.apps,
+                            devicesAvailable: true, microphoneApplications: example.apps, cameraApplications: example.apps
+                        })
                         displaySettings: root.sampleSettings
                     }
                     Label {
                         visible: !example.modelData && !root.sampleSettings.showIdle
+                        Layout.alignment: Qt.AlignHCenter
+                        Layout.fillHeight: true
+                        verticalAlignment: Text.AlignVCenter
                         text: qsTr("Hidden")
                         color: ShellTheme.onSurface
                     }
@@ -158,7 +170,7 @@ BarWidgetSettingsDialog {
                     Layout.fillWidth: true
                     enabled: root.editable
                     title: qsTr("Show idle icons")
-                    description: qsTr("Keep the screen icon visible when nothing is capturing.")
+                    description: qsTr("Keep the screen, microphone and camera icons visible when idle.")
                     controlObjectName: "privacyShowIdle"
                     checked: root.sampleSettings.showIdle
                     onValueModified: value => root.setValue("showIdle", value)
@@ -168,8 +180,8 @@ BarWidgetSettingsDialog {
                 Label {
                     Layout.fillWidth: true
                     text: ControlMetrics.highContrast
-                        ? qsTr("High contrast overrides icon colors. The dot marks active screen capture.")
-                        : qsTr("The dot marks active screen capture, even when both colors match.")
+                        ? qsTr("High contrast overrides icon colors. A dot marks each active icon.")
+                        : qsTr("A dot marks activity. Select a bar icon to see which apps are capturing.")
                     color: ShellTheme.onSurfaceMuted
                     wrapMode: Text.Wrap
                 }

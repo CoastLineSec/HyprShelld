@@ -33,8 +33,8 @@ qt_add_qml_module(
         keyboard_layout_catalog.h
         keyboard_layout_widget_settings.h
         privacy_indicator_widget_settings.h
-        screen_capture_monitor.h
-        screen_capture_monitor.cpp
+        capture_monitor.h
+        capture_monitor.cpp
         scratch_pad_widget_settings.h
         weather_widget_settings.h
         keep_awake_widget_settings.h
@@ -106,6 +106,7 @@ qt_add_qml_module(
         BluetoothButton.qml
         MonitorMiniGraph.qml
         PrivacyIndicatorButton.qml
+        PrivacyIndicatorStrip.qml
         PrivacyIndicatorIcon.qml
         PrivacyIndicatorPanel.qml
         KeyboardLayoutButton.qml

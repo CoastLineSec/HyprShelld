@@ -10,12 +10,7 @@ FocusScope {
     required property PrivacyIndicatorButton trigger
     property var iconResolver: null
     readonly property color tone: trigger?.tone ?? ShellTheme.onSurfaceMuted
-    readonly property var applications: {
-        if (!trigger?.capturing)
-            return [];
-        const names = trigger.monitor?.applications;
-        return names?.length ? Array.from(names) : [""];
-    }
+    readonly property list<string> applications: trigger?.applications ?? []
     signal dismissRequested()
 
     objectName: "privacyIndicatorPanel"
@@ -40,12 +35,13 @@ FocusScope {
             PrivacyIndicatorIcon {
                 anchors.centerIn: parent
                 ink: root.tone
+                resource: root.trigger?.resource ?? "screen"
                 warning: root.trigger?.unavailable ?? true
             }
         }
         BarPanelHeading {
             compact: true
-            text: qsTr("Screen capture")
+            text: root.trigger?.text ?? qsTr("Privacy Indicator")
         }
         ShellButton {
             id: dismiss
@@ -54,7 +50,7 @@ FocusScope {
             Layout.preferredHeight: 32
             flat: true
             focus: true
-            Accessible.name: qsTr("Close screen capture details")
+            Accessible.name: qsTr("Close privacy details")
             KeyNavigation.down: rows.count ? rows : null
             contentItem: Text {
                 text: "×"
@@ -75,10 +71,16 @@ FocusScope {
         x: 14
         y: panelHeading.y + panelHeading.height + ControlMetrics.panelGap + 4
         width: panelHeading.width
-        text: !root.trigger || root.trigger.unavailable
-            ? qsTr("Screen capture status is unavailable. Some activity may be missing.")
-            : !root.trigger.monitor?.available ? qsTr("In use now. Some activity may be missing.")
-            : root.trigger.status
+        text: {
+            if (!root.trigger || (!root.trigger.devicesAvailable && !root.trigger.available)) {
+                return root.trigger?.capturing
+                    ? qsTr("In use now. Some activity may be missing. Microphone and camera status is unavailable.")
+                    : qsTr("Screen, microphone and camera status is unavailable. Some activity may be missing.");
+            }
+            return root.trigger.unavailable
+                ? qsTr("Screen capture status is unavailable. Some activity may be missing.")
+                : root.trigger.status;
+        }
         textFormat: Text.PlainText
         font.family: ShellTheme.fontFamily
         font.pixelSize: 13
@@ -167,7 +169,9 @@ FocusScope {
                         id: detail
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
-                        text: card.modelData ? qsTr("Capturing your screen") : qsTr("Screen capture detected")
+                        text: root.trigger?.resource === "microphone" ? qsTr("Using your microphone")
+                            : root.trigger?.resource === "camera" ? qsTr("Using your camera")
+                            : card.modelData ? qsTr("Capturing your screen") : qsTr("Screen capture detected")
                         textFormat: Text.PlainText
                         font.family: ShellTheme.fontFamily
                         font.pixelSize: 13

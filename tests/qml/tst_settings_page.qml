@@ -7691,6 +7691,30 @@ TestCase {
         verify(!findChild(page, "barConfigureDevice-first").enabled);
     }
 
+    function test_privacyIndicatorFollowsPreviewEdge() {
+        const page = createTemporaryObject(pageComponent, this.Window.window.contentItem);
+        const preview = findChild(page, "barPreview");
+        preview.workspaceShowApplications = true;
+        preview.widgetOrder = {
+            start: [{id: "ws", factory: "workspace-switcher", enabled: true}],
+            center: [{id: "privacy", factory: "privacy-indicator", enabled: true}],
+            end: [{id: "clock", factory: "time", enabled: true}]
+        };
+        const strip = findChild(preview, "barPreviewWidget-privacy").widget;
+        const screen = findChild(strip, "privacyIndicatorButton");
+        const camera = findChild(strip, "privacyCameraButton");
+        for (const edge of ["right", "top", "left", "bottom"]) {
+            page.standaloneBarEdge = edge;
+            const side = edge === "left" || edge === "right";
+            tryVerify(() => {
+                const first = screen.mapToItem(preview, screen.width / 2, screen.height / 2);
+                const last = camera.mapToItem(preview, camera.width / 2, camera.height / 2);
+                return side ? last.y > first.y && Math.abs(last.x - first.x) < 0.01
+                    : last.x > first.x && Math.abs(last.y - first.y) < 0.01;
+            });
+        }
+    }
+
     function test_privacyIndicatorWidgetAppearance_data() {
         return ["top", "bottom", "left", "right"].map(edge => ({tag: edge, edge}));
     }
@@ -7718,44 +7742,65 @@ TestCase {
         let submitted = null;
         page.widgetOrderSaveRequested.connect(next => { submitted = next; });
         const sample = () => findChild(page, "barPreviewWidget-first").widget;
+        const buttons = strip => ["privacyIndicatorButton", "privacyMicrophoneButton", "privacyCameraButton"]
+            .map(name => findChild(strip, name));
         const open = () => findChild(page, "barConfigureDevice-first").click();
         compare(sample().displaySettings, defaults);
         compare(sample().edge, data.edge);
-        verify(!sample().enabled && sample().capturing);
+        verify(!sample().interactive && buttons(sample()).every(b => b.shown && !b.enabled && b.available));
+        compare(buttons(sample()).map(b => b.capturing), [true, true, false]);
         compare(findChild(page, "barPreviewWidget-first").uprightOnSide, ["left", "right"].includes(data.edge));
 
         open();
         const dialog = findChild(page, "barPrivacyWidgetDialog");
         tryCompare(dialog, "opened", true);
         const control = name => findChild(dialog.contentItem, name);
-        const idle = control("privacyIdlePreview");
-        const active = control("privacyCapturePreview");
+        const idleStrip = control("privacyIdlePreview");
+        const activeStrip = control("privacyCapturePreview");
+        const idle = buttons(idleStrip);
+        const active = buttons(activeStrip);
         const toggle = control("privacyShowIdle");
         const idleColor = control("privacyColor-idleColor");
         const captureColor = control("privacyColor-captureColor");
         const reset = control("barPrivacyReset");
         const save = findChild(dialog.footer, "saveBarPrivacyWidget");
         verify(toggle.checked && !save.enabled && !reset.enabled);
-        verify(!idle.enabled && !active.enabled && idle.shown && !idle.capturing && active.capturing);
-        compare(idle.tone, ShellUI.ShellTheme.onSurfaceMuted);
-        compare(active.tone, Qt.color("#ffc375"));
+        compare(idleStrip.edge, data.edge);
+        compare(activeStrip.edge, data.edge);
+        verify(idle.every(b => !b.enabled && b.shown && b.available && !b.capturing));
+        verify(active.every(b => !b.enabled && b.shown && b.capturing));
+        const checkColors = (idleTone, activeTone) => {
+            for (const button of idle)
+                compare(button.tone, idleTone);
+            for (const button of active)
+                compare(button.tone, activeTone);
+        };
+        checkColors(ShellUI.ShellTheme.onSurfaceMuted, Qt.color("#ffc375"));
+        window.width = 352;
+        tryVerify(() => {
+            const first = idleStrip.mapToItem(dialog.contentItem, 0, 0).x;
+            const second = activeStrip.mapToItem(dialog.contentItem, 0, 0).x;
+            return dialog.width <= window.width && first >= 0 && first + idleStrip.width <= second
+                && second + activeStrip.width <= dialog.contentItem.width;
+        });
+        window.width = 720;
         idleColor.activated(roles.indexOf("secondary"));
         captureColor.activated(roles.indexOf("primary"));
         const previous = ShellUI.ShellTheme.previewMode;
         try {
             for (const mode of ["light", "dark"]) {
                 ShellUI.ShellTheme.previewMode = mode;
-                compare(idle.tone, ShellUI.ShellTheme.secondary);
-                compare(active.tone, ShellUI.ShellTheme.primary);
+                checkColors(ShellUI.ShellTheme.secondary, ShellUI.ShellTheme.primary);
             }
         } finally {
             ShellUI.ShellTheme.previewMode = previous;
         }
         toggle.click();
-        verify(!idle.shown && active.shown && save.enabled && reset.enabled);
+        verify(!idleStrip.visible && idle.every(b => !b.shown) && active.every(b => b.shown));
+        verify(save.enabled && reset.enabled);
         compare(sample().displaySettings, defaults);
         reset.click();
-        verify(toggle.checked && idle.shown && !save.enabled);
+        verify(toggle.checked && idleStrip.visible && idle.every(b => b.shown) && !save.enabled);
         compare(dialog.draft, defaults);
         captureColor.activated(roles.length);
         const picker = dialog.colorPicker;
@@ -7772,7 +7817,7 @@ TestCase {
         picker.accept();
         tryCompare(picker, "visible", false);
         compare(dialog.draft.captureColor, "#abcdef");
-        compare(active.tone, Qt.color("#abcdef"));
+        checkColors(ShellUI.ShellTheme.onSurfaceMuted, Qt.color("#abcdef"));
         toggle.click();
         save.click();
         compare(submitted.instances.first.settings, {showIdle: false, idleColor: "gray", captureColor: "#abcdef"});
@@ -7780,10 +7825,13 @@ TestCase {
         compare(submitted.layouts, snapshot.layouts);
         page.widgetSnapshot = submitted;
         tryCompare(dialog, "visible", false);
-        compare(sample().tone, Qt.color("#abcdef"));
+        const [screen, microphone, camera] = buttons(sample());
+        verify(screen.shown && microphone.shown && !camera.shown);
+        compare(screen.tone, Qt.color("#abcdef"));
+        compare(microphone.tone, screen.tone);
         open();
         tryCompare(dialog, "opened", true);
-        verify(!toggle.checked && !idle.shown);
+        verify(!toggle.checked && !idleStrip.visible && idle.every(b => !b.shown));
         compare(captureColor.currentIndex, roles.length);
         reset.click();
         save.click();

@@ -339,7 +339,8 @@ ShellRoot {
 
             launcherHost.media = {activeTrack: true, stopped: false, player: {identity: "Radio",
                 isPlaying: true, trackTitle: "The shipping forecast", trackArtist: "", trackArtUrl: ""}};
-            launcherHost.captureMonitor = {available: true, active: true, applications: ["OBS Studio"]};
+            launcherHost.captureMonitor = {available: true, active: true, applications: ["OBS Studio"],
+                devicesAvailable: true, microphoneApplications: ["Firefox", "OBS Studio"], cameraApplications: ["Firefox"]};
             // A crowded side rail must shorten the graphs without clipping fixed controls.
             launcherHost.width = Qt.binding(() => launcherHost.implicitWidth - 110);
             launcherHost.instances = launcherHost.instances.map(entry => {
@@ -391,7 +392,21 @@ ShellRoot {
             privacy.click();
             if (!root.check(root.privacyTrigger === privacy, "privacy click lost its panel anchor"))
                 return;
-            launcherHost.captureMonitor = {available: true, active: false, applications: []};
+            const micPrivacy = root.findNamed(launcherHost, "privacyMicrophoneButton");
+            const cameraPrivacy = root.findNamed(launcherHost, "privacyCameraButton");
+            if (!root.check(micPrivacy && cameraPrivacy && micPrivacy.capturing && cameraPrivacy.capturing
+                    && micPrivacy.width === 64 && cameraPrivacy.width === 64
+                    && micPrivacy.y === 40 && cameraPrivacy.y === 80 && cameraPrivacy.height === 40,
+                    "simultaneous activity did not stack on the side bar"))
+                return;
+            for (const indicator of [micPrivacy, cameraPrivacy]) {
+                indicator.enabled = true;
+                indicator.click();
+                if (!root.check(root.privacyTrigger === indicator, "device click lost its own privacy panel anchor"))
+                    return;
+            }
+            launcherHost.captureMonitor = {available: true, active: false, applications: [],
+                devicesAvailable: true, microphoneApplications: [], cameraApplications: []};
             const bluetooth = root.findNamed(launcherHost, "bluetoothButton");
             if (!root.check(bluetooth && bluetooth.stackedReadout && bluetooth.width === 64
                     && bluetooth.height === bluetooth.implicitHeight && bluetooth.readout === "2",
@@ -607,7 +622,8 @@ ShellRoot {
             connectedDevices: [{name: "Fixture keyboard"}, {name: "Fixture mouse"}],
             adapters: [{address: "00:00:00:00:00:01", name: "Fixture adapter", powered: true, powerKnown: true}]})
         systemMonitor: ({available: true, cpuPercent: 35, memoryPercent: 61, usedKiB: 610, totalKiB: 1000})
-        captureMonitor: ({available: true, active: false, applications: []})
+        captureMonitor: ({available: true, active: false, applications: [],
+            devicesAvailable: true, microphoneApplications: [], cameraApplications: []})
         network: ({kind: "ethernet", connectionName: "Fixture connection", interfaceName: "eth0", strength: -1})
         instances: [root.launcherActivation(), {
             instanceId: "test-tray",
