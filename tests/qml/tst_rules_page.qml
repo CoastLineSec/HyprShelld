@@ -1074,7 +1074,7 @@ TestCase {
 
     function test_mainHasOneRulesDestinationBadgeAndExactErrorScope() {
         CompositorClient.clearError();
-        const application = createTemporaryObject(mainComponent, this);
+        const application = createTemporaryObject(mainComponent, this, {visible: true});
         verify(application !== null);
         const page = findChild(application, "rulesPage");
         const workspacesNavigation = findChild(
@@ -1090,9 +1090,11 @@ TestCase {
         verify(rulesNavigation !== null);
         verify(componentsNavigation !== null);
         verify(badge !== null);
-        verify(rulesNavigation.y > workspacesNavigation.y);
-        verify(componentsNavigation.y > rulesNavigation.y);
+        findChild(application, "windowsGroup").click();
+        tryVerify(() => rulesNavigation.visible && rulesNavigation.y > workspacesNavigation.y);
         verify(rulesNavigation.height >= 44);
+        findChild(application, "appsGroup").click();
+        tryVerify(() => componentsNavigation.visible && !rulesNavigation.visible);
         compare(
             rulesNavigation.Accessible.name,
             "Window and Layer Rules settings"

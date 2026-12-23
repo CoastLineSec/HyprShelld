@@ -17,11 +17,11 @@ file-search configuration.
 Searchd's visible interfaces require a running HyprShelld shell in an active
 Hyprland session. See [Starting and stopping HyprShelld](managing.md) if the
 shell is stopped. If the bar works but the launcher does not open, check
-**Launcher** in **Settings → Desktop services**. The **Searchd** service
+**Launcher** in **Settings → System → Desktop services**. The **Searchd** service
 provides results to both launcher modes.
 
 - Select the Launcher button on the bar to open your default interface.
-- In **Settings → Searchd → Experience**, select **Open Full launcher** or
+- In **Settings → Desktop & panels → Search & launcher → Experience**, select **Open Full launcher** or
   **Open Search bar** to open either mode on the focused display without
   changing the default.
 - Use **Super+Space** when the [managed shortcut](#managed-shortcut) is active.
@@ -41,8 +41,17 @@ window. Use **Super+Space** to reopen the default interface.
 
 The Full launcher opens on **Applications**. Select **Files**, **Folders**,
 **Settings**, or **Web** before searching that source. There is no combined
-All-sources search. A Settings result opens the relevant page or control.
-Applications also has its own Favorites and app-category browsing.
+All-sources search. Applications also has its own Favorites and app-category
+browsing.
+
+Select **Settings** and leave the query blank to browse all destinations, or
+try a task such as `keyboard layout`, `saved credentials` or `system tray`.
+Selecting a result opens the page or reveals a control. For example, the
+**Full launcher button** result takes you to the button in Settings. You
+choose whether to press it.
+
+Enter a Hyprland option such as `decoration.blur.enabled` to open its module.
+Search inside Settings to go directly to an option in the loaded catalog.
 
 ![Full launcher with an application grid and visibly selected Applications category.](assets/guides/searchd-full.png)
 
@@ -68,7 +77,8 @@ requests that result regardless of other sources still loading.
 
 ## Configure Searchd in Settings
 
-Open **Settings → Searchd**, or use:
+Open **Settings → Desktop & panels → Search & launcher**. You can also open
+that page from a terminal.
 
 ```bash
 hyprshelld-settings --route settings.searchd
@@ -120,7 +130,7 @@ shell-command runner and does not search clipboard history.
 
 ## Favorites
 
-1. Open **Settings → Searchd → Applications**.
+1. Open **Settings → Desktop & panels → Search & launcher → Applications**.
 2. Find an installed app in **Add applications** and select it.
 3. Use the up/down buttons to change its position or **×** to remove it.
 4. Select **Save favorites** to save the whole list in that order.
@@ -139,7 +149,7 @@ off also preserves the list.
 
 ### Choose what may be indexed
 
-1. Open **Settings → Searchd → Files & folders** and select **Add folder**.
+1. Open **Settings → Desktop & panels → Search & launcher → Files & folders** and select **Add folder**.
    Choose an existing folder you want to search, such as Documents, rather
    than your entire home or filesystem.
 2. Add exclusions under **Literal root-relative exclusions**. For a root of
@@ -285,7 +295,7 @@ retained index. Use the separate confirmed deletion action when needed.
 
 ## Web search
 
-1. Open **Settings → Searchd → Web**.
+1. Open **Settings → Desktop & panels → Search & launcher → Web**.
 2. Keep or enable **Web search result** and choose **Search engine**.
 3. In the Full launcher select **Web**, type a query, then activate its result.
    In the Search bar, deliberately select the final Web row to search online.
@@ -310,7 +320,7 @@ not reset Favorites or file-search preferences.
 
 Both Searchd interfaces follow the Bar's shared border visibility, width, and
 theme color. A thicker border surrounds the content box without consuming its
-padding. In **Settings → Searchd → Experience**, select **Open border settings**
+padding. In **Settings → Desktop & panels → Search & launcher → Experience**, select **Open border settings**
 to edit the shared controls on the [Bar page](bar.md). There is no separate
 Searchd border override. [Colors](colors.md) and [Appearance](appearance.md)
 control the shared palette and light/dark presentation.
@@ -439,7 +449,7 @@ For configurations managed by HyprShelld, see
 [Shortcuts and submaps](keyboard-shortcuts.md) to change, disable, or reset
 the binding. Managed shortcut changes may require the next normal sign-in.
 
-Under **Settings → Searchd → Experience**, **Open Full launcher** and **Open Search bar**
+Under **Settings → Desktop & panels → Search & launcher → Experience**, **Open Full launcher** and **Open Search bar**
 work with either a Lua or a Hyprlang configuration. You can also open either
 interface from a terminal. With a Lua configuration, use one of these commands.
 

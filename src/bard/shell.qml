@@ -719,6 +719,8 @@ ShellRoot {
             onBluetoothSettingsRequested: root.openSettings("settings.bluetooth")
             onPowerSettingsRequested: instanceId => root.openSettings("settings.power", "", instanceId)
             onTimeSettingsRequested: root.openSettings("settings.time")
+            onLockPrivacyRequested: root.openSettings(
+                "settings.lock-login.notification-privacy", "notification-privacy")
         }
         BarRevealSurface { bar: barSurface }
     }

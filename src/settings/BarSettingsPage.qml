@@ -6,6 +6,7 @@ import "BarWidgetOrder.js" as WidgetOrder
 
 Page {
     id: root
+    readonly property alias navigationViewport: barOptionsScrollView.contentItem
 
     required property string barAttachmentMode
     required property bool barAttachmentModeSupported

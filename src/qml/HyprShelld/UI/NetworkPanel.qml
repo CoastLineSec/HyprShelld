@@ -112,7 +112,8 @@ FocusScope {
             }
             ShellButton {
                 objectName: "openNetworkCredentials"
-                text: qsTr("Saved network credentials")
+                text: qsTr("Saved share logins")
+                Accessible.description: qsTr("Manage network share passwords. Wi-Fi profiles are under Saved Wi-Fi networks.")
                 onClicked: root.credentialsRequested()
             }
             ShellButton {

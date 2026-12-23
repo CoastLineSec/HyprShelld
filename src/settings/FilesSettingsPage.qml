@@ -11,6 +11,7 @@ Page {
     required property var preferences
     required property var pins
     signal backRequested()
+    signal credentialsRequested()
     readonly property var values: preferences?.values ?? ({})
     implicitWidth: 700
     implicitHeight: 570
@@ -290,6 +291,12 @@ Page {
             Section {
                 title: qsTr("Pinned shares")
                 Note { text: qsTr("Pin a share in Files → Network. Opening Files leaves shares disconnected. Removing a shortcut keeps its saved password.") }
+                ShellButton {
+                    objectName: "filesShareCredentials"
+                    text: qsTr("Saved share logins…")
+                    Accessible.description: qsTr("Manage sign-ins for network shares in Privacy & security.")
+                    onClicked: root.credentialsRequested()
+                }
                 Repeater {
                     model: root.pins?.items ?? []
                     delegate: ColumnLayout {

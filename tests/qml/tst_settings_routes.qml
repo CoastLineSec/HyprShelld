@@ -240,6 +240,48 @@ TestCase {
         compare(application.networkSection, "");
     }
 
+    function test_sharedPagesRestoreTheirPriorSelection() {
+        const app = createTemporaryObject(mainComponent, this, { visible: true });
+        verify(app);
+        verify(app.openSettingsRoute("appearance", "animations"));
+        const appearance = findChild(app, "appearancePage");
+        compare(appearance.appearanceTabIndex, 1);
+        verify(app.openSettingsRoute("appearance", "visuals"));
+        compare(appearance.appearanceTabIndex, 0);
+        app.goBack();
+        compare(appearance.appearanceTabIndex, 1);
+        compare(app.navigationItem(app.currentPage).objectName, "animationsNavigationItem");
+
+        verify(app.openSettingsRoute("bar", "widgets"));
+        const viewport = findChild(app, "barOptionsScrollView").contentItem;
+        tryVerify(() => viewport.contentY > 0);
+        const first = viewport.contentY;
+        verify(app.openSettingsRoute("bar", "tray"));
+        tryVerify(() => Math.abs(viewport.contentY - first) > 10);
+        app.goBack();
+        tryVerify(() => Math.abs(viewport.contentY - first) <= 1);
+        compare(app.navigationItem(app.currentPage).objectName, "widgetsNavigationItem");
+        app.filePreferences = {values: {}};
+        verify(app.openSettingsRoute("components", "files"));
+        const savedLogins = findChild(app, "filesShareCredentials");
+        verify(savedLogins.enabled);
+        savedLogins.click();
+        tryCompare(app, "networkSection", "credentials");
+        compare(app.expandedGroup, "privacy");
+        findChild(app, "credentialsBack").click();
+        tryCompare(app, "currentPage", "files");
+        verify(app.openSettingsRoute("notifications", ""));
+        findChild(app, "notificationLockPrivacy").click();
+        tryCompare(app, "currentPage", "lock-login");
+        compare(app.expandedGroup, "privacy");
+        verify(app.openSettingsRoute("network", "firewall"));
+        findChild(app, "sharingGroup").click();
+        findChild(app, "networkNavigationItem").click();
+        compare(app.currentPage, "network");
+        compare(app.networkSection, "");
+        compare(app.expandedGroup, "sharing");
+    }
+
     function test_homeAndBackRetainDraftFilters() {
         const app = createTemporaryObject(mainComponent, this, {
             visible: true, width: 640, height: 480

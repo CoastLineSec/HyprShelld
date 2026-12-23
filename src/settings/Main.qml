@@ -40,7 +40,20 @@ ApplicationWindow {
     palette: ShellPalette {}
     font.family: ShellTheme.fontFamily
 
-    readonly property real sidebarWidth: Math.min(232, Math.max(196, width * 0.22))
+    readonly property real sidebarWidth: Math.min(274, Math.max(248, width * 0.24))
+    property string expandedGroup: ""
+    property string activeLink: ""
+    readonly property var sectionNames: ({
+        desktop: qsTr("Desktop & panels"),
+        appearance: qsTr("Appearance"),
+        display: qsTr("Displays & sound"),
+        devices: qsTr("Input & devices"),
+        windows: qsTr("Windows & workspaces"),
+        sharing: qsTr("Network & sharing"),
+        apps: qsTr("Apps & accounts"),
+        privacy: qsTr("Privacy & security"),
+        system: qsTr("System")
+    })
     readonly property var sidebarNavigationFlickable: sidebarNavigationScroll.contentItem
     readonly property bool previewDockVisible: {
         const dockState = CoordinatorClient.componentStates["hyprshelld-dockd.service"];
@@ -79,7 +92,11 @@ ApplicationWindow {
     property bool restoringLocation: false
     readonly property string currentTitle: {
         const item = root.navigationItem(root.currentPage);
-        return item ? item.Accessible.name : qsTr("Settings");
+        if (!item)
+            return qsTr("Settings");
+        const group = sectionNames[item.sectionKey];
+        const title = item.Accessible.name;
+        return group ? group + "  ›  " + title : title;
     }
     property string hyprlandSection: "overview"
     property string hyprlandCategory: "appearance"
@@ -250,7 +267,7 @@ ApplicationWindow {
     }
 
     function openSharedBorderSettings() {
-        root.currentPage = "bar";
+        root.openSettingsRoute("bar", "");
         Qt.callLater(() => barPage.revealSharedBorderSettings());
     }
 
@@ -375,6 +392,20 @@ ApplicationWindow {
     }
 
     function openSettingsRoute(destination, anchor) {
+        rememberLocation();
+        if (!applyRoute(destination, anchor))
+            return false;
+        if (destination !== "services") {
+            activeLink = anchor && anchor !== "layouts" ? destination + "/" + anchor : "";
+            selectGroup();
+            rememberLocation();
+        }
+        menuOpen = false;
+        Qt.callLater(root.revealCurrentPage);
+        return true;
+    }
+
+    function applyRoute(destination, anchor) {
         switch (destination) {
         case "services":
             if (anchor) return false;
@@ -597,7 +628,7 @@ ApplicationWindow {
         root.menuOpen = false;
         root.revealCurrentPage();
         const entry = root.navigationItem(root.currentPage);
-        if (entry && entry.visible)
+        if (entry && entry.visible && !keyboardLayouts.opened && !desktopServicesDialog.opened)
             entry.forceActiveFocus(Qt.ShortcutFocusReason);
         return true;
     }
@@ -624,17 +655,42 @@ ApplicationWindow {
             return timeNavigationItem;
         if (page === "lock-login")
             return lockLoginNavigationItem;
-        const layoutIndex = layoutNavigation.model.indexOf(page);
-        if (layoutIndex >= 0)
-            return layoutNavigation.itemAt(layoutIndex);
+        if (page === "network") {
+            const section = ({credentials: credentialsNavigationItem, firewall: firewallNavigationItem,
+                traffic: trafficNavigationItem, vpn: vpnNavigationItem, hotspot: hotspotNavigationItem})[networkSection];
+            if (section) return section;
+        }
+        if (page === root.currentPage && root.activeLink) {
+            const shortcut = ({"bar/widgets": widgetsNavigationItem, "bar/tray": trayNavigationItem,
+                "displays/brightness": brightnessNavigationItem, "appearance/night-light": nightNavigationItem,
+                "appearance/typography": typeNavigationItem, "appearance/animations": animationsNavigationItem,
+                "components/maps": mapsNavigationItem, "components/weather": weatherNavigationItem})[activeLink];
+            if (shortcut) return shortcut;
+        }
+        const layoutItem = ({
+            "dock": dockNavigationItem,
+            "frame": frameNavigationItem,
+            "notifications": notificationsNavigationItem,
+            "audio": audioNavigationItem,
+            "network": networkNavigationItem,
+            "bluetooth": bluetoothNavigationItem,
+            "screen-sharing": screensharingNavigationItem,
+            "authentication": authenticationNavigationItem,
+            "power": powerNavigationItem
+        })[page];
+        if (layoutItem) return layoutItem;
+        if (page === "files") return filesNavigationItem;
+        if (page === "colors") return colorsNavigationItem;
         if (page === "bar")
             return barNavigationItem;
         if (page === "launcher")
             return launcherNavigationItem;
         if (page === "hyprland") {
-            return root.hyprlandSection === "bindings" ? keyboardShortcutsNavigationItem : hyprlandNavigationItem;
+            return ({bindings: keyboardShortcutsNavigationItem, devices: profilesNavigationItem,
+                permissions: permissionsNavigationItem, environment: environmentNavigationItem})[root.hyprlandSection]
+                || hyprlandNavigationItem;
         }
-        if (page === "appearance" || page === "colors")
+        if (page === "appearance")
             return appearanceNavigationItem;
         if (page === "input")
             return inputNavigationItem;
@@ -650,15 +706,18 @@ ApplicationWindow {
             return rulesNavigationItem;
         if (page === "advanced")
             return advancedNavigationItem;
-        if (page === "components" || page === "files")
+        if (page === "components")
             return componentsNavigationItem;
         return null;
     }
 
     function revealNavigationItem(page) {
-        const item = root.navigationItem(page);
+        revealItem(root.navigationItem(page));
+    }
+
+    function revealItem(item) {
         const flickable = root.sidebarNavigationFlickable;
-        if (!item || !flickable || item.height <= 0)
+        if (!item || !item.visible || !flickable || item.height <= 0)
             return;
         const top = item.y;
         const bottom = top + item.height;
@@ -674,11 +733,40 @@ ApplicationWindow {
         const section = currentPage === "hyprland" ? hyprlandSection
             : currentPage === "network" ? networkSection : "";
         const catalog = currentPage === "hyprland" && section === "catalog";
-        return {page: currentPage, section: section, category: catalog ? hyprlandCategory : "",
+        const viewport = navigationViewport();
+        const tab = currentPage === "input" ? inputPage.inputTabIndex
+            : currentPage === "appearance" ? appearancePage.appearanceTabIndex
+            : currentPage === "launcher" ? launcherPage.currentSection
+            : currentPage === "windows" ? windowsLayoutPage.engineTabIndex
+            : currentPage === "workspaces" ? workspacesPage.workspacesTabIndex
+            : currentPage === "rules" ? rulesPage.rulesTabIndex
+            : section === "bindings" ? bindingsPage.currentTab : -1;
+        return {tab: tab, page: currentPage, link: activeLink, section: section, category: catalog ? hyprlandCategory : "",
             module: catalog ? hyprlandCatalogPage.selectedModule : "",
             query: catalog ? hyprlandCatalogPage.searchText : "",
             tier: catalog ? hyprlandCatalogPage.tierFilter : "",
-            scroll: catalog ? hyprlandCatalogPage.scrollPosition : 0};
+            scroll: catalog ? hyprlandCatalogPage.scrollPosition : viewport?.contentY ?? 0};
+    }
+
+    function navigationViewport() {
+        switch (currentPage) {
+        case "appearance": return appearancePage.navigationViewport;
+        case "bar": return barPage.navigationViewport;
+        case "components": return componentsPage.navigationViewport;
+        case "displays": return displaysPage.navigationViewport;
+        case "input": return inputPage.navigationViewport;
+        case "launcher": return launcherPage.navigationViewport;
+        default: return null;
+        }
+    }
+
+    function restoreScroll(location) {
+        const viewport = navigationViewport();
+        if (!viewport || currentPage !== location.page || activeLink !== location.link)
+            return;
+        viewport.cancelFlick();
+        viewport.contentY = Math.max(viewport.originY, Math.min(location.scroll,
+            viewport.originY + viewport.contentHeight - viewport.height));
     }
 
     function rememberLocation() {
@@ -686,14 +774,21 @@ ApplicationWindow {
         const here = locationSnapshot();
         if (previous && !restoringLocation && (previous.page !== here.page
                 || previous.section !== here.section || previous.category !== here.category
-                || previous.module !== here.module)) {
+                || previous.module !== here.module || previous.link !== here.link)) {
             backStack = backStack.slice(-31).concat([previous]);
         }
         lastLocation = here;
     }
 
+    function selectGroup() {
+        const item = navigationItem(currentPage);
+        if (item) expandedGroup = item.sectionKey;
+    }
+
     function locationChanged() {
         root.menuOpen = false;
+        activeLink = "";
+        selectGroup();
         Qt.callLater(root.rememberLocation);
         Qt.callLater(root.revealCurrentPage);
     }
@@ -724,6 +819,21 @@ ApplicationWindow {
             }
         }
         currentPage = previous.page;
+        switch (previous.page) {
+        case "input": inputPage.inputTabIndex = previous.tab; break;
+        case "appearance": appearancePage.appearanceTabIndex = previous.tab; break;
+        case "launcher": launcherPage.selectSection(previous.tab); break;
+        case "windows": windowsLayoutPage.engineTabIndex = previous.tab; break;
+        case "workspaces": workspacesPage.workspacesTabIndex = previous.tab; break;
+        case "rules": rulesPage.rulesTabIndex = previous.tab; break;
+        case "hyprland":
+            if (previous.section === "bindings") bindingsPage.currentTab = previous.tab;
+            break;
+        }
+        activeLink = previous.link;
+        Qt.callLater(root.restoreScroll, previous);
+        Qt.callLater(root.revealCurrentPage);
+        selectGroup();
         lastLocation = locationSnapshot();
         restoringLocation = false;
     }
@@ -739,6 +849,10 @@ ApplicationWindow {
     onHyprlandCategoryChanged: locationChanged()
     onNetworkSectionChanged: locationChanged()
     onCompactNavigationChanged: menuOpen = false
+    onMenuOpenChanged: {
+        if (!menuOpen && compactNavigation && settingsFinder.text.length)
+            settingsFinder.clear();
+    }
 
     function revealCurrentPage() {
         root.revealNavigationItem(root.currentPage);
@@ -747,7 +861,11 @@ ApplicationWindow {
     Connections {
         target: sidebarNavigationScroll.contentItem as Flickable
         function onHeightChanged() { Qt.callLater(root.revealCurrentPage); }
-        function onContentHeightChanged() { Qt.callLater(root.revealCurrentPage); }
+        function onContentHeightChanged() {
+            const current = root.navigationItem(root.currentPage);
+            if (current && root.expandedGroup === current.sectionKey)
+                Qt.callLater(root.revealCurrentPage);
+        }
     }
 
     function appearanceValuesWithSharedVisual(values) {
@@ -1035,6 +1153,202 @@ ApplicationWindow {
         onControlRequested: (unitName, action) => CoordinatorClient.controlComponent(unitName, action)
     }
 
+    component LayoutLink: SettingsNavigationItem {
+        id: layoutItem
+        required property string modelData
+        visible: root.expandedGroup === sectionKey
+        objectName: modelData + "NavigationItem"
+        checked: root.navigationItem(root.currentPage) === layoutItem
+        readonly property string pageTitle: modelData === "power" ? qsTr("Power")
+            : modelData === "network" ? qsTr("Network")
+            : modelData === "bluetooth" ? qsTr("Bluetooth")
+            : modelData === "screen-sharing" ? qsTr("Screen sharing")
+            : modelData === "authentication" ? qsTr("Authentication")
+            : modelData === "audio" ? qsTr("Audio")
+            : modelData === "notifications" ? qsTr("Notifications")
+            : modelData === "frame" ? qsTr("Frame") : qsTr("Dock")
+        Accessible.name: qsTr("%1 settings").arg(pageTitle)
+        onClicked: root.openSettingsRoute(modelData, "")
+        contentItem: RowLayout {
+            spacing: 11
+            Item {
+                Layout.preferredWidth: 22
+                Layout.preferredHeight: 22
+                // The software renderer can paint shape paths past
+                // the scroll clip and over the sidebar heading.
+                layer.enabled: GraphicsInfo.api === GraphicsInfo.Software
+                    && ["audio", "power", "network", "bluetooth"].includes(layoutItem.modelData)
+                SpeakerIcon {
+                    anchors.centerIn: parent
+                    visible: layoutItem.modelData === "audio"
+                    volume: 80
+                    muted: false
+                    ink: layoutItem.ink
+                }
+                PowerIcon {
+                    color: layoutItem.ink
+                    anchors.centerIn: parent
+                    visible: layoutItem.modelData === "power"
+                }
+                NetworkIcon {
+                    ink: layoutItem.ink
+                    anchors.centerIn: parent
+                    visible: layoutItem.modelData === "network"
+                    kind: "wifi"
+                    strength: 100
+                }
+                BluetoothIcon {
+                    color: layoutItem.ink
+                    anchors.centerIn: parent
+                    visible: layoutItem.modelData === "bluetooth"
+                }
+                Item {
+                    visible: layoutItem.modelData === "authentication"
+                    anchors.centerIn: parent
+                    width: 20
+                    height: 10
+                    Rectangle {
+                        width: 10
+                        height: 10
+                        radius: 5
+                        color: "transparent"
+                        border.width: 2
+                        border.color: layoutItem.ink
+                    }
+                    Rectangle {
+                        x: 10
+                        y: 4
+                        width: 10
+                        height: 2
+                        color: layoutItem.ink
+                        Rectangle {
+                            anchors.right: parent.right
+                            width: 2
+                            height: 5
+                            color: layoutItem.ink
+                        }
+                    }
+                }
+                Rectangle {
+                    visible: !["audio", "network", "bluetooth", "authentication", "power"].includes(layoutItem.modelData)
+                    anchors.centerIn: parent
+                    width: 22
+                    height: 16
+                    radius: 3
+                    color: "transparent"
+                    border.color: layoutItem.ink
+                    border.width: layoutItem.modelData === "frame" ? 2 : 1
+                    Label {
+                        visible: layoutItem.modelData === "screen-sharing"
+                        anchors.centerIn: parent
+                        text: "↑"
+                        color: layoutItem.ink
+                        font.pixelSize: 14
+                        font.weight: Font.DemiBold
+                        Accessible.ignored: true
+                    }
+                    Rectangle {
+                        visible: layoutItem.modelData === "notifications"
+                        anchors.top: parent.top
+                        anchors.right: parent.right
+                        anchors.margins: -2
+                        width: 7
+                        height: 7
+                        radius: 4
+                        color: layoutItem.accent
+                    }
+                    Rectangle {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: 3
+                        visible: layoutItem.modelData === "dock"
+                        width: 10
+                        height: 3
+                        radius: 1
+                        color: layoutItem.ink
+                    }
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                text: layoutItem.pageTitle
+                color: layoutItem.ink
+                font.pixelSize: 14
+                font.weight: layoutItem.checked ? Font.DemiBold : Font.Normal
+                elide: Text.ElideRight
+            }
+        }
+    }
+
+    component SectionButton: SettingsNavigationItem {
+        id: groupButton
+
+        required property string key
+        required property string heading
+        readonly property bool expanded: root.expandedGroup === key
+        objectName: key + "Group"
+        checkable: false
+        autoExclusive: false
+        Accessible.role: Accessible.Button
+        Accessible.name: heading
+        Accessible.description: expanded ? qsTr("Collapse") : qsTr("Expand")
+        onClicked: {
+            root.expandedGroup = expanded ? "" : key;
+            Qt.callLater(() => {
+                if (groupButton.expanded)
+                    sidebarNavigationScroll.revealTarget(groupButton);
+                else
+                    root.revealItem(groupButton);
+            });
+        }
+        contentItem: RowLayout {
+            spacing: 6
+            Label {
+                Layout.fillWidth: true
+                text: groupButton.heading
+                font.pixelSize: 14
+                font.weight: Font.DemiBold
+                color: groupButton.expanded ? ShellTheme.accentText : groupButton.ink
+                elide: Text.ElideRight
+            }
+            Label {
+                text: groupButton.expanded ? "⌄" : "›"
+                font.pixelSize: 17
+                color: groupButton.detail
+                Accessible.ignored: true
+            }
+        }
+    }
+
+    component SectionLink: SettingsNavigationItem {
+        id: link
+
+        required property string label
+        required property string destination
+        required property string anchor
+        visible: root.expandedGroup === sectionKey
+        checked: root.navigationItem(root.currentPage) === link
+        checkable: false
+        autoExclusive: false
+        Accessible.name: label
+        onClicked: {
+            if (anchor === "shared") {
+                root.openSharedBorderSettings();
+                root.menuOpen = false;
+            } else {
+                root.openSettingsRoute(destination, anchor);
+            }
+        }
+        contentItem: Label {
+            leftPadding: 33
+            text: link.label
+            font.pixelSize: 14
+            verticalAlignment: Text.AlignVCenter
+            color: link.ink
+            elide: Text.ElideRight
+        }
+    }
+
     RowLayout {
         anchors.fill: parent
         spacing: 0
@@ -1206,8 +1520,7 @@ ApplicationWindow {
                             checked: root.currentPage === "home"
                             Accessible.name: qsTr("Home")
                             onClicked: {
-                                root.currentPage = "home";
-                                root.menuOpen = false;
+                                root.openSettingsRoute("home", "");
                             }
                             contentItem: Label {
                                 text: qsTr("Home")
@@ -1217,14 +1530,18 @@ ApplicationWindow {
                             }
                         }
 
+                        SectionButton { key: "desktop"; heading: qsTr("Desktop & panels") }
+
                         SettingsNavigationItem {
                             id: barNavigationItem
+                            sectionKey: "desktop"
+                            visible: root.expandedGroup === sectionKey
 
                             objectName: "barNavigationItem"
-                            checked: root.currentPage === "bar"
+                            checked: root.navigationItem(root.currentPage) === barNavigationItem
                             Accessible.name: qsTr("Bar settings")
 
-                            onClicked: root.currentPage = "bar"
+                            onClicked: root.openSettingsRoute("bar", "")
 
                             contentItem: RowLayout {
                                 spacing: 11
@@ -1270,232 +1587,41 @@ ApplicationWindow {
                             }
                         }
 
-                        Repeater {
-                            id: layoutNavigation
-                            model: ["dock", "frame", "notifications", "audio", "network", "bluetooth", "screen-sharing", "authentication", "power"]
-                            delegate: SettingsNavigationItem {
-                                id: layoutItem
-                                required property string modelData
-                                objectName: modelData + "NavigationItem"
-                                checked: root.currentPage === modelData
-                                readonly property string pageTitle: modelData === "power" ? qsTr("Power")
-                                    : modelData === "network" ? qsTr("Network")
-                                    : modelData === "bluetooth" ? qsTr("Bluetooth")
-                                    : modelData === "screen-sharing" ? qsTr("Screen sharing")
-                                    : modelData === "authentication" ? qsTr("Authentication")
-                                    : modelData === "audio" ? qsTr("Audio")
-                                    : modelData === "notifications" ? qsTr("Notifications")
-                                    : modelData === "frame" ? qsTr("Frame") : qsTr("Dock")
-                                Accessible.name: qsTr("%1 settings").arg(pageTitle)
-                                onClicked: root.currentPage = modelData
-                                contentItem: RowLayout {
-                                    spacing: 11
-                                    Item {
-                                        Layout.preferredWidth: 22
-                                        Layout.preferredHeight: 22
-                                        // The software renderer can paint shape paths past
-                                        // the scroll clip and over the sidebar heading.
-                                        layer.enabled: GraphicsInfo.api === GraphicsInfo.Software
-                                            && ["audio", "power", "network", "bluetooth"].includes(layoutItem.modelData)
-                                        SpeakerIcon {
-                                            anchors.centerIn: parent
-                                            visible: layoutItem.modelData === "audio"
-                                            volume: 80
-                                            muted: false
-                                            ink: layoutItem.ink
-                                        }
-                                        PowerIcon {
-                                            color: layoutItem.ink
-                                            anchors.centerIn: parent
-                                            visible: layoutItem.modelData === "power"
-                                        }
-                                        NetworkIcon {
-                                            ink: layoutItem.ink
-                                            anchors.centerIn: parent
-                                            visible: layoutItem.modelData === "network"
-                                            kind: "wifi"
-                                            strength: 100
-                                        }
-                                        BluetoothIcon {
-                                            color: layoutItem.ink
-                                            anchors.centerIn: parent
-                                            visible: layoutItem.modelData === "bluetooth"
-                                        }
-                                        Item {
-                                            visible: layoutItem.modelData === "authentication"
-                                            anchors.centerIn: parent
-                                            width: 20
-                                            height: 10
-                                            Rectangle {
-                                                width: 10
-                                                height: 10
-                                                radius: 5
-                                                color: "transparent"
-                                                border.width: 2
-                                                border.color: layoutItem.ink
-                                            }
-                                            Rectangle {
-                                                x: 10
-                                                y: 4
-                                                width: 10
-                                                height: 2
-                                                color: layoutItem.ink
-                                                Rectangle {
-                                                    anchors.right: parent.right
-                                                    width: 2
-                                                    height: 5
-                                                    color: layoutItem.ink
-                                                }
-                                            }
-                                        }
-                                        Rectangle {
-                                            visible: !["audio", "network", "bluetooth", "authentication", "power"].includes(layoutItem.modelData)
-                                            anchors.centerIn: parent
-                                            width: 22
-                                            height: 16
-                                            radius: 3
-                                            color: "transparent"
-                                            border.color: layoutItem.ink
-                                            border.width: layoutItem.modelData === "frame" ? 2 : 1
-                                            Label {
-                                                visible: layoutItem.modelData === "screen-sharing"
-                                                anchors.centerIn: parent
-                                                text: "↑"
-                                                color: layoutItem.ink
-                                                font.pixelSize: 14
-                                                font.weight: Font.DemiBold
-                                                Accessible.ignored: true
-                                            }
-                                            Rectangle {
-                                                visible: layoutItem.modelData === "notifications"
-                                                anchors.top: parent.top
-                                                anchors.right: parent.right
-                                                anchors.margins: -2
-                                                width: 7
-                                                height: 7
-                                                radius: 4
-                                                color: layoutItem.accent
-                                            }
-                                            Rectangle {
-                                                anchors.horizontalCenter: parent.horizontalCenter
-                                                anchors.bottom: parent.bottom
-                                                anchors.bottomMargin: 3
-                                                visible: layoutItem.modelData === "dock"
-                                                width: 10
-                                                height: 3
-                                                radius: 1
-                                                color: layoutItem.ink
-                                            }
-                                        }
-                                    }
-                                    Label {
-                                        Layout.fillWidth: true
-                                        text: layoutItem.pageTitle
-                                        color: layoutItem.ink
-                                        font.pixelSize: 14
-                                        font.weight: layoutItem.checked ? Font.DemiBold : Font.Normal
-                                        elide: Text.ElideRight
-                                    }
-                                }
-                            }
+                        LayoutLink { id: dockNavigationItem; sectionKey: "desktop"; modelData: "dock" }
+
+                        LayoutLink { id: frameNavigationItem; sectionKey: "desktop"; modelData: "frame" }
+
+                        SectionLink {
+                            id: widgetsNavigationItem
+                            sectionKey: "desktop"
+                            objectName: "widgetsNavigationItem"
+                            label: qsTr("Widgets")
+                            destination: "bar"
+                            anchor: "widgets"
                         }
 
-                        SettingsNavigationItem {
-                            id: timeNavigationItem
-                            objectName: "timeNavigationItem"
-                            checked: root.currentPage === "time"
-                            Accessible.name: qsTr("Time settings")
-                            onClicked: root.currentPage = "time"
-                            contentItem: RowLayout {
-                                spacing: 11
-                                Rectangle {
-                                    Layout.preferredWidth: 22
-                                    Layout.preferredHeight: 22
-                                    color: "transparent"
-                                    radius: 11
-                                    border.width: 2
-                                    border.color: timeNavigationItem.ink
-                                    Rectangle { x: 10; y: 4; width: 2; height: 8; radius: 1; color: timeNavigationItem.ink }
-                                    Rectangle { x: 10; y: 10; width: 6; height: 2; radius: 1; color: timeNavigationItem.ink }
-                                }
-                                Label {
-                                    Layout.fillWidth: true
-                                    text: qsTr("Time")
-                                    color: timeNavigationItem.ink
-                                    font.pixelSize: 14
-                                    font.weight: timeNavigationItem.checked ? Font.DemiBold : Font.Normal
-                                    elide: Text.ElideRight
-                                }
-                            }
+                        SectionLink {
+                            id: trayNavigationItem
+                            sectionKey: "desktop"
+                            objectName: "trayNavigationItem"
+                            label: qsTr("System tray")
+                            destination: "bar"
+                            anchor: "tray"
                         }
 
-                        SettingsNavigationItem {
-                            id: lockLoginNavigationItem
-                            objectName: "lockLoginNavigationItem"
-                            checked: root.currentPage === "lock-login"
-                            Accessible.name: qsTr("Lock & Login settings")
-                            Accessible.description: root.lockLoginDraftNavigationState === "conflict"
-                                ? qsTr("Preserved lock or login preferences conflict with newer saved settings.")
-                                : root.lockLoginDraftNavigationState === "dirty" ? qsTr("Lock or login preferences have unsaved changes.") : ""
-                            onClicked: root.currentPage = "lock-login"
-                            contentItem: RowLayout {
-                                spacing: 11
-                                Item {
-                                    Layout.preferredWidth: 22
-                                    Layout.preferredHeight: 22
-                                    Rectangle { x: 6; y: 0; width: 10; height: 15; radius: 5; color: "transparent"; border.width: 2; border.color: lockLoginNavigationItem.ink }
-                                    Rectangle { x: 2; y: 9; width: 18; height: 13; radius: 3; color: lockLoginNavigationItem.ink }
-                                    Rectangle { x: 10; y: 13; width: 2; height: 5; radius: 1; color: lockLoginNavigationItem.filled ? ShellTheme.primary : ShellTheme.card }
-                                }
-                                Label {
-                                    Layout.fillWidth: true
-                                    text: qsTr("Lock & Login")
-                                    font.pixelSize: 14
-                                    font.weight: lockLoginNavigationItem.checked ? Font.DemiBold : Font.Normal
-                                    color: lockLoginNavigationItem.ink
-                                    elide: Text.ElideRight
-                                }
-                                Rectangle {
-                                    visible: root.lockLoginDraftNavigationState !== "clean"
-                                    Layout.preferredWidth: 7; Layout.preferredHeight: 7; radius: 4
-                                    color: root.lockLoginDraftNavigationState === "conflict" ? ShellTheme.error : lockLoginNavigationItem.accent
-                                }
-                            }
-                        }
-
-                        SettingsNavigationItem {
-                            id: onlineAccountsNavigationItem
-                            objectName: "onlineAccountsNavigationItem"
-                            checked: root.currentPage === "online-accounts"
-                            Accessible.name: qsTr("Online Accounts settings")
-                            onClicked: root.currentPage = "online-accounts"
-                            contentItem: RowLayout {
-                                spacing: 11
-                                Item {
-                                    Layout.preferredWidth: 22; Layout.preferredHeight: 22
-                                    Rectangle { x: 7; y: 1; width: 8; height: 8; radius: 4; color: onlineAccountsNavigationItem.ink }
-                                    Rectangle { x: 2; y: 12; width: 18; height: 10; radius: 5; color: onlineAccountsNavigationItem.ink }
-                                }
-                                Label {
-                                    Layout.fillWidth: true
-                                    text: qsTr("Online Accounts")
-                                    color: onlineAccountsNavigationItem.ink
-                                    font.pixelSize: 14
-                                    font.weight: onlineAccountsNavigationItem.checked ? Font.DemiBold : Font.Normal
-                                    elide: Text.ElideRight
-                                }
-                            }
-                        }
+                        LayoutLink { id: notificationsNavigationItem; sectionKey: "desktop"; modelData: "notifications" }
 
                         SettingsNavigationItem {
                             id: launcherNavigationItem
+                            sectionKey: "desktop"
+                            visible: root.expandedGroup === sectionKey || root.launcherDraftNavigationState !== "clean"
 
                             objectName: "launcherNavigationItem"
-                            checked: root.currentPage === "launcher"
+                            checked: root.navigationItem(root.currentPage) === launcherNavigationItem
                             Accessible.name: qsTr("Search & launcher settings")
                             Accessible.description: root.launcherDraftNavigationState === "conflict" ? qsTr("Searchd Favorites has a preserved draft that conflicts with a newer saved list.") : root.launcherDraftNavigationState === "dirty" ? qsTr("Searchd Favorites has unsaved changes.") : ""
 
-                            onClicked: root.currentPage = "launcher"
+                            onClicked: root.openSettingsRoute("searchd", "")
 
                             contentItem: RowLayout {
                                 spacing: 11
@@ -1563,122 +1689,19 @@ ApplicationWindow {
                             }
                         }
 
-                        SettingsNavigationItem {
-                            id: hyprlandNavigationItem
-
-                            objectName: "hyprlandNavigationItem"
-                            checked: root.currentPage === "hyprland" && root.hyprlandSection !== "bindings"
-                            Accessible.name: qsTr("Hyprland settings")
-                            Accessible.description: qsTr("All reviewed Hyprland options and structured configuration editors.")
-
-                            onClicked: {
-                                root.hyprlandSection = "overview";
-                                root.currentPage = "hyprland";
-                            }
-
-                            contentItem: RowLayout {
-                                spacing: 11
-
-                                Item {
-                                    Layout.preferredWidth: 22
-                                    Layout.preferredHeight: 22
-
-                                    Rectangle {
-                                        anchors.fill: parent
-                                        radius: 7
-                                        color: Qt.alpha(hyprlandNavigationItem.accent, 0.18)
-                                        border.width: 1
-                                        border.color: hyprlandNavigationItem.accent
-
-                                        Label {
-                                            anchors.centerIn: parent
-                                            text: "H"
-                                            color: hyprlandNavigationItem.accent
-                                            font.pixelSize: 12
-                                            font.weight: Font.Bold
-                                            Accessible.ignored: true
-                                        }
-                                    }
-                                }
-
-                                Label {
-                                    Layout.fillWidth: true
-                                    text: qsTr("Hyprland")
-                                    color: hyprlandNavigationItem.ink
-                                    font.pixelSize: 14
-                                    font.weight: hyprlandNavigationItem.checked ? Font.DemiBold : Font.Normal
-                                    elide: Text.ElideRight
-                                }
-                            }
-                        }
-
-                        SettingsNavigationItem {
-                            id: wallpaperNavigationItem
-                            objectName: "wallpaperNavigationItem"
-                            checked: root.currentPage === "wallpaper"
-                            Accessible.name: qsTr("Wallpaper settings")
-                            Accessible.description: root.wallpaperDraftNavigationState === "conflict"
-                                ? qsTr("Wallpaper has a preserved draft that conflicts with newer settings.")
-                                : root.wallpaperDraftNavigationState === "dirty"
-                                    ? qsTr("Wallpaper has unsaved changes.") : ""
-                            onClicked: root.currentPage = "wallpaper"
-                            contentItem: RowLayout {
-                                spacing: 11
-                                Rectangle {
-                                    Layout.preferredWidth: 22
-                                    Layout.preferredHeight: 18
-                                    radius: 4
-                                    color: "transparent"
-                                    border.color: wallpaperNavigationItem.checked ? wallpaperNavigationItem.accent : wallpaperNavigationItem.ink
-                                    border.width: 2
-                                    Accessible.ignored: true
-                                    Rectangle {
-                                        x: 5
-                                        y: 4
-                                        width: 4
-                                        height: 4
-                                        radius: 2
-                                        color: parent.border.color
-                                    }
-                                    Rectangle {
-                                        x: 5
-                                        y: 11
-                                        width: 12
-                                        height: 2
-                                        rotation: -16
-                                        color: parent.border.color
-                                    }
-                                }
-                                Label {
-                                    Layout.fillWidth: true
-                                    text: qsTr("Wallpaper")
-                                    color: wallpaperNavigationItem.ink
-                                    font.pixelSize: 14
-                                    font.weight: wallpaperNavigationItem.checked ? Font.DemiBold : Font.Normal
-                                    elide: Text.ElideRight
-                                }
-                                Label {
-                                    objectName: "wallpaperNavigationBadge"
-                                    visible: root.wallpaperDraftNavigationState !== "clean"
-                                    text: root.wallpaperDraftNavigationState === "conflict" ? qsTr("Review") : qsTr("Unsaved")
-                                    font.pixelSize: 10
-                                    font.weight: Font.DemiBold
-                                    color: root.wallpaperDraftNavigationState === "conflict"
-                                        ? ShellTheme.error : wallpaperNavigationItem.accent
-                                    Accessible.ignored: true
-                                }
-                            }
-                        }
+                        SectionButton { key: "appearance"; heading: qsTr("Appearance") }
 
                         SettingsNavigationItem {
                             id: appearanceNavigationItem
+                            sectionKey: "appearance"
+                            visible: root.expandedGroup === sectionKey || root.appearanceDraftNavigationState !== "clean"
 
                             objectName: "appearanceNavigationItem"
-                            checked: root.currentPage === "appearance" || root.currentPage === "colors"
+                            checked: root.navigationItem(root.currentPage) === appearanceNavigationItem
                             Accessible.name: qsTr("Appearance settings")
                             Accessible.description: root.appearanceDraftNavigationState === "conflict" ? qsTr("Appearance has a preserved draft that conflicts with newer saved settings.") : root.appearanceDraftNavigationState === "dirty" ? qsTr("Appearance has unsaved changes to colors, window visuals or animations.") : ""
 
-                            onClicked: root.currentPage = "appearance"
+                            onClicked: root.openSettingsRoute("appearance", "")
 
                             contentItem: RowLayout {
                                 spacing: 11
@@ -1737,15 +1760,198 @@ ApplicationWindow {
                             }
                         }
 
+                        SectionLink {
+                            id: colorsNavigationItem
+                            sectionKey: "appearance"
+                            objectName: "colorsNavigationItem"
+                            label: qsTr("Colors")
+                            destination: "appearance"
+                            anchor: "colors"
+                        }
+
+                        SettingsNavigationItem {
+                            id: wallpaperNavigationItem
+                            sectionKey: "appearance"
+                            visible: root.expandedGroup === sectionKey || root.wallpaperDraftNavigationState !== "clean"
+                            objectName: "wallpaperNavigationItem"
+                            checked: root.navigationItem(root.currentPage) === wallpaperNavigationItem
+                            Accessible.name: qsTr("Wallpaper settings")
+                            Accessible.description: root.wallpaperDraftNavigationState === "conflict"
+                                ? qsTr("Wallpaper has a preserved draft that conflicts with newer settings.")
+                                : root.wallpaperDraftNavigationState === "dirty"
+                                    ? qsTr("Wallpaper has unsaved changes.") : ""
+                            onClicked: root.openSettingsRoute("wallpaper", "")
+                            contentItem: RowLayout {
+                                spacing: 11
+                                Rectangle {
+                                    Layout.preferredWidth: 22
+                                    Layout.preferredHeight: 18
+                                    radius: 4
+                                    color: "transparent"
+                                    border.color: wallpaperNavigationItem.checked ? wallpaperNavigationItem.accent : wallpaperNavigationItem.ink
+                                    border.width: 2
+                                    Accessible.ignored: true
+                                    Rectangle {
+                                        x: 5
+                                        y: 4
+                                        width: 4
+                                        height: 4
+                                        radius: 2
+                                        color: parent.border.color
+                                    }
+                                    Rectangle {
+                                        x: 5
+                                        y: 11
+                                        width: 12
+                                        height: 2
+                                        rotation: -16
+                                        color: parent.border.color
+                                    }
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Wallpaper")
+                                    color: wallpaperNavigationItem.ink
+                                    font.pixelSize: 14
+                                    font.weight: wallpaperNavigationItem.checked ? Font.DemiBold : Font.Normal
+                                    elide: Text.ElideRight
+                                }
+                                Label {
+                                    objectName: "wallpaperNavigationBadge"
+                                    visible: root.wallpaperDraftNavigationState !== "clean"
+                                    text: root.wallpaperDraftNavigationState === "conflict" ? qsTr("Review") : qsTr("Unsaved")
+                                    font.pixelSize: 10
+                                    font.weight: Font.DemiBold
+                                    color: root.wallpaperDraftNavigationState === "conflict"
+                                        ? ShellTheme.error : wallpaperNavigationItem.accent
+                                    Accessible.ignored: true
+                                }
+                            }
+                        }
+
+                        SectionLink {
+                            id: typeNavigationItem
+                            sectionKey: "appearance"
+                            objectName: "typeNavigationItem"
+                            label: qsTr("Text & accessibility")
+                            destination: "appearance"
+                            anchor: "typography"
+                        }
+
+                        SectionLink {
+                            id: animationsNavigationItem
+                            sectionKey: "appearance"
+                            objectName: "animationsNavigationItem"
+                            label: qsTr("Animations")
+                            destination: "appearance"
+                            anchor: "animations"
+                        }
+
+                        SectionLink {
+                            id: bordersNavigationItem
+                            sectionKey: "appearance"
+                            objectName: "bordersNavigationItem"
+                            label: qsTr("Borders & spacing")
+                            destination: "bar"
+                            anchor: "shared"
+                        }
+
+                        SectionButton { key: "display"; heading: qsTr("Displays & sound") }
+
+                        SettingsNavigationItem {
+                            id: displaysNavigationItem
+                            sectionKey: "display"
+                            visible: root.expandedGroup === sectionKey
+
+                            objectName: "displaysNavigationItem"
+                            checked: root.navigationItem(root.currentPage) === displaysNavigationItem
+                            Accessible.name: qsTr("Display settings")
+
+                            onClicked: root.openSettingsRoute("displays", "")
+
+                            contentItem: RowLayout {
+                                spacing: 11
+
+                                Item {
+                                    Layout.preferredWidth: 22
+                                    Layout.preferredHeight: 22
+
+                                    Rectangle {
+                                        anchors {
+                                            left: parent.left
+                                            right: parent.right
+                                            top: parent.top
+                                        }
+                                        height: 14
+                                        radius: 3
+                                        color: displaysNavigationItem.ink
+                                        border.color: displaysNavigationItem.checked ? displaysNavigationItem.accent : displaysNavigationItem.detail
+
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            width: parent.width - 5
+                                            height: parent.height - 5
+                                            radius: 1
+                                            color: root.palette.base
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        anchors {
+                                            horizontalCenter: parent.horizontalCenter
+                                            bottom: parent.bottom
+                                        }
+                                        width: 11
+                                        height: 3
+                                        radius: 2
+                                        color: displaysNavigationItem.detail
+                                    }
+                                }
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Displays")
+                                    color: displaysNavigationItem.ink
+                                    font.pixelSize: 14
+                                    font.weight: displaysNavigationItem.checked ? Font.DemiBold : Font.Normal
+                                    elide: Text.ElideRight
+                                }
+                            }
+                        }
+
+                        SectionLink {
+                            id: brightnessNavigationItem
+                            sectionKey: "display"
+                            objectName: "brightnessNavigationItem"
+                            label: qsTr("Brightness")
+                            destination: "displays"
+                            anchor: "brightness"
+                        }
+
+                        SectionLink {
+                            id: nightNavigationItem
+                            sectionKey: "display"
+                            objectName: "nightNavigationItem"
+                            label: qsTr("Night Light")
+                            destination: "appearance"
+                            anchor: "night-light"
+                        }
+
+                        LayoutLink { id: audioNavigationItem; sectionKey: "display"; modelData: "audio" }
+
+                        SectionButton { key: "devices"; heading: qsTr("Input & devices") }
+
                         SettingsNavigationItem {
                             id: inputNavigationItem
+                            sectionKey: "devices"
+                            visible: root.expandedGroup === sectionKey || root.inputDraftNavigationState !== "clean"
 
                             objectName: "inputNavigationItem"
-                            checked: root.currentPage === "input"
+                            checked: root.navigationItem(root.currentPage) === inputNavigationItem
                             Accessible.name: qsTr("Input settings")
                             Accessible.description: root.inputDraftNavigationState === "conflict" ? qsTr("Input has a preserved draft that conflicts with a newer compositor revision.") : root.inputDraftNavigationState === "dirty" ? qsTr("Input has unsaved changes.") : ""
 
-                            onClicked: root.currentPage = "input"
+                            onClicked: root.openSettingsRoute("input", "")
 
                             contentItem: RowLayout {
                                 spacing: 11
@@ -1829,14 +2035,35 @@ ApplicationWindow {
                             }
                         }
 
+                        SectionLink {
+                            id: layoutsNavigationItem
+                            sectionKey: "devices"
+                            objectName: "layoutsNavigationItem"
+                            label: qsTr("Keyboard layouts")
+                            destination: "input"
+                            anchor: "layouts"
+                        }
+
+                        SectionLink {
+                            id: profilesNavigationItem
+                            sectionKey: "devices"
+                            objectName: "profilesNavigationItem"
+                            label: qsTr("Device profiles")
+                            destination: "input-devices"
+                            anchor: ""
+                        }
+
                         SettingsNavigationItem {
-                            id: displaysNavigationItem
+                            id: keyboardShortcutsNavigationItem
+                            sectionKey: "devices"
+                            visible: root.expandedGroup === sectionKey
 
-                            objectName: "displaysNavigationItem"
-                            checked: root.currentPage === "displays"
-                            Accessible.name: qsTr("Display settings")
+                            objectName: "keyboardShortcutsNavigationItem"
+                            checked: root.navigationItem(root.currentPage) === keyboardShortcutsNavigationItem
+                            Accessible.name: qsTr("Shortcut and submap settings")
+                            Accessible.description: qsTr("Edits active reviewed Hyprland bindings and modal submaps in the managed Lua configuration.")
 
-                            onClicked: root.currentPage = "displays"
+                            onClicked: root.openSettingsRoute("bindings", "")
 
                             contentItem: RowLayout {
                                 spacing: 11
@@ -1846,57 +2073,60 @@ ApplicationWindow {
                                     Layout.preferredHeight: 22
 
                                     Rectangle {
-                                        anchors {
-                                            left: parent.left
-                                            right: parent.right
-                                            top: parent.top
-                                        }
-                                        height: 14
+                                        anchors.centerIn: parent
+                                        width: 22
+                                        height: 15
                                         radius: 3
-                                        color: displaysNavigationItem.ink
-                                        border.color: displaysNavigationItem.checked ? displaysNavigationItem.accent : displaysNavigationItem.detail
+                                        color: "transparent"
+                                        border.width: 2
+                                        border.color: keyboardShortcutsNavigationItem.checked ? keyboardShortcutsNavigationItem.accent : keyboardShortcutsNavigationItem.ink
 
-                                        Rectangle {
+                                        Row {
                                             anchors.centerIn: parent
-                                            width: parent.width - 5
-                                            height: parent.height - 5
-                                            radius: 1
-                                            color: root.palette.base
-                                        }
-                                    }
+                                            spacing: 2
 
-                                    Rectangle {
-                                        anchors {
-                                            horizontalCenter: parent.horizontalCenter
-                                            bottom: parent.bottom
+                                            Repeater {
+                                                model: 4
+
+                                                Rectangle {
+                                                    required property int index
+                                                    width: index === 3 ? 5 : 3
+                                                    height: 3
+                                                    radius: 1
+                                                    color: keyboardShortcutsNavigationItem.detail
+                                                }
+                                            }
                                         }
-                                        width: 11
-                                        height: 3
-                                        radius: 2
-                                        color: displaysNavigationItem.detail
                                     }
                                 }
 
                                 Label {
                                     Layout.fillWidth: true
-                                    text: qsTr("Displays")
-                                    color: displaysNavigationItem.ink
+                                    Layout.minimumWidth: 0
+                                    text: qsTr("Shortcuts & Submaps")
+                                    color: keyboardShortcutsNavigationItem.ink
                                     font.pixelSize: 14
-                                    font.weight: displaysNavigationItem.checked ? Font.DemiBold : Font.Normal
+                                    font.weight: keyboardShortcutsNavigationItem.checked ? Font.DemiBold : Font.Normal
                                     elide: Text.ElideRight
                                 }
                             }
                         }
 
+                        LayoutLink { id: bluetoothNavigationItem; sectionKey: "devices"; modelData: "bluetooth" }
+
+                        SectionButton { key: "windows"; heading: qsTr("Windows & workspaces") }
+
                         SettingsNavigationItem {
                             id: windowsNavigationItem
+                            sectionKey: "windows"
+                            visible: root.expandedGroup === sectionKey || root.windowsDraftNavigationState !== "clean"
 
                             objectName: "windowsNavigationItem"
-                            checked: root.currentPage === "windows"
+                            checked: root.navigationItem(root.currentPage) === windowsNavigationItem
                             Accessible.name: qsTr("Windows and layout settings")
                             Accessible.description: root.windowsDraftNavigationState === "conflict" ? qsTr("Windows & Layout has a preserved draft that conflicts with a newer compositor revision.") : root.windowsDraftNavigationState === "dirty" ? qsTr("Windows & Layout has unsaved changes.") : ""
 
-                            onClicked: root.currentPage = "windows"
+                            onClicked: root.openSettingsRoute("windows", "")
 
                             contentItem: RowLayout {
                                 spacing: 11
@@ -1972,13 +2202,15 @@ ApplicationWindow {
 
                         SettingsNavigationItem {
                             id: workspacesNavigationItem
+                            sectionKey: "windows"
+                            visible: root.expandedGroup === sectionKey || root.workspacesDraftNavigationState !== "clean"
 
                             objectName: "workspacesNavigationItem"
-                            checked: root.currentPage === "workspaces"
+                            checked: root.navigationItem(root.currentPage) === workspacesNavigationItem
                             Accessible.name: qsTr("Workspace settings")
                             Accessible.description: root.workspacesDraftNavigationState === "conflict" ? qsTr("Workspaces has a preserved draft that conflicts with a newer compositor revision.") : root.workspacesDraftNavigationState === "dirty" ? qsTr("Workspaces has unsaved changes.") : ""
 
-                            onClicked: root.currentPage = "workspaces"
+                            onClicked: root.openSettingsRoute("workspaces", "")
 
                             contentItem: RowLayout {
                                 spacing: 11
@@ -2035,71 +2267,16 @@ ApplicationWindow {
                         }
 
                         SettingsNavigationItem {
-                            id: keyboardShortcutsNavigationItem
-
-                            objectName: "keyboardShortcutsNavigationItem"
-                            checked: root.currentPage === "hyprland" && root.hyprlandSection === "bindings"
-                            Accessible.name: qsTr("Shortcut and submap settings")
-                            Accessible.description: qsTr("Edits active reviewed Hyprland bindings and modal submaps in the managed Lua configuration.")
-
-                            onClicked: root.openHyprlandSection("bindings")
-
-                            contentItem: RowLayout {
-                                spacing: 11
-
-                                Item {
-                                    Layout.preferredWidth: 22
-                                    Layout.preferredHeight: 22
-
-                                    Rectangle {
-                                        anchors.centerIn: parent
-                                        width: 22
-                                        height: 15
-                                        radius: 3
-                                        color: "transparent"
-                                        border.width: 2
-                                        border.color: keyboardShortcutsNavigationItem.checked ? keyboardShortcutsNavigationItem.accent : keyboardShortcutsNavigationItem.ink
-
-                                        Row {
-                                            anchors.centerIn: parent
-                                            spacing: 2
-
-                                            Repeater {
-                                                model: 4
-
-                                                Rectangle {
-                                                    required property int index
-                                                    width: index === 3 ? 5 : 3
-                                                    height: 3
-                                                    radius: 1
-                                                    color: keyboardShortcutsNavigationItem.detail
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                Label {
-                                    Layout.fillWidth: true
-                                    Layout.minimumWidth: 0
-                                    text: qsTr("Shortcuts & Submaps")
-                                    color: keyboardShortcutsNavigationItem.ink
-                                    font.pixelSize: 14
-                                    font.weight: keyboardShortcutsNavigationItem.checked ? Font.DemiBold : Font.Normal
-                                    elide: Text.ElideRight
-                                }
-                            }
-                        }
-
-                        SettingsNavigationItem {
                             id: rulesNavigationItem
+                            sectionKey: "windows"
+                            visible: root.expandedGroup === sectionKey || root.rulesDraftNavigationState !== "clean"
 
                             objectName: "rulesNavigationItem"
-                            checked: root.currentPage === "rules"
+                            checked: root.navigationItem(root.currentPage) === rulesNavigationItem
                             Accessible.name: qsTr("Window and Layer Rules settings")
                             Accessible.description: root.rulesDraftNavigationState === "conflict" ? qsTr("Rules has a preserved draft that conflicts with a newer compositor revision.") : root.rulesDraftNavigationState === "dirty" ? qsTr("Rules has unsaved changes.") : ""
 
-                            onClicked: root.currentPage = "rules"
+                            onClicked: root.openSettingsRoute("rules", "")
 
                             contentItem: RowLayout {
                                 spacing: 11
@@ -2170,15 +2347,270 @@ ApplicationWindow {
                             }
                         }
 
+                        SectionButton { key: "sharing"; heading: qsTr("Network & sharing") }
+
+                        LayoutLink { id: networkNavigationItem; sectionKey: "sharing"; modelData: "network" }
+
+                        SectionLink {
+                            id: vpnNavigationItem
+                            sectionKey: "sharing"
+                            objectName: "vpnNavigationItem"
+                            label: qsTr("VPN")
+                            destination: "network"
+                            anchor: "vpn"
+                        }
+
+                        SectionLink {
+                            id: hotspotNavigationItem
+                            sectionKey: "sharing"
+                            objectName: "hotspotNavigationItem"
+                            label: qsTr("Hotspot")
+                            destination: "network"
+                            anchor: "hotspot"
+                        }
+
+                        SectionLink {
+                            id: trafficNavigationItem
+                            sectionKey: "sharing"
+                            objectName: "trafficNavigationItem"
+                            label: qsTr("Usage")
+                            destination: "network"
+                            anchor: "traffic"
+                        }
+
+                        LayoutLink { id: screensharingNavigationItem; sectionKey: "sharing"; modelData: "screen-sharing" }
+
+                        SectionButton { key: "apps"; heading: qsTr("Apps & accounts") }
+
+                        SettingsNavigationItem {
+                            id: onlineAccountsNavigationItem
+                            sectionKey: "apps"
+                            visible: root.expandedGroup === sectionKey
+                            objectName: "onlineAccountsNavigationItem"
+                            checked: root.navigationItem(root.currentPage) === onlineAccountsNavigationItem
+                            Accessible.name: qsTr("Online Accounts settings")
+                            onClicked: root.openSettingsRoute("online-accounts", "")
+                            contentItem: RowLayout {
+                                spacing: 11
+                                Item {
+                                    Layout.preferredWidth: 22; Layout.preferredHeight: 22
+                                    Rectangle { x: 7; y: 1; width: 8; height: 8; radius: 4; color: onlineAccountsNavigationItem.ink }
+                                    Rectangle { x: 2; y: 12; width: 18; height: 10; radius: 5; color: onlineAccountsNavigationItem.ink }
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Online Accounts")
+                                    color: onlineAccountsNavigationItem.ink
+                                    font.pixelSize: 14
+                                    font.weight: onlineAccountsNavigationItem.checked ? Font.DemiBold : Font.Normal
+                                    elide: Text.ElideRight
+                                }
+                            }
+                        }
+
+                        SectionLink {
+                            id: filesNavigationItem
+                            sectionKey: "apps"
+                            objectName: "filesNavigationItem"
+                            label: qsTr("Files")
+                            destination: "components"
+                            anchor: "files"
+                        }
+
+                        SectionLink {
+                            id: mapsNavigationItem
+                            sectionKey: "apps"
+                            objectName: "mapsNavigationItem"
+                            label: qsTr("Maps")
+                            destination: "components"
+                            anchor: "maps"
+                        }
+
+                        SectionLink {
+                            id: weatherNavigationItem
+                            sectionKey: "apps"
+                            objectName: "weatherNavigationItem"
+                            label: qsTr("Weather")
+                            destination: "components"
+                            anchor: "weather"
+                        }
+
+                        SettingsNavigationItem {
+                            id: componentsNavigationItem
+                            sectionKey: "apps"
+                            visible: root.expandedGroup === sectionKey
+
+                            objectName: "componentsNavigationItem"
+                            checked: root.navigationItem(root.currentPage) === componentsNavigationItem
+                            Accessible.name: qsTr("Component settings")
+
+                            onClicked: root.openSettingsRoute("components", "")
+
+                            contentItem: RowLayout {
+                                spacing: 11
+
+                                Item {
+                                    Layout.preferredWidth: 22
+                                    Layout.preferredHeight: 22
+
+                                    Repeater {
+                                        model: 4
+
+                                        Rectangle {
+                                            required property int index
+
+                                            width: 8
+                                            height: 8
+                                            x: (index % 2) * 12
+                                            y: Math.floor(index / 2) * 12
+                                            radius: 2
+                                            color: index === 0 ? componentsNavigationItem.accent : componentsNavigationItem.ink
+                                        }
+                                    }
+                                }
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Components")
+                                    color: componentsNavigationItem.ink
+                                    font.pixelSize: 14
+                                    font.weight: componentsNavigationItem.checked ? Font.DemiBold : Font.Normal
+                                    elide: Text.ElideRight
+                                }
+                            }
+                        }
+
+                        SectionButton { key: "privacy"; heading: qsTr("Privacy & security") }
+
+                        SettingsNavigationItem {
+                            id: lockLoginNavigationItem
+                            sectionKey: "privacy"
+                            visible: root.expandedGroup === sectionKey || root.lockLoginDraftNavigationState !== "clean"
+                            objectName: "lockLoginNavigationItem"
+                            checked: root.navigationItem(root.currentPage) === lockLoginNavigationItem
+                            Accessible.name: qsTr("Lock & Login settings")
+                            Accessible.description: root.lockLoginDraftNavigationState === "conflict"
+                                ? qsTr("Preserved lock or login preferences conflict with newer saved settings.")
+                                : root.lockLoginDraftNavigationState === "dirty" ? qsTr("Lock or login preferences have unsaved changes.") : ""
+                            onClicked: root.openSettingsRoute("lock-login", "")
+                            contentItem: RowLayout {
+                                spacing: 11
+                                Item {
+                                    Layout.preferredWidth: 22
+                                    Layout.preferredHeight: 22
+                                    Rectangle { x: 6; y: 0; width: 10; height: 15; radius: 5; color: "transparent"; border.width: 2; border.color: lockLoginNavigationItem.ink }
+                                    Rectangle { x: 2; y: 9; width: 18; height: 13; radius: 3; color: lockLoginNavigationItem.ink }
+                                    Rectangle { x: 10; y: 13; width: 2; height: 5; radius: 1; color: lockLoginNavigationItem.filled ? ShellTheme.primary : ShellTheme.card }
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Lock & Login")
+                                    font.pixelSize: 14
+                                    font.weight: lockLoginNavigationItem.checked ? Font.DemiBold : Font.Normal
+                                    color: lockLoginNavigationItem.ink
+                                    elide: Text.ElideRight
+                                }
+                                Rectangle {
+                                    visible: root.lockLoginDraftNavigationState !== "clean"
+                                    Layout.preferredWidth: 7; Layout.preferredHeight: 7; radius: 4
+                                    color: root.lockLoginDraftNavigationState === "conflict" ? ShellTheme.error : lockLoginNavigationItem.accent
+                                }
+                            }
+                        }
+
+                        LayoutLink { id: authenticationNavigationItem; sectionKey: "privacy"; modelData: "authentication" }
+
+                        SectionLink {
+                            id: firewallNavigationItem
+                            sectionKey: "privacy"
+                            objectName: "firewallNavigationItem"
+                            label: qsTr("Firewall")
+                            destination: "network"
+                            anchor: "firewall"
+                        }
+
+                        SectionLink {
+                            id: credentialsNavigationItem
+                            sectionKey: "privacy"
+                            objectName: "credentialsNavigationItem"
+                            label: qsTr("Saved share logins")
+                            destination: "network"
+                            anchor: "credentials"
+                        }
+
+                        SectionLink {
+                            id: permissionsNavigationItem
+                            sectionKey: "privacy"
+                            objectName: "permissionsNavigationItem"
+                            label: qsTr("Permissions")
+                            destination: "permissions"
+                            anchor: ""
+                        }
+
+                        SectionButton { key: "system"; heading: qsTr("System") }
+
+                        LayoutLink { id: powerNavigationItem; sectionKey: "system"; modelData: "power" }
+
+                        SettingsNavigationItem {
+                            id: timeNavigationItem
+                            sectionKey: "system"
+                            visible: root.expandedGroup === sectionKey
+                            objectName: "timeNavigationItem"
+                            checked: root.navigationItem(root.currentPage) === timeNavigationItem
+                            Accessible.name: qsTr("Time settings")
+                            onClicked: root.openSettingsRoute("time", "")
+                            contentItem: RowLayout {
+                                spacing: 11
+                                Rectangle {
+                                    Layout.preferredWidth: 22
+                                    Layout.preferredHeight: 22
+                                    color: "transparent"
+                                    radius: 11
+                                    border.width: 2
+                                    border.color: timeNavigationItem.ink
+                                    Rectangle { x: 10; y: 4; width: 2; height: 8; radius: 1; color: timeNavigationItem.ink }
+                                    Rectangle { x: 10; y: 10; width: 6; height: 2; radius: 1; color: timeNavigationItem.ink }
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Time")
+                                    color: timeNavigationItem.ink
+                                    font.pixelSize: 14
+                                    font.weight: timeNavigationItem.checked ? Font.DemiBold : Font.Normal
+                                    elide: Text.ElideRight
+                                }
+                            }
+                        }
+
+                        SectionLink {
+                            id: servicesNavigationItem
+                            sectionKey: "system"
+                            objectName: "servicesNavigationItem"
+                            label: qsTr("Desktop services")
+                            destination: "services"
+                            anchor: ""
+                        }
+
+                        SectionLink {
+                            id: environmentNavigationItem
+                            sectionKey: "system"
+                            objectName: "environmentNavigationItem"
+                            label: qsTr("Environment")
+                            destination: "environment"
+                            anchor: ""
+                        }
+
                         SettingsNavigationItem {
                             id: advancedNavigationItem
+                            sectionKey: "system"
+                            visible: root.expandedGroup === sectionKey || root.advancedDraftNavigationState !== "clean"
 
                             objectName: "advancedNavigationItem"
-                            checked: root.currentPage === "advanced"
+                            checked: root.navigationItem(root.currentPage) === advancedNavigationItem
                             Accessible.name: qsTr("Advanced settings")
                             Accessible.description: root.advancedDraftNavigationState === "conflict" ? qsTr("Advanced has a preserved draft that conflicts with a newer compositor revision.") : root.advancedDraftNavigationState === "dirty" ? qsTr("Advanced has unsaved changes.") : ""
 
-                            onClicked: root.currentPage = "advanced"
+                            onClicked: root.openSettingsRoute("advanced", "")
 
                             contentItem: RowLayout {
                                 spacing: 11
@@ -2274,13 +2706,14 @@ ApplicationWindow {
                         }
 
                         SettingsNavigationItem {
-                            id: componentsNavigationItem
+                            id: hyprlandNavigationItem
 
-                            objectName: "componentsNavigationItem"
-                            checked: root.currentPage === "components" || root.currentPage === "files"
-                            Accessible.name: qsTr("Component settings")
+                            objectName: "hyprlandNavigationItem"
+                            checked: root.navigationItem(root.currentPage) === hyprlandNavigationItem
+                            Accessible.name: qsTr("Hyprland settings")
+                            Accessible.description: qsTr("All reviewed Hyprland options and structured configuration editors.")
 
-                            onClicked: root.currentPage = "components"
+                            onClicked: root.openSettingsRoute("hyprland-overview", "")
 
                             contentItem: RowLayout {
                                 spacing: 11
@@ -2289,28 +2722,30 @@ ApplicationWindow {
                                     Layout.preferredWidth: 22
                                     Layout.preferredHeight: 22
 
-                                    Repeater {
-                                        model: 4
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: 7
+                                        color: Qt.alpha(hyprlandNavigationItem.accent, 0.18)
+                                        border.width: 1
+                                        border.color: hyprlandNavigationItem.accent
 
-                                        Rectangle {
-                                            required property int index
-
-                                            width: 8
-                                            height: 8
-                                            x: (index % 2) * 12
-                                            y: Math.floor(index / 2) * 12
-                                            radius: 2
-                                            color: index === 0 ? componentsNavigationItem.accent : componentsNavigationItem.ink
+                                        Label {
+                                            anchors.centerIn: parent
+                                            text: "H"
+                                            color: hyprlandNavigationItem.accent
+                                            font.pixelSize: 12
+                                            font.weight: Font.Bold
+                                            Accessible.ignored: true
                                         }
                                     }
                                 }
 
                                 Label {
                                     Layout.fillWidth: true
-                                    text: qsTr("Components")
-                                    color: componentsNavigationItem.ink
+                                    text: qsTr("All Hyprland options")
+                                    color: hyprlandNavigationItem.ink
                                     font.pixelSize: 14
-                                    font.weight: componentsNavigationItem.checked ? Font.DemiBold : Font.Normal
+                                    font.weight: hyprlandNavigationItem.checked ? Font.DemiBold : Font.Normal
                                     elide: Text.ElideRight
                                 }
                             }
@@ -2752,6 +3187,9 @@ ApplicationWindow {
 
                 AppearancePage {
                     id: appearancePage
+
+                    onShortcutsRequested: root.openSettingsRoute("bindings", "shortcuts")
+                    onAnimationsRequested: root.openSettingsRoute("appearance", "animations")
                     identityConfiguration: ConfigClient
 
                     onColorsRequested: root.currentPage = "colors"
@@ -3631,6 +4069,10 @@ ApplicationWindow {
                 }
 
                 DesktopLayoutSettingsPage {
+                    onBarPlacementRequested: {
+                        root.openSettingsRoute("bar", "");
+                        Qt.callLater(barPage.revealPlacement);
+                    }
                     framePage: root.currentPage === "frame"
                     connectedFrameOutput: ConfigClient.connectedFrameOutput
                     standaloneBarOutput: ConfigClient.standaloneBarOutput
@@ -3743,6 +4185,7 @@ ApplicationWindow {
                 }
 
                 NotificationsPage {
+                    onLockPrivacyRequested: root.openSettingsRoute("lock-login", "notification-privacy")
                     contentTopMargin: shellHealthWarning.warningVisible ? 0 : SettingsMetrics.pageTop
                     historyEnabled: ConfigClient.notificationHistoryEnabled
                     serviceAvailable: ConfigClient.available
@@ -3778,7 +4221,7 @@ ApplicationWindow {
                                 settingsPage: true
                                 network: NetworkClient { active: true }
                                 wifi: WifiClient { active: true }
-                                onCredentialsRequested: root.networkSection = "credentials"
+                                onCredentialsRequested: root.openSettingsRoute("network", "credentials")
                                 onFirewallRequested: root.networkSection = "firewall"
                                 onTrafficRequested: root.networkSection = "traffic"
                                 onSharingRequested: section => root.networkSection = section
@@ -3789,7 +4232,12 @@ ApplicationWindow {
                             id: credentialsPage
                             NetworkCredentialsPage {
                                 credentials: root.networkCredentials
-                                onBackRequested: root.networkSection = ""
+                                onBackRequested: {
+                                    if (root.backStack.length && root.backStack[root.backStack.length - 1].page !== "home")
+                                        root.goBack();
+                                    else
+                                        root.openSettingsRoute("network", "");
+                                }
                             }
                         }
                         Component {
@@ -3870,6 +4318,7 @@ ApplicationWindow {
                 Loader {
                     active: root.visible && root.currentPage === "files"
                     sourceComponent: FilesSettingsPage {
+                        onCredentialsRequested: root.openSettingsRoute("network", "credentials")
                         preferences: root.filePreferences
                         pins: root.sharePins
                         onBackRequested: root.currentPage = "components"

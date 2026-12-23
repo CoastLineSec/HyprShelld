@@ -8,6 +8,8 @@ TestCase {
     function test_scopedRoute_data() {
         return [
             { tag: "bar", route: "settings.bar", extra: [] },
+            { tag: "lock privacy", route: "settings.lock-login.notification-privacy",
+              anchor: "notification-privacy", extra: ["--anchor", "notification-privacy"] },
             { tag: "network", route: "settings.network", anchor: "", extra: [] },
             { tag: "review", route: "settings.network.firewall", anchor: "firewall",
               extra: ["--anchor", "firewall"] },

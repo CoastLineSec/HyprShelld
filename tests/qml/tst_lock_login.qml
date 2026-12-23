@@ -31,6 +31,48 @@ TestCase {
         verify(control.mapToItem(flickable, 0, 0).y >= 0);
         verify(control.mapToItem(flickable, 0, control.height).y <= flickable.height + 1);
     }
+    Component {
+        id: notifications
+        Settings.NotificationsPage {
+            anchors.fill: parent
+            historyEnabled: false
+            historySupported: false
+            serviceAvailable: false
+            busy: false
+        }
+    }
+
+    function test_notificationPrivacyLinkPreservesTheCurrentChoice() {
+        const window = fixture({width: 620, height: 480});
+        const page = window.page;
+        const toggle = findChild(page, "hideLockScreenNotificationsSwitch");
+        const viewport = findChild(page, "lockLoginOptions").contentItem;
+        const source = createTemporaryObject(notifications, window.contentItem);
+        const link = findChild(source, "notificationLockPrivacy");
+        let opens = 0;
+        source.lockPrivacyRequested.connect(() => ++opens);
+        verify(link.enabled);
+        link.forceActiveFocus();
+        keyClick(Qt.Key_Space);
+        compare(opens, 1);
+        source.visible = false;
+        for (const available of [true, false]) {
+            window.configuration.lockNotificationPrivacySupported = available;
+            viewport.contentY = 0;
+            waitForRendering(page);
+            page.revealNotificationPrivacy();
+            tryVerify(() => {
+                const y = toggle.mapToItem(viewport, 0, 0).y;
+                return y >= 0 && y + toggle.height <= viewport.height;
+            });
+            if (available)
+                tryVerify(() => toggle.activeFocus);
+            compare(toggle.enabled, available);
+            verify(window.configuration.hideLockScreenNotifications);
+            compare(window.configuration.saveCount, 0);
+        }
+    }
+
     function test_privateNotificationSwitchIsIndependentOfTheLayoutDraft() {
         const window = fixture();
         const toggle = findChild(window.page, "hideLockScreenNotificationsSwitch");

@@ -266,6 +266,18 @@ TestCase {
         compare(host.shortcuts.items.length, 2);
     }
 
+    function test_openShareLoginsKeepsPins() {
+        const host = setup();
+        const pins = JSON.stringify(host.shortcuts.items);
+        const link = field(host, "filesShareCredentials");
+        let opens = 0;
+        host.page.credentialsRequested.connect(() => ++opens);
+        link.forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Space);
+        compare(opens, 1);
+        compare(JSON.stringify(host.shortcuts.items), pins);
+    }
+
     function test_renameAndRemoveOnlySelectedShare() {
         const host = setup();
         const first = host.shortcuts.items[0];

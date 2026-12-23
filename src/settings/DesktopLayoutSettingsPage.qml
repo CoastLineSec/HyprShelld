@@ -28,6 +28,10 @@ Page {
     property var standaloneDockConflicts: ({})
     property var frameBarConflicts: ({})
     property var frameDockConflicts: ({})
+    readonly property string barConflict: framePage
+        ? frameDockConflicts[connectedFrameBarEdge] || ""
+        : standaloneDockConflicts[standaloneBarEdge] || ""
+    signal barPlacementRequested()
     signal connectedFrameBarEdgeRequested(string edge)
     signal connectedFrameDockEdgeRequested(string edge)
     signal dockVisibilityModeRequested(string value)
@@ -429,6 +433,7 @@ Page {
                         onKeyboardFocusRequested: control => scroll.revealControl(control)
                     }
                     PlacementChoice {
+                        id: frameBarPlacement
                         Layout.fillWidth: true
                         visible: root.framePage
                         title: qsTr("Bar edge in frame")
@@ -459,6 +464,26 @@ Page {
                         errorText: root.connectedFrameDockEdgeError
                         onValueRequested: value => root.connectedFrameDockEdgeRequested(value)
                         onKeyboardFocusRequested: control => scroll.revealControl(control)
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: root.barConflict.length > 0
+                        text: root.barConflict
+                        textFormat: Text.PlainText
+                        color: ShellTheme.onSurfaceMuted
+                        wrapMode: Text.Wrap
+                    }
+                    ShellButton {
+                        objectName: "dockEditBarPlacement"
+                        visible: root.barConflict.length > 0
+                        text: root.framePage ? qsTr("Bar edge in frame…") : qsTr("Bar placement…")
+                        Accessible.description: root.barConflict
+                        onClicked: {
+                            if (root.framePage)
+                                scroll.revealTarget(frameBarPlacement.pickerControl);
+                            else
+                                root.barPlacementRequested();
+                        }
                     }
                     PlacementChoice {
                         Layout.fillWidth: true

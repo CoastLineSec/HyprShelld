@@ -55,7 +55,7 @@ Page {
         if (root.loadedCatalogOptionCount > 0) {
             return qsTr("%1 of %2 reviewed catalog entries loaded").arg(root.loadedCatalogOptionCount).arg(root.reviewedOptionCount);
         }
-        return qsTr("Waiting for the trusted option catalog · %1 options reviewed").arg(root.reviewedOptionCount);
+        return qsTr("Waiting for the verified Hyprland catalog…");
     }
 
     readonly property var categories: [
@@ -476,7 +476,7 @@ Page {
 
                             Label {
                                 Layout.fillWidth: true
-                                text: qsTr("Hyprland %1 · catalog inventory").arg(root.reviewedHyprlandVersion)
+                                text: root.loadedCatalogOptionCount ? qsTr("Hyprland %1 · catalog inventory").arg(root.reviewedHyprlandVersion) : qsTr("Hyprland catalog")
                                 color: root.palette.text
                                 font.pixelSize: 16
                                 font.weight: Font.DemiBold
@@ -506,7 +506,7 @@ Page {
                                 id: versionLabel
 
                                 anchors.centerIn: parent
-                                text: qsTr("Reviewed v%1").arg(root.reviewedHyprlandVersion)
+                                text: root.loadedCatalogOptionCount ? qsTr("Catalog v%1").arg(root.reviewedHyprlandVersion) : qsTr("Waiting for catalog")
                                 color: root.palette.highlight
                                 font.pixelSize: 11
                                 font.weight: Font.DemiBold

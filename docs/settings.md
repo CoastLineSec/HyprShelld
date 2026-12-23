@@ -62,6 +62,29 @@ Opening another page keeps the existing editors and their drafts available.
 Some pages also have local tabs. At small window sizes, the Appearance and
 Windows & Layout previews become compact so the controls remain reachable.
 
+Select a group to expand it. The current page and the path above it show
+where you are. An editor with an unsaved draft keeps its sidebar entry
+visible even when you open a different group.
+
+| Group | Start here for |
+| --- | --- |
+| Desktop & panels | Bar, Dock, Frame, Widgets, System tray, Notifications, Search & launcher |
+| Appearance | Style, Colors, Wallpaper, Text & accessibility, Animations, Borders & spacing |
+| Displays & sound | Displays, Brightness, Night Light, Audio |
+| Input & devices | Input, Keyboard layouts, Device profiles, Shortcuts & Submaps, Bluetooth |
+| Windows & workspaces | Windows & Layout, Workspaces, Rules |
+| Network & sharing | Network, VPN, Hotspot, Usage, Screen sharing |
+| Apps & accounts | Online Accounts, Files, Maps, Weather, Components |
+| Privacy & security | Lock & Login, Authentication, Firewall, Saved share logins, Permissions |
+| System | Power, Time, Desktop services, Environment, Advanced |
+
+**All Hyprland options** opens the technical index at the end of the list.
+The category filter **Changed** includes saved overrides and current edits.
+Direct links use the same editors as the sidebar. For example, **Brightness**
+opens the display controls and **Widgets** opens the widget list in Bar.
+
+### Common tasks
+
 | What you want to change | Where to go |
 | --- | --- |
 | Bar display, widget positions, size, shared borders, spacing and workspace-switcher appearance | **Bar** |
@@ -77,14 +100,15 @@ Windows & Layout previews become compact so the controls remain reachable.
 | Share picker and authentication prompt colors | **[Appearance](appearance.md#hyprland-dialogs)** |
 | Screen sharing, screenshot tests and file dialog availability | **[Screen sharing](#check-screen-sharing-and-capture)** |
 | Bluetooth adapters, visibility, pairing, trust, blocked devices, names and battery levels | **[Bluetooth](#choose-a-bluetooth-adapter)** |
-| Display brightness, battery health, charge limits, notifications, power profiles and session actions | **[Power](#choose-what-appears-in-the-power-menu)** |
-| [Files startup, split views, sorting, search, previews and pinned shares](files.md#choose-how-files-opens) | **Components → Shell Applications → Files settings…** |
-| Passwords saved by Files for SMB servers and shares | **[Network → Saved network credentials](#manage-saved-network-credentials)** |
+| Display brightness | **Displays & sound → Brightness** |
+| Battery health, charge limits, notifications, power profiles and session actions | **[Power](#choose-what-appears-in-the-power-menu)** |
+| [Files startup, split views, sorting, search, previews and pinned shares](files.md#choose-how-files-opens) | **Apps & accounts → Files** |
+| Passwords saved by Files for SMB servers and shares | **[Privacy & security → Saved share logins](#manage-saved-network-credentials)** |
 | Auto-connect and forgetting a Wi-Fi profile | **[Network → Saved Wi-Fi networks](#manage-saved-wi-fi-networks)** |
 | IP addresses, DNS servers, gateways and routes | **[Network → IP and DNS settings](#change-ip-addresses-dns-and-routes)** |
 | Live traffic and optional 30-day usage history | **Network → Performance and usage** |
 | Sharing an uplink or connecting a VPN | **Network → Wi-Fi hotspot** or **Network → VPN** |
-| Firewall zones, incoming services and application permissions | **[Network → Firewall](#manage-the-firewall)** |
+| Firewall zones, incoming services and application permissions | **[Privacy & security → Firewall](#manage-the-firewall)** |
 | Device names, hidden microphones or outputs, output limits, mono playback and sound cards | **[Audio](#customize-audio-devices)** |
 | Show the dock and pin installed applications | **Dock** |
 | Join the bar and optional dock around selected displays | **Frame** |
@@ -93,21 +117,21 @@ Windows & Layout previews become compact so the controls remain reachable.
 | Shared 12/24-hour format, region, 12-hour leading zero and AM/PM, and seconds | **Time** |
 | Account sign-in, Calendar sharing, Email endpoint checks, WebDAV Files checks, secure retention and local removal | **[Online Accounts](online-accounts.md)** |
 | Shared lock/login layout, manual/automatic locking, login appearance sharing and next-boot login selection | **Lock & Login** |
-| Launcher mode, Favorites, file indexing, Web provider | **Searchd** |
+| Launcher mode, Favorites, file indexing, Web provider | **Desktop & panels → Search & launcher** |
 | Images, folders, rotation, transitions, per-display wallpaper | **Wallpaper** |
 | Light/dark mode, fonts, icons, schedules, Night Light, window visuals and animations | **Appearance** |
 | Palette source, role overrides, color picker | **Appearance → Colors** |
 | Global input behavior, gestures, and device diagnostics | **Input** |
 | [Keyboard layouts, variants, preview and switching shortcuts](input.md#change-keyboard-layout-or-use-an-xkb-keymap) | **Input → Global → Keyboard layouts…** |
-| [Connected keyboards and saved offline profiles](input.md#choose-a-keyboard) | **Input → Devices → Manage device profiles → Choose keyboard…** |
-| [Layouts, variants and shortcuts for one keyboard](input.md#customize-one-keyboard) | **Input → Devices → Manage device profiles → Choose keyboard… → select a keyboard → Keyboard layouts…** |
+| [Connected keyboards and saved offline profiles](input.md#choose-a-keyboard) | **Input & devices → Device profiles → Choose keyboard…** |
+| [Layouts, variants and shortcuts for one keyboard](input.md#customize-one-keyboard) | **Input & devices → Device profiles → Choose keyboard… → select a keyboard → Keyboard layouts…** |
 | Output arrangement, scale, orientation | **Displays** |
 | Tiling, focus, groups, resizing | **Windows & Layout** |
 | Workspace behavior and workspace rules | **Workspaces** |
 | Managed keyboard bindings and submaps | **Shortcuts & Submaps** |
 | Window and layer rules | **Rules** |
 | Rendering, capture, session-lock and compatibility controls | **Advanced** |
-| Categorized Hyprland options, per-device profiles, environment, permissions | **Hyprland** |
+| Categorized Hyprland options, per-device profiles, environment, permissions | **All Hyprland options** |
 | Built-in enablement and local widget packages | **Components** |
 
 The Bar's **Workspaces** card changes how the switcher looks and responds.
@@ -167,7 +191,7 @@ if a check fails.
 
 ## Choose what appears in the Power menu
 
-Open **Settings → Power** or choose **Power settings** from the bar’s Power
+Open **Settings → System → Power** or choose **Power settings** from the bar’s Power
 menu. The menu opens preferences for the widget you clicked. You can show or
 hide **Lock**, **Suspend**, **Hibernate**, **Log out**, **Restart** and **Shut down**
 for each placement. Hibernate appears when the system reports support. If an
@@ -178,7 +202,8 @@ choose among multiple Power widgets. On an upgraded bar, turn on **Enable
 Power widget**. If the bar has no saved placement, choose **Add Power to the
 bar**.
 
-On a laptop with a controllable backlight, move the **Display brightness**
+On a laptop with a controllable backlight, open **Displays & sound → Brightness**
+from the sidebar or follow the link from **Power**. Move the **Display brightness**
 slider to adjust the built-in screen. The percentage follows changes made
 with the laptop’s brightness keys or from the Power menu. You can use the
 slider in Settings even when the Power widget is disabled. On an existing
@@ -335,7 +360,7 @@ To allow connections again, find the device marked **Blocked** and choose
 
 ## Manage saved network credentials
 
-Open **Settings → Network → Saved network credentials**. Each entry
+Open **Settings → Privacy & security → Saved share logins**. Each entry
 shows the SMB location, account, optional domain and storage lifetime.
 Choose **Refresh** after changing a sign-in elsewhere or unlocking
 the keyring.
@@ -591,7 +616,7 @@ the frame back on uses both saved dimensions.
 
 ## Hyprland configuration
 
-**Hyprland** opens a hub for the compositor pages and the categorized option
+**All Hyprland options** opens a hub for the compositor pages and the categorized option
 catalog. Its categories are **Appearance & Motion**, **Input & Gestures**,
 **Windows & Layouts**, **Shortcuts & Submaps**, **System & Compatibility**, and
 **Session & Security**, with search and module filters. See
@@ -713,7 +738,7 @@ before using a recovery action.
 
 ## Related guides
 
-[Bar](bar.md) · [Time](time.md) · [Searchd](launcher.md) · [Components](components.md) ·
+[Bar](bar.md) · [Time](time.md) · [Search & launcher](launcher.md) · [Components](components.md) ·
 [Displays](displays.md) · [Manage HyprShelld](managing.md)
 
 ## Change the bar height
@@ -767,8 +792,7 @@ JACK client routing. [JACK bridge documentation](https://jackaudio.org/faq/pulse
 
 ## Maps
 
-Search for **Maps** in the launcher or open **Settings → Components → Shell
-Applications → Maps**. Choose **Apple Maps** or **Google Maps**. Select **Ask
+Search for **Maps** in the launcher or open **Settings → Apps & accounts → Maps**. Choose **Apple Maps** or **Google Maps**. Select **Ask
 on use** to clear a saved preference. The choice applies to all open Contacts,
 Calendar and Email windows for your desktop user.
 

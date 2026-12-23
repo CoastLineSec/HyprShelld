@@ -8,6 +8,7 @@ import "KeyboardLayouts.js" as Layouts
 
 Page {
     id: root
+    readonly property alias navigationViewport: inputOptionsScrollView.contentItem
 
     property bool supportsHyprland057: false
     property var keyboardJourney: null

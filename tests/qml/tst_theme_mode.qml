@@ -86,6 +86,25 @@ TestCase {
         return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
     }
 
+    function test_appearanceAccessibilityLinks() {
+        const window = createTemporaryObject(appearanceWindowComponent, testCase, {width: 520, height: 670});
+        const page = window.page;
+        verify(waitForRendering(page));
+        const opens = [];
+        page.colorsRequested.connect(() => opens.push("colors"));
+        page.openDisplaysRequested.connect(() => opens.push("displays"));
+        page.animationsRequested.connect(() => opens.push("animations"));
+        page.shortcutsRequested.connect(() => opens.push("shortcuts"));
+        for (const name of ["appearanceColorsButton", "appearanceDisplayScale",
+                            "appearanceAnimationsLink", "appearanceShortcutsLink"]) {
+            const link = findChild(page, name);
+            verify(link.visible && link.enabled);
+            link.forceActiveFocus(Qt.TabFocusReason);
+            keyClick(Qt.Key_Space);
+        }
+        compare(opens, ["colors", "displays", "animations", "shortcuts"]);
+    }
+
     function test_selectorStateAccessibilityAndKeyboard() {
         const window = createTemporaryObject(
             selectorWindowComponent, testCase

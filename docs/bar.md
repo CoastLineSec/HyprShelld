@@ -80,6 +80,11 @@ This setting also applies when the standalone dock is visible. The dock keeps
 its own placement. On displays selected in **Frame → Connected frame display**,
 the frame supplies the bar on the edge selected under **Frame → Bar edge in frame**. Other displays use your standalone selection.
 
+If the bar occupies a dock edge on the same display, **Dock** shows which
+edge is in use. Choose **Bar placement…** to review the standalone bar edge.
+In a connected frame, **Bar edge in frame…** takes you to the matching
+control on the Frame page. Opening either link keeps the current layout.
+
 ## Hide the standalone bar automatically
 
 Open **Settings → Bar → Standalone bar visibility** to choose how each display's bar uses its edge.
@@ -628,12 +633,12 @@ it shows the estimated time remaining. The estimate appears when UPower supplies
 one. On a laptop with multiple batteries, the gauge shows their combined charge.
 On a desktop with only battery-powered accessories, the usual Power icon opens
 the same menu. You can receive low and critical battery notifications with the
-Power menu closed or the widget disabled. Open **Settings → Power** to change
-that preference.
+Power menu closed or the widget disabled. Change that preference in
+**Settings → System → Power**.
 
 On laptops with a controllable backlight, use **Display brightness** to dim or
-brighten the built-in screen. The slider shows the same level as **Settings →
-Power** and follows changes made with the laptop’s brightness keys.
+brighten the built-in screen. The slider follows changes made with the laptop’s
+brightness keys or in **Settings → Displays & sound → Displays**.
 
 Under **Power profile**, select a mode to change how the whole computer balances
 power use and performance. The menu lists the modes your system offers and
@@ -932,14 +937,17 @@ provider connects. A connected provider with an empty list shows
 **No active notifications**.
 
 Locking closes the desktop center and withdraws the bar and frame notification
-indicators. The lock screen hides notification details by default. You can show
-a read-only preview in **Settings → Lock & Login**. Open the bell after
-unlocking to read active notifications. [Hyprlock notification privacy](lock-login.md#notification-privacy-with-hyprlock)
+indicators. The lock screen hides notification details by default. Open the
+bell and select **Privacy**, or choose **Lock screen privacy…** in
+**Settings → Desktop & panels → Notifications**. Both links open the same
+switch in **Lock & Login**. Open the bell after unlocking to read active
+notifications. [Hyprlock notification privacy](lock-login.md#notification-privacy-with-hyprlock)
 
 ## Keep expired notifications for this session
 
-Open **Settings → Notifications** and enable **Session history**. The preference
-starts off. Click the bell, then **History**, to read the latest 50 eligible
+Open **Settings → Desktop & panels → Notifications** and enable
+**Session history**. This option starts off. Click the bell, then **History**,
+to read the latest 50 eligible
 notifications in order of expiry, newest first. Choose **Active** to return to
 items that are still open.
 

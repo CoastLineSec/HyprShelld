@@ -240,7 +240,7 @@ Frame {
             Layout.fillWidth: true
             Layout.leftMargin: 12
             visible: root.included && !root.fieldValid
-            text: qsTr("Enter a value accepted by the pinned Hyprland 0.56.2 device schema.")
+            text: qsTr("Enter a value accepted by the active Hyprland device schema.")
             color: ShellTheme.errorContainerForeground
             wrapMode: Text.Wrap
             textFormat: Text.PlainText

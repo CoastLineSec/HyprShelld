@@ -14,6 +14,7 @@ PanelWindow { // qmllint disable uncreatable-type
 
     signal launcherRequested(string outputName)
     signal timeSettingsRequested()
+    signal lockPrivacyRequested()
     signal inputSettingsRequested()
     signal barSettingsRequested()
     signal nightLightSettingsRequested()
@@ -435,6 +436,7 @@ PanelWindow { // qmllint disable uncreatable-type
             available: NotificationBannerClient.available
             historyEnabled: NotificationBannerClient.historyEnabled
             historyEntries: NotificationBannerClient.historyEntries
+            onLockPrivacyRequested: root.lockPrivacyRequested()
             onClearHistoryRequested: NotificationBannerClient.clearHistory()
             onDismissRequested: key => NotificationBannerClient.dismissNotification(key)
             onActionRequested: (token, index) => NotificationBannerClient.invokeAction(token, index)

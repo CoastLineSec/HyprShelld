@@ -45,6 +45,33 @@ TestCase {
             entryBody: "Text belonging to " + key};
     }
 
+    function test_lockPrivacyLinkUsesKeyboardWithoutMutatingNotifications() {
+        const entries = createTemporaryObject(fixtureModel, testCase);
+        const center = createTemporaryObject(fixtureCenter, testCase, {entries, available: false});
+        const privacy = findChild(center, "notificationCenterPrivacy");
+        const close = findChild(center, "closeNotificationCenter");
+        let opens = 0;
+        center.lockPrivacyRequested.connect(() => ++opens);
+        close.forceActiveFocus();
+        keyClick(Qt.Key_Tab);
+        tryVerify(() => privacy.activeFocus);
+        compare(privacy.Accessible.name, "Lock screen privacy");
+        keyClick(Qt.Key_Return);
+        compare(opens, 1);
+        keyClick(Qt.Key_Tab);
+        tryVerify(() => close.activeFocus);
+        center.available = true;
+        entries.append(record("kept"));
+        const list = findChild(center, "activeNotificationList");
+        tryVerify(() => list.visible);
+        list.forceActiveFocus();
+        keyClick(Qt.Key_Tab);
+        tryVerify(() => privacy.activeFocus);
+        mouseClick(privacy);
+        compare(opens, 2);
+        compare(entries.count, 1);
+    }
+
     function test_unavailableEmptyAndPlainText() {
         const entries = createTemporaryObject(fixtureModel, testCase);
         const center = createTemporaryObject(fixtureCenter, testCase, {entries, available: false});

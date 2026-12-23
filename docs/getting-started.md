@@ -52,11 +52,12 @@ until you have chosen which application should manage them.
 2. From a terminal inside your working Hyprland session,
    [start HyprShelld](managing.md#start-for-this-session).
 3. Open **HyprShelld Settings** from an application launcher, or run
-   `hyprshelld-settings`. The Bar page is the initial destination.
+   `hyprshelld-settings`. Settings opens on **Home**.
 4. Check the sidebar's desktop status. If a service failed, follow
    [Troubleshooting](troubleshooting.md) before changing compositor settings.
-5. Select the bar's Launcher button. In **Settings → Searchd → Experience**,
-   try **Open Full launcher** and **Open Search bar**, then choose your default.
+5. Select the bar's Launcher button. To try both modes, open
+   **Settings → Desktop & panels → Search & launcher → Experience**. Try
+   **Open Full launcher** and **Open Search bar**, then choose your default.
 
 **Super+Space** works only when the corresponding binding is present in your
 active Hyprland configuration. Starting the shell does not attach bindings to

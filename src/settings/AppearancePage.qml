@@ -8,6 +8,7 @@ import HyprShelld.Client
 
 Page {
     id: root
+    readonly property alias navigationViewport: appearanceOptionsScrollView.contentItem
     property var identityConfiguration: null
     readonly property SharedTypographyCard typographyCard: typographyLoader.item as SharedTypographyCard
     readonly property bool typographyDirty: typographyCard ? typographyCard.dirty : false
@@ -135,6 +136,8 @@ Page {
     signal refreshRequested()
     signal shellAppearanceModeRequested(string mode)
     signal colorsRequested()
+    signal shortcutsRequested()
+    signal animationsRequested()
     signal retryLocationRequested()
     signal shellAppearanceAutomationRequested(
         string source,
@@ -2702,20 +2705,57 @@ Page {
                     client: dialogAppearance
                 }
 
-                ShellButton {
-                    objectName: "appearanceColorsButton"
-                    Layout.fillWidth: true
-                    implicitHeight: 48
-                    text: qsTr("Colors — palettes, wallpaper colors and color picker")
-                    Accessible.name: qsTr("Open Colors settings")
-                    onClicked: root.colorsRequested()
-                }
-
                 Loader {
                     id: typographyLoader
                     Layout.fillWidth: true
                     active: root.identityConfiguration !== null
                     sourceComponent: SharedTypographyCard { configuration: root.identityConfiguration }
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Label {
+                        text: qsTr("Accessibility")
+                        color: ShellTheme.onSurface
+                        font.pixelSize: SettingsMetrics.headingSize
+                        font.weight: Font.DemiBold
+                        Accessible.role: Accessible.Heading
+                    }
+                    Flow {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: childrenRect.height
+                        spacing: 8
+
+                        ShellButton {
+                            objectName: "appearanceColorsButton"
+                            implicitHeight: Math.max(root.minimumTargetSize, implicitContentHeight + topPadding + bottomPadding)
+                            text: qsTr("Colors")
+                            Accessible.description: qsTr("Choose a palette or pick a custom color.")
+                            onClicked: root.colorsRequested()
+                        }
+                        ShellButton {
+                            objectName: "appearanceDisplayScale"
+                            implicitHeight: Math.max(root.minimumTargetSize, implicitContentHeight + topPadding + bottomPadding)
+                            text: qsTr("Display scale")
+                            Accessible.description: qsTr("Resize text and controls for each display.")
+                            onClicked: root.openDisplaysRequested()
+                        }
+                        ShellButton {
+                            objectName: "appearanceAnimationsLink"
+                            implicitHeight: Math.max(root.minimumTargetSize, implicitContentHeight + topPadding + bottomPadding)
+                            text: qsTr("Animations")
+                            Accessible.description: qsTr("Adjust or turn off Hyprland animations.")
+                            onClicked: root.animationsRequested()
+                        }
+                        ShellButton {
+                            objectName: "appearanceShortcutsLink"
+                            implicitHeight: Math.max(root.minimumTargetSize, implicitContentHeight + topPadding + bottomPadding)
+                            text: qsTr("Keyboard shortcuts")
+                            onClicked: root.shortcutsRequested()
+                        }
+                    }
                 }
 
                 ThemeAutomationCard {

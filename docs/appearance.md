@@ -152,6 +152,13 @@ the same preferences, **Load saved** lets you explicitly discard your draft.
 See [Lock & Login](lock-login.md) for the distinction between a saved appearance
 and an installed login screen.
 
+### Accessibility links
+
+Below **Typography & icons**, use **Accessibility** to open **Colors**,
+**Display scale**, **Animations** or **Keyboard shortcuts**. Scaling changes
+both text and controls on the selected display. **Animations** opens the
+Hyprland motion settings. Selecting a link leaves your preferences unchanged.
+
 ## Before changing window effects
 
 The **Visuals** and **Animations** tabs share one managed Hyprland draft.

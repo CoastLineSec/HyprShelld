@@ -4,8 +4,8 @@
 
 Use HyprShelld Settings to arrange displays, tune window behavior, and maintain
 your Hyprland Lua configuration. The guided pages explain common choices;
-the **Hyprland** hub provides categorized options and additional editors.
-They edit the same saved configuration, not two separate sets of preferences.
+the **All Hyprland options** index provides categorized options and additional editors.
+Both use the same saved configuration.
 
 ## Compositor compatibility
 
@@ -44,7 +44,7 @@ does not automatically enable every shell feature.
 
 ## Choose a page
 
-Start with a guided page for a task, or open a category in **Hyprland** when
+Start with a guided page for a task, or open a category in **All Hyprland options** when
 you know an upstream option's name.
 
 | Task | Guided page or editor | Categorized options |
@@ -68,7 +68,7 @@ open Permissions separately when you want request rules.
 
 ## Find and edit an option
 
-1. Open **Hyprland**, then the relevant category.
+1. Open **All Hyprland options**, then the relevant category.
 2. Search by an option path, such as `xwayland:force_zero_scaling`, or a word
    from its description. Module and level filters narrow the visible rows.
 3. Read the description, activation requirement, and any **Caution**
@@ -79,8 +79,8 @@ open Permissions separately when you want request rules.
 5. Review all changes in that category, then choose **Save Category** and read
    the resulting status.
 
-The level menu offers **All levels**, **Common**, **Advanced**, **Expert**, and
-**External**. These are filters, not modes that enable additional permissions.
+The level menu offers **All levels**, **Common**, **Advanced**, **Expert**,
+**External** and **Changed**. Selecting a filter leaves permissions intact.
 Clear the search and filters if you cannot find an option.
 
 **Save Category saves every changed writable value in that category**, including
@@ -146,6 +146,10 @@ is likewise not a live test, except for the explicitly timed Displays workflow.
 The catalog describes supported configuration, not an arbitrary Lua editor:
 
 - `debug:manual_crash` is deliberately not offered as a Settings action.
+- On 0.57.2, use `debug:invalidate_buffers` in place of the obsolete
+  `debug:invalidate_fp16` and `layers:layers_hog_keyboard_focus` in place
+  of the deprecated `misc` name. The older `debug:fifo_pending_workaround`
+  is absent on 0.57.2. Any saved override is kept for review.
 - On 0.57.2, **Input** lets you select a connected display or enter a saved
   connector name for a tablet or touch device. Custom scroll points show
   the speed curve. **Windows** previews Scrolling column width presets.

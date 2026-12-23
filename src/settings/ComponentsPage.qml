@@ -8,6 +8,7 @@ import HyprShelld.UI
 
 Page {
     id: root
+    readonly property alias navigationViewport: componentsScroll.contentItem
 
     property var mapSettings: null
 

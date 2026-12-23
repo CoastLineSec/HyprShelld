@@ -4045,7 +4045,7 @@ TestCase {
         verify(main.openSettingsRoute("components", "files"));
         compare(main.currentPage, "files");
         verify(findChild(main, "filesSettingsPage") !== null);
-        compare(main.navigationItem("files").objectName, "componentsNavigationItem");
+        compare(main.navigationItem("files").objectName, "filesNavigationItem");
         findChild(main, "filesBack").clicked();
         compare(main.currentPage, "components");
         const page = findChild(main, "componentsPage");
@@ -24722,7 +24722,7 @@ TestCase {
     }
 
     function test_mainScalarNavigationAndCrossPageDraftBadges() {
-        const application = createTemporaryObject(mainComponent, this);
+        const application = createTemporaryObject(mainComponent, this, {visible: true});
         verify(application !== null);
         const appearance = findChild(application, "appearancePage");
         const input = findChild(application, "inputPage");
@@ -24810,24 +24810,29 @@ TestCase {
         configureAdvancedPage(advanced);
         wait(0);
 
-        const navigation = [
-            barNavigation,
-            hyprlandNavigation,
-            appearanceNavigation,
-            inputNavigation,
-            displaysNavigation,
-            windowsNavigation,
-            workspacesNavigation,
-            keyboardShortcutsNavigation,
-            rulesNavigation,
-            advancedNavigation,
-            componentsNavigation
+        const groups = [
+            ["desktop", barNavigation],
+            ["appearance", appearanceNavigation],
+            ["display", displaysNavigation],
+            ["devices", inputNavigation, keyboardShortcutsNavigation],
+            ["windows", windowsNavigation, workspacesNavigation, rulesNavigation],
+            ["sharing", application.navigationItem("network")],
+            ["apps", componentsNavigation],
+            ["privacy", application.navigationItem("lock-login")],
+            ["system", advancedNavigation]
         ];
-        for (let index = 1; index < navigation.length; ++index) {
-            compare(navigation[index].parent,
-                    navigation[index - 1].parent);
-            verify(navigation[index].y > navigation[index - 1].y);
+        let previous = null;
+        for (const [key, ...entries] of groups) {
+            const button = findChild(application, key + "Group");
+            verify(button);
+            button.click();
+            tryCompare(application, "expandedGroup", key);
+            tryVerify(() => (!previous || button.y > previous.y)
+                && entries.every((entry, index) => entry.visible && entry.parent === button.parent
+                    && entry.y > (index ? entries[index - 1] : button).y), 3000, key);
+            previous = button;
         }
+        tryVerify(() => hyprlandNavigation.y > advancedNavigation.y);
         compare(inputNavigation.Accessible.name, "Input settings");
         compare(
             windowsNavigation.Accessible.name,
@@ -25172,16 +25177,17 @@ TestCase {
         verify(sidebarScroll.contentItem.contentHeight
             > sidebarScroll.contentItem.height);
         verify(sidebarScroll.effectiveScrollBarWidth > 0);
-        verify(barNavigation.width + sidebarScroll.effectiveScrollBarWidth
-            <= sidebarScroll.width + 0.01);
+        const currentEntry = application.navigationItem(application.currentPage);
+        tryVerify(() => currentEntry.visible && currentEntry.width > 0
+            && currentEntry.width + sidebarScroll.effectiveScrollBarWidth <= sidebarScroll.width + 0.01);
         componentsNavigation.clicked();
         application.menuOpen = true;
         wait(0);
-        verify(sidebarScroll.contentItem.contentY > 0);
+        tryVerify(() => sidebarScroll.contentItem.contentY > 0);
         findChild(application, "homeNavigationItem").clicked();
         application.menuOpen = true;
         wait(0);
-        compare(sidebarScroll.contentItem.contentY, 0);
+        tryCompare(sidebarScroll.contentItem, "contentY", 0);
     }
 
     function test_mainFiltersPageSharedErrorsByOperation() {

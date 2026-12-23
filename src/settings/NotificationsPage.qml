@@ -15,6 +15,7 @@ Page {
     property string errorText: ""
     property real contentTopMargin: SettingsMetrics.pageTop
     signal historyRequested(bool enabled)
+    signal lockPrivacyRequested()
 
     objectName: "notificationsPage"
     background: Rectangle { color: ShellTheme.canvas }
@@ -70,6 +71,12 @@ Page {
                         text: qsTr("Keep the last 50 expired notifications in memory. Temporary and dismissed notifications are skipped. Turning history off clears it.")
                         color: ShellTheme.onSurfaceMuted
                         wrapMode: Text.Wrap
+                    }
+                    ShellButton {
+                        objectName: "notificationLockPrivacy"
+                        text: qsTr("Lock screen privacy…")
+                        Accessible.description: qsTr("Choose whether notifications are hidden when the screen is locked.")
+                        onClicked: root.lockPrivacyRequested()
                     }
                     Label {
                         Layout.fillWidth: true

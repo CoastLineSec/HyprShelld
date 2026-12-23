@@ -5,6 +5,7 @@ import HyprShelld.UI
 ShellItemDelegate {
     id: entry
 
+    property string sectionKey: ""
     readonly property bool filled: checked && ControlMetrics.fluid
     readonly property color ink: filled ? ShellTheme.primaryForeground
         : checked && ControlMetrics.precise && !ControlMetrics.highContrast ? ShellTheme.accentText

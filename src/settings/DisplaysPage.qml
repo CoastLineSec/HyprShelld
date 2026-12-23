@@ -7,6 +7,7 @@ import HyprShelld.UI
 
 Page {
     id: root
+    readonly property alias navigationViewport: displayScroll.contentItem
 
     property var backlight: null
 

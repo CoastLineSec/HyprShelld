@@ -694,12 +694,12 @@ these additional options.
 | Configure tablet erasers | `input:tablettool:eraser_button_mode`, default 0, accepted 0–6; `eraser_button_override`, default 0, accepted 0–767 |
 | Configure pen pressure range | `input:tablettool:pressure_range_min` and `pressure_range_max`; default −1, accepted −1 through 1 |
 
-Output bindings are visible but **read-only** in this category:
-`input:touchdevice:output` defaults to `[[Auto]]`, and `input:tablet:output`
-defaults to an empty value for the full layout. Settings preserves these values
-but cannot edit them. Changing a binding requires deliberate manual Lua using
-the exact output name from [Displays](displays.md), outside the managed editor's
-validation. An output binding takes precedence when interpreting a tablet's
+On 0.57.2, choose a connected display or type a saved connector name
+for `input:touchdevice:output` and `input:tablet:output`. Reset a touch
+device to `[[Auto]]` for detection. An empty value disables detection.
+A tablet uses the entire layout by default and accepts `current` to follow
+the active display. Earlier catalogs keep these controls read-only.
+An output binding takes precedence when interpreting a tablet's
 mapped-region position.
 
 For tablet tools, eraser mode 1 selects button behavior; the other accepted
@@ -717,10 +717,10 @@ status as a physical tablet-mapping test.
 Pointer focus policies are explained in [Windows & Layout](windows-layout.md),
 workspace-swipe options in [Workspaces](workspaces.md), and input-capture policy
 in [Advanced settings](advanced.md). They also appear in the matching Hyprland
-catalog category. The custom scroll-acceleration points field
-`input:scroll_points` remains read-only, and the managed acceleration choices
-do not offer a custom curve. Such unsupported syntax requires manual Lua,
-outside the managed editor's validation.
+catalog category. On 0.57.2, choose custom acceleration and enter
+a positive step followed by at least two speeds for `input:scroll_points`,
+for example `0.5 0 0.5 1`. The curve preview follows the accepted values.
+The earlier catalog shows the points as read-only.
 
 ## Draft, save, and apply
 

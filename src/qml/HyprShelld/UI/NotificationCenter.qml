@@ -21,6 +21,7 @@ FocusScope {
         }
     }
 
+    signal lockPrivacyRequested()
     signal clearHistoryRequested()
     signal dismissRequested(string key)
     signal actionRequested(string token, int index)
@@ -86,7 +87,7 @@ FocusScope {
                 visible: root.canShowHistory
                 text: root.showingHistory ? qsTr("Active") : qsTr("History")
                 actionName: root.showingHistory ? qsTr("Show active notifications") : qsTr("Show session history")
-                KeyNavigation.tab: clearButton.enabled && clearButton.visible ? clearButton : list.visible ? list : closeButton
+                KeyNavigation.tab: clearButton.enabled && clearButton.visible ? clearButton : list.visible ? list : privacyButton
                 KeyNavigation.backtab: closeButton
                 onClicked: {
                     root.showingHistory = !root.showingHistory;
@@ -101,7 +102,7 @@ FocusScope {
                 actionName: qsTr("Clear notification history")
                 visible: root.showingHistory
                 enabled: visible && list.count > 0
-                KeyNavigation.tab: list.visible ? list : closeButton
+                KeyNavigation.tab: list.visible ? list : privacyButton
                 KeyNavigation.backtab: historyButton
                 onClicked: {
                     historyButton.forceActiveFocus();
@@ -109,13 +110,23 @@ FocusScope {
                 }
             }
             ActionButton {
+                id: privacyButton
+
+                objectName: "notificationCenterPrivacy"
+                text: qsTr("Privacy")
+                actionName: qsTr("Lock screen privacy")
+                KeyNavigation.tab: closeButton
+                KeyNavigation.backtab: list.visible ? list : historyButton.visible ? historyButton : closeButton
+                onClicked: root.lockPrivacyRequested()
+            }
+            ActionButton {
                 id: closeButton
 
                 objectName: "closeNotificationCenter"
                 actionName: qsTr("Close notification center")
                 focus: true
-                KeyNavigation.tab: historyButton.visible ? historyButton : list.visible ? list : closeButton
-                KeyNavigation.backtab: list.visible ? list : historyButton.visible ? historyButton : closeButton
+                KeyNavigation.tab: historyButton.visible ? historyButton : list.visible ? list : privacyButton
+                KeyNavigation.backtab: privacyButton
                 onClicked: root.closeRequested()
             }
         }
@@ -139,7 +150,7 @@ FocusScope {
         Accessible.name: root.showingHistory ? qsTr("Notification history") : qsTr("Active notifications")
         Accessible.description: root.showingHistory ? qsTr("Use the arrow keys to read notification history.")
             : qsTr("Use the arrow keys to select a notification and Delete to dismiss it.")
-        KeyNavigation.tab: (currentItem as NoticeRow)?.firstAction ?? closeButton
+        KeyNavigation.tab: (currentItem as NoticeRow)?.firstAction ?? privacyButton
         KeyNavigation.backtab: clearButton.enabled && clearButton.visible ? clearButton
             : historyButton.visible ? historyButton : closeButton
 
@@ -256,7 +267,7 @@ FocusScope {
                 labels: root.showingHistory ? [] : (row.model?.entryActionLabels ?? [])
                 width: parent.width
                 previousFocus: list
-                nextFocus: closeButton
+                nextFocus: privacyButton
                 onInvoked: (token, index) => {
                     list.currentIndex = row.index;
                     list.forceActiveFocus();

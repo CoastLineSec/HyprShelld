@@ -85,9 +85,13 @@ lock acquisition or suspend protection.
 
 ## Notification privacy with Hyprlock
 
-**Settings → Lock & Login → Hide notifications on the lock screen** starts
-on for new and existing profiles. Leave it on to hide sender names, message
-text and the active count on every locked display.
+Open **Settings → Privacy & security → Lock & Login** or select **Privacy**
+in the notification center. The **Lock screen privacy…** button in
+Notifications settings opens the same switch.
+
+**Hide notifications on the lock screen** starts on for new and existing
+profiles. Leave it on to hide sender names, message text and the active
+count on every locked display.
 
 Turn it off before locking to show a read-only preview on the managed Hyprlock
 screen. Anyone looking at the display can read the sending app, title and body

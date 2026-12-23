@@ -7,6 +7,7 @@ import HyprShelld.UI
 
 Page {
     id: root
+    readonly property alias navigationViewport: pageScroll.contentItem
 
     required property var favoriteDesktopIds
     required property var applicationModel

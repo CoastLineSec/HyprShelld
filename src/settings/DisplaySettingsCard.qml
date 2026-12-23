@@ -1220,7 +1220,7 @@ Frame {
 
             Label {
                 Layout.fillWidth: true
-                text: root.existingRecord ? qsTr("All pinned Hyprland 0.56.2 monitor fields for this connected output are shown above. Its stable identity remains preserved automatically.") : qsTr("This newly connected display starts from safe values, and every pinned Hyprland 0.56.2 monitor field is available above.")
+                text: root.existingRecord ? qsTr("All supported Hyprland monitor fields for this connected output are shown above. Its stable identity remains preserved automatically.") : qsTr("This newly connected display starts from safe values, and every supported Hyprland monitor field is available above.")
                 color: root.palette.placeholderText
                 font.pixelSize: 11
                 wrapMode: Text.Wrap

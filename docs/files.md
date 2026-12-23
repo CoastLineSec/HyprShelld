@@ -455,8 +455,12 @@ connection. Files will report a failed save and will not switch a
 session choice to permanent storage. If the share was already mounted,
 reopening it may not require another sign-in.
 
-Use [Saved network credentials](settings.md#manage-saved-network-credentials)
-to update or forget entries.
+Open **Saved share logins** under **Pinned shares** in Files settings or
+from **Network**. Both links open the same
+[sign-in manager](settings.md#manage-saved-network-credentials) under
+**Privacy & security**. You can update or forget a saved login without
+removing a pinned share. Wi-Fi profiles have their own **Saved Wi-Fi
+networks** list.
 
 ## Browse an online drive
 

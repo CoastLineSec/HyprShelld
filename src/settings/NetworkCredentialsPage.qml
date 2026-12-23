@@ -58,7 +58,7 @@ Page {
                 Layout.topMargin: SettingsMetrics.pageTop
                 ShellButton {
                     objectName: "credentialsBack"
-                    text: qsTr("Back to Network")
+                    text: qsTr("Back")
                     onClicked: root.backRequested()
                 }
                 Item { Layout.fillWidth: true }
@@ -70,14 +70,14 @@ Page {
                 }
             }
             Caption {
-                text: qsTr("Saved network credentials")
+                text: qsTr("Saved share logins")
                 color: ShellTheme.onBackground
                 font.pixelSize: SettingsMetrics.titleSize
                 font.weight: SettingsMetrics.titleWeight
                 Accessible.role: Accessible.Heading
             }
             Caption {
-                text: qsTr("Manage network sign-ins saved by Files in your desktop keyring. Changes apply the next time you sign in.")
+                text: qsTr("Manage network share sign-ins saved by Files in your desktop keyring. Changes apply the next time you sign in. Manage Wi-Fi profiles separately under Network → Saved Wi-Fi networks.")
                 color: ShellTheme.onSurfaceMuted
             }
             Caption {
