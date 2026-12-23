@@ -593,9 +593,11 @@ PanelWindow { // qmllint disable uncreatable-type
     readonly property bool hasSystemMonitor: [componentRegions.start, componentRegions.center, componentRegions.end]
         .some(region => region.some(instance => instance.componentId === "io.github.coastlinesec.hyprshelld.system-monitor"
             && instance.factory === "system-monitor" && SystemMonitorWidgetSettings.valid(instance.settings)))
-    readonly property bool hasPrivacyIndicator: [componentRegions.start, componentRegions.center, componentRegions.end]
-        .some(region => region.some(instance => instance.componentId === "io.github.coastlinesec.hyprshelld.privacy-indicator"
-            && instance.factory === "privacy-indicator" && PrivacyIndicatorWidgetSettings.valid(instance.settings)))
+    readonly property var privacyIndicators: componentRegions.start.concat(componentRegions.center, componentRegions.end)
+        .filter(instance => instance.componentId === "io.github.coastlinesec.hyprshelld.privacy-indicator"
+            && instance.factory === "privacy-indicator" && PrivacyIndicatorWidgetSettings.valid(instance.settings))
+    readonly property bool hasPrivacyIndicator: privacyIndicators.length > 0
+    readonly property bool hasUsbCameraCheck: privacyIndicators.some(instance => instance.settings.checkUsbCameras === true)
     readonly property var barGpuDevices: {
         const devices = [];
         for (const region of [componentRegions.start, componentRegions.center, componentRegions.end]) {

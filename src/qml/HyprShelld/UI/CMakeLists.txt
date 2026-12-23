@@ -35,6 +35,8 @@ qt_add_qml_module(
         privacy_indicator_widget_settings.h
         capture_monitor.h
         capture_monitor.cpp
+        usb_camera_monitor.h
+        usb_camera_monitor.cpp
         scratch_pad_widget_settings.h
         weather_widget_settings.h
         keep_awake_widget_settings.h
@@ -224,6 +226,7 @@ target_link_libraries(
         Qt6::Concurrent
         PkgConfig::KeyboardLayout
         PkgConfig::PipeWire
+        PkgConfig::Systemd
         hyprshelld-wall-clock
 )
 target_include_directories(hyprshelld-ui PRIVATE "${PROJECT_SOURCE_DIR}/src")

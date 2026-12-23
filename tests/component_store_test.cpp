@@ -847,8 +847,16 @@ private slots:
         QCOMPARE(Tests::readBytes(paths.recoveryFile), Components::serializeComponentConfiguration(expected));
     }
 
+    void privacyUpgradeRetainsPlacementAndAppearance_data()
+    {
+        QTest::addColumn<QString>("oldDigest");
+        QTest::newRow("screen") << QStringLiteral("ed8e2bc7ff8e31a8052dd3f6256195162b681b5b54fd939f4d33aadac2c72194");
+        QTest::newRow("devices") << QStringLiteral("a80efc095bd17a9db962c2e9467d953543d299c5d9bda886af21660a4187151c");
+    }
+
     void privacyUpgradeRetainsPlacementAndAppearance()
     {
+        QFETCH(QString, oldDigest);
         QTemporaryDir directory;
         const auto paths = Tests::componentPathsFor(directory.path(), defaultsFile());
         const auto live = catalog();
@@ -858,10 +866,7 @@ private slots:
         const auto second = QStringLiteral("387c8554-c657-4b45-93ed-735b4305dbfe");
         auto previous = protectedDefaultConfiguration();
         previous.revision = 8;
-        previous.components.insert(id, {
-            .packageDigest = QStringLiteral("ed8e2bc7ff8e31a8052dd3f6256195162b681b5b54fd939f4d33aadac2c72194"),
-            .enabled = true,
-        });
+        previous.components.insert(id, {.packageDigest = oldDigest, .enabled = true});
         previous.instances.insert(first, {.componentId = id, .enabled = true, .settings = {
             {QStringLiteral("showIdle"), false},
             {QStringLiteral("idleColor"), QStringLiteral("secondary")},
@@ -874,6 +879,9 @@ private slots:
         auto malformed = previous;
         malformed.instances[second].settings.insert(QStringLiteral("idleColor"), QStringLiteral("other"));
         QVERIFY(!store.migrate(malformed, live).changed);
+        malformed = previous;
+        malformed.instances[second].settings.insert(QStringLiteral("checkUsbCameras"), true);
+        QVERIFY(!store.migrate(malformed, live).changed);
 
         const auto bytes = Components::serializeComponentConfiguration(previous);
         QVERIFY(Tests::writeBytes(paths.activeFile, bytes));
@@ -881,6 +889,7 @@ private slots:
         auto expected = previous;
         ++expected.revision;
         expected.components[id].packageDigest = live.entries.value(id).packageDigest;
+        expected.instances[first].settings.insert(QStringLiteral("checkUsbCameras"), false);
         expected.instances[second].settings = Components::privacyIndicatorWidgetDefaults();
         const auto loaded = store.load(live);
         QVERIFY2(loaded.writable, qPrintable(loaded.error));

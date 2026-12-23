@@ -142,6 +142,7 @@ QJsonObject privacyIndicatorWidgetDefaults()
         {QStringLiteral("showIdle"), true},
         {QStringLiteral("idleColor"), QStringLiteral("gray")},
         {QStringLiteral("captureColor"), QStringLiteral("amber")},
+        {QStringLiteral("checkUsbCameras"), false},
     };
 }
 
@@ -164,7 +165,8 @@ bool isValidPrivacyIndicatorColor(const QString &color)
 
 bool isValidPrivacyIndicatorWidgetSettings(const QJsonObject &settings)
 {
-    return settings.size() == 3 && settings.value(QStringLiteral("showIdle")).isBool()
+    return settings.size() == 4 && settings.value(QStringLiteral("showIdle")).isBool()
+        && settings.value(QStringLiteral("checkUsbCameras")).isBool()
         && isValidPrivacyIndicatorColor(settings.value(QStringLiteral("idleColor")).toString())
         && isValidPrivacyIndicatorColor(settings.value(QStringLiteral("captureColor")).toString());
 }

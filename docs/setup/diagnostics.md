@@ -51,10 +51,10 @@ interrupt sharing.
 
 ## The camera light is on but the indicator is idle
 
-The [Privacy Indicator](../desktop/portals.md#check-screen-microphone-and-camera-use)
-shows camera streams it can see through PipeWire. A browser or calling app can
-use a camera directly through Linux's Video4Linux2 (V4L2) interface. In that case
-the bar can show **No current activity** while the app receives video.
+A browser or calling app can use Linux’s Video4Linux2 (V4L2) interface directly,
+bypassing PipeWire. Try [Check USB cameras](../desktop/portals.md#check-usb-cameras)
+on the bar where you want the warning. It detects compatible USB video inputs.
+Some cameras, including those using bulk transfers, provide no usable signal.
 
 1. Check the browser's camera indicator and any open call or camera previews.
    Stop video in the app or close the tab using the camera.

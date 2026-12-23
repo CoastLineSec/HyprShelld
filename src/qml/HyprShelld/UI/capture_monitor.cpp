@@ -130,6 +130,7 @@ struct ReceiverClient : Subscription {
 
 struct CaptureNode : Subscription {
     Source source = Source::None;
+    QString cameraPath;
     bool audioInput = false;
     bool videoInput = false;
     bool running = false;
@@ -145,6 +146,8 @@ struct CaptureNode : Subscription {
             return;
         const auto cls = mediaProperty(info->props, PW_KEY_MEDIA_CLASS);
         node.source = sourceKind(cls, info->props);
+        node.cameraPath = node.source == Source::Camera
+            ? mediaProperty(info->props, "api.v4l2.path") : QString();
         node.videoInput = cls == "Stream/Input/Video";
         node.audioInput = cls == "Stream/Input/Audio"
             && !spa_atob(spa_dict_lookup(info->props, PW_KEY_STREAM_CAPTURE_SINK));
@@ -300,6 +303,8 @@ public:
                 result.screen.append(label);
             } else if (source == Source::Camera) {
                 result.camera.append(label);
+                if (!from->second.cameraPath.isEmpty())
+                    result.cameraDevices.insert(from->second.cameraPath);
             } else {
                 result.microphone.append(label);
             }
@@ -388,8 +393,14 @@ private:
     bool failed = false;
 };
 
-CaptureMonitor::CaptureMonitor(QObject *parent) : QObject(parent)
+CaptureMonitor::CaptureMonitor(QObject *parent) : CaptureMonitor(UsbCameraSource::local(), parent)
 {
+}
+
+CaptureMonitor::CaptureMonitor(UsbCameraSource source, QObject *parent)
+    : QObject(parent), usb_(std::move(source))
+{
+    connect(&usb_, &UsbCameraMonitor::changed, this, &CaptureMonitor::update);
     retry_.setSingleShot(true);
     startup_.setSingleShot(true);
     connect(&retry_, &QTimer::timeout, this, &CaptureMonitor::connectGraph);
@@ -398,11 +409,21 @@ CaptureMonitor::CaptureMonitor(QObject *parent) : QObject(parent)
 
 CaptureMonitor::~CaptureMonitor() = default;
 
+void CaptureMonitor::setCheckUsbCameras(bool check)
+{
+    if (checkUsbCameras_ == check)
+        return;
+    checkUsbCameras_ = check;
+    usb_.setEnabled(enabled_ && check);
+    emit checkUsbCamerasChanged();
+}
+
 void CaptureMonitor::setEnabled(bool enabled)
 {
     if (enabled == enabled_)
         return;
     enabled_ = enabled;
+    usb_.setEnabled(enabled_ && checkUsbCameras_);
     if (enabled_)
         connectGraph();
     else {
@@ -458,15 +479,19 @@ void CaptureMonitor::update()
     int count = 0;
     for (const auto n : std::as_const(captures_))
         count += n;
-    const bool ready = graph_ && graph_->ready;
+    const bool ready = enabled_ && graph_ && graph_->ready;
     const bool available = ready && compositorLive_;
     Activity names;
     if (ready)
         names = graph_->recipients(count);
-    else if (count > 0)
+    else if (enabled_ && count > 0)
         names.screen.append(QString());
-    if (available == available_ && ready == devicesAvailable_ && activity_ == names)
+    const int unmatched = usb_.unmatched(names.cameraDevices);
+    if (available == available_ && ready == devicesAvailable_ && activity_ == names
+        && usbCameraAvailable_ == usb_.available() && usbCameraCount_ == unmatched)
         return;
+    usbCameraAvailable_ = usb_.available();
+    usbCameraCount_ = unmatched;
     available_ = available;
     devicesAvailable_ = ready;
     activity_ = std::move(names);

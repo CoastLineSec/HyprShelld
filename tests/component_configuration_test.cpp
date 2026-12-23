@@ -272,7 +272,7 @@ private slots:
         QVERIFY(!Components::isValidScratchPadWidgetSettings(extra));
     }
 
-    void privacyIndicatorOnlyAcceptsDisplayPreferences()
+    void privacyIndicatorOnlyAcceptsInstancePreferences()
     {
         const auto live = catalog();
         const auto id = QString::fromLatin1(Components::privacyIndicatorComponentId);
@@ -297,10 +297,13 @@ private slots:
         };
         const auto idle = QStringLiteral("idleColor");
         const auto capture = QStringLiteral("captureColor");
+        const auto usb = QStringLiteral("checkUsbCameras");
         QCOMPARE(settings.value(QStringLiteral("showIdle")), QJsonValue(true));
+        QCOMPARE(settings.value(usb), QJsonValue(false));
         QCOMPARE(settings.value(idle).toString(), QStringLiteral("gray"));
         QCOMPARE(settings.value(capture).toString(), QStringLiteral("amber"));
         settings[QStringLiteral("showIdle")] = false;
+        settings[usb] = true;
         for (const auto &color : Components::privacyIndicatorColors()) {
             settings[idle] = color;
             settings[capture] = QStringLiteral("#a8b9cf");
@@ -318,10 +321,14 @@ private slots:
                 QVERIFY(!parse());
             }
         }
-        settings = *defaults.value;
-        settings[QStringLiteral("showIdle")] = QStringLiteral("false");
-        QVERIFY(!Components::isValidStatusWidgetSettings(id, settings));
-        QVERIFY(!parse());
+        for (const auto &key : {QStringLiteral("showIdle"), usb}) {
+            for (const auto &bad : QJsonArray{"true", "false", 1, QJsonValue::Null}) {
+                settings = *defaults.value;
+                settings[key] = bad;
+                QVERIFY(!Components::isValidStatusWidgetSettings(id, settings));
+                QVERIFY(!parse());
+            }
+        }
         settings = *defaults.value;
         settings[QStringLiteral("appName")] = QStringLiteral("Example");
         QVERIFY(!Components::isValidStatusWidgetSettings(id, settings));

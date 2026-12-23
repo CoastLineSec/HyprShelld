@@ -7727,10 +7727,11 @@ TestCase {
         const id = "io.github.coastlinesec.hyprshelld.privacy-indicator";
         const defaults = ShellUI.PrivacyIndicatorWidgetSettings.defaults;
         const roles = Array.from(ShellUI.PrivacyIndicatorWidgetSettings.colors);
-        compare(defaults, {showIdle: true, idleColor: "gray", captureColor: "amber"});
+        compare(defaults, {showIdle: true, checkUsbCameras: false, idleColor: "gray", captureColor: "amber"});
         page.widgetCatalog = [{id, name: "Privacy Indicator", origin: "system", runtime: {factory: "privacy-indicator"},
             packageDigest: "aa", settingsDefinitions: [
-                {key: "showIdle", type: "boolean"}, {key: "idleColor", type: "string"}, {key: "captureColor", type: "string"}
+                {key: "showIdle", type: "boolean"}, {key: "checkUsbCameras", type: "boolean"},
+                {key: "idleColor", type: "string"}, {key: "captureColor", type: "string"}
             ]}];
         const snapshot = {
             revision: "17", components: {[id]: {enabled: true, packageDigest: "aa"}},
@@ -7760,11 +7761,16 @@ TestCase {
         const idle = buttons(idleStrip);
         const active = buttons(activeStrip);
         const toggle = control("privacyShowIdle");
+        const usb = control("privacyCheckUsbCameras");
         const idleColor = control("privacyColor-idleColor");
         const captureColor = control("privacyColor-captureColor");
         const reset = control("barPrivacyReset");
         const save = findChild(dialog.footer, "saveBarPrivacyWidget");
-        verify(toggle.checked && !save.enabled && !reset.enabled);
+        verify(toggle.checked && !usb.checked && !save.enabled && !reset.enabled);
+        usb.click();
+        verify(usb.checked && dialog.draft.checkUsbCameras && save.enabled && reset.enabled);
+        verify(idle[2].usbCameraAvailable && active[2].usbCameraAvailable);
+        compare(sample().displaySettings, defaults);
         compare(idleStrip.edge, data.edge);
         compare(activeStrip.edge, data.edge);
         verify(idle.every(b => !b.enabled && b.shown && b.available && !b.capturing));
@@ -7800,7 +7806,7 @@ TestCase {
         verify(save.enabled && reset.enabled);
         compare(sample().displaySettings, defaults);
         reset.click();
-        verify(toggle.checked && idleStrip.visible && idle.every(b => b.shown) && !save.enabled);
+        verify(toggle.checked && !usb.checked && idleStrip.visible && idle.every(b => b.shown) && !save.enabled);
         compare(dialog.draft, defaults);
         captureColor.activated(roles.length);
         const picker = dialog.colorPicker;
@@ -7819,19 +7825,23 @@ TestCase {
         compare(dialog.draft.captureColor, "#abcdef");
         checkColors(ShellUI.ShellTheme.onSurfaceMuted, Qt.color("#abcdef"));
         toggle.click();
+        usb.click();
         save.click();
-        compare(submitted.instances.first.settings, {showIdle: false, idleColor: "gray", captureColor: "#abcdef"});
+        compare(submitted.instances.first.settings, {
+            showIdle: false, checkUsbCameras: true, idleColor: "gray", captureColor: "#abcdef"
+        });
         compare(submitted.instances.other, snapshot.instances.other);
         compare(submitted.layouts, snapshot.layouts);
         page.widgetSnapshot = submitted;
         tryCompare(dialog, "visible", false);
         const [screen, microphone, camera] = buttons(sample());
+        verify(camera.usbCameraAvailable && !camera.capturing);
         verify(screen.shown && microphone.shown && !camera.shown);
         compare(screen.tone, Qt.color("#abcdef"));
         compare(microphone.tone, screen.tone);
         open();
         tryCompare(dialog, "opened", true);
-        verify(!toggle.checked && !idleStrip.visible && idle.every(b => !b.shown));
+        verify(!toggle.checked && usb.checked && !idleStrip.visible && idle.every(b => !b.shown));
         compare(captureColor.currentIndex, roles.length);
         reset.click();
         save.click();

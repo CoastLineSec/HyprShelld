@@ -20,13 +20,21 @@ Start and stop an actual share in the calling application. If a picker never app
 
 - A browser can appear under both microphone and camera during a call. The indicator shows the browser's name and leaves out tab titles. An OBS Studio preview can appear under screen capture before you start recording.
 - When PipeWire reports a Flatpak app ID, the panel uses it to look up the installed name and icon. The ID helps distinguish apps with the same name. If the desktop has no matching entry, the panel shows the ID alone.
-- On multiple displays, indicators show the same activity. Details open on the display you clicked. Each widget keeps its own appearance settings.
+- Details open on the display you clicked. Each widget keeps its own appearance and USB camera settings.
 
 Under **Desktop & panels → Widgets**, choose **Configure…**. Turn off **Show idle icons** to show only active icons and warnings. Choose **Idle color** and **Capture color** independently, then **Save**. Both colors apply to all three icons on that widget. Theme colors follow your palette. High contrast takes precedence.
 
 **App unavailable** means the desktop reported activity without identifying the app. A name can appear a moment later. **Status unavailable** means monitoring is incomplete. Check PipeWire and, for screen sharing, the portal above.
 
-The widget follows active PipeWire connections, including virtual audio inputs. Camera support depends on the browser using PipeWire for video. Some browsers use a different camera path by default, even when microphone and screen sharing work. Direct hardware access, unidentified video sources and direct screen shares started before the bar can go undetected.
+The widget follows active PipeWire connections, including virtual audio inputs. Unidentified video sources and direct screen shares started before the bar can go undetected.
+
+### Check USB cameras
+
+Some apps use a webcam directly. To check for this, enable **Check USB cameras** in the widget settings and choose **Save**. This option is off by default on every bar.
+
+- **USB camera activity** means a supported camera has an active video input. USB status alone cannot identify the app or tell you whether it is recording. When PipeWire reports the same camera, the panel shows its receiving apps instead of a second USB entry.
+- The check uses Linux device status while your local desktop is active and unlocked. It stops on lock. It needs no administrator access.
+- Short activity and cameras using other transfer methods can go undetected. An idle icon cannot confirm that a camera is off.
 
 The widget keeps no history and never reads audio, video or shared images.
 [What to check if the camera light stays on](../setup/diagnostics.md#the-camera-light-is-on-but-the-indicator-is-idle).

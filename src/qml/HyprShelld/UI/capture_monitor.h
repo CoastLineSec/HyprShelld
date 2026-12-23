@@ -1,5 +1,7 @@
 #pragma once
 
+#include "usb_camera_monitor.h"
+
 #include <QHash>
 #include <QObject>
 #include <QStringList>
@@ -16,6 +18,9 @@ class CaptureMonitor : public QObject {
     QML_ELEMENT
     Q_PROPERTY(bool enabled READ enabled WRITE setEnabled NOTIFY enabledChanged)
     Q_PROPERTY(bool compositorLive READ compositorLive WRITE setCompositorLive NOTIFY compositorLiveChanged)
+    Q_PROPERTY(bool checkUsbCameras READ checkUsbCameras WRITE setCheckUsbCameras NOTIFY checkUsbCamerasChanged)
+    Q_PROPERTY(bool usbCameraAvailable READ usbCameraAvailable NOTIFY changed)
+    Q_PROPERTY(int usbCameraCount READ usbCameraCount NOTIFY changed)
     Q_PROPERTY(bool available READ available NOTIFY changed)
     Q_PROPERTY(bool active READ active NOTIFY changed)
     Q_PROPERTY(QStringList applications READ applications NOTIFY changed)
@@ -25,6 +30,7 @@ class CaptureMonitor : public QObject {
 
 public:
     explicit CaptureMonitor(QObject *parent = nullptr);
+    CaptureMonitor(UsbCameraSource source, QObject *parent);
     ~CaptureMonitor() override;
 
     bool enabled() const { return enabled_; }
@@ -33,16 +39,21 @@ public:
     bool active() const { return !activity_.screen.isEmpty(); }
     const QStringList &applications() const { return activity_.screen; }
 
+    bool checkUsbCameras() const { return checkUsbCameras_; }
+    bool usbCameraAvailable() const { return usbCameraAvailable_; }
+    int usbCameraCount() const { return usbCameraCount_; }
     bool devicesAvailable() const { return devicesAvailable_; }
     const QStringList &microphoneApplications() const { return activity_.microphone; }
     const QStringList &cameraApplications() const { return activity_.camera; }
 
+    void setCheckUsbCameras(bool check);
     void setEnabled(bool enabled);
     void setCompositorLive(bool live);
 
     Q_INVOKABLE void captureChanged(bool started, const QString &kind);
 
 signals:
+    void checkUsbCamerasChanged();
     void enabledChanged();
     void compositorLiveChanged();
     void changed();
@@ -52,6 +63,7 @@ private:
         QStringList screen;
         QStringList microphone;
         QStringList camera;
+        QSet<QString> cameraDevices;
         bool operator==(const Activity &) const = default;
     };
     class Graph;
@@ -60,10 +72,14 @@ private:
     void update();
 
     std::unique_ptr<Graph> graph_;
+    UsbCameraMonitor usb_;
     QTimer retry_;
     QTimer startup_;
     QHash<QString, int> captures_;
     Activity activity_;
+    bool checkUsbCameras_ = false;
+    bool usbCameraAvailable_ = false;
+    int usbCameraCount_ = 0;
     bool devicesAvailable_ = false;
     bool enabled_ = false;
     bool compositorLive_ = false;

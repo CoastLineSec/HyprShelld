@@ -136,7 +136,8 @@ BarWidgetSettingsDialog {
                         edge: root.barEdge
                         monitor: ({
                             available: true, active: example.modelData, applications: example.apps,
-                            devicesAvailable: true, microphoneApplications: example.apps, cameraApplications: example.apps
+                            devicesAvailable: true, microphoneApplications: example.apps, cameraApplications: example.apps,
+                            usbCameraAvailable: true, usbCameraCount: 0
                         })
                         displaySettings: root.sampleSettings
                     }
@@ -175,13 +176,22 @@ BarWidgetSettingsDialog {
                     checked: root.sampleSettings.showIdle
                     onValueModified: value => root.setValue("showIdle", value)
                 }
+                SettingsToggleRow {
+                    Layout.fillWidth: true
+                    enabled: root.editable
+                    title: qsTr("Check USB cameras")
+                    description: qsTr("Detect activity on supported USB cameras without reading images. The app name may be unavailable.")
+                    controlObjectName: "privacyCheckUsbCameras"
+                    checked: root.sampleSettings.checkUsbCameras
+                    onValueModified: value => root.setValue("checkUsbCameras", value)
+                }
                 ColorRow { field: "idleColor"; title: qsTr("Idle color") }
                 ColorRow { field: "captureColor"; title: qsTr("Capture color") }
                 Label {
                     Layout.fillWidth: true
                     text: ControlMetrics.highContrast
                         ? qsTr("High contrast overrides icon colors. A dot marks each active icon.")
-                        : qsTr("A dot marks activity. Select a bar icon to see which apps are capturing.")
+                        : qsTr("A dot marks activity. Select a bar icon for details.")
                     color: ShellTheme.onSurfaceMuted
                     wrapMode: Text.Wrap
                 }

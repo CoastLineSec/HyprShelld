@@ -34,6 +34,16 @@
       "minimumLength": 4,
       "maximumLength": 10,
       "default": "amber"
+    },
+    {
+      "key": "checkUsbCameras",
+      "scope": "instance",
+      "type": "boolean",
+      "label": "Check USB cameras",
+      "description": "Detect activity on supported USB cameras without reading images. The app name may be unavailable.",
+      "group": "detection",
+      "order": 40,
+      "default": false
     }
   ]
 }

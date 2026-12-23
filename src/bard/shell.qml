@@ -181,6 +181,7 @@ ShellRoot {
     // Keep watching across temporary bar hides, including fullscreen shares.
     CaptureMonitor {
         id: privacyCapture
+        checkUsbCameras: enabled && bars.instances.some(output => (output as BarOutput)?.hasUsbCameraCheck)
         compositorLive: hyprlandWorkspaceSource.live
         enabled: root.desktopVisible && bars.instances.some(output => (output as BarOutput)?.hasPrivacyIndicator)
     }
@@ -628,6 +629,7 @@ ShellRoot {
         readonly property bool showsNetwork: barSurface.visible && barSurface.widgetsAvailable && barSurface.hasNetworkWidget
         readonly property bool hasTrayWidget: barSurface.hasTrayWidget
         readonly property bool hasPrivacyIndicator: barSurface.hasPrivacyIndicator
+        readonly property bool hasUsbCameraCheck: barSurface.hasUsbCameraCheck
         readonly property bool hasNotificationsWidget: barSurface.hasNotificationsWidget
 
         BarSurface {

@@ -296,6 +296,7 @@ private slots:
                 settings[QStringLiteral("showIdle")] = false;
                 settings[QStringLiteral("idleColor")] = QStringLiteral("#789abc");
                 settings[QStringLiteral("captureColor")] = QStringLiteral("primary");
+                settings[QStringLiteral("checkUsbCameras")] = true;
             } else if (keyboardLayout) {
                 settings[QStringLiteral("keyboard")] = QStringLiteral("external-keyboard-2");
                 settings[QStringLiteral("display")] = QStringLiteral("icon-code");
@@ -360,19 +361,22 @@ private slots:
             const auto roundTrip = parseSurfacePlan(bytes.value->bytes);
             QVERIFY(roundTrip);
             QCOMPARE(*roundTrip.value, *styled.value);
-            if (keyboardLayout) {
+            if (privacy || keyboardLayout) {
                 const auto copy = QStringLiteral("b5e1782d-580c-424f-9094-1282456f73c7");
-                const auto key = QStringLiteral("keyboard");
+                const auto key = privacy ? QStringLiteral("checkUsbCameras") : QStringLiteral("keyboard");
                 auto both = configuration;
-                auto legacy = settings;
-                legacy.remove(key);
-                both.instances.insert(copy, {.componentId = component, .enabled = true, .settings = legacy});
+                auto other = settings;
+                if (privacy)
+                    other[key] = false;
+                else
+                    other.remove(key);
+                both.instances.insert(copy, {.componentId = component, .enabled = true, .settings = other});
                 both.barLayouts[QStringLiteral("main")].end.append(copy);
                 const auto independent = buildSurfacePlan(catalog, both);
                 QVERIFY(independent);
-                QCOMPARE(independent.value->instances.value(copy).settings, legacy);
+                QCOMPARE(independent.value->instances.value(copy).settings, other);
                 QCOMPARE(independent.value->instances.value(widget).settings, settings);
-                both.instances[copy].settings[key] = QStringLiteral("all");
+                both.instances[copy].settings[key] = privacy ? QStringLiteral("true") : QStringLiteral("all");
                 QVERIFY(!buildSurfacePlan(catalog, both));
             }
         }

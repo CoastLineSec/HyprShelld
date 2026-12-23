@@ -1,14 +1,20 @@
 #include "capture_monitor.h"
 
+#include <QDir>
 #include <QFile>
 #include <QProcess>
+#include <QSemaphore>
 #include <QTemporaryDir>
 #include <QTest>
 
 #include <pipewire/pipewire.h>
 #include <pipewire/filter.h>
 
+#include <atomic>
+
 using HyprShelld::CaptureMonitor;
+using HyprShelld::UsbCameraSample;
+using HyprShelld::UsbCameraSource;
 
 namespace {
 // Run each endpoint as its own client. The private server has no device
@@ -172,6 +178,183 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(monitor.available(), 8000);
         QVERIFY(!monitor.active() && monitor.devicesAvailable());
         QVERIFY(monitor.microphoneApplications().isEmpty() && monitor.cameraApplications().isEmpty());
+    }
+
+    void usbInterfaceEvidence()
+    {
+        using Access = UsbCameraSource::Access;
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto nodes = root.filePath("video4linux");
+        const auto control = root.filePath("usb/1-2:1.0");
+        const auto stream = root.filePath("usb/1-2:1.1");
+        const auto endpoint = stream + "/ep_81";
+        const auto driver = root.filePath("drivers/uvcvideo");
+        auto put = [](const QString &path, const QByteArray &value) {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            QCOMPARE(file.write(value), value.size());
+        };
+        QVERIFY(QDir().mkpath(driver));
+        QVERIFY(QDir().mkpath(control));
+        QVERIFY(QDir().mkpath(endpoint));
+        for (const auto &path : {control, stream}) {
+            QVERIFY(QFile::link(driver, path + "/driver"));
+            put(path + "/bInterfaceClass", "0e\n");
+            put(path + "/bInterfaceSubClass", path == control ? "01" : "02");
+            put(path + "/bInterfaceNumber", path == control ? "00" : "01");
+            put(path + "/iad_bFunctionClass", "0e");
+            put(path + "/iad_bFirstInterface", "00");
+            put(path + "/iad_bInterfaceCount", "02");
+        }
+        for (const auto *name : {"video0", "video1", "video2x"}) {
+            const auto node = nodes + "/" + name;
+            QVERIFY(QDir().mkpath(node));
+            QVERIFY(QFile::link(control, node + "/device"));
+        }
+        auto access = Access::Capture;
+        const auto read = [&] {
+            return UsbCameraSource::inspect(nodes, [access](const QString &node) {
+                return node == "/dev/video1" ? Access::Metadata : access;
+            });
+        };
+        put(endpoint + "/type", "Isoc\n");
+        put(endpoint + "/direction", "in\n");
+        put(stream + "/bAlternateSetting", " 0\n");
+        QVERIFY(read().available && read().hasDevices && read().active.isEmpty());
+        put(stream + "/bAlternateSetting", "10\n");
+        QCOMPARE(read().active, (QList<QSet<QString>>{{"/dev/video0", "/dev/video1"}}));
+        access = Access::Denied;
+        QVERIFY(!read().available && read().active.isEmpty()); // A readable metadata node alone is insufficient.
+        access = Access::Capture;
+        for (const auto &value : {"", "0", "-1", "256", "malformed"}) {
+            put(stream + "/bAlternateSetting", value);
+            QVERIFY(read().active.isEmpty());
+        }
+        put(stream + "/bAlternateSetting", "1");
+        put(endpoint + "/type", "Bulk");
+        QVERIFY(read().active.isEmpty());
+        put(endpoint + "/type", "Isoc");
+        put(endpoint + "/direction", "out");
+        QVERIFY(read().active.isEmpty());
+        put(endpoint + "/direction", "in");
+        put(stream + "/bInterfaceClass", "01"); // Audio on a composite device.
+        QVERIFY(read().active.isEmpty());
+        put(stream + "/bInterfaceClass", "0e");
+        put(stream + "/iad_bFirstInterface", "01"); // Different function on the same USB device.
+        QVERIFY(read().active.isEmpty());
+        put(stream + "/iad_bFirstInterface", "00");
+        QCOMPARE(read().active.size(), 1);
+        QVERIFY(QFile::remove(stream + "/driver"));
+        QVERIFY(read().active.isEmpty());
+        QVERIFY(QFile::link(driver, stream + "/driver"));
+        QVERIFY(QFile::remove(nodes + "/video0/device"));
+        QVERIFY(read().active.isEmpty());
+        QVERIFY(QDir().rename(nodes, nodes + "-removed"));
+        QVERIFY(!read().available && read().active.isEmpty());
+    }
+
+    void usbSessionAndLateResult()
+    {
+        struct State {
+            QSemaphore release;
+            std::atomic_int samples = 0;
+            QByteArray seat = "seat0";
+        };
+        auto state = std::make_shared<State>();
+        CaptureMonitor monitor({
+            [state] { return state->seat; },
+            [state](const QByteArray &) {
+                const int number = ++state->samples;
+                if (number == 1)
+                    state->release.tryAcquire(1, 4000);
+                return UsbCameraSample{true, true, number == 2 ? QList<QSet<QString>>{}
+                    : QList<QSet<QString>>{{"/dev/video0"}}};
+            }
+        }, nullptr);
+        QVERIFY(!monitor.checkUsbCameras());
+        monitor.setEnabled(true);
+        QTRY_VERIFY(monitor.devicesAvailable());
+        QCOMPARE(state->samples.load(), 0);
+        monitor.setCheckUsbCameras(true);
+        QTRY_COMPARE(state->samples.load(), 1);
+        monitor.setEnabled(false);
+        QVERIFY(!monitor.usbCameraAvailable());
+        QCOMPARE(monitor.usbCameraCount(), 0);
+        bool stale = false;
+        connect(&monitor, &CaptureMonitor::changed, this, [&] {
+            if (state->samples.load() <= 2 && monitor.usbCameraCount())
+                stale = true;
+        });
+        monitor.setEnabled(true);
+        state->release.release();
+        QTRY_VERIFY(monitor.usbCameraAvailable());
+        QVERIFY(!stale);
+        QTRY_COMPARE(monitor.usbCameraCount(), 1);
+        state->seat.clear();
+        QTRY_VERIFY(!monitor.usbCameraAvailable());
+        QCOMPARE(monitor.usbCameraCount(), 0);
+        QVERIFY(monitor.devicesAvailable());
+        const int paused = state->samples.load();
+        QTest::qWait(650);
+        QCOMPARE(state->samples.load(), paused);
+        state->seat = "seat0";
+        QTRY_COMPARE(monitor.usbCameraCount(), 1);
+        monitor.setCheckUsbCameras(false);
+        QVERIFY(!monitor.usbCameraAvailable());
+        QCOMPARE(monitor.usbCameraCount(), 0);
+        QVERIFY(monitor.devicesAvailable());
+    }
+
+    void usbWithPipeWire()
+    {
+        Process camera, second, call, preview;
+        camera.start(self, {"endpoint", "Video/Source", "camera1", "Device", "Camera", "Video",
+            "api.v4l2.path", "/dev/video0"});
+        second.start(self, {"endpoint", "Video/Source", "camera2", "Device", "Camera", "Video",
+            "api.v4l2.path", "/dev/video2"});
+        call.start(self, {"endpoint", "Stream/Input/Video", "call", "Firefox", "Camera", "Private call"});
+        preview.start(self, {"endpoint", "Stream/Input/Video", "preview", "obs", "Camera", "Private title"});
+        for (const auto *name : {"camera1:out", "camera2:out", "call:in", "preview:in"})
+            QTRY_VERIFY(hasPort(name));
+
+        CaptureMonitor monitor({
+            [] { return QByteArray("seat0"); },
+            [](const QByteArray &) {
+                return UsbCameraSample{true, true, {{"/dev/video0", "/dev/video1"}, {"/dev/video2"}}};
+            }
+        }, nullptr);
+        monitor.setCheckUsbCameras(true);
+        QVERIFY(!monitor.usbCameraAvailable());
+        monitor.setEnabled(true);
+        QTRY_VERIFY(monitor.devicesAvailable());
+        QTRY_COMPARE(monitor.usbCameraCount(), 2);
+        QCOMPARE(QProcess::execute("pw-link", {"camera1:out", "call:in"}), 0);
+        QTRY_COMPARE(monitor.cameraApplications(), QStringList{"Firefox"});
+        QCOMPARE(monitor.usbCameraCount(), 1);
+        QCOMPARE(QProcess::execute("pw-link", {"camera1:out", "preview:in"}), 0);
+        QTRY_COMPARE(monitor.cameraApplications().size(), 2);
+        QCOMPARE(monitor.usbCameraCount(), 1);
+        QCOMPARE(QProcess::execute("pw-link", {"camera2:out", "preview:in"}), 0);
+        QTRY_COMPARE(monitor.usbCameraCount(), 0);
+        QCOMPARE(monitor.cameraApplications(), (QStringList{"Firefox", "OBS Studio"}));
+        monitor.setEnabled(false);
+        QVERIFY(monitor.cameraApplications().isEmpty() && !monitor.usbCameraAvailable());
+        QCOMPARE(monitor.usbCameraCount(), 0);
+        monitor.setEnabled(true);
+        QTRY_COMPARE(monitor.cameraApplications().size(), 2);
+        QTRY_VERIFY(monitor.usbCameraAvailable());
+        QCOMPARE(monitor.usbCameraCount(), 0);
+        second.stop();
+        QTRY_COMPARE(monitor.usbCameraCount(), 1);
+        QCOMPARE(monitor.cameraApplications().size(), 2);
+        server.stop();
+        QTRY_VERIFY(!monitor.devicesAvailable());
+        QCOMPARE(monitor.usbCameraCount(), 2);
+        QVERIFY(monitor.cameraApplications().isEmpty());
+        server.start("pipewire");
+        QVERIFY(server.waitForStarted());
+        QTRY_VERIFY(QFile::exists(runtime.filePath("pipewire-0")));
     }
 
     void browserAndFlatpakIdentities()

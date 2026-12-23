@@ -340,7 +340,8 @@ ShellRoot {
             launcherHost.media = {activeTrack: true, stopped: false, player: {identity: "Radio",
                 isPlaying: true, trackTitle: "The shipping forecast", trackArtist: "", trackArtUrl: ""}};
             launcherHost.captureMonitor = {available: true, active: true, applications: ["OBS Studio"],
-                devicesAvailable: true, microphoneApplications: ["Firefox", "OBS Studio"], cameraApplications: ["Firefox"]};
+                devicesAvailable: true, microphoneApplications: ["Firefox", "OBS Studio"], cameraApplications: ["Firefox"],
+                usbCameraAvailable: true, usbCameraCount: 0};
             // A crowded side rail must shorten the graphs without clipping fixed controls.
             launcherHost.width = Qt.binding(() => launcherHost.implicitWidth - 110);
             launcherHost.instances = launcherHost.instances.map(entry => {
@@ -406,7 +407,13 @@ ShellRoot {
                     return;
             }
             launcherHost.captureMonitor = {available: true, active: false, applications: [],
-                devicesAvailable: true, microphoneApplications: [], cameraApplications: []};
+                devicesAvailable: true, microphoneApplications: [], cameraApplications: [],
+                usbCameraAvailable: true, usbCameraCount: 1};
+            if (!root.check(cameraPrivacy.capturing && cameraPrivacy.usbCameraCount === 1
+                    && cameraPrivacy.applications.length === 0 && !micPrivacy.shown && !privacy.shown,
+                    "USB camera activity lost its indicator or appeared as an application"))
+                return;
+            launcherHost.captureMonitor = Object.assign({}, launcherHost.captureMonitor, {usbCameraCount: 0});
             const bluetooth = root.findNamed(launcherHost, "bluetoothButton");
             if (!root.check(bluetooth && bluetooth.stackedReadout && bluetooth.width === 64
                     && bluetooth.height === bluetooth.implicitHeight && bluetooth.readout === "2",
@@ -623,7 +630,8 @@ ShellRoot {
             adapters: [{address: "00:00:00:00:00:01", name: "Fixture adapter", powered: true, powerKnown: true}]})
         systemMonitor: ({available: true, cpuPercent: 35, memoryPercent: 61, usedKiB: 610, totalKiB: 1000})
         captureMonitor: ({available: true, active: false, applications: [],
-            devicesAvailable: true, microphoneApplications: [], cameraApplications: []})
+            devicesAvailable: true, microphoneApplications: [], cameraApplications: [],
+            usbCameraAvailable: true, usbCameraCount: 0})
         network: ({kind: "ethernet", connectionName: "Fixture connection", interfaceName: "eth0", strength: -1})
         instances: [root.launcherActivation(), {
             instanceId: "test-tray",
@@ -705,7 +713,7 @@ ShellRoot {
             runtimeKind: "builtin-v1",
             factory: "privacy-indicator",
             compiledFallback: false,
-            settings: Object.assign({}, PrivacyIndicatorWidgetSettings.defaults, {showIdle: false})
+            settings: Object.assign({}, PrivacyIndicatorWidgetSettings.defaults, {showIdle: false, checkUsbCameras: true})
         }, {
             instanceId: "test-power",
             componentId: "io.github.coastlinesec.hyprshelld.power",

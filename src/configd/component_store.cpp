@@ -64,6 +64,8 @@ constexpr auto privacyScreenPackageDigest =
     "ed8e2bc7ff8e31a8052dd3f6256195162b681b5b54fd939f4d33aadac2c72194";
 constexpr auto privacyDevicesPackageDigest =
     "a80efc095bd17a9db962c2e9467d953543d299c5d9bda886af21660a4187151c";
+constexpr auto privacyUsbPackageDigest =
+    "ea1b52d1e09a0acc9cf615fb20b12386708fb1afb2b484d8dc8c0c6bf61b2491";
 constexpr auto keyboardLayoutInitialPackageDigest =
     "6be393b1f6283a8d1f2745c5254784974fb1dafa2220270bb4d2ea365cc2c6de";
 constexpr auto keyboardLayoutSelectorPackageDigest =
@@ -546,10 +548,8 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
             || entry->runtimeKind != Components::RuntimeKind::BuiltinV1 || !entry->activationSupported
             || !entry->requestedCapabilities.isEmpty())
             return;
-        // Privacy Indicator updated its manifest without changing the existing settings.
         const bool privacy = QLatin1StringView(id) == QLatin1StringView(Components::privacyIndicatorComponentId);
-        const bool expectsEmptySettings = (!privacy && newSettings.isEmpty())
-            || desired->packageDigest == emptySettingsDigest;
+        const bool expectsEmptySettings = newSettings.isEmpty() || desired->packageDigest == emptySettingsDigest;
         auto migrated = next.instances;
         for (auto &instance : migrated) {
             if (instance.componentId != QLatin1StringView(id))
@@ -587,7 +587,9 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
                           {"stackAlignment"}, QLatin1StringView(microphoneInitialPackageDigest));
     upgradeWidgetSettings(Components::powerComponentId, powerInitialPackageDigest, powerHibernatePackageDigest,
                           {"showHibernate"});
-    upgradeWidgetSettings(Components::privacyIndicatorComponentId, privacyScreenPackageDigest, privacyDevicesPackageDigest);
+    for (const char *oldDigest : {privacyScreenPackageDigest, privacyDevicesPackageDigest})
+        upgradeWidgetSettings(Components::privacyIndicatorComponentId, oldDigest, privacyUsbPackageDigest,
+                              {"checkUsbCameras"});
     upgradeWidgetSettings(Components::keyboardLayoutComponentId, keyboardLayoutInitialPackageDigest,
                           keyboardLayoutSelectorPackageDigest, {"keyboard"});
     // Walk backwards so each older package rejects all keys introduced after it.

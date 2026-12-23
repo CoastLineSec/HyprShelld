@@ -32,6 +32,8 @@ TestCase {
         property bool devicesAvailable: true
         property list<string> microphoneApplications: []
         property list<string> cameraApplications: []
+        property bool usbCameraAvailable: true
+        property int usbCameraCount: 0
     }
 
     Component {
@@ -230,6 +232,99 @@ TestCase {
         face.monitor.available = true;
         verify(!screen.unavailable && mic.capturing && !camera.unavailable);
         compare(face.implicitWidth, 120);
+    }
+
+    function test_usbCameraPerWidget() {
+        const top = createTemporaryObject(strip, testCase);
+        const side = createTemporaryObject(strip, testCase, {
+            x: 180, edge: "right", monitor: top.monitor,
+            displaySettings: {checkUsbCameras: true, showIdle: false, idleColor: "gray", captureColor: "secondary"}
+        });
+        const topCamera = findChild(top, "privacyCameraButton");
+        const camera = findChild(side, "privacyCameraButton");
+        const details = createTemporaryObject(panel, testCase, {trigger: null});
+        side.panelRequested.connect(trigger => { details.trigger = trigger; });
+        const rows = findChild(details, "privacyApplications");
+        const first = () => findChild(details, "privacyApplication-0");
+        compare(side.implicitHeight, 0);
+        top.monitor.usbCameraCount = 1;
+        compare(side.implicitHeight, 40);
+        verify(camera.capturing && findChild(camera, "privacyCaptureDot").visible);
+        compare(camera.tone, ShellTheme.secondary);
+        verify(!topCamera.capturing && topCamera.usbCameraCount === 0);
+        compare(topCamera.status, "No current activity");
+        mouseClick(camera);
+        compare(details.trigger, camera);
+        compare(details.applications.length, 0);
+        tryVerify(() => first()?.name === "USB camera activity");
+        compare(first().Accessible.description, "App unavailable");
+        top.monitor.usbCameraCount = 2;
+        compare(rows.count, 1);
+        compare(first().Accessible.description, "2 cameras · App unavailable");
+        details.trigger = topCamera;
+        tryCompare(rows, "count", 0);
+        details.trigger = camera;
+        tryCompare(rows, "count", 1);
+        side.displaySettings = {checkUsbCameras: false, showIdle: false, idleColor: "gray", captureColor: "secondary"};
+        tryCompare(rows, "count", 0);
+        compare(side.implicitHeight, 0);
+        verify(!camera.capturing && camera.Accessible.ignored);
+        compare(top.monitor.usbCameraCount, 2);
+    }
+
+    function test_usbCameraAndPipeWire() {
+        const face = createTemporaryObject(strip, testCase, {
+            displaySettings: Object.assign({}, PrivacyIndicatorWidgetSettings.defaults, {checkUsbCameras: true})
+        });
+        const camera = findChild(face, "privacyCameraButton");
+        const screen = findChild(face, "privacyIndicatorButton");
+        const details = createTemporaryObject(panel, testCase, {
+            trigger: camera, desktopEntries: [{id: "org.example.Meeting", name: "USB camera activity"}]
+        });
+        const state = findChild(details, "privacyStatus");
+        const rows = findChild(details, "privacyApplications");
+        const row = index => findChild(details, "privacyApplication-" + index);
+        face.monitor.cameraApplications = ["org.example.Meeting", ""];
+        face.monitor.usbCameraCount = 1;
+        tryVerify(() => rows.count === 3 && row(2)?.name === "USB camera activity");
+        compare(row(0).Accessible.description, "org.example.Meeting");
+        compare(row(1).name, "App unavailable");
+        compare(row(1).Accessible.description, "Using your camera");
+        compare(row(2).entry, null);
+        compare(row(2).Accessible.description, "App unavailable");
+        // The monitor matched the hardware to a PipeWire recipient.
+        face.monitor.usbCameraCount = 0;
+        tryCompare(rows, "count", 2);
+        verify(camera.capturing);
+        face.monitor.usbCameraAvailable = false;
+        verify(state.text.includes("USB camera detection is unavailable") && state.text.includes("In use"));
+        compare(rows.count, 2);
+        face.monitor.cameraApplications = [];
+        verify(!camera.capturing && state.text.includes("USB camera detection is unavailable"));
+
+        face.monitor.usbCameraAvailable = true;
+        face.monitor.usbCameraCount = 1;
+        face.monitor.available = false;
+        face.monitor.devicesAvailable = false;
+        verify(screen.unavailable && camera.capturing && !camera.unavailable);
+        compare(camera.tone.toString(), "#ffc375");
+        verify(state.text.includes("In use") && state.text.includes("PipeWire is unavailable"));
+        tryVerify(() => rows.count === 1 && row(0)?.name === "USB camera activity");
+        details.trigger = screen;
+        verify(state.text.includes("may be missing") && !state.text.includes("camera status is unavailable"));
+        details.trigger = camera;
+        face.monitor.usbCameraCount = 0;
+        tryCompare(rows, "count", 0);
+        verify(!camera.capturing && state.text.includes("compatible USB cameras only"));
+        face.monitor.usbCameraAvailable = false;
+        verify(camera.unavailable && !camera.shown);
+        compare(face.implicitWidth, 40);
+        face.monitor.usbCameraAvailable = true;
+        face.monitor.usbCameraCount = 1;
+        tryCompare(rows, "count", 1);
+        face.monitor = null;
+        tryCompare(rows, "count", 0);
+        verify(!camera.capturing && !camera.shown);
     }
 
     function test_unrelatedActivityKeepsPosition() {

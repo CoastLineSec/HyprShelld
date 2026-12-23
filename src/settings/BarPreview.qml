@@ -271,7 +271,8 @@ Control {
                     displaySettings: Object.assign({}, PrivacyIndicatorWidgetSettings.defaults, widget.modelData.settings)
                     monitor: ({
                         available: true, active: true, applications: ["Preview"],
-                        devicesAvailable: true, microphoneApplications: ["Preview"], cameraApplications: []
+                        devicesAvailable: true, microphoneApplications: ["Preview"], cameraApplications: [],
+                        usbCameraAvailable: true, usbCameraCount: 0
                     })
                 }
             }

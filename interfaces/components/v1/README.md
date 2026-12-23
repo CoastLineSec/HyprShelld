@@ -26,12 +26,17 @@ switcher, Launcher, Date & Time and Scratch Pad. Third-party bar widgets use
 data-only declarative runtimes.
 
 The optional `io.github.coastlinesec.hyprshelld.privacy-indicator` widget uses
-the `privacy-indicator` factory. Its instance settings are `showIdle` (default
+the `privacy-indicator` factory. Its appearance settings are `showIdle` (default
 `true`), `idleColor` (`gray`) and `captureColor` (`amber`). The color values
 accept lowercase `#rrggbb` or `gray`, `amber`, `primary`, `secondary`,
 `tertiary`, `companion`, `monochrome`, `success`, `warning` and `error`.
-All three icons share those settings. Screen, microphone and camera activity
-and their separate lists of receiving apps stay in the bar process.
+All three icons share those settings within each instance.
+
+The per-instance boolean `checkUsbCameras` defaults to `false`, including
+on upgrade. It adds activity signals from supported USB cameras alongside
+PipeWire while the local session is active and unlocked. USB activity alone
+cannot identify a receiving app. Activity and app lists stay in the bar
+process and are never saved in widget settings.
 
 The optional `io.github.coastlinesec.hyprshelld.scratch-pad` widget uses the
 `scratch-pad` factory. Its only instance setting is the boolean

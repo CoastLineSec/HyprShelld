@@ -12,7 +12,11 @@ AbstractButton {
     property string edge: "top"
     property bool selected: false
     readonly property bool devicesAvailable: monitor?.devicesAvailable ?? false
-    readonly property bool available: resource === "screen" ? !!monitor?.available : devicesAvailable
+    // The monitor is shared across outputs. Each widget opts in separately.
+    readonly property bool checkUsbCameras: resource === "camera" && displaySettings.checkUsbCameras === true
+    readonly property bool usbCameraAvailable: checkUsbCameras && !!monitor?.usbCameraAvailable
+    readonly property int usbCameraCount: usbCameraAvailable ? (monitor?.usbCameraCount ?? 0) : 0
+    readonly property bool available: resource === "screen" ? !!monitor?.available : devicesAvailable || usbCameraAvailable
     // Keep an unchanged list stable when another device emits a monitor update.
     readonly property list<string> applications: {
         if (resource === "screen") {
@@ -24,7 +28,7 @@ AbstractButton {
             return [];
         return (resource === "microphone" ? monitor.microphoneApplications : monitor.cameraApplications) ?? [];
     }
-    readonly property bool capturing: applications.length > 0
+    readonly property bool capturing: applications.length > 0 || usbCameraCount > 0
     readonly property bool unavailable: !capturing && !available
     // PipeWire going offline affects all three resources. Show just one warning.
     readonly property bool shown: capturing || (unavailable ? resource === "screen" : displaySettings.showIdle)
@@ -32,9 +36,21 @@ AbstractButton {
         : unavailable ? ShellTheme.warning
         : PrivacyIndicatorWidgetSettings.color(capturing ? displaySettings.captureColor : displaySettings.idleColor,
             ShellTheme)
-    readonly property string status: unavailable ? qsTr("Status unavailable")
-        : !available ? qsTr("In use now. Some activity may be missing.")
-        : capturing ? qsTr("In use now") : qsTr("No current activity")
+    readonly property string status: {
+        if (checkUsbCameras && !usbCameraAvailable)
+            return capturing ? qsTr("In use now. USB camera detection is unavailable.")
+                : qsTr("USB camera detection is unavailable.");
+        if (usbCameraAvailable && !devicesAvailable)
+            return capturing ? qsTr("In use now. PipeWire is unavailable.")
+                : qsTr("PipeWire is unavailable. Checking compatible USB cameras only.");
+        if (unavailable)
+            return qsTr("Status unavailable");
+        if (!available)
+            return qsTr("In use now. Some activity may be missing.");
+        if (capturing)
+            return qsTr("In use now");
+        return checkUsbCameras ? qsTr("No camera activity detected") : qsTr("No current activity");
+    }
 
     objectName: resource === "microphone" ? "privacyMicrophoneButton"
         : resource === "camera" ? "privacyCameraButton" : "privacyIndicatorButton"
