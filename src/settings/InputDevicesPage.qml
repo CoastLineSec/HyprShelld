@@ -877,17 +877,58 @@ Page {
         return choices;
     }
 
-    function selectKeyboard(choice) {
-        if (!keyboardPicker.opened || root.editorActive || !root.controlsEnabled)
-            return;
+    // Both entry points use the same draft and the same inventory checks.
+    readonly property var keyboardJourney: ({
+        allValues: root.allValues,
+        status: root.keyboardStatus,
+        canRefresh: root.canCheckKeyboards,
+        pending: root.draftDirty || root.externalChangeWhileEditing || root.saveSubmitted,
+        editing: root.editorActive,
+        choices: root.keyboardChoices().map(choice => {
+            const profile = choice.id ? root.deviceById(choice.id) : null;
+            const connected = choice.key.startsWith("chooseConnectedKeyboard-");
+            const state = connected ? qsTr("Connected") : root.keyboardInventoryReady
+                ? qsTr("Offline") : qsTr("Saved · status unknown");
+            return Object.assign({}, choice, {
+                label: qsTr("%1 · %2").arg(state).arg(choice.selector),
+                overrides: profile?.overrides ?? (choice.action ? {} : null),
+                revision: root.revisionToken,
+                inventory: root.inputDeviceInventoryDigest
+            });
+        })
+    })
+
+    function openKeyboardChoice(choice) {
+        if (!choice || choice.revision !== root.revisionToken
+                || choice.inventory !== root.inputDeviceInventoryDigest
+                || !root.activateKeyboard(choice))
+            return false;
+        const id = root.editingDeviceId;
+        Qt.callLater(function() {
+            if (root.visible && root.controlsEnabled && root.editingDeviceId === id
+                    && root.editingDevice?.kind === "keyboard")
+                deviceLayouts.open();
+        });
+        return true;
+    }
+
+    function activateKeyboard(choice) {
+        if (root.editorActive || !root.controlsEnabled || root.inputDeviceDiscoveryBusy
+                || root.synchronizedRevisionToken !== root.revisionToken)
+            return false;
         const current = root.keyboardChoices().find(item => item.key === choice.key);
         if (!current?.enabled || current.id !== choice.id || current.selector !== choice.selector)
-            return;
+            return false;
         if (current.id)
             root.openInputDevice(current.id);
         else
             root.appendDevice(current.selector, "keyboard");
-        keyboardPicker.accept();
+        return root.editorActive;
+    }
+
+    function selectKeyboard(choice) {
+        if (keyboardPicker.opened && root.activateKeyboard(choice))
+            keyboardPicker.accept();
     }
 
     function addInputDevice() {

@@ -61,7 +61,7 @@ SettingsScrollView {
             BarPreview {
                 objectName: "homeDesktopPreview"
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(implicitHeight, Math.max(130, Math.round(home.height * 0.32)))
+                Layout.preferredHeight: Math.min(implicitHeight, Math.max(176, Math.round(home.height * 0.32)))
                 Layout.minimumHeight: Layout.preferredHeight
                 barHeight: home.bar.barHeight
                 shellBorderEnabled: home.bar.shellBorderEnabled
@@ -121,6 +121,7 @@ SettingsScrollView {
             columnSpacing: SettingsMetrics.rowGap
 
             Repeater {
+                objectName: "homeLinks"
                 model: [
                     [qsTr("Bar & widgets"), "bar", "widgets"],
                     [qsTr("Appearance"), "appearance", "visuals"],
@@ -138,7 +139,8 @@ SettingsScrollView {
                     Layout.minimumHeight: 46
                     Layout.minimumWidth: 0
                     objectName: "homeLink-" + modelData[1]
-                    text: modelData[0]
+                    text: modelData[0].replace(/&/g, "&&")
+                    Accessible.name: modelData[0]
                     onClicked: home.navigate(modelData[1], modelData[2])
                 }
             }

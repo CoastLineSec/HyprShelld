@@ -240,14 +240,52 @@ TestCase {
         compare(application.networkSection, "");
     }
 
+    function test_homeAndBackRetainDraftFilters() {
+        const app = createTemporaryObject(mainComponent, this, {
+            visible: true, width: 640, height: 480
+        });
+        verify(app);
+        compare(app.currentPage, "home");
+        const preview = findChild(app, "homeDesktopPreview");
+        tryVerify(() => preview.visible && preview.width > 0 && preview.height > 0);
+        const menu = findChild(app, "settingsSidebar");
+        compare(menu.visible, false);
+        app.focusSearch();
+        tryCompare(menu, "visible", true);
+        app.goBack();
+        compare(menu.visible, false);
+        const links = findChild(app, "homeLinks");
+        verify(links);
+        compare(links.itemAt(3).objectName, "homeLink-input");
+        links.itemAt(3).click();
+        tryCompare(app, "currentPage", "input");
+        wait(0);
+        app.openSettingsRoute("hyprland-catalog", "catalog-input-gestures");
+        const catalog = findChild(app, "hyprlandCatalogPage");
+        catalog.tierFilter = "changed";
+        catalog.searchText = "swipe";
+        wait(0);
+        app.openSettingsRoute("network", "credentials");
+        wait(0);
+        app.goBack();
+        compare(app.currentPage, "hyprland");
+        compare(catalog.selectedModule, "gestures");
+        compare(catalog.searchText, "swipe");
+        compare(catalog.tierFilter, "changed");
+        app.goBack();
+        compare(app.currentPage, "input");
+        app.goBack();
+        compare(app.currentPage, "home");
+    }
+
     function test_rejectsUnknownCombinationsWithoutNavigation() {
         const application = createTemporaryObject(mainComponent, this);
         verify(application !== null);
-        compare(application.currentPage, "bar");
+        compare(application.currentPage, "home");
         compare(application.openSettingsRoute("../../Main.qml", ""), false);
         compare(application.openSettingsRoute("bar", "web"), false);
         compare(application.openSettingsRoute("hyprland-catalog", "render"), false);
-        compare(application.currentPage, "bar");
+        compare(application.currentPage, "home");
         compare(application.hyprlandSection, "overview");
     }
 
@@ -306,13 +344,16 @@ TestCase {
         const sidebar = application.sidebarNavigationFlickable;
         const item = findChild(application, "lockLoginNavigationItem");
         verify(item !== null);
+        findChild(application, "navigationMenu").click();
         tryVerify(() => sidebar.height > 0 && sidebar.contentHeight > sidebar.height);
-        sidebar.contentY = sidebar.contentHeight - sidebar.height;
-        tryVerify(() => item.mapToItem(sidebar, 0, 0).y < 0);
+        tryCompare(findChild(application, "settingsSidebar"), "visible", true);
+        sidebar.contentY = 0;
         compare(application.openSettingsRoute("lock-login", ""), true);
         compare(application.currentPage, "lock-login");
         verify(item.checked);
         compare(application.navigationItem("lock-login"), item);
+        compare(application.menuOpen, false);
+        findChild(application, "navigationMenu").click();
         tryVerify(() => item.mapToItem(sidebar, 0, 0).y >= 0
             && item.mapToItem(sidebar, 0, item.height).y <= sidebar.height + 1);
     }

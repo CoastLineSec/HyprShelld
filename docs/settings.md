@@ -54,7 +54,11 @@ passwords, network names or preferences.
 
 ## Find the right page
 
-The left sidebar stays available while the selected page's cards scroll.
+Settings opens on **Home** with a preview of the desktop on this screen and
+a fixed set of common tasks. A direct link still opens the requested page.
+Use **Back** or **Alt+Left** to return. On narrow windows choose **Menu** to
+show the sidebar. On wider windows it stays alongside the page.
+Opening another page keeps the existing editors and their drafts available.
 Some pages also have local tabs. At small window sizes, the Appearance and
 Windows & Layout previews become compact so the controls remain reachable.
 

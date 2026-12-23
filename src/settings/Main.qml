@@ -71,7 +71,16 @@ ApplicationWindow {
     property bool startupRouteApplied: false
     property string networkSection: ""
     property string powerInstanceId: ""
-    property string currentPage: "bar"
+    property string currentPage: "home"
+    readonly property bool compactNavigation: width < 760
+    property bool menuOpen: false
+    property var backStack: []
+    property var lastLocation: null
+    property bool restoringLocation: false
+    readonly property string currentTitle: {
+        const item = root.navigationItem(root.currentPage);
+        return item ? item.Accessible.name : qsTr("Settings");
+    }
     property string hyprlandSection: "overview"
     property string hyprlandCategory: "appearance"
     readonly property alias launcherSettingsPage: launcherPage
@@ -482,6 +491,7 @@ ApplicationWindow {
             if (anchor.length > 0)
                 inputPage.inputTabIndex = ["global", "devices", "gestures"].indexOf(anchor);
             root.currentPage = "input";
+            if (anchor === "global") Qt.callLater(inputPage.revealKeyboard);
             return true;
         case "displays":
             if (anchor && anchor !== "brightness")
@@ -571,6 +581,8 @@ ApplicationWindow {
     }
 
     function focusSearch() {
+        if (root.compactNavigation)
+            root.menuOpen = true;
         settingsFinder.forceActiveFocus(Qt.ShortcutFocusReason);
         settingsFinder.selectAll();
     }
@@ -582,6 +594,7 @@ ApplicationWindow {
         if (result.optionKey)
             hyprlandCatalogPage.searchText = result.optionKey;
         settingsFinder.clear();
+        root.menuOpen = false;
         root.revealCurrentPage();
         const entry = root.navigationItem(root.currentPage);
         if (entry && entry.visible)
@@ -601,6 +614,10 @@ ApplicationWindow {
     }
 
     function navigationItem(page) {
+        if (page === "home")
+            return homeNavigationItem;
+        if (page === "wallpaper")
+            return wallpaperNavigationItem;
         if (page === "online-accounts")
             return onlineAccountsNavigationItem;
         if (page === "time")
@@ -652,8 +669,76 @@ ApplicationWindow {
         }
     }
 
-    onCurrentPageChanged: Qt.callLater(root.revealCurrentPage)
-    onHyprlandSectionChanged: Qt.callLater(root.revealCurrentPage)
+    // Keep only navigation state. The original pages own their drafts.
+    function locationSnapshot() {
+        const section = currentPage === "hyprland" ? hyprlandSection
+            : currentPage === "network" ? networkSection : "";
+        const catalog = currentPage === "hyprland" && section === "catalog";
+        return {page: currentPage, section: section, category: catalog ? hyprlandCategory : "",
+            module: catalog ? hyprlandCatalogPage.selectedModule : "",
+            query: catalog ? hyprlandCatalogPage.searchText : "",
+            tier: catalog ? hyprlandCatalogPage.tierFilter : "",
+            scroll: catalog ? hyprlandCatalogPage.scrollPosition : 0};
+    }
+
+    function rememberLocation() {
+        const previous = lastLocation;
+        const here = locationSnapshot();
+        if (previous && !restoringLocation && (previous.page !== here.page
+                || previous.section !== here.section || previous.category !== here.category
+                || previous.module !== here.module)) {
+            backStack = backStack.slice(-31).concat([previous]);
+        }
+        lastLocation = here;
+    }
+
+    function locationChanged() {
+        root.menuOpen = false;
+        Qt.callLater(root.rememberLocation);
+        Qt.callLater(root.revealCurrentPage);
+    }
+
+    function goBack() {
+        if (compactNavigation && menuOpen) {
+            menuOpen = false;
+            return;
+        }
+        rememberLocation();
+        const previous = backStack[backStack.length - 1];
+        if (!previous) {
+            currentPage = "home";
+            return;
+        }
+        backStack = backStack.slice(0, -1);
+        restoringLocation = true;
+        if (previous.page === "network")
+            networkSection = previous.section;
+        if (previous.page === "hyprland") {
+            hyprlandSection = previous.section;
+            if (previous.section === "catalog") {
+                hyprlandCategory = previous.category;
+                hyprlandCatalogPage.selectedModule = previous.module;
+                hyprlandCatalogPage.tierFilter = previous.tier;
+                hyprlandCatalogPage.searchText = previous.query;
+                Qt.callLater(hyprlandCatalogPage.restorePosition, previous.scroll);
+            }
+        }
+        currentPage = previous.page;
+        lastLocation = locationSnapshot();
+        restoringLocation = false;
+    }
+
+    Shortcut {
+        sequence: "Alt+Left"
+        enabled: root.currentPage !== "home" || root.backStack.length > 0 || root.menuOpen
+        onActivated: root.goBack()
+    }
+
+    onCurrentPageChanged: locationChanged()
+    onHyprlandSectionChanged: locationChanged()
+    onHyprlandCategoryChanged: locationChanged()
+    onNetworkSectionChanged: locationChanged()
+    onCompactNavigationChanged: menuOpen = false
 
     function revealCurrentPage() {
         root.revealNavigationItem(root.currentPage);
@@ -866,6 +951,7 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
+        root.lastLocation = root.locationSnapshot();
         root.lastEffectiveThemeMode = ShellTheme.effectiveMode
         if (root.startupRouteRequested) {
             root.startupRouteApplied = root.openSettingsRoute(
@@ -955,6 +1041,9 @@ ApplicationWindow {
 
         Rectangle {
             id: sidebar
+
+            visible: !root.compactNavigation || root.menuOpen
+            objectName: "settingsSidebar"
 
             readonly property int inset: ControlMetrics.fluid ? 9 : 0
             readonly property int gutter: ControlMetrics.precise ? 0 : ControlMetrics.fluid ? 8 : 10
@@ -1109,6 +1198,24 @@ ApplicationWindow {
                     ColumnLayout {
                         width: sidebarNavigationScroll.availableWidth
                         spacing: ControlMetrics.precise ? 0 : ControlMetrics.fluid ? 5 : 3
+
+                        SettingsNavigationItem {
+                            id: homeNavigationItem
+
+                            objectName: "homeNavigationItem"
+                            checked: root.currentPage === "home"
+                            Accessible.name: qsTr("Home")
+                            onClicked: {
+                                root.currentPage = "home";
+                                root.menuOpen = false;
+                            }
+                            contentItem: Label {
+                                text: qsTr("Home")
+                                verticalAlignment: Text.AlignVCenter
+                                font.weight: Font.DemiBold
+                                color: homeNavigationItem.ink
+                            }
+                        }
 
                         SettingsNavigationItem {
                             id: barNavigationItem
@@ -2265,7 +2372,7 @@ ApplicationWindow {
         Rectangle {
             Layout.fillHeight: true
             Layout.preferredWidth: 1
-            visible: ControlMetrics.simple || ControlMetrics.precise
+            visible: sidebar.visible && (ControlMetrics.simple || ControlMetrics.precise)
             color: ControlMetrics.highContrast ? ShellTheme.onSurface : Qt.alpha(ShellTheme.onSurface, 0.16)
         }
 
@@ -2274,6 +2381,41 @@ ApplicationWindow {
             Layout.minimumWidth: 0
             Layout.fillHeight: true
             spacing: 0
+
+            RowLayout {
+                visible: root.compactNavigation || root.currentPage !== "home"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.leftMargin: SettingsMetrics.pageInset
+                Layout.rightMargin: SettingsMetrics.pageInset
+                Layout.topMargin: 4
+                spacing: 8
+
+                ShellButton {
+                    objectName: "navigationMenu"
+                    visible: root.compactNavigation
+                    text: root.menuOpen ? qsTr("Hide menu") : qsTr("Menu")
+                    onClicked: {
+                        root.menuOpen = !root.menuOpen;
+                        if (root.menuOpen) Qt.callLater(root.revealCurrentPage);
+                    }
+                }
+                ShellButton {
+                    objectName: "navigationBack"
+                    visible: root.currentPage !== "home" || root.backStack.length > 0
+                    text: qsTr("Back")
+                    onClicked: root.goBack()
+                    Accessible.description: qsTr("Return to the previous setting (Alt+Left)")
+                }
+                Label {
+                    objectName: "settingsBreadcrumb"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    color: ShellTheme.onSurfaceMuted
+                    text: root.currentTitle
+                    elide: Text.ElideRight
+                }
+            }
 
             Item {
                 Layout.fillWidth: true
@@ -2798,6 +2940,12 @@ ApplicationWindow {
                     supportsHyprland057: root.supportsHyprland057
                     id: inputPage
 
+                    keyboardJourney: inputDevicesPage.keyboardJourney
+                    onKeyboardChoiceRequested: choice => {
+                        if (inputDevicesPage.openKeyboardChoice(choice))
+                            root.openHyprlandSection("devices");
+                    }
+
                     objectName: "inputPage"
                     serviceAvailable: CompositorClient.available
                     writable: CompositorClient.writable
@@ -3143,6 +3291,10 @@ ApplicationWindow {
 
                         connectedDisplays: CompositorClient.connectedDisplays
                         savedOverrides: CompositorClient.snapshot.overrides || ({})
+                        onSelectedModuleChanged: Qt.callLater(root.rememberLocation)
+                        onSearchTextChanged: Qt.callLater(root.rememberLocation)
+                        onTierFilterChanged: Qt.callLater(root.rememberLocation)
+                        onScrollPositionChanged: Qt.callLater(root.rememberLocation)
 
                         objectName: "hyprlandCatalogPage"
                         onKeyboardLayoutsRequested: keyboardLayouts.open()

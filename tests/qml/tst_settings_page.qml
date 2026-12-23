@@ -25167,15 +25167,19 @@ TestCase {
             application, "sidebarNavigationScroll"
         );
         verify(sidebarScroll !== null);
+        application.menuOpen = true;
+        wait(0);
         verify(sidebarScroll.contentItem.contentHeight
             > sidebarScroll.contentItem.height);
         verify(sidebarScroll.effectiveScrollBarWidth > 0);
         verify(barNavigation.width + sidebarScroll.effectiveScrollBarWidth
             <= sidebarScroll.width + 0.01);
         componentsNavigation.clicked();
+        application.menuOpen = true;
         wait(0);
         verify(sidebarScroll.contentItem.contentY > 0);
-        barNavigation.clicked();
+        findChild(application, "homeNavigationItem").clicked();
+        application.menuOpen = true;
         wait(0);
         compare(sidebarScroll.contentItem.contentY, 0);
     }

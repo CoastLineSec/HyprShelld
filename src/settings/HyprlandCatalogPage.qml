@@ -256,6 +256,15 @@ Page {
         return patch;
     }
 
+    readonly property real scrollPosition: optionsScroll.contentItem.contentY
+
+    function restorePosition(position: real) {
+        const viewport = optionsScroll.contentItem as Flickable;
+        if (viewport && visible)
+            viewport.contentY = Math.max(viewport.originY, Math.min(position,
+                viewport.originY + viewport.contentHeight - viewport.height));
+    }
+
     function revealResults() {
         const viewport = optionsScroll.contentItem as Flickable;
         if (viewport && visible) {

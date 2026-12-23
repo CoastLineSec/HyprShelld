@@ -4,11 +4,71 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
+import "KeyboardLayouts.js" as Layouts
 
 Page {
     id: root
 
     property bool supportsHyprland057: false
+    property var keyboardJourney: null
+    property string selectedKeyboardKey: ""
+    readonly property var keyboardDefaults: Layouts.snapshot(root.keyboardJourney?.allValues)
+    readonly property var keyboardChoices: root.keyboardJourney?.choices ?? []
+    readonly property int keyboardIndex: root.selectedKeyboardKey
+        ? root.keyboardChoices.findIndex(item => item.key === root.selectedKeyboardKey)
+        : root.keyboardChoices.length ? 0 : -1
+    readonly property var selectedKeyboard: root.keyboardChoices[root.keyboardIndex] ?? null
+    readonly property bool keyboardPageActive: root.visible && root.inputTabIndex === 0
+        && !!root.keyboardJourney && root.serviceAvailable
+
+    onKeyboardPageActiveChanged: {
+        if (root.keyboardPageActive && root.keyboardJourney.canRefresh)
+            root.refreshConnectedInputDevicesRequested();
+    }
+
+    function revealKeyboard() {
+        root.inputTabIndex = 0;
+        Qt.callLater(function() {
+            if (!root.visible || root.inputTabIndex !== 0)
+                return;
+            inputOptionsScrollView.revealTarget(keyboardCard);
+            const target = globalKeyboardLayouts.enabled ? globalKeyboardLayouts : manageKeyboardProfiles;
+            target.forceActiveFocus(Qt.ShortcutFocusReason);
+        });
+    }
+
+    function keyboardSummary(overrides) {
+        const settings = overrides ? Layouts.effective(root.keyboardDefaults, overrides)
+                                   : root.keyboardDefaults;
+        if (!settings)
+            return qsTr("Keyboard layouts unavailable");
+        if (settings.file)
+            return overrides?.kb_file ? qsTr("Custom keymap for this keyboard") : qsTr("Global keymap file");
+        if (settings.rules && settings.rules !== "evdev")
+            return qsTr("Custom keyboard rules");
+        const variants = settings.variant.split(",");
+        const layouts = settings.layout.split(",").map((code, index) =>
+            variants[index] ? qsTr("%1 (%2)").arg(code.toUpperCase()).arg(variants[index])
+                            : code.toUpperCase()).join(" · ") || qsTr("System default");
+        const groups = Layouts.groupOptions(settings.options);
+        const shortcuts = Array.from(KeyboardLayoutCatalog.shortcuts);
+        const shortcut = groups.map(id => shortcuts.find(item => item.id === id)?.name || id)
+            .join(", ") || qsTr("None");
+        if (!overrides)
+            return qsTr("Global layouts · %1\nSwitch layouts · %2").arg(layouts).arg(shortcut);
+        const ownLayout = overrides.kb_layout !== undefined;
+        const ownVariant = overrides.kb_variant !== undefined;
+        const ownOptions = overrides.kb_options !== undefined;
+        if (!ownLayout && !ownVariant && !ownOptions)
+            return qsTr("Uses global layouts, variants and switching shortcut.");
+        const origin = ownLayout === ownVariant
+            ? (ownLayout ? qsTr("Device layouts") : qsTr("Global layouts"))
+            : ownLayout ? qsTr("Device layouts, global variants")
+                        : qsTr("Global layouts, device variants");
+        const switcher = ownOptions ? qsTr("Device shortcut") : qsTr("Global shortcut");
+        return qsTr("%1 · %2\n%3 · %4").arg(origin).arg(layouts).arg(switcher).arg(shortcut);
+    }
+
 
     property bool serviceAvailable: false
     property bool writable: false
@@ -76,6 +136,7 @@ Page {
     signal refreshConnectedInputDevicesRequested()
     signal manageInputDeviceProfilesRequested()
     signal keyboardLayoutsRequested()
+    signal keyboardChoiceRequested(var choice)
     signal openDisplaysRequested()
     signal saveRequested(var values, var gestures)
     signal retryApplyRequested()
@@ -1963,7 +2024,12 @@ Page {
             }
 
             Frame {
+                id: keyboardCard
                 objectName: "inputKeyboardCard"
+                onYChanged: {
+                    if (globalKeyboardLayouts.activeFocus)
+                        Qt.callLater(inputOptionsScrollView.revealKeyboardFocus);
+                }
                 Layout.fillWidth: true
                 visible: root.inputTabIndex === 0
                 padding: SettingsMetrics.sectionPadding
@@ -1987,9 +2053,112 @@ Page {
                             Accessible.name: text
                         }
                         ShellButton {
+                            id: globalKeyboardLayouts
                             objectName: "inputKeyboardLayouts"
+                            enabled: !root.keyboardJourney?.pending
                             text: qsTr("Keyboard layouts…")
                             onClicked: root.keyboardLayoutsRequested()
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        visible: !!root.keyboardJourney
+                        spacing: 8
+
+                        Label {
+                            objectName: "keyboardGlobalSummary"
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            text: root.keyboardSummary(null)
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+
+                            Label {
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                text: root.keyboardJourney?.status ?? ""
+                                color: root.palette.placeholderText
+                                textFormat: Text.PlainText
+                                wrapMode: Text.Wrap
+                            }
+
+                            ShellButton {
+                                objectName: "refreshKeyboardJourney"
+                                text: qsTr("Refresh")
+                                enabled: !!root.keyboardJourney?.canRefresh
+                                Accessible.name: qsTr("Refresh connected keyboards")
+                                onClicked: root.refreshConnectedInputDevicesRequested()
+                            }
+                        }
+
+                        ShellComboBox {
+                            objectName: "keyboardDeviceChooser"
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            visible: root.keyboardChoices.length > 0
+                            model: root.keyboardChoices
+                            textRole: "label"
+                            currentIndex: root.keyboardIndex
+                            displayText: root.selectedKeyboard?.label ?? qsTr("Choose a keyboard")
+                            Accessible.name: qsTr("Connected keyboards and saved profiles")
+                            onActivated: index => root.selectedKeyboardKey = root.keyboardChoices[index]?.key ?? ""
+                        }
+
+                        Label {
+                            objectName: "keyboardDeviceSummary"
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            visible: text.length > 0
+                            text: {
+                                const choice = root.selectedKeyboard;
+                                if (!choice)
+                                    return root.selectedKeyboardKey ? qsTr("The selected keyboard is unavailable. Choose another keyboard or refresh.") : "";
+                                return choice.overrides ? choice.detail + "\n" + root.keyboardSummary(choice.overrides)
+                                                        : choice.detail;
+                            }
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                        }
+
+                        Label {
+                            objectName: "keyboardDraftNotice"
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            text: root.keyboardJourney?.pending
+                                ? qsTr("Save or discard your device draft before changing global layouts.")
+                                : root.draftDirty || root.externalChangeWhileEditing
+                                    ? qsTr("Save or discard your Input draft before editing keyboard layouts.") : ""
+                            visible: text.length > 0
+                            color: root.palette.highlight
+                            wrapMode: Text.Wrap
+                        }
+
+                        GridLayout {
+                            Layout.fillWidth: true
+                            columns: keyboardCard.availableWidth < 395 ? 1 : 2
+
+                            ShellButton {
+                                objectName: "editSelectedKeyboard"
+                                text: root.selectedKeyboard?.id ? qsTr("Edit layouts…") : qsTr("Add profile…")
+                                visible: !!root.selectedKeyboard?.action && !root.keyboardJourney?.editing
+                                enabled: !!root.selectedKeyboard?.enabled && !root.draftDirty
+                                    && !root.externalChangeWhileEditing && !root.saveSubmitted
+                                Accessible.name: qsTr("%1 for %2").arg(text).arg(root.selectedKeyboard?.selector ?? "")
+                                onClicked: root.keyboardChoiceRequested(root.selectedKeyboard)
+                            }
+
+                            ShellButton {
+                                id: manageKeyboardProfiles
+                                objectName: "manageKeyboardProfiles"
+                                text: root.keyboardJourney?.editing ? qsTr("Resume profile…") : qsTr("Manage device profiles")
+                                onClicked: root.manageInputDeviceProfilesRequested()
+                            }
                         }
                     }
 
