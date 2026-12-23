@@ -1,4 +1,5 @@
 #include "settings_route_intent.h"
+#include "settings_search.h"
 
 #include "searchd/settings_route_catalog.h"
 
@@ -15,6 +16,8 @@ class SettingsRouteIntentTest final : public QObject {
 private slots:
   void acceptsNormalStartup();
   void resolvesEveryAuthoredCatalogPair();
+  void exposesTheSameRoutesInSettings();
+  void searchesOnlyAvailableCompositorMetadata();
   void opensFrameSettings();
   void selectsOnePowerWidget();
   void rejectsUntrustedOrAmbiguousArguments_data();
@@ -33,7 +36,7 @@ void SettingsRouteIntentTest::acceptsNormalStartup() {
 void SettingsRouteIntentTest::resolvesEveryAuthoredCatalogPair() {
   const auto &catalog = SettingsRouteCatalog::builtIn();
   QCOMPARE(catalog.status(), SettingsRouteCatalogStatus::Ready);
-  QCOMPARE(catalog.entries().size(), 83);
+  QCOMPARE(catalog.entries().size(), 94);
 
   QSet<int> destinations;
   QSet<int> anchors;
@@ -64,8 +67,58 @@ void SettingsRouteIntentTest::resolvesEveryAuthoredCatalogPair() {
     anchors.insert(static_cast<int>(entry.anchor));
   }
 
-  QCOMPARE(destinations.size(), 29);
-  QCOMPARE(anchors.size(), 56);
+  QCOMPARE(destinations.size(), 31);
+  QCOMPARE(anchors.size(), 65);
+}
+
+void SettingsRouteIntentTest::exposesTheSameRoutesInSettings() {
+  const SettingsSearch search;
+  const auto entries = SettingsRouteCatalog::builtIn().entries();
+  const auto rows = search.query({});
+  QCOMPARE(rows.size(), entries.size());
+  for (qsizetype i = 0; i < entries.size(); ++i) {
+    const auto row = rows.at(i).toMap();
+    const auto &entry = entries.at(i);
+    const auto intent = resolveSettingsRouteIntent(entry.routeId, entry.anchorId);
+    QVERIFY(intent);
+    QCOMPARE(row.value("routeId").toString(), entry.routeId);
+    QCOMPARE(row.value("anchorId").toString(), entry.anchorId);
+    QCOMPARE(row.value("destination").toString(), intent->destinationToken);
+    QCOMPARE(row.value("anchor").toString(), intent->anchorToken);
+    QCOMPARE(row.value("title").toString(), entry.title);
+    QVERIFY(row.value("optionKey").toString().isEmpty());
+  }
+  QVERIFY(search.query(QString(257, QLatin1Char('x'))).isEmpty());
+}
+
+void SettingsRouteIntentTest::searchesOnlyAvailableCompositorMetadata() {
+  const SettingsSearch search;
+  const QVariantList options{
+      QVariantMap{{"id", "hyprland.decoration.blur.glass.refraction"},
+                  {"module", "decoration"}, {"description", "Visible distortion"},
+                  {"defaultValue", "private-text"}, {"value", "private-text"}},
+      QVariantMap{{"id", "hyprland.debug.manual_crash"}, {"module", "debug"}},
+      QVariantMap{{"id", "hyprland.invalid.fake_option"}, {"module", "missing"}},
+      QVariantMap{{"id", "hyprland.layers.layers_hog_keyboard_focus"},
+                  {"module", "layers"}},
+  };
+  for (const auto *term : {"decoration.blur.glass.refraction",
+                           "decoration:blur:glass:refraction", "Visible distortion"}) {
+    const auto rows = search.query(QString::fromLatin1(term), options);
+    QVERIFY(!rows.isEmpty());
+    const auto first = rows.first().toMap();
+    QCOMPARE(first.value("destination").toString(), "hyprland-catalog");
+    QCOMPARE(first.value("anchor").toString(), "catalog-appearance-decoration");
+    QCOMPARE(first.value("optionKey").toString(), "hyprland.decoration.blur.glass.refraction");
+    QVERIFY(!first.contains("defaultValue"));
+    QVERIFY(!first.contains("value"));
+  }
+  const auto layer = search.query("layers.layers_hog_keyboard_focus", options);
+  QVERIFY(!layer.isEmpty());
+  QCOMPARE(layer.first().toMap().value("anchor").toString(), "catalog-windows-layers");
+  QVERIFY(search.query("Visible distortion", {}).isEmpty());
+  for (const auto *term : {"private-text", "manual_crash", "fake_option"})
+    QVERIFY(search.query(QString::fromLatin1(term), options).isEmpty());
 }
 
 void SettingsRouteIntentTest::selectsOnePowerWidget() {

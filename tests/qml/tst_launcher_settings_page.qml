@@ -606,7 +606,7 @@ TestCase {
         verify(fullLauncher !== null);
         verify(searchBar !== null);
         verify(order !== null);
-        compare(title.text, "Searchd");
+        compare(title.text, "Search & launcher");
         compare(experience.Accessible.role, Accessible.PageTab);
         verify(order.text.includes(
             "Applications  →  Files  →  Folders  →  Web"
@@ -624,6 +624,36 @@ TestCase {
         clickItem(findChild(page, "resetSearchdExperienceButton"));
         compare(resetSearchExperienceSpy.count, 1);
 
+        window.destroy();
+    }
+
+    function test_actionLinksRevealButtonsWithoutLaunching() {
+        const window = createWindow();
+        const page = window.page;
+        window.width = 480;
+        window.height = 360;
+        verify(page.selectSection("experience"));
+        const viewport = findChild(page, "searchdSettingsScroll").contentItem;
+        for (const available of [true, false]) {
+            window.surfaceOpenAvailable = available;
+            for (const [anchor, name] of [
+                ["open-full-launcher", "openSearchdFullLauncherButton"],
+                ["open-search-bar", "openSearchdSearchBarButton"]
+            ]) {
+                viewport.contentY = 0;
+                wait(50);
+                page.revealAction(anchor);
+                const button = findChild(page, name);
+                tryVerify(() => {
+                    const y = button.mapToItem(viewport, 0, 0).y;
+                    return y >= 0 && y + button.height <= viewport.height;
+                });
+                if (available)
+                    tryCompare(button, "activeFocus", true);
+            }
+        }
+        compare(openFullLauncherSpy.count, 0);
+        compare(openSearchBarSpy.count, 0);
         window.destroy();
     }
 

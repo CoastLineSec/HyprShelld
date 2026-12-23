@@ -8,6 +8,12 @@ import HyprShelld.UI
 Page {
     id: root
 
+    property var backlight: null
+
+    function revealBrightness() {
+        displayScroll.revealTarget(brightnessSection);
+    }
+
     property bool serviceAvailable: false
     property bool writable: false
     property bool busy: false
@@ -458,6 +464,8 @@ Page {
     }
 
     SettingsScrollView {
+        id: displayScroll
+        objectName: "displaysScrollView"
         anchors.fill: parent
         contentWidth: availableWidth
         clip: true
@@ -502,6 +510,28 @@ Page {
                     icon.name: "view-refresh-symbolic"
 
                     onClicked: root.refreshRequested()
+                }
+            }
+
+            ColumnLayout {
+                id: brightnessSection
+                objectName: "brightnessSection"
+                Layout.fillWidth: true
+                visible: !!root.backlight
+
+                BrightnessControl {
+                    id: brightness
+                    Layout.fillWidth: true
+                    provider: root.backlight
+                }
+                Label {
+                    objectName: "brightnessUnavailable"
+                    Layout.fillWidth: true
+                    visible: !brightness.available
+                    color: ShellTheme.onSurfaceMuted
+                    text: root.backlight?.errorText || qsTr("Brightness controls require a supported display backlight.")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
                 }
             }
 

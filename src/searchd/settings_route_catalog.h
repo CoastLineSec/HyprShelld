@@ -13,7 +13,7 @@ namespace HyprShelld::Searchd {
 
 inline constexpr qsizetype maximumSettingsRouteCatalogEntries = 96;
 inline constexpr qsizetype maximumSettingsRouteQueryCodeUnits = 256;
-inline constexpr qsizetype maximumSettingsRouteResults = 64;
+inline constexpr qsizetype maximumSettingsRouteResults = maximumSettingsRouteCatalogEntries;
 inline constexpr qsizetype maximumSettingsRouteIdCodeUnits = 96;
 inline constexpr qsizetype maximumSettingsRouteAnchorIdCodeUnits = 64;
 inline constexpr qsizetype maximumSettingsRouteTitleCodeUnits = 96;
@@ -56,19 +56,26 @@ enum class SettingsRouteDestination : std::uint8_t {
   Bluetooth,
   ScreenSharing,
   Authentication,
+  Home,
+  Services,
 };
 
 // Anchors are closed navigation states, not arbitrary scroll identifiers.
 // The UI integration must switch over this enum and reject unknown values.
 enum class SettingsRouteAnchor : std::uint8_t {
   None,
+  BarWidgets,
+  BarTray,
   NetworkIp,
   NetworkFirewall,
   NetworkTraffic,
   NetworkVpn,
   NetworkHotspot,
+  NetworkCredentials,
+  LockNotificationPrivacy,
   ComponentsMaps,
   ComponentsFiles,
+  ComponentsWeather,
   SearchdExperience,
   SearchdOpenFullLauncher,
   SearchdOpenSearchBar,
@@ -79,9 +86,12 @@ enum class SettingsRouteAnchor : std::uint8_t {
   AppearanceAnimations,
   AppearanceColors,
   AppearanceNightLight,
+  AppearanceTypography,
   InputGlobal,
   InputDevices,
   InputGestures,
+  InputLayouts,
+  DisplayBrightness,
   WindowsDwindle,
   WindowsMaster,
   WindowsScrolling,
@@ -105,6 +115,7 @@ enum class SettingsRouteAnchor : std::uint8_t {
   CatalogWindowsMaster,
   CatalogWindowsScrolling,
   CatalogWindowsGroup,
+  CatalogWindowsLayers,
   CatalogShortcuts,
   CatalogShortcutsBinds,
   CatalogSystem,
@@ -134,10 +145,10 @@ enum class SettingsRouteQueryStatus : std::uint8_t {
 
 enum class SettingsRouteMatchClass : std::uint8_t {
   ExactTitle,
+  KeywordExact,
   TitlePrefix,
   TitleWordPrefix,
   TitleSubstring,
-  KeywordExact,
   KeywordPrefix,
   KeywordSubstring,
   SubtitleWordPrefix,
@@ -165,6 +176,7 @@ struct SettingsRouteEntry final {
   QStringList keywords;
   SettingsRouteDestination destination = SettingsRouteDestination::Bar;
   SettingsRouteAnchor anchor = SettingsRouteAnchor::None;
+  QString hyprlandModule;
 
   friend bool operator==(const SettingsRouteEntry &,
                          const SettingsRouteEntry &) = default;

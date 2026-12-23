@@ -1,4 +1,5 @@
 #include "settings_route_intent.h"
+#include "settings_search.h"
 #include "contact_accounts_client.h"
 #include "network_credentials.h"
 #include "files/file_preferences.h"
@@ -44,8 +45,10 @@ int main(int argc, char *argv[])
     HyprShelld::Settings::NetworkCredentials networkCredentials;
     HyprShelld::FilePreferences filePreferences;
     HyprShelld::SharePins sharePins;
+    HyprShelld::Settings::SettingsSearch settingsSearch;
     QQmlApplicationEngine engine;
     QVariantMap initial{{QStringLiteral("contactAccounts"), QVariant::fromValue(&contacts)}};
+    initial.insert(QStringLiteral("settingsSearch"), QVariant::fromValue(&settingsSearch));
     initial.insert(QStringLiteral("filePreferences"), QVariant::fromValue(&filePreferences));
     initial.insert(QStringLiteral("sharePins"), QVariant::fromValue(&sharePins));
     initial.insert(QStringLiteral("networkCredentials"), QVariant::fromValue(&networkCredentials));

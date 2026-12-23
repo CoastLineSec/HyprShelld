@@ -729,7 +729,7 @@ private slots:
     require(settingsQuery, QStringLiteral("independently of other providers"));
     require(settingsQuery, QStringLiteral("blank for a deterministic browse"));
     require(settingsQuery, QStringLiteral("at most 256 UTF-16 code units"));
-    require(settingsQuery, QStringLiteral("limit is 1 through 64"));
+    require(settingsQuery, QStringLiteral("limit is 1 through 96"));
     require(settingsQuery,
             QStringLiteral("bound to the caller and request ID"));
     require(settingsQuery, QStringLiteral("expires"));

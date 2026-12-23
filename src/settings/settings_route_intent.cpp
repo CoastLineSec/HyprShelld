@@ -14,6 +14,10 @@ namespace {
 destinationToken(const Searchd::SettingsRouteDestination destination) {
   using Destination = Searchd::SettingsRouteDestination;
   switch (destination) {
+  case Destination::Home:
+    return QStringLiteral("home");
+  case Destination::Services:
+    return QStringLiteral("services");
   case Destination::Authentication:
     return QStringLiteral("authentication");
   case Destination::ScreenSharing:
@@ -82,6 +86,24 @@ anchorToken(const Searchd::SettingsRouteAnchor anchor) {
   switch (anchor) {
   case Anchor::None:
     return QString{};
+  case Anchor::LockNotificationPrivacy:
+    return QStringLiteral("notification-privacy");
+  case Anchor::NetworkCredentials:
+    return QStringLiteral("credentials");
+  case Anchor::ComponentsWeather:
+    return QStringLiteral("weather");
+  case Anchor::BarWidgets:
+    return QStringLiteral("widgets");
+  case Anchor::BarTray:
+    return QStringLiteral("tray");
+  case Anchor::AppearanceTypography:
+    return QStringLiteral("typography");
+  case Anchor::DisplayBrightness:
+    return QStringLiteral("brightness");
+  case Anchor::InputLayouts:
+    return QStringLiteral("layouts");
+  case Anchor::CatalogWindowsLayers:
+    return QStringLiteral("catalog-windows-layers");
   case Anchor::NetworkIp:
     return QStringLiteral("ip");
   case Anchor::NetworkFirewall:

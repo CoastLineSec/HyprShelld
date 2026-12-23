@@ -14,7 +14,6 @@ SettingsScrollView {
     required property var catalog
     required property bool hibernateSupported
     required property var powerProfiles
-    required property var backlight
     required property var chargeLimits
     required property var warningPreferences
     required property bool writable
@@ -36,6 +35,7 @@ SettingsScrollView {
             && (item.key !== "showHibernate" || root.hibernateSupported))
     readonly property bool canEdit: writable && !busy && !!order && !order.protectedLayout && matched
 
+    signal brightnessRequested()
     signal instanceRequested(string id)
     signal enableRequested(string digest, bool value)
     signal addRequested(string digest)
@@ -182,9 +182,12 @@ SettingsScrollView {
             font.pixelSize: SettingsMetrics.titleSize
             font.weight: SettingsMetrics.titleWeight
         }
-        BrightnessControl {
-            Layout.fillWidth: true
-            provider: root.backlight
+        ShellButton {
+            objectName: "powerDisplayBrightness"
+            text: qsTr("Display brightness…")
+            icon.name: "display-brightness"
+            Accessible.description: qsTr("Open Displays to adjust the built-in backlight.")
+            onClicked: root.brightnessRequested()
         }
         PowerProfileSelector {
             Layout.fillWidth: true

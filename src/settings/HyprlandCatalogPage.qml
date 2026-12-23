@@ -256,6 +256,15 @@ Page {
         return patch;
     }
 
+    function revealResults() {
+        const viewport = optionsScroll.contentItem as Flickable;
+        if (viewport && visible) {
+            viewport.cancelFlick();
+            viewport.contentY = viewport.originY;
+            optionsScroll.forceActiveFocus(Qt.ShortcutFocusReason);
+        }
+    }
+
     function moduleCount(moduleId) {
         return root.categoryOptions.filter(option => option.module === moduleId).length;
     }
@@ -296,6 +305,7 @@ Page {
     onAllOptionsChanged: root.synchronizeProjection(false)
     onCategoryIdChanged: {
         root.selectedModule = "";
+        root.tierFilter = "all";
         root.searchText = "";
         root.synchronizeProjection(false);
     }
@@ -497,6 +507,7 @@ Page {
         }
 
         SettingsScrollView {
+            id: optionsScroll
             Layout.fillWidth: true
             Layout.fillHeight: true
             contentWidth: availableWidth

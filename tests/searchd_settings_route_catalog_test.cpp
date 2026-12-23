@@ -105,6 +105,16 @@ private slots:
         QStringLiteral("settings.hyprland.input-devices|"),
         QStringLiteral("settings.hyprland.environment|"),
         QStringLiteral("settings.hyprland.permissions|"),
+        QStringLiteral("settings.home|"),
+        QStringLiteral("settings.services|"),
+        QStringLiteral("settings.lock-login.notification-privacy|notification-privacy"),
+        QStringLiteral("settings.network.credentials|credentials"),
+        QStringLiteral("settings.components.weather|weather"),
+        QStringLiteral("settings.bar.widgets|widgets"),
+        QStringLiteral("settings.bar.tray|tray"),
+        QStringLiteral("settings.input.layouts|layouts"),
+        QStringLiteral("settings.displays.brightness|brightness"),
+        QStringLiteral("settings.appearance.typography|typography"),
         QStringLiteral("settings.searchd.experience|experience"),
         QStringLiteral(
             "settings.searchd.open-full-launcher|open-full-launcher"),
@@ -154,6 +164,8 @@ private slots:
                        "catalog-windows-scrolling"),
         QStringLiteral("settings.hyprland.catalog.windows.group|"
                        "catalog-windows-group"),
+        QStringLiteral("settings.hyprland.catalog.windows.layers|"
+                       "catalog-windows-layers"),
         QStringLiteral("settings.hyprland.catalog.shortcuts|catalog-shortcuts"),
         QStringLiteral("settings.hyprland.catalog.shortcuts.binds|"
                        "catalog-shortcuts-binds"),
@@ -177,7 +189,7 @@ private slots:
                        "catalog-session-ecosystem"),
     };
     QCOMPARE(routeManifest(catalog), expected);
-    QCOMPARE(catalog.entries().size(), 83);
+    QCOMPARE(catalog.entries().size(), 94);
 
     QSet<QString> ids;
     for (const auto &entry : catalog.entries()) {
@@ -357,13 +369,13 @@ private slots:
     QCOMPARE(result.matches.first().route.routeId,
              QStringLiteral("settings.searchd.open-full-launcher"));
     QCOMPARE(result.matches.first().matchClass,
-             SettingsRouteMatchClass::ExactTitle);
+             SettingsRouteMatchClass::KeywordExact);
 
     result = catalog.query(QStringLiteral("open search bar"), 10);
     QCOMPARE(result.matches.first().route.routeId,
              QStringLiteral("settings.searchd.open-search-bar"));
     QCOMPARE(result.matches.first().matchClass,
-             SettingsRouteMatchClass::ExactTitle);
+             SettingsRouteMatchClass::KeywordExact);
 
     for (const auto *keyword : {"polkit", "hyprpolkitagent", "authentication agent", "password prompt"}) {
       result = catalog.query(QString::fromLatin1(keyword), 10);
@@ -378,7 +390,7 @@ private slots:
     }
 
     for (const auto *keyword : {"charging threshold", "battery warnings", "power saver",
-                                "battery health", "design capacity", "cycle count", "display brightness", "backlight"}) {
+                                "battery health", "design capacity", "cycle count"}) {
       result = catalog.query(QString::fromLatin1(keyword), 10);
       QVERIFY2(!result.matches.isEmpty(), keyword);
       QCOMPARE(result.matches.first().route.routeId, QStringLiteral("settings.power"));
@@ -456,8 +468,7 @@ private slots:
 
     result = catalog.query({}, maximumSettingsRouteResults);
     QCOMPARE(result.status, SettingsRouteQueryStatus::Ready);
-    QCOMPARE(result.matches.size(), std::min(catalog.entries().size(), maximumSettingsRouteResults));
-    QCOMPARE(resultIds(result), catalogIds(catalog).first(maximumSettingsRouteResults));
+    QCOMPARE(resultIds(result), catalogIds(catalog));
 
     QCOMPARE(catalog.query(QStringLiteral("bar"), 0).status,
              SettingsRouteQueryStatus::InvalidLimit);
@@ -521,12 +532,85 @@ private slots:
     QVERIFY(account.has_value());
     QCOMPARE(account->destination, SettingsRouteDestination::OnlineAccounts);
     QCOMPARE(account->anchor, SettingsRouteAnchor::None);
-    for (const auto *keyword : {"nextcloud", "keyring", "reconnect", "credentials"}) {
+    for (const auto *keyword : {"nextcloud", "keyring", "reconnect", "sign in"}) {
       const auto result = catalog.query(QString::fromLatin1(keyword), 10);
       QVERIFY(!result.matches.isEmpty());
       QCOMPARE(result.matches.first().route.routeId, QStringLiteral("settings.online-accounts"));
     }
     QVERIFY(!catalog.exactRoute(QStringLiteral("settings.online-accounts.calendar")).has_value());
+  }
+
+  void findsEveryPublicNameAndIdentifier() {
+    const auto &catalog = SettingsRouteCatalog::builtIn();
+    for (const auto &entry : catalog.entries()) {
+      for (const auto &term : {entry.title, entry.routeId}) {
+        const auto result = catalog.query(term);
+        QVERIFY2(!result.matches.isEmpty(), qPrintable(term));
+        QCOMPARE(result.matches.first().route.routeId, entry.routeId);
+      }
+    }
+  }
+
+  void findsCommonTasksWithoutIncidentalMatches() {
+    const auto &catalog = SettingsRouteCatalog::builtIn();
+    const auto expect = [&catalog](const char *id,
+                                   std::initializer_list<const char *> terms) {
+      for (const auto *term : terms) {
+        const auto rows = catalog.query(QString::fromLatin1(term)).matches;
+        QVERIFY2(!rows.isEmpty(), term);
+        QCOMPARE(rows.first().route.routeId, QString::fromLatin1(id));
+      }
+    };
+    expect("settings.network.credentials",
+           {"saved credentials", "credential", "credentials", "passwords"});
+    expect("settings.components.files", {"SMB", "NAS"});
+    expect("settings.online-accounts", {"Fastmail", "iCloud", "Google", "Nextcloud",
+                                       "Gmail", "email", "account", "calendar"});
+    expect("settings.input.layouts",
+           {"keyboard layout", "keyboard layouts", "keyboard", "num lock"});
+    expect("settings.appearance.night-light", {"night light"});
+    expect("settings.dock", {"pin", "dock", "autohide", "auto hide"});
+    expect("settings.components.weather", {"weather"});
+    expect("settings.components.maps", {"maps", "default maps", "location"});
+    expect("settings.power", {"battery"});
+    expect("settings.authentication", {"fingerprint"});
+    expect("settings.lock-login", {"login"});
+    expect("settings.lock-login.notification-privacy",
+           {"lock screen notifications", "hide notifications", "notification privacy"});
+    expect("settings.bar.tray", {"tray"});
+    expect("settings.bar.widgets", {"scratch pad", "widgets", "weather widget"});
+    expect("settings.time", {"clock", "date", "time"});
+    expect("settings.appearance.typography", {"font", "text size", "accessibility"});
+    expect("settings.appearance", {"dark mode"});
+    expect("settings.displays", {"resolution", "scaling", "display scaling", "monitor"});
+    expect("settings.displays.brightness", {"brightness", "display brightness", "backlight"});
+    expect("settings.network", {"wifi", "ssh"});
+    expect("settings.bluetooth", {"Bluetooth"});
+    expect("settings.input.gestures", {"touchpad", "gesture"});
+    expect("settings.input.global", {"mouse"});
+    expect("settings.appearance.animations", {"animations"});
+    expect("settings.windows", {"fullscreen"});
+    expect("settings.wallpaper", {"wallpaper"});
+    expect("settings.rules", {"rules"});
+    expect("settings.hyprland.permissions", {"app permissions"});
+    expect("settings.audio", {"microphone"});
+    expect("settings.searchd", {"launcher", "searchd"});
+    expect("settings.screen-sharing", {"screen recording", "video call", "screenshot"});
+    expect("settings.services", {"restart shell", "services"});
+    expect("settings.components", {"plugins"});
+    expect("settings.bindings.shortcuts", {"keybinds"});
+    expect("settings.appearance.visuals", {"gaps"});
+    expect("settings.appearance.colors", {"contrast"});
+    expect("settings.network.vpn", {"VPN"});
+    expect("settings.hyprland.catalog.windows.layers", {"layers.layers_hog_keyboard_focus"});
+    expect("settings.hyprland.catalog.appearance.decoration",
+           {"decoration.blur.glass", "hyprland.decoration.blur.glass.refraction",
+            "decoration:blur:glass:refraction"});
+    expect("settings.hyprland.catalog.input.defaults",
+           {"input_capture.capture_modifiers", "input-capture:capture_modifiers",
+            "hyprland.input-capture.capture_modifiers"});
+    for (const auto *term : {"NAS", "SMB", "tray", "maps"})
+      QCOMPARE(catalog.query(QString::fromLatin1(term)).matches.size(), 1);
   }
 
   void honorsCancellationWithoutPublishingPartialRows() {

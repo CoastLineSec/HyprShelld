@@ -3,6 +3,7 @@
 #include "config/search_settings.h"
 #include "search1_interface.h"
 #include "searchd/search1_dbus_types.h"
+#include "searchd/settings_route_catalog.h"
 
 #include <QChar>
 #include <QDBusError>
@@ -31,7 +32,7 @@ constexpr int queryDebounceMilliseconds = 60;
 constexpr uint compactApplicationLimit = 12;
 constexpr uint compactFilesystemLimit = 12;
 constexpr uint fullFilesystemLimit = 64;
-constexpr uint fullSettingsLimit = 64;
+constexpr uint fullSettingsLimit = Searchd::maximumSettingsRouteResults;
 constexpr qsizetype maximumQueryCodeUnits = 256;
 constexpr qsizetype maximumNormalizedQueryScalars = 64;
 constexpr qsizetype maximumResultIdCodeUnits = 128;

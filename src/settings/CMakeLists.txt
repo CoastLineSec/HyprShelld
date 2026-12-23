@@ -3,6 +3,8 @@ qt_add_library(
     STATIC
         settings_route_intent.cpp
         settings_route_intent.h
+        settings_search.cpp
+        settings_search.h
 )
 
 target_include_directories(
@@ -34,6 +36,7 @@ qt_add_qml_module(
     URI HyprShelld.Settings
     QML_FILES
         Main.qml
+        SettingsHomePage.qml
         SettingsDialog.qml
         SettingsScrollView.qml
         SettingsSearchField.qml

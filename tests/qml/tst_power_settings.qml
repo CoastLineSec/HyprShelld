@@ -38,7 +38,6 @@ TestCase {
             order: WidgetOrder.describe(snapshot, catalog)
             hibernateSupported: false
             powerProfiles: PowerProfilesFixture {}
-            backlight: BacklightFixture {}
             chargeLimits: QtObject {
                 property var batteries: []
                 property var batteryHealth: []
@@ -62,6 +61,15 @@ TestCase {
             errorText: ""
         }
     }
+    Component {
+        id: displaysPage
+        Settings.DisplaysPage {
+            width: testCase.width
+            height: testCase.height
+            backlight: BacklightFixture {}
+        }
+    }
+    SignalSpy { id: brightnessLink; signalName: "brightnessRequested" }
     SignalSpy { id: write; signalName: "saveRequested" }
     SignalSpy { id: enable; signalName: "enableRequested" }
     SignalSpy { id: add; signalName: "addRequested" }
@@ -70,14 +78,30 @@ TestCase {
         enable.clear();
         add.clear();
     }
-    function test_brightnessIndependentOfWidgetAndConfigService() {
+    function test_powerLinksToDisplaysWithoutChangingTheWidget() {
         const view = createTemporaryObject(page, this, {order: null, writable: false});
+        write.target = view;
+        brightnessLink.target = view;
+        const link = findChild(view, "powerDisplayBrightness");
+        verify(link.enabled);
+        link.click();
+        compare(brightnessLink.count, 1);
+        compare(write.count, 0);
+    }
+
+    function test_brightnessIndependentOfWidgetAndConfigService() {
+        const view = createTemporaryObject(displaysPage, this);
         const slider = findChild(view, "displayBrightnessSlider");
+        const unavailable = findChild(view, "brightnessUnavailable");
+        verify(unavailable.visible);
+        view.revealBrightness();
+        compare(view.backlight.requests.length, 0);
         const provider = view.backlight;
         verify(!slider.visible);
         provider.percent = 0;
         provider.available = true;
         verify(slider.visible && slider.enabled);
+        verify(!unavailable.visible);
         compare(slider.Accessible.description, "0%");
         // Accessibility value edits take the same route as pointer and keyboard.
         slider.value = 25;

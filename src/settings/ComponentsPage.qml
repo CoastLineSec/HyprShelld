@@ -14,9 +14,24 @@ Page {
     signal filesRequested()
     signal weatherRequested()
 
+    function applicationSection() {
+        return categoriesRepeater.itemAt(categories.findIndex(item => item.type === "shell-application"));
+    }
+
     function revealMaps() {
-        const section = categoriesRepeater.itemAt(categories.findIndex(item => item.type === "shell-application"));
-        section?.mapSection?.item?.focusProvider();
+        const card = root.applicationSection()?.mapSection?.item;
+        if (!card || !root.visible)
+            return;
+        componentsScroll.revealTarget(card);
+        card.focusProvider();
+    }
+
+    function revealWeather() {
+        componentsScroll.revealTarget(root.applicationSection()?.weatherButton);
+    }
+
+    function revealFiles() {
+        componentsScroll.revealTarget(root.applicationSection()?.filesButton);
     }
 
     property bool managerAvailable: false
@@ -468,6 +483,7 @@ Page {
     }
 
     SettingsScrollView {
+        id: componentsScroll
         objectName: "componentsScrollView"
         anchors.fill: parent
         contentWidth: availableWidth
@@ -711,6 +727,8 @@ Page {
                 ColumnLayout {
                     required property var modelData
                     property alias mapSection: mapLoader
+                    property alias filesButton: filesLink
+                    property alias weatherButton: weatherLink
 
                     Layout.fillWidth: true
                     spacing: 10
@@ -729,6 +747,7 @@ Page {
                     }
 
                     ShellButton {
+                        id: filesLink
                         visible: parent.modelData.type === "shell-application"
                         objectName: parent.modelData.type === "shell-application" ? "filesSettingsButton" : ""
                         text: qsTr("Files settings…")
@@ -736,6 +755,7 @@ Page {
                     }
 
                     ShellButton {
+                        id: weatherLink
                         visible: parent.modelData.type === "shell-application"
                         objectName: visible ? "weatherSettingsButton" : ""
                         text: qsTr("Weather settings…")

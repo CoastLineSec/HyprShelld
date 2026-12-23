@@ -86,6 +86,7 @@ TestCase {
             {tag: "time", destination: "time", page: "time"},
             {tag: "lock-login", destination: "lock-login", page: "lock-login"},
             {tag: "online-accounts", destination: "online-accounts", page: "online-accounts"},
+            {tag: "home", destination: "home", page: "home"},
             {tag: "searchd", destination: "searchd", page: "launcher"},
             {tag: "appearance", destination: "appearance", page: "appearance"},
             {tag: "wallpaper", destination: "wallpaper", page: "wallpaper"},
@@ -195,6 +196,48 @@ TestCase {
     function test_anchoredDestinations(data) {
         const application = createRoute(data.destination, data.anchor);
         verifyRoute(application, data);
+    }
+
+    function test_keyboardSearchAndFreshOptionFilters() {
+        const application = createTemporaryObject(mainComponent, this, {
+            visible: true,
+            settingsSearch: {query: text => [
+                {title: "Dock", subtitle: "Layout", destination: "dock", anchor: ""},
+                {title: "Blur", subtitle: "Visuals", destination: "hyprland-catalog",
+                    anchor: "catalog-appearance-decoration", optionKey: "hyprland.decoration.blur.variant"}
+            ]}
+        });
+        verify(application);
+        application.requestActivate();
+        tryCompare(application, "active", true);
+        const field = findChild(application, "settingsFinder");
+        const list = findChild(application, "settingsResults");
+        const catalog = findChild(application, "hyprlandCatalogPage");
+        catalog.tierFilter = "expert";
+        catalog.searchText = "stale";
+        keyClick(Qt.Key_F, Qt.ControlModifier);
+        tryCompare(field, "activeFocus", true);
+        keyClick(Qt.Key_B);
+        tryCompare(list, "count", 2);
+        keyClick(Qt.Key_Escape);
+        compare(field.text, "");
+        keyClick(Qt.Key_B);
+        tryCompare(list, "currentIndex", 0);
+        keyClick(Qt.Key_Down);
+        compare(list.currentIndex, 1);
+        keyClick(Qt.Key_Return);
+        tryCompare(application, "hyprlandSection", "catalog");
+        compare(catalog.searchText, "hyprland.decoration.blur.variant");
+        compare(catalog.tierFilter, "all");
+        compare(catalog.selectedModule, "decoration");
+        compare(field.text, "");
+        verify(application.openSettingsRoute("hyprland-catalog", "catalog-windows-layers"));
+        compare(catalog.selectedModule, "layers");
+        compare(catalog.searchText, "");
+        compare(application.openSettingsRoute("network", "credentials"), true);
+        compare(application.networkSection, "credentials");
+        compare(application.openSettingsRoute("network", ""), true);
+        compare(application.networkSection, "");
     }
 
     function test_rejectsUnknownCombinationsWithoutNavigation() {

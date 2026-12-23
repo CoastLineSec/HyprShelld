@@ -8752,6 +8752,33 @@ TestCase {
         compare(preview.barHeight, 64);
     }
 
+    function test_shortBarPageRevealsWidgetsAndTrayBelowPreview() {
+        const page = createTemporaryObject(pageComponent, this.Window.window.contentItem, {
+            width: 480,
+            height: 360
+        });
+        verify(page !== null);
+        const preview = findChild(page, "barPreview");
+        const viewport = findChild(page, "barOptionsScrollView").contentItem;
+        waitForRendering(page);
+        tryVerify(() => preview.visible && preview.height > 0
+            && preview.height < preview.implicitHeight && viewport.height >= 44);
+
+        for (const [reveal, name] of [
+            [page.revealWidgets, "barWidgetOrderCard"],
+            [page.revealTray, "systemTraySettings"]
+        ]) {
+            viewport.contentY = 0;
+            reveal();
+            const card = findChild(page, name);
+            tryVerify(() => {
+                const y = card.mapToItem(viewport, 0, 0).y;
+                return y >= 0 && y + Math.min(card.height, 44) <= viewport.height;
+            });
+            verify(preview.visible && preview.height > 0);
+        }
+    }
+
     function test_minimumSizeCanReachWorkspaceReset() {
         // Main's 620-pixel minimum width leaves 423 pixels for this page
         // after the fixed sidebar and separator.
@@ -25376,8 +25403,8 @@ TestCase {
         );
         verify(navigation !== null);
         verify(navigationLabel !== null);
-        compare(navigation.Accessible.name, "Searchd settings");
-        compare(navigationLabel.text, "Searchd");
+        compare(navigation.Accessible.name, "Search & launcher settings");
+        compare(navigationLabel.text, "Search & launcher");
         application.currentPage = "launcher";
         const launcher = application.launcherSettingsPage;
         const barCard = findChild(application, "sharedBorderSettingsCard");

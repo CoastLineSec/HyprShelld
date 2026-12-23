@@ -342,7 +342,7 @@
       Searches Searchd's build-checked authored Settings route catalog on its
       independent bounded worker pool without blocking the D-Bus thread. query
       may be blank for a deterministic browse or contain at most 256 UTF-16
-      code units; limit is 1 through 64. A caller may cancel the asynchronous
+      code units; limit is 1 through 96. A caller may cancel the asynchronous
       request with CancelQuery. At most four Settings requests per caller and
       eight globally may be pending independently of other providers. Each row is
       (opaqueResultId, title, subtitle, themedIconName, matchClass,

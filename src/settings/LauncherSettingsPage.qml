@@ -220,6 +220,13 @@ Page {
             applicationResultsEnabled, webResultsEnabled, webEngine);
     }
 
+    function revealAction(anchor) {
+        if (anchor === "open-full-launcher")
+            pageScroll.revealTarget(fullLauncherButton);
+        else if (anchor === "open-search-bar")
+            pageScroll.revealTarget(searchBarButton);
+    }
+
     function selectSection(section) {
         if (!["experience", "applications", "files", "web"]
                 .includes(section)) {
@@ -596,7 +603,7 @@ Page {
 
                     Label {
                         objectName: "searchdPageTitle"
-                        text: qsTr("Searchd")
+                        text: qsTr("Search & launcher")
                         color: ShellTheme.onBackground
                         font.pixelSize: SettingsMetrics.titleSize
                         font.weight: SettingsMetrics.titleWeight
@@ -1357,6 +1364,7 @@ Page {
                             rowSpacing: 8
 
                             ShellButton {
+                                id: fullLauncherButton
                                 objectName: "openSearchdFullLauncherButton"
                                 Layout.fillWidth: true
                                 text: root.surfaceOpenBusy
@@ -1372,6 +1380,7 @@ Page {
                             }
 
                             ShellButton {
+                                id: searchBarButton
                                 objectName: "openSearchdSearchBarButton"
                                 Layout.fillWidth: true
                                 text: root.surfaceOpenBusy

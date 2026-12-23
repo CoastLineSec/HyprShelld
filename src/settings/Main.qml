@@ -8,6 +8,7 @@ import HyprShelld.UI
 
 ApplicationWindow {
     id: root
+    property var settingsSearch: null
     readonly property bool supportsHyprland057: CompositorClient.allOptionsAvailable
         && CompositorClient.allOptions.some(option => option.id === "hyprland.decoration.blur.variant")
     property var contactAccounts: null
@@ -297,6 +298,10 @@ ApplicationWindow {
             category = "windows";
             module = "scrolling";
             break;
+        case "catalog-windows-layers":
+            category = "windows";
+            module = "layers";
+            break;
         case "catalog-windows-group":
             category = "windows";
             module = "group";
@@ -352,6 +357,9 @@ ApplicationWindow {
 
         root.hyprlandCategory = category;
         hyprlandCatalogPage.selectedModule = module;
+        hyprlandCatalogPage.tierFilter = "all";
+        hyprlandCatalogPage.searchText = "";
+        Qt.callLater(hyprlandCatalogPage.revealResults);
         root.hyprlandSection = "catalog";
         root.currentPage = "hyprland";
         return true;
@@ -359,13 +367,22 @@ ApplicationWindow {
 
     function openSettingsRoute(destination, anchor) {
         switch (destination) {
+        case "services":
+            if (anchor) return false;
+            desktopServicesDialog.open();
+            return true;
+        case "home":
+            if (anchor) return false;
+            root.currentPage = "home";
+            return true;
         case "online-accounts":
             if (anchor.length !== 0) return false;
             root.currentPage = "online-accounts";
             return true;
         case "lock-login":
-            if (anchor.length !== 0) return false;
+            if (anchor && anchor !== "notification-privacy") return false;
             root.currentPage = "lock-login";
+            if (anchor) Qt.callLater(lockLoginPage.revealNotificationPrivacy);
             return true;
         case "time":
             if (anchor.length !== 0)
@@ -373,7 +390,7 @@ ApplicationWindow {
             root.currentPage = "time";
             return true;
         case "network":
-            if (!["", "ip", "firewall", "traffic", "vpn", "hotspot"].includes(anchor)) return false;
+            if (!["", "ip", "firewall", "traffic", "vpn", "hotspot", "credentials"].includes(anchor)) return false;
             root.networkSection = anchor;
             root.currentPage = "network";
             return true;
@@ -389,9 +406,11 @@ ApplicationWindow {
             root.currentPage = destination;
             return true;
         case "bar":
-            if (anchor.length !== 0)
+            if (!["", "widgets", "tray"].includes(anchor))
                 return false;
             root.currentPage = "bar";
+            if (anchor === "widgets") Qt.callLater(barPage.revealWidgets);
+            if (anchor === "tray") Qt.callLater(barPage.revealTray);
             return true;
         case "searchd": {
             let section = "";
@@ -420,16 +439,22 @@ ApplicationWindow {
             if (section.length > 0 && !launcherPage.selectSection(section))
                 return false;
             root.currentPage = "launcher";
+            if (anchor === "open-search-bar" || anchor === "open-full-launcher")
+                Qt.callLater(launcherPage.revealAction, anchor);
             return true;
         }
         case "appearance":
-            if (!["", "visuals", "animations", "colors", "night-light"].includes(anchor))
+            if (!["", "visuals", "animations", "colors", "night-light", "typography"].includes(anchor))
                 return false;
             if (anchor === "colors") {
                 root.currentPage = "colors";
                 return true;
             }
             root.currentPage = "appearance";
+            if (anchor === "typography") {
+                Qt.callLater(appearancePage.revealTypography);
+                return true;
+            }
             if (anchor === "night-light") {
                 appearancePage.revealNightLight();
                 return true;
@@ -446,6 +471,12 @@ ApplicationWindow {
             root.currentPage = "wallpaper";
             return true;
         case "input":
+            if (anchor === "layouts") {
+                inputPage.inputTabIndex = 0;
+                root.currentPage = "input";
+                keyboardLayouts.open();
+                return true;
+            }
             if (!["", "global", "devices", "gestures"].includes(anchor))
                 return false;
             if (anchor.length > 0)
@@ -453,9 +484,10 @@ ApplicationWindow {
             root.currentPage = "input";
             return true;
         case "displays":
-            if (anchor.length !== 0)
+            if (anchor && anchor !== "brightness")
                 return false;
             root.currentPage = "displays";
+            if (anchor) Qt.callLater(displaysPage.revealBrightness);
             return true;
         case "windows":
             if (!["", "dwindle", "master", "scrolling"].includes(anchor))
@@ -499,11 +531,13 @@ ApplicationWindow {
                 root.currentPage = "files";
                 return true;
             }
-            if (anchor && anchor !== "maps")
+            if (anchor && anchor !== "maps" && anchor !== "weather")
                 return false;
             root.currentPage = "components";
             if (anchor === "maps")
                 Qt.callLater(componentsPage.revealMaps);
+            if (anchor === "weather")
+                Qt.callLater(componentsPage.revealWeather);
             return true;
         case "hyprland-overview":
             if (anchor.length !== 0)
@@ -534,6 +568,32 @@ ApplicationWindow {
         default:
             return false;
         }
+    }
+
+    function focusSearch() {
+        settingsFinder.forceActiveFocus(Qt.ShortcutFocusReason);
+        settingsFinder.selectAll();
+    }
+
+    function chooseResult(index) {
+        const result = searchResults.model[index];
+        if (!result || !root.openSettingsRoute(result.destination, result.anchor))
+            return false;
+        if (result.optionKey)
+            hyprlandCatalogPage.searchText = result.optionKey;
+        settingsFinder.clear();
+        root.revealCurrentPage();
+        const entry = root.navigationItem(root.currentPage);
+        if (entry && entry.visible)
+            entry.forceActiveFocus(Qt.ShortcutFocusReason);
+        return true;
+    }
+
+    Shortcut {
+        sequences: [StandardKey.Find]
+        enabled: !root.activeFocusItem || root.activeFocusItem === settingsFinder
+            || typeof root.activeFocusItem.insert !== "function"
+        onActivated: root.focusSearch()
     }
 
     function displaysCompositorError(operation) {
@@ -951,17 +1011,89 @@ ApplicationWindow {
                     }
                 }
 
-                Label {
+                SettingsSearchField {
+                    id: settingsFinder
+
+                    objectName: "settingsFinder"
                     Layout.fillWidth: true
-                    Layout.leftMargin: ControlMetrics.precise ? 18 : 12
-                    text: qsTr("Desktop")
-                    color: root.palette.placeholderText
-                    font.pixelSize: 12
-                    font.weight: Font.Medium
+                    Layout.minimumWidth: 0
+                    placeholderText: qsTr("Search settings")
+                    Accessible.name: placeholderText
+                    maximumLength: 160
+                    Keys.onDownPressed: event => {
+                        event.accepted = !inputMethodComposing && searchResults.count > 0;
+                        if (event.accepted) searchResults.incrementCurrentIndex();
+                    }
+                    Keys.onUpPressed: event => {
+                        event.accepted = !inputMethodComposing && searchResults.count > 0;
+                        if (event.accepted) searchResults.decrementCurrentIndex();
+                    }
+                    onAccepted: root.chooseResult(searchResults.currentIndex)
+                }
+
+                ListView {
+                    id: searchResults
+
+                    objectName: "settingsResults"
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.minimumWidth: 0
+                    clip: true
+                    visible: settingsFinder.text.trim().length > 0
+                    model: visible && root.settingsSearch
+                        ? root.settingsSearch.query(settingsFinder.text, CompositorClient.allOptions) : []
+                    onModelChanged: currentIndex = count ? 0 : -1
+                    keyNavigationWraps: true
+                    ScrollBar.vertical: ScrollBar {}
+                    Keys.onEscapePressed: settingsFinder.clearQuery()
+                    Keys.onReturnPressed: root.chooseResult(currentIndex)
+                    delegate: SettingsNavigationItem {
+                        id: resultEntry
+
+                        required property var modelData
+                        required property int index
+                        width: searchResults.width - searchResults.ScrollBar.vertical.implicitWidth
+                        height: 60
+                        checked: ListView.isCurrentItem
+                        Accessible.name: modelData.title
+                        Accessible.description: modelData.subtitle
+                        onClicked: root.chooseResult(index)
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 600
+                        ToolTip.text: modelData.title + "\n" + modelData.subtitle
+                        contentItem: ColumnLayout {
+                            spacing: 2
+                            Label {
+                                Layout.fillWidth: true
+                                text: resultEntry.modelData.title
+                                textFormat: Text.PlainText
+                                elide: Text.ElideRight
+                                color: resultEntry.ink
+                                font.weight: Font.Medium
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                text: resultEntry.modelData.subtitle
+                                textFormat: Text.PlainText
+                                color: resultEntry.detail
+                                font.pixelSize: 12
+                                elide: Text.ElideRight
+                            }
+                        }
+                    }
+                    Label {
+                        visible: !searchResults.count
+                        width: parent.width
+                        text: qsTr("No matching settings. Try a shorter name or a Hyprland key.")
+                        wrapMode: Text.Wrap
+                        color: ShellTheme.onSurfaceMuted
+                        padding: 10
+                    }
                 }
 
                 SettingsScrollView {
                     id: sidebarNavigationScroll
+                    visible: !searchResults.visible
 
                     objectName: "sidebarNavigationScroll"
                     Layout.fillWidth: true
@@ -1253,7 +1385,7 @@ ApplicationWindow {
 
                             objectName: "launcherNavigationItem"
                             checked: root.currentPage === "launcher"
-                            Accessible.name: qsTr("Searchd settings")
+                            Accessible.name: qsTr("Search & launcher settings")
                             Accessible.description: root.launcherDraftNavigationState === "conflict" ? qsTr("Searchd Favorites has a preserved draft that conflicts with a newer saved list.") : root.launcherDraftNavigationState === "dirty" ? qsTr("Searchd Favorites has unsaved changes.") : ""
 
                             onClicked: root.currentPage = "launcher"
@@ -1296,7 +1428,7 @@ ApplicationWindow {
                                     Layout.fillWidth: true
                                     Layout.minimumWidth: 0
                                     objectName: "searchdNavigationLabel"
-                                    text: qsTr("Searchd")
+                                    text: qsTr("Search & launcher")
                                     color: launcherNavigationItem.ink
                                     font.pixelSize: 14
                                     font.weight: launcherNavigationItem.checked ? Font.DemiBold : Font.Normal
@@ -2194,7 +2326,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 Layout.fillHeight: true
-                currentIndex: root.currentPage === "launcher" ? 1 : root.currentPage === "appearance" ? 2 : root.currentPage === "input" ? 3 : root.currentPage === "displays" ? 4 : root.currentPage === "windows" ? 5 : root.currentPage === "workspaces" ? 6 : root.currentPage === "keyboard-shortcuts" ? 7 : root.currentPage === "rules" ? 8 : root.currentPage === "advanced" ? 9 : root.currentPage === "components" ? 10 : root.currentPage === "hyprland" ? 11 : root.currentPage === "wallpaper" ? 12 : root.currentPage === "colors" ? 13 : root.currentPage === "time" ? 14 : root.currentPage === "lock-login" ? 15 : root.currentPage === "online-accounts" ? 16 : (root.currentPage === "dock" || root.currentPage === "frame") ? 17 : root.currentPage === "notifications" ? 18 : root.currentPage === "audio" ? 19 : root.currentPage === "network" ? 20 : root.currentPage === "power" ? 21 : root.currentPage === "bluetooth" ? 22 : root.currentPage === "screen-sharing" ? 23 : root.currentPage === "authentication" ? 24 : root.currentPage === "files" ? 25 : 0
+                currentIndex: root.currentPage === "launcher" ? 1 : root.currentPage === "appearance" ? 2 : root.currentPage === "input" ? 3 : root.currentPage === "displays" ? 4 : root.currentPage === "windows" ? 5 : root.currentPage === "workspaces" ? 6 : root.currentPage === "keyboard-shortcuts" ? 7 : root.currentPage === "rules" ? 8 : root.currentPage === "advanced" ? 9 : root.currentPage === "components" ? 10 : root.currentPage === "hyprland" ? 11 : root.currentPage === "wallpaper" ? 12 : root.currentPage === "colors" ? 13 : root.currentPage === "time" ? 14 : root.currentPage === "lock-login" ? 15 : root.currentPage === "online-accounts" ? 16 : (root.currentPage === "dock" || root.currentPage === "frame") ? 17 : root.currentPage === "notifications" ? 18 : root.currentPage === "audio" ? 19 : root.currentPage === "network" ? 20 : root.currentPage === "power" ? 21 : root.currentPage === "bluetooth" ? 22 : root.currentPage === "screen-sharing" ? 23 : root.currentPage === "authentication" ? 24 : root.currentPage === "files" ? 25 : root.currentPage === "home" ? 26 : 0
 
                 BarSettingsPage {
                     id: barPage
@@ -2728,6 +2860,7 @@ ApplicationWindow {
 
                 DisplaysPage {
                     id: displaysPage
+                    backlight: Backlight { active: root.visible && root.currentPage === "displays" }
 
                     objectName: "displaysPage"
                     serviceAvailable: CompositorClient.available && CompositorClient.displayDiscoveryAvailable
@@ -3541,7 +3674,7 @@ ApplicationWindow {
                     sourceComponent: PowerSettingsPage {
                         PowerActions { id: powerCapabilities; active: true }
                         powerProfiles: PowerProfiles { active: true }
-                        backlight: Backlight { active: true }
+                        onBrightnessRequested: root.openSettingsRoute("displays", "brightness")
                         chargeLimits: ChargeLimits { active: true }
                         warningPreferences: ConfigClient
                         hibernateSupported: powerCapabilities.hibernateSupported
@@ -3589,6 +3722,11 @@ ApplicationWindow {
                         pins: root.sharePins
                         onBackRequested: root.currentPage = "components"
                     }
+                }
+                SettingsHomePage {
+                    bar: barPage
+                    onNavigate: (destination, anchor) => root.openSettingsRoute(destination, anchor)
+                    onSearchRequested: root.focusSearch()
                 }
             }
         }

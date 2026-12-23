@@ -42,6 +42,16 @@ These open Settings; they do not open a launcher, sample a color, or apply a
 wallpaper. In Searchd's Full launcher, choose the **Settings** category to find
 a destination by name.
 
+## Search for a setting
+
+Press **Ctrl+F** outside a text editor, or use the sidebar search box.
+Use the arrow keys to select a result, **Enter** to open it and **Escape**
+to clear the search. Try `autohide`, `saved credentials`, `keyboard layout`
+or a full key such as `decoration.blur.variant`. A direct option link clears
+old level and module filters and keeps the current draft. Search uses local
+labels and option descriptions. It does not search the contents of accounts,
+passwords, network names or preferences.
+
 ## Find the right page
 
 The left sidebar stays available while the selected page's cards scroll.

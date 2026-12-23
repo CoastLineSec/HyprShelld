@@ -88,9 +88,9 @@ direction and preserves existing assignments, including disabled or remapped
 shortcuts. The new bindings take effect at the next normal sign-in.
 
 `XF86MonBrightnessUp` and `XF86MonBrightnessDown` use the same panel as
-**Settings → Power**. Each press requests about five percentage points, or one
-hardware step on panels with few levels. Brightness Down stops at the lowest
-nonzero level. The shortcuts work on the unlocked desktop, including with the
+**Settings → Displays & sound → Displays**. Each press requests about five
+percentage points, or one hardware step on panels with few levels.
+Brightness Down stops at the lowest nonzero level. The shortcuts work on the unlocked desktop, including with the
 Power widget disabled.
 
 If your laptop changes brightness itself, HyprShelld checks for a matching

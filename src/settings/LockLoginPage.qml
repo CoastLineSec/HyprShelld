@@ -49,6 +49,10 @@ Page {
     objectName: "lockLoginPage"
     background: Rectangle { color: ShellTheme.canvas }
 
+    function revealNotificationPrivacy() {
+        options.revealTarget(privacySwitch);
+    }
+
     function copy(value) { return JSON.parse(JSON.stringify(value)); }
     function load() {
         if (!supported) return;

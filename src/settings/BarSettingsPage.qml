@@ -239,6 +239,18 @@ Page {
         root.resetSharedBorderRequested();
     }
 
+    function revealPlacement() {
+        barOptionsScrollView.revealTarget(standaloneBarPlacement.pickerControl);
+    }
+
+    function revealWidgets() {
+        barOptionsScrollView.revealTarget(widgetOrderCard);
+    }
+
+    function revealTray() {
+        barOptionsScrollView.revealTarget(traySettings);
+    }
+
     function revealSharedBorderSettings() {
         const flickable = barOptionsScrollView.contentItem as Flickable;
         if (!flickable)
@@ -517,8 +529,11 @@ Page {
                     widgetOrder: root.widgetOrder
                     trayPreferences: traySettings.previewPreferences
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 286
-                    Layout.minimumHeight: 286
+                    // Preserve the live preview while leaving room for a
+                    // setting when the navigation header reduces page height.
+                    Layout.preferredHeight: Math.min(implicitHeight, Math.max(112,
+                        root.height - 194 - (previewInteractions.visible ? 46 : 0)))
+                    Layout.minimumHeight: Layout.preferredHeight
                     barHeight: heightControl.previewValue
                     standaloneBarVisibilityMode: root.coreServiceAvailable && root.barVisibilitySupported
                         ? root.standaloneBarVisibilityMode : "always"
@@ -889,6 +904,7 @@ Page {
                             onOutputRequested: output => root.standaloneBarOutputRequested(output)
                         }
                         PlacementChoice {
+                            id: standaloneBarPlacement
                             Layout.fillWidth: true
                             title: qsTr("Standalone bar edge")
                             pickerName: "standaloneBarEdgePicker"
@@ -932,6 +948,7 @@ Page {
                 }
 
                 BarWidgetOrderCard {
+                    id: widgetOrderCard
                     Layout.fillWidth: true
                     order: root.widgetOrder
                     onConfigureTimeRequested: instanceId => clockEditor.edit(instanceId)
@@ -949,12 +966,7 @@ Page {
                         deviceEditor.factory = factory;
                         deviceEditor.edit(instanceId);
                     }
-                    onConfigureTrayRequested: {
-                        const viewport = barOptionsScrollView.contentItem as Flickable;
-                        if (viewport)
-                            viewport.contentY = Math.max(0, Math.min(traySettings.y - 12, viewport.contentHeight - viewport.height));
-                        traySettings.forceActiveFocus(Qt.TabFocusReason);
-                    }
+                    onConfigureTrayRequested: root.revealTray()
                     writable: root.componentWritable && !root.componentBusy
                     onDuplicateWidgetRequested: instanceId => {
                         const next = WidgetOrder.duplicateWidget(root.widgetSnapshot, root.widgetOrder, instanceId,

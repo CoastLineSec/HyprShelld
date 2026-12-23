@@ -782,7 +782,7 @@ private slots:
     QTest::newRow("query-large-limit")
         << QStringLiteral("QuerySettings")
         << QVariantList{QStringLiteral("large-limit"), QStringLiteral("bar"),
-                        65U};
+                        97U};
     QTest::newRow("activate-empty-request")
         << QStringLiteral("ActivateSettingsResult")
         << QVariantList{QString{}, QStringLiteral("opaque")};

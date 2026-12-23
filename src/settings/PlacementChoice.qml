@@ -19,6 +19,7 @@ ColumnLayout {
     property var labels: ({"top": qsTr("Top"), "bottom": qsTr("Bottom"),
         "left": qsTr("Left"), "right": qsTr("Right")})
     property var conflicts: ({})
+    readonly property alias pickerControl: picker
     property string errorText: ""
     property string description: ""
     signal valueRequested(string value)
