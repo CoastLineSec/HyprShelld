@@ -15,12 +15,20 @@ class Calculation final : public QObject
     Q_PROPERTY(bool approximate READ approximate NOTIFY changed)
     Q_PROPERTY(bool evaluated READ evaluated NOTIFY changed)
     Q_PROPERTY(QString decimalPoint READ decimalPoint CONSTANT)
+    Q_PROPERTY(bool degrees READ degrees WRITE setDegrees NOTIFY preferencesChanged)
+    Q_PROPERTY(int precision READ precision WRITE setPrecision NOTIFY preferencesChanged)
+    Q_PROPERTY(QString preferenceError READ preferenceError NOTIFY preferencesChanged)
     Q_PROPERTY(QString memory READ memory NOTIFY changed)
     Q_PROPERTY(QVariantList history READ history NOTIFY historyChanged)
     Q_PROPERTY(bool rememberHistory READ rememberHistory NOTIFY historyChanged)
     Q_PROPERTY(QString historyError READ historyError NOTIFY historyChanged)
 public:
     explicit Calculation(const QString &directory = {}, QObject *parent = nullptr);
+    bool degrees() const { return degrees_; }
+    int precision() const { return precision_; }
+    QString preferenceError() const { return preferenceError_; }
+    void setDegrees(bool value) { setOptions(value, precision_); }
+    void setPrecision(int value) { setOptions(degrees_, value); }
     QString memory() const { return memory_; }
     QVariantList history() const { return history_; }
     bool rememberHistory() const { return remember_; }
@@ -44,12 +52,19 @@ public:
     Q_INVOKABLE void clear();
 
 signals:
+    void preferencesChanged();
     void historyChanged();
     void expressionChanged();
     void changed();
 
 private:
     void refresh(bool commit);
+    void setOptions(bool degrees, int precision);
+    void loadOptions();
+    bool degrees_ = true;
+    int precision_ = 16;
+    bool optionsUnreadable_ = false;
+    QString preferenceError_;
     bool loadHistory();
     bool saveHistory(const QVariantList &entries);
     bool replaceHistory(const QVariantList &entries);

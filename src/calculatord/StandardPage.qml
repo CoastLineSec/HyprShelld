@@ -10,12 +10,14 @@ FocusScope {
     objectName: "calculatorPage"
 
     required property var calculator
+    property bool scientific: false
     property string inputError: ""
     readonly property string problem: inputError || calculator.error
     readonly property bool canCopy: !problem && !!calculator.result
     readonly property bool continuing: calculator.evaluated && !entry.selectedText
         && entry.cursorPosition === entry.length
-    readonly property int gap: Math.min(ControlMetrics.panelGap, height < 490 ? 6 : 9)
+    readonly property int gap: Math.min(ControlMetrics.panelGap,
+        scientific ? (compact ? 4 : 6) : (height < 490 ? 6 : 9))
     readonly property bool compact: width < 380 || height < 490
     focus: true
 
@@ -53,9 +55,9 @@ FocusScope {
 
     function put(value) {
         if (continuing) {
-            const next = /^[+\-−×*÷/^%]/.test(value);
+            const next = /^[+\-−×*÷/^%!]/.test(value);
             let result = calculator.result;
-            if (value === "^" && result.startsWith("-"))
+            if ((value === "^" || value === "!") && result.startsWith("-"))
                 result = "(" + result + ")";
             replace(0, entry.length, next ? result + value : value);
         } else {
@@ -102,21 +104,22 @@ FocusScope {
 
     // Transform the selection or the last operand, preserving the rest of the expression.
     function operandStart(prefix) {
-        const text = prefix.replace(/%+$/, "");
+        const text = prefix.replace(/(?:\s*[%!])+$/, "");
         if (text.endsWith(")")) {
             let depth = 1;
             for (let i = text.length - 2; i >= 0; --i) {
                 if (text[i] === ")")
                     ++depth;
                 else if (text[i] === "(" && --depth === 0)
-                    return text.slice(0, i).replace(/[a-z]+$/i, "").length;
+                    return text.slice(0, i).replace(/[a-z√∛]+\s*$/i, "").length;
             }
         }
-        return text.replace(/[\d.,]+(?:[Ee][+\-−]?\d+)?$/, "").length;
+        return text.replace(/(?:[\d.,]+(?:e[+\-−]?\d+)?|pi|π|e)$/i, "").length;
     }
 
     function applyUnary(operation) {
-        const end = entry.selectionEnd;
+        const end = continuing || entry.selectedText ? entry.selectionEnd
+            : entry.text.slice(0, entry.selectionEnd).replace(/\s+$/, "").length;
         const start = continuing ? 0 : entry.selectedText ? entry.selectionStart
             : operandStart(entry.text.slice(0, end));
         const operand = continuing ? calculator.result : entry.text.slice(start, end);
@@ -127,9 +130,19 @@ FocusScope {
                 replace(start, end, "-");
             return;
         }
-        const prefix = operation === "sqrt" ? "sqrt(" : operation === "inverse" ? "1/("
-            : operation === "sign" ? "-(" : "(";
-        const value = prefix + operand + (operation === "square" ? ")^2" : ")");
+        let prefix = operation + "(";
+        let suffix = ")";
+        if (operation === "inverse") {
+            const nested = start > 0 || end < entry.length;
+            prefix = nested ? "(1/(" : "1/(";
+            suffix = nested ? "))" : ")";
+        } else if (operation === "sign") {
+            prefix = "-(";
+        } else if (operation === "square" || operation === "factorial") {
+            prefix = "(";
+            suffix = operation === "square" ? ")^2" : ")!";
+        }
+        const value = prefix + operand + suffix;
         replace(start, end, value, operand ? value.length : prefix.length);
     }
 
@@ -148,7 +161,7 @@ FocusScope {
             put(calculator.decimalPoint);
         else if (event.text === "*" || event.text === "/")
             put(event.text === "*" ? "×" : "÷");
-        else if (event.text && (continuing || !entry.activeFocus) && /^[0-9+\-−×÷^%()a-z]$/i.test(event.text))
+        else if (event.text && (continuing || !entry.activeFocus) && /^[0-9+\-−×÷^%!()a-zπ√∛]$/i.test(event.text))
             put(event.text);
         else
             return false;
@@ -289,6 +302,66 @@ FocusScope {
                     onClicked: {
                         if (page.calculator.memoryCommand(modelData.action) && recall)
                             page.edit();
+                    }
+                }
+            }
+        }
+
+        GridLayout {
+            visible: page.scientific
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.minimumHeight: 60 + page.gap
+            Layout.preferredHeight: 76
+            LayoutMirroring.enabled: false
+            LayoutMirroring.childrenInherit: true
+            columns: 7
+            rowSpacing: page.gap
+            columnSpacing: page.gap
+            uniformCellWidths: true
+            uniformCellHeights: true
+
+            PadKey {
+                name: "Angle"
+                text: page.calculator.degrees ? "DEG" : "RAD"
+                description: page.calculator.degrees ? qsTr("Degrees · Switch to radians")
+                    : qsTr("Radians · Switch to degrees")
+                operatorKey: true
+                font.pixelSize: page.compact ? 13 : 15
+                perform: () => {
+                    page.calculator.degrees = !page.calculator.degrees;
+                    page.edit();
+                }
+            }
+            Repeater {
+                model: [
+                    {key: "sin", description: qsTr("Sine")},
+                    {key: "cos", description: qsTr("Cosine")},
+                    {key: "tan", description: qsTr("Tangent")},
+                    {key: "asin", description: qsTr("Inverse sine")},
+                    {key: "acos", description: qsTr("Inverse cosine")},
+                    {key: "atan", description: qsTr("Inverse tangent")},
+                    {key: "pi", label: "π", description: qsTr("Pi")},
+                    {key: "e", description: qsTr("Euler’s number")},
+                    {key: "abs", description: qsTr("Absolute value")},
+                    {key: "ln", description: qsTr("Natural logarithm")},
+                    {key: "log", description: qsTr("Base 10 logarithm")},
+                    {key: "exp", description: qsTr("Exponential")},
+                    {key: "factorial", label: "n!", description: qsTr("Factorial")}
+                ]
+                delegate: PadKey {
+                    required property var modelData
+                    name: "Function_" + modelData.key
+                    text: modelData.label || modelData.key
+                    description: modelData.description
+                    font.pixelSize: page.compact ? 14 : 16
+                    perform: () => {
+                        if (modelData.key === "e" || modelData.key === "pi")
+                            page.put(text);
+                        else if (modelData.key === "factorial" && !entry.selectedText)
+                            page.put("!");
+                        else
+                            page.applyUnary(modelData.key);
                     }
                 }
             }

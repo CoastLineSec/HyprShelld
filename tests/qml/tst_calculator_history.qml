@@ -124,6 +124,19 @@ TestCase {
         compare(win.model.clipboard, "0.3333333333333333");
     }
 
+    function test_historyContext() {
+        const win = open({width: 328, height: 438});
+        verify(!item(win, "Context0").visible);
+        win.model.history = [
+            {expression: "cos(0)", result: "1", approximate: false, degrees: true, precision: 16},
+            {expression: "asin (1)", result: "1.570796327", approximate: true, degrees: false, precision: 10}
+        ];
+        tryCompare(item(win, "Context0"), "text", "DEG");
+        compare(item(win, "Context1").text, "RAD · 10 digits");
+        mouseClick(item(win, "Edit1"));
+        compare(win.model.expression, "asin (1)");
+    }
+
     function test_keyboard() {
         const win = open();
         const list = item(win, "List");

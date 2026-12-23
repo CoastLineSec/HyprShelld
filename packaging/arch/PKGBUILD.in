@@ -9,7 +9,7 @@ pkgdesc='Hyprland desktop shell (development snapshot)'
 arch=('x86_64')
 url='https://github.com/CoastLineSec/HyprShelld'
 depends=(
-  'gweather-locations' 'gcc-libs' 'glibc' 'qt6-base>=6.8' 'qt6-declarative>=6.8' 'qt6-wayland>=6.8' 'qt6-webengine' 'qt6-multimedia' 'gmp' 'mpfr' 'wayland' 'libxml2>=2.14'
+  'gweather-locations' 'gcc-libs' 'glibc' 'qt6-base>=6.8' 'qt6-declarative>=6.8' 'qt6-wayland>=6.8' 'qt6-webengine' 'qt6-multimedia' 'gmp' 'mpfr>=4.2' 'wayland' 'libxml2>=2.14'
   'quickshell=0.3.2' 'dbus' 'systemd' 'systemd-libs>=257' 'bubblewrap' 'libseccomp'
   'double-conversion' 'libzip' 'sqlite' 'syntax-highlighting' 'pcre2>=10.47' 'enchant>=2' 'poppler>=26.08' 'libcups>=2.4' 'md4c>=0.5' 'exiv2>=0.28'
   'taglib>=2.0' 'attr>=2.5' 'libxkbcommon' 'xkeyboard-config' 're2' 'glib2>=2.80' 'libnl'

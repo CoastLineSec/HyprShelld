@@ -226,7 +226,7 @@ class ArchPackageContract(unittest.TestCase):
             self.assertNotIn(f"'{dependency}:", optional)
         for dependency in ("hunspell", "pipewire-pulse", "wireplumber"):
             self.assertIn(f"'{dependency}'", checks)
-        for dependency in ("tzdata", "polkit", "libpulse", "gmp", "mpfr"):
+        for dependency in ("tzdata", "polkit", "libpulse", "gmp", "mpfr>=4.2"):
             self.assertIn(f"'{dependency}'", recipe.split("depends=(", 1)[1].split(")", 1)[0])
         self.assertIn("'enchant>=2'", runtime)
         self.assertIn("'hyprpolkitagent>=0.2.0'", runtime)

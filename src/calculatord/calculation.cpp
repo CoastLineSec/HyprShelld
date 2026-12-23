@@ -12,12 +12,20 @@ namespace HyprShelld::Calculator {
 namespace {
 constexpr int historyLimit = 100;
 constexpr int fileLimit = 512 * 1024;
+constexpr auto preferences = "preferences.json";
+bool validPrecision(int digits) { return digits == 10 || digits == 16 || digits == 34; }
+bool singleLine(const QString &text)
+{
+    return text.isValidUtf16() && !text.contains(u'\r') && !text.contains(u'\n') &&
+           !text.contains(QChar::LineSeparator) && !text.contains(QChar::ParagraphSeparator);
+}
 constexpr auto fileName = "history.json";
 } // namespace
 
 Calculation::Calculation(const QString &directory, QObject *parent)
     : QObject(parent), directory_(directory), decimal_(QLocale().decimalPoint() == "," ? "," : ".")
 {
+    loadOptions();
     if (!loadHistory()) {
         unreadable_ = true;
         historyError_ = tr("Saved history is unreadable. New calculations will stay in this session. Check "
@@ -25,8 +33,48 @@ Calculation::Calculation(const QString &directory, QObject *parent)
     }
 }
 
+void Calculation::loadOptions()
+{
+    if (directory_.isEmpty())
+        return;
+    QJsonObject data;
+    if (PrivateState::read(directory_, preferences, data)) {
+        if (data.isEmpty())
+            return;
+        if (data.value("version").toInt() == 1 && data.value("degrees").isBool() &&
+            validPrecision(data.value("precision").toInt())) {
+            degrees_ = data.value("degrees").toBool();
+            precision_ = data.value("precision").toInt();
+            return;
+        }
+    }
+    optionsUnreadable_ = true;
+    preferenceError_ = tr("Could not read preferences. Changes apply to this session only.");
+}
+
+void Calculation::setOptions(bool degrees, int precision)
+{
+    if (!validPrecision(precision) || (degrees == degrees_ && precision == precision_))
+        return;
+    degrees_ = degrees;
+    precision_ = precision;
+    if (!directory_.isEmpty() && !optionsUnreadable_) {
+        const QJsonObject data{{"version", 1}, {"degrees", degrees_}, {"precision", precision_}};
+        preferenceError_ = PrivateState::write(directory_, preferences, data)
+                               ? QString{}
+                               : tr("Could not save preferences. Changes apply to this session only.");
+    }
+    refresh(evaluated_);
+    emit preferencesChanged();
+}
+
 void Calculation::setExpression(const QString &expression)
 {
+    if (!singleLine(expression)) {
+        error_ = tr("Enter a single line of text.");
+        emit changed();
+        return;
+    }
     if (expression.size() > 1024) {
         error_ = tr("An expression can contain up to 1,024 characters.");
         emit changed();
@@ -44,7 +92,7 @@ void Calculation::refresh(bool commit)
     QString source = expression_.trimmed();
     if (decimal_ == ",")
         source.replace(u',', u'.');
-    const auto answer = source.isEmpty() ? Result{} : evaluate(source, 16);
+    const auto answer = source.isEmpty() ? Result{} : evaluate(source, precision_, degrees_);
     result_ = answer.value;
     if (decimal_ == ",")
         result_.replace(u'.', u',');
@@ -128,12 +176,15 @@ bool Calculation::loadHistory()
         const auto row = item.toObject();
         auto expression = row.value("expression").toString();
         auto result = row.value("result").toString();
-        if (expression.isEmpty() || expression.size() > 1024 || !expression.isValidUtf16() ||
-            expression.contains(u'\n') || expression.contains(u'\r') || result.size() > 64 ||
-            !number.match(result).hasMatch() || !row.value("approximate").isBool())
+        const int digits = row.contains("precision") ? row.value("precision").toInt() : 16;
+        if (!validPrecision(digits) || (row.contains("degrees") && !row.value("degrees").isBool()) ||
+            expression.isEmpty() || expression.size() > 1024 || !singleLine(expression) ||
+            result.size() > 64 || !number.match(result).hasMatch() || !row.value("approximate").isBool())
             return false;
         loaded.append(QVariantMap{{"expression", expression.replace(".", decimal_)},
                                   {"result", result.replace(".", decimal_)},
+                                  {"precision", digits},
+                                  {"degrees", row.value("degrees").toBool(true)},
                                   {"approximate", row.value("approximate").toBool()}});
     }
     history_ = loaded;
@@ -184,12 +235,18 @@ bool Calculation::setRememberHistory(bool enabled)
 
 void Calculation::record()
 {
-    const QVariantMap row{{"expression", expression_}, {"result", result_}, {"approximate", approximate_}};
-    if (!history_.isEmpty() && history_.first().toMap() == row)
+    const QVariantMap row{{"expression", expression_},
+                          {"result", result_},
+                          {"approximate", approximate_},
+                          {"precision", precision_},
+                          {"degrees", degrees_}};
+    if (history_.isEmpty() || history_.first().toMap() != row) {
+        history_.prepend(row);
+        if (history_.size() > historyLimit)
+            history_.removeLast();
+    } else if (!remember_ || historyError_.isEmpty()) {
         return;
-    history_.prepend(row);
-    if (history_.size() > historyLimit)
-        history_.removeLast();
+    }
     if (remember_)
         saveHistory(history_);
     emit historyChanged();
@@ -219,7 +276,10 @@ bool Calculation::restoreEntry(int index, bool useResult)
 {
     if (index < 0 || index >= history_.size())
         return false;
-    setExpression(history_.at(index).toMap().value(useResult ? "result" : "expression").toString());
+    const auto row = history_.at(index).toMap();
+    if (!useResult)
+        setOptions(row.value("degrees").toBool(), row.value("precision").toInt());
+    setExpression(row.value(useResult ? "result" : "expression").toString());
     return true;
 }
 

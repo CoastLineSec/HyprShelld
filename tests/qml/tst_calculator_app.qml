@@ -30,6 +30,7 @@ TestCase {
                 property string error: ""
                 property string clipboard: ""
                 property string memory: ""
+                property bool degrees: true
                 property string lastCommand: ""
                 function memoryCommand(action) {
                     lastCommand = action;
@@ -153,6 +154,15 @@ TestCase {
         win.model.expression = "1.25e-3";
         mouseClick(item(win, "Inverse"));
         compare(win.model.expression, "1/(1.25e-3)");
+        win.model.expression = "8÷2";
+        mouseClick(item(win, "Inverse"));
+        compare(win.model.expression, "8÷(1/(2))");
+        win.model.expression = "8 + 4 ";
+        mouseClick(item(win, "Root"));
+        compare(win.model.expression, "8 + sqrt(4) ");
+        win.model.expression = "8+√(4)";
+        mouseClick(item(win, "Sign"));
+        compare(win.model.expression, "8+-(√(4))");
         mouseClick(item(win, "Clear"));
         mouseClick(item(win, "Root"));
         mouseClick(item(win, "9"));
@@ -163,6 +173,46 @@ TestCase {
         keyClick(Qt.Key_Period, Qt.KeypadModifier);
         mouseClick(item(win, "7"));
         compare(win.model.expression, "2,7");
+    }
+
+    function test_scientificKeys() {
+        const win = open();
+        const angle = item(win, "Angle");
+        verify(!angle.visible);
+        win.page.scientific = true;
+        waitForRendering(win.page, 100);
+        verify(angle.visible);
+        compare(angle.text, "DEG");
+        for (const suffix of ["Function_sin", "3", "0"])
+            mouseClick(item(win, suffix));
+        compare(win.model.expression, "sin(30)");
+        mouseClick(angle);
+        verify(!win.model.degrees);
+        compare(angle.text, "RAD");
+        compare(win.model.expression, "sin(30)");
+        mouseClick(angle);
+        verify(win.model.degrees);
+        for (const op of ["sin", "cos", "tan", "asin", "acos", "atan", "ln", "log", "exp", "abs"]) {
+            win.model.expression = "6+pi";
+            mouseClick(item(win, "Function_" + op));
+            compare(win.model.expression, "6+" + op + "(pi)");
+        }
+        for (const suffix of ["Clear", "Function_pi", "Function_cos", "Plus", "Function_e", "Function_ln"])
+            mouseClick(item(win, suffix));
+        compare(win.model.expression, "cos(π)+ln(e)");
+        win.model.expression = "2+3";
+        mouseClick(item(win, "Equals"));
+        mouseClick(item(win, "Function_factorial"));
+        compare(win.model.expression, "5!");
+        mouseClick(item(win, "Function_log"));
+        compare(win.model.expression, "log(5!)");
+        win.model.expression = "2+3";
+        item(win, "Expression").selectAll();
+        mouseClick(item(win, "Function_factorial"));
+        compare(win.model.expression, "(2+3)!");
+        win.page.scientific = false;
+        verify(!angle.visible);
+        compare(win.model.expression, "(2+3)!");
     }
 
     function test_pasteGuardsAndCopy() {
@@ -227,13 +277,19 @@ TestCase {
     }
 
     function test_styles_data() {
-        return ["fluid", "structured", "precise", "simple"].map(tag => ({tag}));
+        const cases = [];
+        for (const style of ["fluid", "structured", "precise", "simple"]) {
+            cases.push({tag: style, style, scientific: false});
+            cases.push({tag: style + "-scientific", style, scientific: true});
+        }
+        return cases;
     }
     function test_styles(data) {
         ControlMetrics.active = true;
-        ShellTheme.appearanceProvider = {controlStyle: data.tag, appearanceMode: "light",
+        ShellTheme.appearanceProvider = {controlStyle: data.style, appearanceMode: "light",
             appearanceAutomationSource: "desktop", scheduledAppearanceMode: ""};
         const win = open({width: 328, height: 438});
+        win.page.scientific = data.scientific;
         win.model.expression = "1/7";
         win.model.approximate = true;
         win.model.result = "-1.428571428571428571428571428571429e-4096";
@@ -241,12 +297,17 @@ TestCase {
             win.width = width;
             win.height = height;
             waitForRendering(win.page, 100);
-            for (const id of ["Expression", "Copy", "Result", "Memory_recall", "Memory_subtract", "Clear", "Erase", "Divide", "0", "Equals"]) {
+            const keys = ["Expression", "Copy", "Result", "Memory_recall", "Memory_subtract", "Clear", "Erase", "Divide", "0", "Equals"];
+            if (data.scientific)
+                keys.push("Angle", "Function_atan", "Function_acos", "Function_pi", "Function_factorial");
+            for (const id of keys) {
                 const child = item(win, id);
                 const pos = child.mapToItem(win.page, 0, 0);
                 verify(pos.x >= 0 && pos.x + child.width <= width + 1, id + " width");
                 verify(pos.y >= 0 && pos.y + child.height <= height + 1, id + " height");
-                verify(child.width > 30 && child.height >= 30, id + " size");
+                verify(child.width > 30 && child.height >= 30, id + " size " + child.width + "×" + child.height);
+                if (id.startsWith("Function_") || id === "Angle")
+                    verify(child.width > child.contentItem.implicitWidth, id + " label");
             }
             const result = item(win, "Result");
             verify(!result.truncated);

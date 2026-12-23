@@ -7,7 +7,7 @@
 #include <mpfr.h>
 
 #include <algorithm>
-#include <utility>
+#include <optional>
 
 namespace HyprShelld::Calculator {
 namespace {
@@ -98,10 +98,6 @@ Result display(const mpq_class &number, int precision, bool approximate)
 
 mpq_class integerPower(const mpq_class &base, const mpq_class &exponent)
 {
-    if (exponent.get_den() != 1)
-        fail("Enter a whole number for the exponent.");
-    if (exponent < -maxExponent || exponent > maxExponent)
-        fail("Use an exponent between −4096 and 4096.");
     if (base == 0 && exponent <= 0)
         fail("Zero needs a positive exponent.");
     const auto power = static_cast<unsigned long>(std::abs(exponent.get_num().get_si()));
@@ -120,22 +116,166 @@ mpq_class integerPower(const mpq_class &base, const mpq_class &exponent)
     return result;
 }
 
-mpq_class squareRoot(const mpq_class &value, bool &approximate)
+// Work well beyond the largest display precision, then return to the exact
+// rational path so subsequent arithmetic has no extra rounding steps.
+class Real
 {
-    if (value < 0)
-        fail("A square root needs a nonnegative number.");
-    if (mpz_perfect_square_p(value.get_num_mpz_t()) && mpz_perfect_square_p(value.get_den_mpz_t()))
-        return {sqrt(value.get_num()), sqrt(value.get_den())};
+public:
+    explicit Real(mpfr_prec_t bits = 256) { mpfr_init2(value, bits); }
+    ~Real() { mpfr_clear(value); }
+    Real(const Real &) = delete;
+    Real &operator=(const Real &) = delete;
 
-    mpfr_t root;
-    mpfr_init2(root, 256);
-    mpfr_set_q(root, value.get_mpq_t(), MPFR_RNDN);
-    mpfr_sqrt(root, root, MPFR_RNDN);
-    mpq_class result;
-    mpfr_get_q(result.get_mpq_t(), root);
-    mpfr_clear(root);
+    mpq_class fraction() const
+    {
+        if (!mpfr_number_p(value))
+            tooLarge();
+        // An exponential result can have an enormous binary exponent even
+        // though its mantissa fits. Check before allocating an mpq denominator.
+        if (!mpfr_zero_p(value) && std::abs(mpfr_get_exp(value)) > maxBits - 256)
+            tooLarge();
+        mpq_class result;
+        mpfr_get_q(result.get_mpq_t(), value);
+        return result;
+    }
+
+    mpfr_t value;
+};
+
+const mpq_class &pi()
+{
+    static const mpq_class value = [] {
+        Real number;
+        mpfr_const_pi(number.value, MPFR_RNDN);
+        return number.fraction();
+    }();
+    return value;
+}
+
+mpq_class factorial(const mpq_class &value)
+{
+    if (value.get_den() != 1 || value < 0 || value > 1000)
+        fail("Factorial needs a whole number between 0 and 1000.");
+    mpz_class answer;
+    mpz_fac_ui(answer.get_mpz_t(), value.get_num().get_ui());
+    return answer;
+}
+
+std::optional<mpq_class> exactRoot(const mpq_class &value, unsigned long degree)
+{
+    mpz_class numerator, denominator;
+    if (!mpz_root(numerator.get_mpz_t(), value.get_num_mpz_t(), degree) ||
+        !mpz_root(denominator.get_mpz_t(), value.get_den_mpz_t(), degree))
+        return std::nullopt;
+    return mpq_class(numerator, denominator);
+}
+
+mpq_class power(const mpq_class &base, const mpq_class &exponent, bool &approximate)
+{
+    if (exponent < -maxExponent || exponent > maxExponent)
+        fail("Use an exponent between −4096 and 4096.");
+    if (exponent.get_den() == 1) {
+        // Do not inflate an already rounded function result into a huge
+        // fraction for large integer powers such as e^1000.
+        const auto bits = std::max(mpz_sizeinbase(base.get_num_mpz_t(), 2),
+                                   mpz_sizeinbase(base.get_den_mpz_t(), 2));
+        if (!approximate || base == 0 || bits * std::abs(exponent.get_num().get_si()) < maxBits)
+            return integerPower(base, exponent);
+    } else if (base <= 0) {
+        fail("A fractional exponent needs a positive base.");
+    } else if (exponent.get_den() <= maxExponent && abs(exponent.get_num()) <= maxExponent) {
+        if (const auto root = exactRoot(base, exponent.get_den().get_ui()))
+            return integerPower(*root, exponent.get_num());
+    }
+    Real x, y;
+    mpfr_set_q(x.value, base.get_mpq_t(), MPFR_RNDN);
+    mpfr_set_q(y.value, exponent.get_mpq_t(), MPFR_RNDN);
+    mpfr_pow(x.value, x.value, y.value, MPFR_RNDN);
     approximate = true;
-    return result;
+    return x.fraction();
+}
+
+mpq_class trig(QStringView name, mpq_class angle, bool degrees, bool &approximate)
+{
+    // Use exact rational reduction for degrees and rational multiples of π.
+    // Converting π/2 through a floating-point tangent would miss its pole.
+    if (!degrees) {
+        const mpq_class turns = angle / pi();
+        if (turns.get_den() <= 360) {
+            degrees = true;
+            angle = turns * 180;
+        }
+    }
+    if (degrees) {
+        const mpz_class cycle = 360 * angle.get_den();
+        mpz_tdiv_r(angle.get_num_mpz_t(), angle.get_num_mpz_t(), cycle.get_mpz_t());
+        if (name == u"tan" && (abs(angle) == 90 || abs(angle) == 270))
+            fail("Tangent is undefined at this angle.");
+    }
+
+    // Keep integer bits in large radian arguments, and preserve tiny offsets
+    // from a quadrant when reducing degrees near a zero or pole.
+    const int numeratorBits = int(mpz_sizeinbase(angle.get_num_mpz_t(), 2));
+    const int denominatorBits = int(mpz_sizeinbase(angle.get_den_mpz_t(), 2));
+    Real input(256 + (degrees ? numeratorBits : std::max(0, numeratorBits - denominatorBits))), out;
+    const bool rounded = mpfr_set_q(input.value, angle.get_mpq_t(), MPFR_RNDN) != 0;
+    int status;
+    if (degrees) {
+        const auto fn = name == u"sin" ? mpfr_sinu : name == u"cos" ? mpfr_cosu : mpfr_tanu;
+        status = fn(out.value, input.value, 360, MPFR_RNDN);
+    } else {
+        const auto fn = name == u"sin" ? mpfr_sin : name == u"cos" ? mpfr_cos : mpfr_tan;
+        status = fn(out.value, input.value, MPFR_RNDN);
+    }
+    approximate |= rounded || status != 0;
+    return out.fraction();
+}
+
+mpq_class function(QStringView name, const mpq_class &value, bool degrees, bool &approximate)
+{
+    if (name == u"abs")
+        return abs(value);
+    if (name == u"sin" || name == u"cos" || name == u"tan")
+        return trig(name, value, degrees, approximate);
+
+    // A logarithm near 1 or an inverse function near its endpoint must
+    // preserve the distance from that endpoint when converting the input.
+    const bool nearUnit = abs(value) >= mpq_class(1, 2) && abs(value) <= 2;
+    Real input(256 + (nearUnit ? mpz_sizeinbase(value.get_den_mpz_t(), 2) : 0)), out;
+    const bool rounded = mpfr_set_q(input.value, value.get_mpq_t(), MPFR_RNDN) != 0;
+    int status;
+    if (name == u"sqrt" || name == u"cbrt") {
+        const bool square = name == u"sqrt";
+        if (square && value < 0)
+            fail("A square root needs a nonnegative number.");
+        if (const auto result = exactRoot(value, square ? 2 : 3))
+            return *result;
+        status = square ? mpfr_sqrt(out.value, input.value, MPFR_RNDN)
+                        : mpfr_cbrt(out.value, input.value, MPFR_RNDN);
+    } else if (name == u"log" || name == u"ln") {
+        if (value <= 0)
+            fail("A logarithm needs a positive number.");
+        status = name == u"log" ? mpfr_log10(out.value, input.value, MPFR_RNDN)
+                                : mpfr_log(out.value, input.value, MPFR_RNDN);
+    } else if (name == u"exp") {
+        if (abs(value) > 20000)
+            tooLarge();
+        status = mpfr_exp(out.value, input.value, MPFR_RNDN);
+    } else if (name == u"asin" || name == u"acos" || name == u"atan") {
+        if (name != u"atan" && abs(value) > 1)
+            fail("Inverse sine and cosine need a number between −1 and 1.");
+        if (degrees) {
+            const auto fn = name == u"asin" ? mpfr_asinu : name == u"acos" ? mpfr_acosu : mpfr_atanu;
+            status = fn(out.value, input.value, 360, MPFR_RNDN);
+        } else {
+            const auto fn = name == u"asin" ? mpfr_asin : name == u"acos" ? mpfr_acos : mpfr_atan;
+            status = fn(out.value, input.value, MPFR_RNDN);
+        }
+    } else {
+        fail("Unknown calculator function.");
+    }
+    approximate |= rounded || status != 0;
+    return out.fraction();
 }
 
 struct Term {
@@ -146,7 +286,7 @@ struct Term {
 class Parser
 {
 public:
-    explicit Parser(QStringView text) : text_(text) {}
+    Parser(QStringView text, bool degrees) : text_(text), degrees_(degrees) {}
 
     Result run(int precision)
     {
@@ -224,19 +364,36 @@ private:
 
     Term primary(int depth)
     {
-        const bool root = remaining().startsWith(u"sqrt") || text_.startsWith(u'√');
-        if (root)
-            text_.slice(text_.startsWith(u'√') ? 1 : 4);
+        QStringView name;
+        if (take(u'π')) {
+            name = u"pi";
+        } else if (take(u'√')) {
+            name = u"sqrt";
+        } else if (take(u'∛')) {
+            name = u"cbrt";
+        } else {
+            qsizetype i = 0;
+            while (i < text_.size() && text_[i] >= 'a' && text_[i] <= 'z')
+                ++i;
+            name = text_.first(i);
+            text_.slice(i);
+        }
+        if (name == u"pi") {
+            approximate_ = true;
+            return {pi()};
+        }
+        if (name == u"e")
+            return {function(u"exp", 1, degrees_, approximate_)};
         if (take('(')) {
             auto result = sum(depth + 1);
             if (!take(')'))
                 fail("Check the closing parenthesis.");
-            if (root)
-                return {squareRoot(result.value, approximate_)};
+            if (!name.isEmpty())
+                return {function(name, result.value, degrees_, approximate_)};
             return result;
         }
-        if (root)
-            fail("Put the number inside sqrt(…).");
+        if (!name.isEmpty())
+            fail("Put the function argument in parentheses.");
         return {number()};
     }
 
@@ -253,13 +410,15 @@ private:
             return result;
         }
         auto result = primary(depth);
+        if (take('!'))
+            result = {factorial(result.value)};
         if (take('%')) {
             result.value /= 100;
             result.percent = true;
             checkSize(result.value);
         }
         if (take('^'))
-            return {integerPower(result.value, unary(depth + 1).value)};
+            return {power(result.value, unary(depth + 1).value, approximate_)};
         return result;
     }
 
@@ -303,6 +462,7 @@ private:
     }
 
     QStringView text_;
+    bool degrees_;
     bool approximate_ = false;
 };
 
@@ -310,9 +470,8 @@ private:
 
 Result evaluate(const QString &expression, int precision, bool degrees)
 {
-    Q_UNUSED(degrees);
     try {
-        return Parser(expression).run(std::clamp(precision, 1, 50));
+        return Parser(expression, degrees).run(std::clamp(precision, 1, 50));
     } catch (const QString &message) {
         return {{}, message};
     }

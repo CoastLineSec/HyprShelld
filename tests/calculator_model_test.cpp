@@ -149,10 +149,83 @@ private slots:
         QCOMPARE(file.readAll(), "{broken");
     }
 
+    void scientificReplayAndPreferences()
+    {
+        QTemporaryDir directory;
+        {
+            Calculation model(directory.path());
+            QCOMPARE(model.precision(), 16);
+            QVERIFY(model.degrees());
+            model.setPrecision(34);
+            model.setExpression("1/3");
+            QCOMPARE(model.result(), "0." + QString(34, '3'));
+            model.setPrecision(11);
+            QCOMPARE(model.precision(), 34);
+            model.setExpression("sin(90)");
+            QVERIFY(model.calculate());
+            QCOMPARE(model.result(), "1");
+            model.setDegrees(false);
+            model.setPrecision(10);
+            QVERIFY(model.result().startsWith("0.893996"));
+            QCOMPARE(model.history().size(), 1);
+            QVERIFY(model.calculate());
+            QVERIFY(model.setRememberHistory(true));
+        }
+        Calculation loaded(directory.path());
+        QVERIFY(!loaded.degrees());
+        QCOMPARE(loaded.precision(), 10);
+        QVERIFY(loaded.restoreEntry(1, true));
+        QVERIFY(!loaded.degrees());
+        QCOMPARE(loaded.expression(), "1");
+        QVERIFY(loaded.restoreEntry(1, false));
+        QVERIFY(loaded.degrees());
+        QCOMPARE(loaded.precision(), 34);
+        QCOMPARE(loaded.expression(), "sin(90)");
+        QCOMPARE(loaded.result(), "1");
+        QVERIFY(loaded.setRememberHistory(false));
+        Calculation again(directory.path());
+        QVERIFY(again.history().isEmpty());
+        QCOMPARE(again.precision(), 34);
+    }
+
+    void unreadablePreferences()
+    {
+        QTemporaryDir directory;
+        QFile file(directory.filePath("preferences.json"));
+        QVERIFY(file.open(QFile::WriteOnly));
+        file.write("{broken");
+        file.close();
+        Calculation model(directory.path());
+        QVERIFY(!model.preferenceError().isEmpty());
+        model.setPrecision(10);
+        QCOMPARE(model.precision(), 10);
+        QVERIFY(file.open(QFile::ReadOnly));
+        QCOMPARE(file.readAll(), "{broken");
+    }
+
+    void historyRetriesAfterWriteFailure()
+    {
+        QTemporaryDir directory;
+        Calculation model(directory.path());
+        QVERIFY(model.setRememberHistory(true));
+        const auto path = directory.filePath("history.json");
+        QVERIFY(QFile::setPermissions(path, QFile::ReadOwner | QFile::ReadOther));
+        model.setExpression("4+5");
+        QVERIFY(model.calculate());
+        QVERIFY(!model.historyError().isEmpty());
+        QVERIFY(QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner));
+        QVERIFY(model.calculate());
+        QVERIFY(model.historyError().isEmpty());
+        QCOMPARE(Calculation(directory.path()).history().size(), 1);
+    }
+
     void limits()
     {
         Calculation model;
         model.setExpression("1");
+        model.setExpression("1\n+2");
+        QCOMPARE(model.expression(), "1");
+        QVERIFY(!model.error().isEmpty());
         model.setExpression(QString(1025, u'1'));
         QCOMPARE(model.expression(), "1");
         QVERIFY(!model.error().isEmpty());

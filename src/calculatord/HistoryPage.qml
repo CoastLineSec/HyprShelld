@@ -146,15 +146,34 @@ FocusScope {
                 }
                 contentItem: ColumnLayout {
                     spacing: 4
-                    Label {
+                    RowLayout {
                         Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                        LayoutMirroring.enabled: false
-                        horizontalAlignment: Text.AlignRight
-                        elide: Text.ElideLeft
-                        textFormat: Text.PlainText
-                        color: ShellTheme.onSurfaceMuted
-                        text: row.modelData.expression
+                        Label {
+                            objectName: "historyContext" + row.index
+                            visible: !!text
+                            text: {
+                                const record = row.modelData;
+                                const details = [];
+                                if (/(?:sin|cos|tan)\s*\(/i.test(record.expression))
+                                    details.push(record.degrees ? "DEG" : "RAD");
+                                if (record.approximate && record.precision)
+                                    details.push(qsTr("%1 digits").arg(record.precision));
+                                return details.join(" · ");
+                            }
+                            font.pixelSize: 12
+                            font.weight: Font.Medium
+                            color: ShellTheme.accentText
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            LayoutMirroring.enabled: false
+                            horizontalAlignment: Text.AlignRight
+                            elide: Text.ElideLeft
+                            textFormat: Text.PlainText
+                            color: ShellTheme.onSurfaceMuted
+                            text: row.modelData.expression
+                        }
                     }
                     Label {
                         Layout.fillWidth: true

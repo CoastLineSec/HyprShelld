@@ -1,4 +1,4 @@
-pkg_check_modules(CalculatorMath REQUIRED IMPORTED_TARGET gmpxx mpfr)
+pkg_check_modules(CalculatorMath REQUIRED IMPORTED_TARGET gmpxx mpfr>=4.2)
 qt_add_library(hyprshelld-calculator-core STATIC expression.cpp expression.h calculation.cpp calculation.h)
 target_include_directories(hyprshelld-calculator-core PUBLIC "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(hyprshelld-calculator-core PUBLIC Qt6::Core Qt6::Gui PRIVATE PkgConfig::CalculatorMath)

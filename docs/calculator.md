@@ -11,9 +11,9 @@ Use **Copy** or **Ctrl+C** with no selection to copy the number into Notepadd or
 - `(12.5 + 7.5) * 3` gives **60**. Use explicit multiplication between parentheses.
 - `200 + 10%` gives **220**. Adding or subtracting a percentage changes the preceding subtotal. `200 * 10%` gives **20**.
 - `sqrt(81)` gives **9**. Use **x²**, **√x**, **1/x** or **±** on the selection or the last number.
-- `2^3` gives **8**. Powers take whole-number exponents. `1.5e3` means **1,500**.
+- `2^3` gives **8**. Use parentheses around a negative base. `1.5e3` means **1,500**.
 
-The keypad follows your decimal separator. Omit thousands separators. Decimal arithmetic uses exact fractions until a result needs rounding. Results show up to 16 significant digits. **≈** marks an approximate result and is omitted when copying. Expressions are limited to 1,024 characters. Calculator rejects overly large or deeply nested operations and leaves the expression available for correction.
+The keypad follows your decimal separator. Omit thousands separators. Decimal arithmetic uses exact fractions until a result needs rounding. Results show up to 16 significant digits by default. **≈** marks an approximate result and is omitted when copying. Expressions are limited to 1,024 characters. Calculator rejects overly large or deeply nested operations and leaves the expression available for correction.
 
 ## Reuse a number
 
@@ -22,3 +22,14 @@ The keypad follows your decimal separator. Omit thousands separators. Decimal ar
 Open **History** or press **Ctrl+H** to see up to 100 completed calculations, newest first. Choose an expression to edit it again, reuse just the result, or copy it. Remove individual entries or confirm **Clear all** to remove them all.
 
 History starts fresh each session. Turn on **Keep history after closing** to save the current list and future calculations locally. Turning it off deletes the saved list and keeps the entries in the open window until you clear them or close Calculator. If Calculator cannot read the saved file it leaves that file alone and shows a warning in History.
+
+## Scientific calculations
+
+Choose **Scientific** or press **Ctrl+2** for the extra keys. **Ctrl+1** returns to Standard. Both modes use the same expression. Choose **DEG** for degrees or **RAD** for radians. For example, `sin(30)` in degrees and `sin(pi/6)` in radians both give **0.5**.
+
+- Use `sin`, `cos`, `tan` and their inverses `asin`, `acos`, `atan`. Angles apply in both directions.
+- Use `log(100)` for a base-ten logarithm, `ln(e)` for a natural logarithm and `exp(2)` for e squared.
+- Enter `pi` or `π` for the circle constant. Write multiplication explicitly, as in `2*pi`.
+- Try `abs(-8)`, `cbrt(-27)`, `9^0.5` or `5!`. Factorials accept whole numbers from 0 to 1,000.
+
+Choose **10**, **16** or **34 digits** to change the number of significant digits. Calculator remembers precision and angle settings even if history is off. **Edit** in History restores the original settings along with the expression. **Use result** keeps your current settings.

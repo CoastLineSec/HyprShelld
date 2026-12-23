@@ -33,6 +33,16 @@ ApplicationWindow {
         value: CompositorClient.appearanceValues["hyprland.animations.enabled"] !== false
     }
 
+    property int mode: 0
+
+    function openMode(index) {
+        mode = index;
+        historyButton.checked = false;
+        standard.edit();
+    }
+
+    Shortcut { sequence: "Ctrl+1"; enabled: !root.lifecycleBlocked; onActivated: root.openMode(0) }
+    Shortcut { sequence: "Ctrl+2"; enabled: !root.lifecycleBlocked; onActivated: root.openMode(1) }
     Shortcut {
         sequence: "Ctrl+H"
         enabled: !root.lifecycleBlocked
@@ -46,11 +56,35 @@ ApplicationWindow {
         RowLayout {
             Layout.fillWidth: true
             Label {
-                text: historyButton.checked ? qsTr("History") : qsTr("Standard")
+                visible: historyButton.checked
+                text: qsTr("History")
                 Layout.fillWidth: true
                 color: ShellTheme.onBackground
                 font.pixelSize: 20
                 font.weight: Font.DemiBold
+            }
+            ShellComboBox {
+                objectName: "calculatorMode"
+                visible: !historyButton.checked
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                model: [qsTr("Standard"), qsTr("Scientific")]
+                Accessible.name: qsTr("Calculator mode")
+                currentIndex: root.mode
+                onActivated: index => root.openMode(index)
+            }
+            ShellComboBox {
+                objectName: "calculatorPrecision"
+                visible: !historyButton.checked
+                Layout.preferredWidth: root.width < 400 ? 107 : 125
+                Layout.minimumWidth: 0
+                model: [qsTr("10 digits"), qsTr("16 digits"), qsTr("34 digits")]
+                Accessible.name: qsTr("Significant digits")
+                currentIndex: [10, 16, 34].indexOf(root.calculator.precision)
+                onActivated: index => {
+                    root.calculator.precision = [10, 16, 34][index];
+                    standard.edit();
+                }
             }
             ShellButton {
                 id: historyButton
@@ -66,8 +100,16 @@ ApplicationWindow {
                 }
             }
         }
+        Label {
+            Layout.fillWidth: true
+            visible: !!text
+            text: root.calculator.preferenceError
+            color: ShellTheme.onBackground
+            wrapMode: Text.Wrap
+        }
         StandardPage {
             id: standard
+            scientific: root.mode === 1
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.minimumWidth: 0
