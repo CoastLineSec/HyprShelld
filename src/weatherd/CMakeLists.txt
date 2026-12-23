@@ -12,6 +12,7 @@ target_compile_definitions(hyprshelld-weather-core PRIVATE
 qt_add_executable(hyprshelld-weatherd main.cpp)
 target_compile_definitions(hyprshelld-weatherd PRIVATE
     WEATHER_BAR_PATH="${QUICKSHELL_EXECUTABLE}"
+    WEATHER_CLOCK_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-clock"
     WEATHER_SETTINGS_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-settings"
     WEATHER_APP_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-weather")
 target_link_libraries(hyprshelld-weatherd PRIVATE hyprshelld-application-gate hyprshelld-weather-core)

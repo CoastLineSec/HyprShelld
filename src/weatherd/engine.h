@@ -21,6 +21,7 @@ class Engine final : public QObject
     void setPins(const QSet<QString> &pins);
     QVariantMap request(const QVariantMap &op);
     QVariantMap snapshot() const;
+    QVariantMap cached() const;
     void tick();
 
   signals:

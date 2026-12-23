@@ -25,3 +25,9 @@ For custom sounds, choose a local 16-bit PCM WAV file, mono or stereo, 8–48 kH
 ## Stopwatch
 
 Start the stopwatch and select **Lap** or press **Ctrl+L** to record a split. The list shows both the time since the previous lap and the total at that split. You can record up to 200 laps. Pause to resume later or choose **Reset** to save the run. Closing Clock leaves the stopwatch running. The last 20 saved runs stay on this device. Clearing history requires confirmation and leaves the current run alone.
+
+## World clocks
+
+Select **World** and search for a city or time zone. You can compare up to 24 locations. **Up** and **Down** change their order. Choose **Analog** to add clock faces. Each card compares the local date and offset with your computer. Locations with coordinates can also show day and night.
+
+**Saved weather** is off by default. When enabled it shows the latest saved conditions for matching catalog cities while Weather is running. An **Out of date** label marks an old reading. Clock does not start Weather, request forecasts or use your current location. If no reading is available, the time still works.

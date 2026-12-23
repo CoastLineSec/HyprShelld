@@ -24,7 +24,8 @@ QVariantMap invoke(const QVariantMap &op)
         return {};
     QString owner = registry->serviceOwner(Weather::busName).value();
     if (owner.isEmpty()) {
-        if (op.value("action") == "leave" || !registry->startService(Weather::busName).isValid())
+        const auto action = op.value("action").toString();
+        if (action == "leave" || action == "cached" || !registry->startService(Weather::busName).isValid())
             return {};
         owner = registry->serviceOwner(Weather::busName).value();
     }
@@ -49,8 +50,23 @@ WeatherClient::WeatherClient(QObject *parent)
     retry_.setSingleShot(true);
     connect(&retry_, &QTimer::timeout, this, &WeatherClient::read);
     connect(&worker_, &QFutureWatcher<QVariantMap>::finished, this, &WeatherClient::finished);
+    // Unselected cities have no active feed to announce interval changes.
+    // Recheck their saved data only while the clock displays it.
+    cacheTimer_.setInterval(60000);
+    connect(&cacheTimer_, &QTimer::timeout, this, &WeatherClient::readCached);
+    connect(&cacheWorker_, &QFutureWatcher<QVariantMap>::finished, this, [this] {
+        cachePending_ = false;
+        if (cacheAgain_)
+            readCached();
+        else if (cacheSubscribers_)
+            setCached(cacheWorker_.result());
+    });
     connect(&watcher_, &QDBusServiceWatcher::serviceOwnerChanged, this,
             [this](const QString &, const QString &previous, const QString &owner) {
+                if (cacheSubscribers_) {
+                    setCached({});
+                    readCached();
+                }
                 if (!previous.isEmpty())
                     ++generation_;
                 if (!subscribers_)
@@ -93,10 +109,46 @@ void WeatherClient::unsubscribe()
 
 void WeatherClient::read()
 {
+    readCached();
     if (!subscribers_)
         return;
     reading_ = true;
     dispatch();
+}
+
+void WeatherClient::subscribeCached()
+{
+    if (++cacheSubscribers_ == 1)
+        readCached();
+}
+
+void WeatherClient::unsubscribeCached()
+{
+    if (cacheSubscribers_ && --cacheSubscribers_ == 0)
+        setCached({});
+}
+
+void WeatherClient::readCached()
+{
+    if (!cacheSubscribers_)
+        return;
+    cacheAgain_ = cachePending_;
+    if (cachePending_)
+        return;
+    cachePending_ = true;
+    cacheWorker_.setFuture(QtConcurrent::run(invoke, QVariantMap{{"action", "cached"}}));
+}
+
+void WeatherClient::setCached(const QVariantMap &data)
+{
+    if (cached_ == data)
+        return;
+    cached_ = data;
+    if (cached_.isEmpty())
+        cacheTimer_.stop();
+    else
+        cacheTimer_.start();
+    emit cachedChanged();
 }
 
 void WeatherClient::send(const QVariantMap &op)

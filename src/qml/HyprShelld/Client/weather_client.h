@@ -15,17 +15,21 @@ class WeatherClient : public QObject
     QML_NAMED_ELEMENT(WeatherClient)
     QML_SINGLETON
     Q_PROPERTY(QVariantMap state READ state NOTIFY changed)
+    Q_PROPERTY(QVariantMap cached READ cached NOTIFY cachedChanged)
     Q_PROPERTY(bool available READ available NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
     Q_PROPERTY(QString error READ error NOTIFY changed)
   public:
     explicit WeatherClient(QObject *parent = nullptr);
     QVariantMap state() const { return state_; }
+    QVariantMap cached() const { return cached_; }
     bool available() const { return available_; }
     bool busy() const { return busy_; }
     QString error() const { return error_; }
     Q_INVOKABLE void subscribe();
     Q_INVOKABLE void unsubscribe();
+    Q_INVOKABLE void subscribeCached();
+    Q_INVOKABLE void unsubscribeCached();
     Q_INVOKABLE void refresh();
     Q_INVOKABLE QVariantList search(const QString &query) const;
     Q_INVOKABLE QVariantMap place(double latitude, double longitude) const;
@@ -50,6 +54,7 @@ class WeatherClient : public QObject
 
   signals:
     void changed();
+    void cachedChanged();
     void located(QVariantMap place, QString error);
     void configurationFinished(bool ok);
   private slots:
@@ -59,6 +64,13 @@ class WeatherClient : public QObject
     void dispatch();
     void send(const QVariantMap &request);
     void finished();
+    void readCached();
+    void setCached(const QVariantMap &data);
+    QVariantMap cached_;
+    QFutureWatcher<QVariantMap> cacheWorker_;
+    QTimer cacheTimer_;
+    int cacheSubscribers_ = 0;
+    bool cachePending_ = false, cacheAgain_ = false;
     QHash<QString, int> pins_;
     bool locating_ = false;
     int subscribers_ = 0, authorityRetries_ = 0;

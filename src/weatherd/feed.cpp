@@ -239,6 +239,28 @@ QVariantMap Feed::snapshot() const
     return {{"ok", true}, {"state", state}, {"busy", bool(reply_)}, {"error", error_}};
 }
 
+QVariantMap Feed::currentSummary() const
+{
+    const auto current = forecast_.value("current").toMap();
+    if (!authorized_ || !current.contains("temp"))
+        return {};
+    QVariantMap reading;
+    for (const auto *field : {"temp", "icon", "isDay", "condition"})
+        if (current.contains(field))
+            reading.insert(field, current.value(field));
+    return {{"current", reading}, {"provider", provider()}, {"units", settings_.value("units")}, {"stale", stale()}};
+}
+
+QVariantMap Feed::savedSummary(const QString &path, QNetworkAccessManager &network, const QVariantMap &settings)
+{
+    // Reuse the normal cache validation and time rollover, without apply()
+    // which also schedules network updates for active feeds.
+    Feed saved(path, network, nullptr);
+    saved.settings_ = settings;
+    saved.restore();
+    return saved.currentSummary();
+}
+
 void Feed::tick()
 {
     if (!authorized_ || conditions_.sleeping) return;

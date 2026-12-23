@@ -8,6 +8,8 @@ import HyprShelld.UI
 ColumnLayout {
     id: view
     required property var clock
+    property var world: null
+    property var weather: null
     readonly property int margin: width < 500 ? 12 : 22
     spacing: 12
 
@@ -90,7 +92,20 @@ ColumnLayout {
             clock.request({action, id: ringing.id, occurrence: ringing.occurrence});
     }
 
+    ShellComboBox {
+        objectName: "compactNavigation"
+        visible: view.width < 550
+        Layout.fillWidth: true
+        Layout.leftMargin: view.margin
+        Layout.rightMargin: view.margin
+        Accessible.name: qsTr("Clock section")
+        model: [qsTr("Timers"), qsTr("Alarms"), qsTr("Stopwatch"), qsTr("World")]
+        currentIndex: navigation.currentIndex
+        onActivated: index => navigation.currentIndex = index
+    }
+
     ShellTabBar {
+        visible: view.width >= 550
         id: navigation
         objectName: "clockNavigation"
         Layout.fillWidth: true
@@ -99,6 +114,7 @@ ColumnLayout {
         ShellTabButton { text: qsTr("Timers") }
         ShellTabButton { text: qsTr("Alarms") }
         ShellTabButton { text: qsTr("Stopwatch") }
+        ShellTabButton { text: qsTr("World") }
     }
 
     StackLayout {
@@ -113,5 +129,9 @@ ColumnLayout {
         TimerPage { clock: view.clock }
         AlarmPage { clock: view.clock }
         StopwatchPage { clock: view.clock }
+        Loader {
+            active: visible && !!view.world && !!view.weather
+            sourceComponent: WorldPage { world: view.world; weather: view.weather }
+        }
     }
 }

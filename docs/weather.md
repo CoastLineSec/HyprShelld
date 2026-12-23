@@ -71,3 +71,7 @@ Select **Explore**, choose a source and press **Load**. Each request is optional
 - **Marine** shows available wave, swell and sea temperature estimates from [Open-Meteo Marine](https://open-meteo.com/en/docs/marine-weather-api). Marine and historical requests send the selected coordinates to Open-Meteo and are subject to its noncommercial free-service terms.
 - **Tides** selects a nearby [NOAA CO-OPS](https://tidesandcurrents.noaa.gov/) station within 60 km using its public directory. Weather requests predicted high and low tides for the station. MLLW means mean lower low water. Predictions can differ between nearby waterways. Use official nautical resources for navigation.
 - **Tropical storms** checks the [National Hurricane Center](https://www.nhc.noaa.gov/) for active systems in its coverage area. Recent center positions can appear on maps close to the current time. They do not show the forecast cone, storm size or wind field. Follow official advisories for the full forecast.
+
+## World clocks
+
+Add the same catalog city in **Clock → World** and turn on **Saved weather** to show cached conditions while Weather is running. Pausing Weather hides these readings. Automatic locations and custom coordinates are excluded.

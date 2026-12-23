@@ -23,6 +23,9 @@ public:
     void clearCache();
     void update(bool manual);
     QVariantMap snapshot() const;
+    QVariantMap currentSummary() const;
+    static QVariantMap savedSummary(const QString &path, QNetworkAccessManager &network,
+                                    const QVariantMap &settings);
     void tick();
     QString provider() const { return settings_.value("provider").toString(); }
 

@@ -233,6 +233,29 @@ QVariantMap Engine::snapshot() const
     return result;
 }
 
+QVariantMap Engine::cached() const
+{
+    if (!allowed_ || settings_.value("paused").toBool())
+        return {};
+    const auto provider = settings_.value("provider").toString();
+    const auto places = settings_.value("places").toList();
+    QVariantMap result;
+    for (const auto &place : places) {
+        const auto id = idOf(place);
+        // Only catalog cities can match a world clock. Exclude custom
+        // coordinates and automatically located places entirely.
+        if (!id.startsWith("c-"))
+            continue;
+        const auto *feed = feeds_.value(id);
+        const auto summary = feed ? feed->currentSummary()
+            : Feed::savedSummary(directory_ + "/" + provider + "-" + id + ".json", network_,
+                                 {{"provider", provider}, {"units", settings_.value("units")}, {"place", place}});
+        if (!summary.isEmpty())
+            result[id] = summary;
+    }
+    return result;
+}
+
 QVariantMap Engine::request(const QVariantMap &op)
 {
     if (!allowed_)

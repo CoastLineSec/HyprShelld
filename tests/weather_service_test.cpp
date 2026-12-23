@@ -158,6 +158,7 @@ private slots:
         QCOMPARE(network.requests.size(), 1);
         network.requests.first()->complete(200, forecast());
         QCOMPARE(current(engine).value("temp"), 23.);
+        QVERIFY(engine.cached().isEmpty()); // Coordinates never leave Weather for the world clock.
         QVERIFY(!current(engine).value("timeLabel").toString().isEmpty());
         QVERIFY(state(engine).value("hourly").toList().size() >= 24);
         QCOMPARE(state(engine).value("stale"), false);
@@ -301,6 +302,70 @@ private slots:
         QVERIFY(current(restarted).isEmpty());
         restarted.request({{"action","remove"},{"id",second}});
         QVERIFY(!state(restarted).value("configured").toBool());
+    }
+
+    void clockReadsOnlySavedCityConditions()
+    {
+        if (!QFileInfo::exists("/usr/share/gweather-locations/Locations.xml"))
+            QSKIP("The offline city list is unavailable");
+        const auto first = searchPlaces("Orlando, FL").value(0).toMap();
+        const auto second = searchPlaces("Tokyo").value(0).toMap();
+        const auto firstId = first.value("id").toString();
+        const auto secondId = second.value("id").toString();
+        QVERIFY(!firstId.isEmpty() && !secondId.isEmpty());
+        QTemporaryDir dir;
+        Network network;
+        Engine engine(dir.path(), network);
+        engine.setConditions(online);
+        engine.setAllowed(true);
+        auto config = configure();
+        config["place"] = first;
+        QVERIFY(engine.request(config).value("ok").toBool());
+        QCOMPARE(network.requests.size(), 1);
+        QVERIFY(engine.cached().isEmpty());
+        network.requests.last()->complete(200, forecast(25));
+        const QVariantMap reading{{"temp", 25.}, {"icon", "partly-cloudy"}, {"isDay", true},
+                                  {"condition", "Mainly clear"}};
+        const QVariantMap summary{{"current", reading}, {"provider", "met"}, {"units", "metric"},
+                                  {"stale", false}};
+        QCOMPARE(engine.cached(), QVariantMap({{firstId, summary}}));
+        config["place"] = second;
+        config["units"] = "imperial";
+        QVERIFY(engine.request(config).value("ok").toBool());
+        QCOMPARE(network.requests.size(), 2);
+        network.requests.last()->complete(200, forecast(5));
+
+        const auto path = dir.filePath("met-" + firstId + ".json");
+        auto cached = readObject(path);
+        cached["updated"] = QDateTime::currentSecsSinceEpoch() - 15000;
+        cached["next"] = QDateTime::currentSecsSinceEpoch() - 10;
+        writeObject(path, cached);
+        const auto before = engine.snapshot();
+        const auto saved = engine.cached();
+        QCOMPARE(saved.size(), 2);
+        QCOMPARE(saved.value(firstId).toMap().value("current"), reading);
+        QCOMPARE(saved.value(firstId).toMap().value("units"), "imperial");
+        QCOMPARE(saved.value(firstId).toMap().value("stale"), true);
+        QCOMPARE(saved.value(secondId).toMap().value("current").toMap().value("temp"), 5.);
+        QCOMPARE(engine.cached(), saved);
+        QCOMPARE(engine.snapshot(), before);
+        QCOMPARE(readObject(path), cached);
+        QCOMPARE(network.requests.size(), 2);
+
+        engine.request({{"action", "pause"}, {"paused", true}});
+        QVERIFY(engine.cached().isEmpty());
+        engine.request({{"action", "pause"}, {"paused", false}});
+        QCOMPARE(engine.cached(), saved);
+        engine.setAllowed(false);
+        QVERIFY(engine.cached().isEmpty());
+        engine.setAllowed(true, false);
+        QCOMPARE(engine.cached(), saved);
+        QCOMPARE(network.requests.size(), 2);
+        engine.request({{"action", "remove"}, {"id", firstId}});
+        QVERIFY(!engine.cached().contains(firstId));
+        engine.request({{"action", "clearCache"}});
+        QVERIFY(engine.cached().isEmpty());
+        QCOMPARE(network.requests.size(), 2);
     }
 
     void monitoringIsExplicitAndCanRunWithoutAWindow()

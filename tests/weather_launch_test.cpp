@@ -144,7 +144,7 @@ private slots:
             && desktop.catalogReads > before, 6000);
         const auto outsider = QDBusConnection::connectToBus(QDBusConnection::SessionBus, "outside");
         QVERIFY(outsider.isConnected());
-        for (const auto *action : {"read", testingClock ? "start" : "clearCache"}) {
+        for (const auto *action : {"read", testingClock ? "start" : "clearCache", "cached"}) {
             auto request = QDBusMessage::createMethodCall((testingClock ? Clock::busName : Weather::busName), (testingClock ? Clock::busPath : Weather::busPath),
                 (testingClock ? Clock::busName : Weather::busName), "Request");
             request << Weather::encode({{"action", action}});

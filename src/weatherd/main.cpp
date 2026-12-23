@@ -66,6 +66,13 @@ class Service final : public QObject, protected QDBusContext
         const auto bus = connection();
         const auto action = QJsonDocument::fromJson(request).object().toVariantMap();
         const auto name = action.value("action").toString();
+        // Clock can only read an already running service. It must not extend
+        // Weather's lifetime, change the selected place or request a refresh.
+        if (name == "cached") {
+            if (action.size() != 1 || !isSessionBusPeer(bus, sender, "hyprshelld-clock.service", WEATHER_CLOCK_PATH))
+                return {};
+            return encode(engine_.cached());
+        }
         if (name == "leave") {
             remove(sender);
             return {};

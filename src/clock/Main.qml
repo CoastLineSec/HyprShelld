@@ -49,7 +49,11 @@ ApplicationWindow {
         value: CompositorClient.appearanceValues["hyprland.animations.enabled"] !== false
     }
 
+    WorldClock { id: cities }
+
     ClockView {
+        world: cities
+        weather: WeatherClient
         anchors.fill: parent
         enabled: !root.lifecycleBlocked && !root.closePending
         clock: ClockClient
