@@ -17,7 +17,7 @@ ColumnLayout {
         Layout.leftMargin: view.margin
         Layout.rightMargin: view.margin
         Label {
-            text: qsTr("Timers")
+            text: qsTr("Clock")
             font.pixelSize: 26
             font.weight: Font.DemiBold
             color: ShellTheme.onBackground
@@ -51,12 +51,65 @@ ColumnLayout {
         Accessible.role: Accessible.AlertMessage
     }
 
-    TimerPage {
+    readonly property var ringing: (clock.state.alarms ?? []).find(row => row.ringing) ?? null
+
+    Pane {
+        Layout.fillWidth: true
+        Layout.leftMargin: view.margin
+        Layout.rightMargin: view.margin
+        visible: !!view.ringing
+        padding: 8
+        background: ShellSectionBackground {}
+        contentItem: RowLayout {
+            Label {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                text: view.ringing?.label || qsTr("Alarm")
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                font.weight: Font.DemiBold
+                color: ShellTheme.onSurface
+                Accessible.role: Accessible.AlertMessage
+            }
+            ShellButton {
+                text: qsTr("Snooze 9 min")
+                enabled: !view.clock.busy
+                onClicked: view.controlAlarm("alarmSnooze")
+            }
+            ShellButton {
+                text: qsTr("Dismiss")
+                highlighted: true
+                enabled: !view.clock.busy
+                onClicked: view.controlAlarm("alarmDismiss")
+            }
+        }
+    }
+
+    function controlAlarm(action) {
+        if (ringing)
+            clock.request({action, id: ringing.id, occurrence: ringing.occurrence});
+    }
+
+    ShellTabBar {
+        id: navigation
+        objectName: "clockNavigation"
+        Layout.fillWidth: true
+        Layout.leftMargin: view.margin
+        Layout.rightMargin: view.margin
+        ShellTabButton { text: qsTr("Timers") }
+        ShellTabButton { text: qsTr("Alarms") }
+    }
+
+    StackLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true
+        Layout.minimumHeight: 0
+        Layout.minimumWidth: 0
         Layout.leftMargin: view.margin
         Layout.rightMargin: view.margin
         Layout.bottomMargin: view.margin
-        clock: view.clock
+        currentIndex: navigation.currentIndex
+        TimerPage { clock: view.clock }
+        AlarmPage { clock: view.clock }
     }
 }

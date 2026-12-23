@@ -6,14 +6,22 @@
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QJsonObject>
+#include <utility>
 
 namespace HyprShelld::Clock {
+namespace {
+constexpr auto notificationsPath = "/org/freedesktop/Notifications";
+const QVariantMap readOp{{"action", "read"}};
+} // namespace
+
 Service::Service(QDBusConnection bus, const QString &directory, Authorized authorized)
-    : bus_(bus), store_(directory), authorized_(std::move(authorized))
+    : bus_(bus), store_(directory), alarms_(directory), authorized_(std::move(authorized))
 {
     wake_.setSingleShot(true);
     wake_.setTimerType(Qt::PreciseTimer);
     connect(&wake_, &QTimer::timeout, this, &Service::reconcile);
+    bus_.connect(BannerProtocol::shellServer, notificationsPath, BannerProtocol::server, "ActionInvoked",
+                 this, SLOT(actionInvoked(uint, QString, QDBusMessage)));
 }
 
 void Service::setEnabled(bool enabled)
@@ -23,14 +31,17 @@ void Service::setEnabled(bool enabled)
     enabled_ = enabled;
     if (enabled_)
         reconcile();
-    else
+    else {
         wake_.stop();
+        retireBanners({});
+    }
     emit Changed();
 }
 
 QVariantMap Service::snapshot()
 {
-    auto state = store_.request({{"action", "read"}});
+    auto state = store_.request(readOp);
+    state.insert(alarms_.request(readOp));
     state.insert("sampleMs", elapsedMs());
     return state;
 }
@@ -45,14 +56,20 @@ QByteArray Service::Request(const QByteArray &data)
     const auto command = request.value("action").toString();
     if (command == "read")
         return encode(snapshot());
-    static const QSet<QString> actions{"start", "restart", "pause", "resume", "remove", "dismiss"};
-    if (!actions.contains(command))
+    static const QSet<QString> timers{"start", "restart", "pause", "resume", "remove", "dismiss"};
+    static const QSet<QString> alarms{"alarmSave", "alarmEnable", "alarmRemove", "alarmDismiss",
+                                      "alarmSnooze"};
+    QVariantMap update;
+    if (timers.contains(command))
+        update = store_.request(request);
+    else if (alarms.contains(command))
+        update = alarms_.request(request);
+    else
         return {};
-    const auto error = store_.request(request).value("error").toString();
     reconcile();
     auto result = snapshot();
-    if (!error.isEmpty())
-        result["error"] = error;
+    if (update.contains("error"))
+        result["error"] = update.value("error");
     else
         emit Changed();
     return encode(result);
@@ -63,54 +80,89 @@ void Service::reconcile()
     if (!enabled_)
         return;
     wake_.stop();
-    if (store_.tick())
+    const bool timersChanged = store_.tick();
+    const bool alarmsChanged = alarms_.tick();
+    if (timersChanged || alarmsChanged)
         emit Changed();
-    const auto state = snapshot();
-    const auto timers = state.value("timers").toList();
-    qint64 wait = state.value("error").toString().isEmpty() ? -1 : 5000;
-    // Recheck at least once per second while running, including after suspend.
-    for (const auto &value : timers) {
+    const auto timers = store_.request(readOp);
+    const auto alarms = alarms_.request(readOp);
+    auto state = timers;
+    state.insert(alarms);
+    qint64 wait = -1;
+    const auto schedule = [&wait](qint64 delay) { wait = wait < 0 ? delay : qMin(wait, delay); };
+    // A one-second ceiling catches wake and civil clock changes without polling while idle.
+    for (const auto &value : timers.value("timers").toList()) {
         const auto timer = value.toMap();
-        if (timer.value("status") != "running" ||
-            (wait == 5000 && timer.value("remainingMs").toLongLong() == 0))
-            continue;
-        const auto left = timer.value("remainingMs").toLongLong();
-        wait = qMin<qint64>(wait < 0 ? 1000 : wait, qMax<qint64>(50, left));
+        if (timer.value("status") == "running")
+            schedule(timers.contains("error")
+                         ? 5000
+                         : qBound(50LL, timer.value("remainingMs").toLongLong(), 1000LL));
     }
+    QSet<QString> active;
+    for (const auto &value : alarms.value("alarms").toList()) {
+        const auto alarm = value.toMap();
+        if (alarm.value("ringing").toBool())
+            active.insert(alarm.value("occurrence").toString());
+        if (alarm.value("nextMs").toLongLong() > 0)
+            schedule(alarms.contains("error") ? 5000 : 1000);
+    }
+    retireBanners(active);
     if (!sending_) {
         if (retryAt_ <= elapsedMs())
-            notify(timers);
-        if (retryAt_ > 0) {
-            const auto retry = qMax<qint64>(100, retryAt_ - elapsedMs());
-            wait = wait < 0 ? retry : qMin(wait, retry);
-        }
+            notify(state);
+        if (retryAt_ > 0)
+            schedule(qMax<qint64>(100, retryAt_ - elapsedMs()));
     }
     if (wait >= 0)
         wake_.start(int(wait));
 }
 
-void Service::notify(const QVariantList &timers)
+void Service::notify(const QVariantMap &state)
 {
-    QStringList ids;
+    retryAt_ = 0;
+    Notice next;
     QSet<QString> pending;
-    for (const auto &value : timers) {
-        const auto timer = value.toMap();
+    auto collect = [&](const QVariantMap &ack) {
+        const auto token = ack.value("occurrence", ack.value("id")).toString();
+        pending.insert(token);
+        if (acknowledged_.contains(token)) {
+            receipt(ack);
+            retryAt_ = elapsedMs() + 5000;
+            return false;
+        }
+        return true;
+    };
+    for (const auto &item : state.value("alarms").toList()) {
+        const auto alarm = item.toMap();
+        if (!alarm.value("pending").toBool())
+            continue;
+        QVariantMap ack{{"action", "alarmDelivered"},
+                        {"id", alarm.value("id")},
+                        {"occurrence", alarm.value("occurrence")}};
+        if (collect(ack) && next.receipts.isEmpty())
+            next = {tr("Alarm"), tr("Your scheduled alarm is ringing."), {ack}, true};
+    }
+    for (const auto &item : state.value("timers").toList()) {
+        const auto timer = item.toMap();
         if (!timer.value("pending").toBool())
             continue;
-        const auto id = timer.value("id").toString();
-        pending.insert(id);
-        if (!acknowledged_.contains(id))
-            ids.append(id);
+        QVariantMap ack{{"action", "delivered"}, {"id", timer.value("id")}};
+        if (collect(ack) && !next.alarm)
+            next.receipts.append(ack);
     }
     acknowledged_.intersect(pending);
-    retryAt_ = 0;
-    if (!acknowledged_.isEmpty()) {
-        for (const auto &id : std::as_const(acknowledged_))
-            store_.request({{"action", "delivered"}, {"id", id}});
-        retryAt_ = elapsedMs() + 5000;
-    }
-    if (ids.isEmpty())
+    if (next.receipts.isEmpty())
         return;
+    if (next.title.isEmpty()) {
+        const auto count = next.receipts.size();
+        next.title = count == 1 ? tr("Timer finished") : tr("%1 timers finished").arg(count);
+        next.body = tr("Open Clock to restart or dismiss.");
+    }
+    send(next);
+}
+
+void Service::send(const Notice &notice)
+{
     const auto owner = bus_.interface()->serviceOwner(BannerProtocol::shellServer).value();
     if (owner.isEmpty() || !authorized_(owner, Peer::Notifications)) {
         if (owner.isEmpty())
@@ -118,35 +170,75 @@ void Service::notify(const QVariantList &timers)
         retryAt_ = elapsedMs() + 5000;
         return;
     }
-    auto call = QDBusMessage::createMethodCall(owner, "/org/freedesktop/Notifications",
-                                               BannerProtocol::server, "Notify");
+    auto call = QDBusMessage::createMethodCall(owner, notificationsPath, BannerProtocol::server, "Notify");
     call.setAutoStartService(false);
-    // No user-supplied label is sent to the notification history or lock screen.
-    const auto title = ids.size() == 1 ? tr("Timer finished") : tr("%1 timers finished").arg(ids.size());
-    call << tr("Clock") << quint32(0) << QStringLiteral("alarm-symbolic") << title
-         << tr("Open Clock to restart or dismiss.") << QStringList{}
-         << QVariantMap{{"transient", true}, {"urgency", QVariant::fromValue(quint8(2))}} << 15000;
+    // Keep labels private even when the desktop allows lock screen previews.
+    QStringList actions;
+    if (notice.alarm)
+        actions = {"snooze", tr("Snooze 9 min"), "dismiss", tr("Dismiss")};
+    call << tr("Clock") << quint32(0) << QStringLiteral("alarm-symbolic") << notice.title << notice.body
+         << actions << QVariantMap{{"transient", true}, {"urgency", QVariant::fromValue(quint8(2))}}
+         << (notice.alarm ? 60000 : 15000);
     sending_ = true;
     auto *watcher = new QDBusPendingCallWatcher(bus_.asyncCall(call, 5000), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, ids] {
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, notice, owner] {
         const QDBusPendingReply<quint32> reply = *watcher;
         watcher->deleteLater();
-        receipt(ids, !reply.isError() && reply.value() != 0);
+        sending_ = false;
+        if (reply.isError() || !reply.value())
+            retryAt_ = elapsedMs() + 5000;
+        else {
+            if (notice.alarm) {
+                const auto &ack = notice.receipts.first();
+                banners_.insert(ack.value("occurrence").toString(), {owner, reply.value(), ack});
+            }
+            for (const auto &ack : notice.receipts)
+                receipt(ack);
+            emit Changed();
+        }
+        if (!enabled_)
+            retireBanners({});
+        else
+            reconcile();
     });
 }
 
-void Service::receipt(const QStringList &ids, bool delivered)
+void Service::receipt(const QVariantMap &ack)
 {
-    sending_ = false;
-    if (delivered) {
-        for (const auto &id : ids) {
-            const auto state = store_.request({{"action", "delivered"}, {"id", id}});
-            if (!state.value("error").toString().isEmpty())
-                acknowledged_.insert(id);
+    const auto result = ack.value("action") == "alarmDelivered" ? alarms_.request(ack) : store_.request(ack);
+    if (result.contains("error"))
+        acknowledged_.insert(ack.value("occurrence", ack.value("id")).toString());
+}
+
+void Service::retireBanners(const QSet<QString> &active)
+{
+    for (auto it = banners_.begin(); it != banners_.end();) {
+        if (active.contains(it.key())) {
+            ++it;
+            continue;
         }
+        auto close = QDBusMessage::createMethodCall(it->owner, notificationsPath, BannerProtocol::server,
+                                                    "CloseNotification");
+        close << it->id;
+        bus_.asyncCall(close);
+        it = banners_.erase(it);
+    }
+}
+
+void Service::actionInvoked(uint id, const QString &action, const QDBusMessage &message)
+{
+    if (!enabled_ || (action != "snooze" && action != "dismiss"))
+        return;
+    for (auto it = banners_.begin(); it != banners_.end(); ++it) {
+        if (it->owner != message.service() || it->id != id)
+            continue;
+        auto op = it->receipt;
+        op["action"] = action == "snooze" ? "alarmSnooze" : "alarmDismiss";
+        banners_.erase(it);
+        alarms_.request(op);
+        reconcile();
         emit Changed();
-    } else
-        retryAt_ = elapsedMs() + 5000;
-    reconcile();
+        return;
+    }
 }
 } // namespace HyprShelld::Clock

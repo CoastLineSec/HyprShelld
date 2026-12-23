@@ -1,9 +1,11 @@
 #pragma once
 
+#include "alarms.h"
 #include "store.h"
 
 #include <QDBusContext>
 #include <QDBusConnection>
+#include <QDBusMessage>
 #include <QSet>
 #include <QTimer>
 #include <functional>
@@ -26,19 +28,36 @@ signals:
 public slots:
     QByteArray Request(const QByteArray &data);
 
+private slots:
+    void actionInvoked(uint id, const QString &action, const QDBusMessage &message);
+
 private:
+    struct Notice {
+        QString title, body;
+        QList<QVariantMap> receipts;
+        bool alarm = false;
+    };
+    struct Banner {
+        QString owner;
+        uint id;
+        QVariantMap receipt;
+    };
     void reconcile();
-    void notify(const QVariantList &timers);
-    void receipt(const QStringList &ids, bool delivered);
+    void notify(const QVariantMap &state);
+    void send(const Notice &notice);
+    void receipt(const QVariantMap &ack);
+    void retireBanners(const QSet<QString> &active);
     QVariantMap snapshot();
 
     QDBusConnection bus_;
     Store store_;
+    Alarms alarms_;
     Authorized authorized_;
     QTimer wake_;
     bool enabled_ = false;
     bool sending_ = false;
     qint64 retryAt_ = 0;
+    QHash<QString, Banner> banners_;
     QSet<QString> acknowledged_;
 };
 } // namespace HyprShelld::Clock

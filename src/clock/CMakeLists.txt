@@ -1,7 +1,7 @@
 qt_add_executable(hyprshelld-clock main.cpp)
 qt_add_qml_module(hyprshelld-clock
     URI HyprShelld.Clock
-    QML_FILES Main.qml ClockView.qml TimerPage.qml ClockDial.qml)
+    QML_FILES Main.qml ClockView.qml TimerPage.qml AlarmPage.qml ClockDial.qml)
 target_link_libraries(hyprshelld-clock PRIVATE
     Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2
     hyprshelld-application-lifecycle hyprshelld-client hyprshelld-ui)

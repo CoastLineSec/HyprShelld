@@ -1,21 +1,16 @@
 #include "store.h"
+#include "state_file.h"
 
 #include <QDateTime>
 #include <QDir>
-#include <QFileInfo>
 #include <QJsonArray>
-#include <QJsonDocument>
 #include <QJsonObject>
-#include <QSaveFile>
 #include <QSet>
 #include <QSysInfo>
 #include <QUuid>
 
 #include <algorithm>
-#include <cerrno>
 #include <ctime>
-#include <sys/stat.h>
-#include <unistd.h>
 #include <utility>
 
 namespace HyprShelld::Clock {
@@ -24,45 +19,11 @@ namespace {
 constexpr qint64 maxDuration = 359999000; // 99:59:59
 constexpr qint64 maxTimestamp = 253402300799999; // End of year 9999 in milliseconds
 constexpr int maxTimers = 64;
-constexpr int maxBytes = 128 * 1024;
 constexpr auto fileName = "timers.json";
-
-bool validLabel(const QString &label)
-{
-    return label.size() <= 80 && label.isValidUtf16() &&
-           std::none_of(label.cbegin(), label.cend(), [](QChar c) {
-               return c.category() == QChar::Other_Control || c == QChar::LineSeparator ||
-                      c == QChar::ParagraphSeparator;
-           });
-}
 
 QString newId()
 {
     return QUuid::createUuid().toString(QUuid::WithoutBraces);
-}
-
-bool privateDirectory(const QString &directory)
-{
-    if (!QDir::isAbsolutePath(directory))
-        return false;
-    const auto path = QFile::encodeName(directory);
-    struct stat status{};
-    if (::lstat(path.constData(), &status) != 0) {
-        if (errno != ENOENT || !QDir().mkpath(QFileInfo(directory).absolutePath()) ||
-            ::mkdir(path.constData(), 0700) != 0 || ::lstat(path.constData(), &status) != 0)
-            return false;
-    }
-    return S_ISDIR(status.st_mode) && status.st_uid == geteuid() && !(status.st_mode & 0077);
-}
-
-bool privateFile(const QString &name, bool &exists)
-{
-    struct stat status{};
-    exists = ::lstat(QFile::encodeName(name).constData(), &status) == 0;
-    if (!exists)
-        return errno == ENOENT;
-    return S_ISREG(status.st_mode) && status.st_nlink == 1 && status.st_uid == geteuid() &&
-           !(status.st_mode & 0077) && status.st_size <= maxBytes;
 }
 
 } // namespace
@@ -94,15 +55,11 @@ QVariantMap Store::Timer::fields(qint64 elapsed) const
 
 bool Store::load()
 {
-    QFile file(QDir(directory_).filePath(fileName));
-    bool exists;
-    if (!privateDirectory(directory_) || !privateFile(file.fileName(), exists))
+    QJsonObject document;
+    if (!StateFile::read(directory_, fileName, document))
         return false;
-    if (!exists)
+    if (document.isEmpty())
         return true;
-    if (!file.open(QFile::ReadOnly))
-        return false;
-    const auto document = QJsonDocument::fromJson(file.read(maxBytes + 1)).object();
     const auto timers = document.value("timers");
     if (document.size() != 5 || document.value("version").toInteger() != 1 || !timers.isArray() ||
         timers.toArray().size() > maxTimers || !document.value("bootId").isString())
@@ -123,7 +80,7 @@ bool Store::load()
         const bool finished = timer.status == "finished";
         if (row.size() != 6 || !row.value("label").isString() || !row.value("pending").isBool() ||
             uuid.isNull() || uuid.toString(QUuid::WithoutBraces) != timer.id || ids.contains(timer.id) ||
-            !validLabel(timer.label) || timer.durationMs < 1000 || timer.durationMs > maxDuration ||
+            !StateFile::validLabel(timer.label) || timer.durationMs < 1000 || timer.durationMs > maxDuration ||
             timer.remainingMs < 0 || timer.remainingMs > timer.durationMs ||
             (!finished && timer.status != "running" && timer.status != "paused") ||
             finished != (timer.remainingMs == 0) || (!finished && timer.pending))
@@ -136,19 +93,12 @@ bool Store::load()
 
 bool Store::save(const QList<Timer> &timers, const Time &time) const
 {
-    QSaveFile file(QDir(directory_).filePath(fileName));
-    bool exists;
-    if (!privateDirectory(directory_) || !privateFile(file.fileName(), exists))
-        return false;
     QJsonArray rows;
     for (const Timer &timer : timers)
         rows.append(QJsonObject::fromVariantMap(timer.fields(0)));
     const QJsonObject data{{"version", 1}, {"bootId", time.bootId}, {"bootMs", time.bootMs},
                            {"utcMs", time.utcMs}, {"timers", rows}};
-    const auto bytes = QJsonDocument(data).toJson(QJsonDocument::Compact);
-    return bytes.size() <= maxBytes && file.open(QFile::WriteOnly) &&
-           file.setPermissions(QFile::ReadOwner | QFile::WriteOwner) &&
-           file.write(bytes) == bytes.size() && file.commit();
+    return StateFile::write(directory_, fileName, data);
 }
 
 bool Store::commit(QList<Timer> timers, const Time &time)
@@ -228,7 +178,7 @@ QVariantMap Store::request(const QVariantMap &action)
         const auto label = action.value("label", QString());
         if (duration < 1000 || duration > maxDuration)
             return snapshot(time, "Choose a duration between one second and 99:59:59.");
-        if (label.typeId() != QMetaType::QString || !validLabel(label.toString()))
+        if (label.typeId() != QMetaType::QString || !StateFile::validLabel(label.toString()))
             return snapshot(time, "Use a single-line timer label of at most 80 characters.");
         if (next.size() >= maxTimers)
             return snapshot(time, "Remove an existing timer before adding another.");

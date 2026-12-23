@@ -112,6 +112,37 @@ private slots:
         QTest::qWait(100);
         QCOMPARE(notifications.messages.size(), 2);
     }
+    void missedAlarmActions()
+    {
+        service.reset();
+        auto now = Store::systemTime();
+        now.utcMs -= 120000;
+        const auto due = QDateTime::fromMSecsSinceEpoch(now.utcMs + 60000).time();
+        Alarms seed(directory.path(), [now] { return now; });
+        const auto result = seed.request({{"action", "alarmSave"},
+                                          {"hour", due.hour()},
+                                          {"minute", due.minute()},
+                                          {"label", "Private appointment"}});
+        QVERIFY(!result.contains("error"));
+        const auto before = notifications.messages.size();
+        launch();
+        QTRY_COMPARE(notifications.messages.size(), before + 1);
+        auto first = [this] { return call({{"action", "read"}}).value("alarms").toList().value(0).toMap(); };
+        QTRY_VERIFY(!first().value("pending", true).toBool());
+        QVERIFY(first().value("ringing").toBool());
+        const auto args = notifications.messages.last();
+        QCOMPARE(args.at(3).toString(), "Alarm");
+        QVERIFY(!args.at(4).toString().contains("Private appointment"));
+        auto signal = QDBusMessage::createTargetedSignal(host.baseService(), "/org/freedesktop/Notifications",
+                                                         BannerProtocol::server, "ActionInvoked");
+        signal << quint32(42) << QStringLiteral("snooze");
+        QVERIFY(server.send(signal));
+        QTRY_VERIFY(first().value("snoozed").toBool());
+        const auto id = first().value("id");
+        QVERIFY(call({{"action", "alarmDelivered"}, {"id", id}}).isEmpty());
+        QVERIFY(!call({{"action", "alarmRemove"}, {"id", id}}).contains("error"));
+    }
+
     void noClientNeeded()
     {
         const auto initial = notifications.messages.size();
