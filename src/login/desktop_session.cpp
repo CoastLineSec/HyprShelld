@@ -96,20 +96,27 @@ Fd directory(int parent, const char* name, bool create, bool strict = true) {
     Fd fd(openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
     return fd && owned(fd.n, S_IFDIR, 0700, strict) ? std::move(fd) : Fd{};
 }
+Fd openDirectoryPath(const std::string& path, bool create) {
+    Fd current(open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    for (size_t begin = 1; current && begin < path.size();) {
+        const auto end = path.find('/', begin);
+        const auto part = path.substr(begin, end == std::string::npos ? end : end - begin);
+        if (part.empty() || part == "." || part == "..") return {};
+        Fd next(openat(current.n, part.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+        if (!next && create && errno == ENOENT && owned(current.n, S_IFDIR, 0700, false))
+            next = directory(current.n, part.c_str(), true);
+        current = std::move(next);
+        if (end == std::string::npos) break;
+        begin = end + 1;
+    }
+    return current;
+}
 struct Runtime {
     std::string path;
     Fd root;
     Runtime() : path(env("XDG_RUNTIME_DIR")) {
         if (path.empty() || path.front() != '/' || path.size() > 70 || path.back() == '/') return;
-        root = Fd(open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
-        for (size_t begin = 1; begin < path.size();) {
-            const auto end = path.find('/', begin);
-            const auto part = path.substr(begin, end == std::string::npos ? end : end - begin);
-            if (part.empty() || part == "." || part == "..") { root = Fd{}; return; }
-            root = Fd(openat(root.n, part.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
-            if (!root || end == std::string::npos) break;
-            begin = end + 1;
-        }
+        root = openDirectoryPath(path, false);
         if (!root || !owned(root.n, S_IFDIR, 0700)) root = Fd{};
     }
     Fd contexts(bool create) const {
@@ -405,19 +412,46 @@ ShellStart startShell(const Runtime& runtime, const Process& expected, pid_t wat
     return length > 0 ? ShellStart::Sent : ShellStart::Unconfirmed;
 }
 
-std::string selectedConfig(const std::string& configRoot) {
-    if (configRoot.empty() || configRoot.front() != '/' || configRoot.size() > 4096
-        || configRoot.find('\0') != std::string::npos) return {};
-    const auto path = configRoot + "/hypr/hyprland.lua";
-    Fd file(open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK));
-    if (!file) {
-        if (errno != ENOENT) return {};
-        struct stat existing{};
-        // A broken existing symlink is still user configuration, not absence.
-        return lstat(path.c_str(), &existing) != 0 && errno == ENOENT ? HSD_SESSION_CONFIG : std::string{};
+// Give a new session a real, editable entrypoint. Settings can only verify
+// changes in a compositor launched with the user's normal configuration path.
+void installStarter(const std::string& configRoot, std::string_view contents) {
+    auto root = openDirectoryPath(configRoot, true);
+    if (!root || !owned(root.n, S_IFDIR, 0700, false)) return;
+    auto dir = directory(root.n, "hypr", true, false);
+    if (!dir) return;
+
+    const auto temporary = ".hyprland.lua.start-" + std::to_string(getpid());
+    Fd file(openat(dir.n, temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600));
+    if (!file) return;
+    if (write(file.n, contents.data(), contents.size()) != ssize_t(contents.size()) || fsync(file.n) != 0
+        || renameat2(dir.n, temporary.c_str(), dir.n, "hyprland.lua", RENAME_NOREPLACE) != 0) {
+        unlinkat(dir.n, temporary.c_str(), 0);
+        return;
     }
+    fsync(dir.n);
+}
+
+std::string selectedConfig(const std::string& configRoot, const char* starter = HSD_SESSION_CONFIG) {
+    if (configRoot.empty() || configRoot.front() != '/' || configRoot.size() > 4096
+        || configRoot.find('\0') != std::string::npos || configRoot.back() == '/'
+        || configRoot.contains("//") || configRoot.contains("/./") || configRoot.ends_with("/.")
+        || configRoot.contains("/../") || configRoot.ends_with("/..")) return {};
+    const auto path = configRoot + "/hypr/hyprland.lua";
     struct stat st{};
-    return fstat(file.n, &st) == 0 && S_ISREG(st.st_mode) ? path : std::string{};
+    // A broken existing symlink is still user configuration, not absence.
+    if (lstat(path.c_str(), &st) != 0) {
+        if (errno != ENOENT) return {};
+        Fd source(open(starter, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW));
+        std::array<char, 16384> bytes{};
+        if (!source || fstat(source.n, &st) != 0 || !S_ISREG(st.st_mode)
+            || st.st_size <= 0 || st.st_size > ssize_t(bytes.size())
+            || read(source.n, bytes.data(), bytes.size()) != st.st_size) return {};
+        installStarter(configRoot, {bytes.data(), size_t(st.st_size)});
+        // A concurrent creator wins. On a read-only home, keep login usable.
+        if (lstat(path.c_str(), &st) != 0) return errno == ENOENT ? starter : std::string{};
+    }
+    Fd file(open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK));
+    return file && fstat(file.n, &st) == 0 && S_ISREG(st.st_mode) ? path : std::string{};
 }
 pid_t spawn(const char* path, char* const args[], const sigset_t& original, const Channel* ch = nullptr) {
     const pid_t parent = getpid();

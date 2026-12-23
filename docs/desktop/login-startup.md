@@ -35,9 +35,22 @@ known failure or an unconfirmed start. If that separate status check is
 unavailable or times out, login remains usable without the message. An absent
 message is not proof that the desktop started successfully.
 
-The desktop session preserves your normal Hyprland Lua entrypoint and its
-relative includes. If it is absent, the package provides a minimal default.
-Check your custom startup commands for anything that could start a second shell. They remain in effect. Arbitrary custom programs that write directly to a VT,
+## Start with a fresh configuration
+
+The desktop session keeps an existing `~/.config/hypr/hyprland.lua` and its
+relative includes. On an account without that file, HyprShelld creates a
+private starter configuration there. Displays use automatic placement.
+Press **Super+Space** to search for Settings. Use **Super+arrow** to focus
+a window, **Super+1–9** to switch workspaces and **Super+Q** to close a window.
+
+To let Settings manage Hyprland, review [Take control](../displays.md#before-the-first-change-take-control)
+in **Displays**. The starter stays editable until you choose that option.
+If your configuration directory is read-only, login can use the packaged
+starter for that session. Settings needs a writable personal configuration
+and a session launched from that path before it can take control.
+
+Check your custom startup commands for anything that could start a second shell.
+They remain in effect. Arbitrary custom programs that write directly to a VT,
 other desktop sessions, firmware output and administrator recovery consoles
 are outside the supported text-free handoff. A shell already started by custom
 configuration may have no first-frame advisory. That is not reported as a

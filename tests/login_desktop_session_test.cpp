@@ -27,6 +27,47 @@ void writeFixture(const std::string& path, const std::string& text) {
     Fd file(open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600));
     check(file && write(file.n, text.data(), text.size()) == ssize_t(text.size()), "fixture write");
 }
+void configSelectionFixture() {
+    namespace fs = std::filesystem;
+    Temporary temp;
+    const auto root = temp.path + "/.config";
+    const auto hypr = root + "/hypr";
+    const auto main = hypr + "/hyprland.lua";
+    const auto starter = temp.path + "/starter.lua";
+    const std::string defaults = "-- starter\nhl.monitor({output = \"\"})\n";
+    writeFixture(starter, defaults);
+    check(selectedConfig("relative", starter.c_str()).empty(), "relative config root rejected");
+    check(selectedConfig(root + "/../other", starter.c_str()).empty() && !fs::exists(root),
+          "reject traversal before creating directories");
+    check(selectedConfig(root, starter.c_str()) == main, "first session selects the ordinary entrypoint");
+    Fd file(open(main.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+    std::array<char, 128> bytes{};
+    check(file && owned(file.n, S_IFREG, 0600) && read(file.n, bytes.data(), bytes.size()) == ssize_t(defaults.size())
+          && bytes.data() == defaults, "fresh main is a complete private copy");
+
+    const std::string original = "-- preserve user entrypoint\n";
+    writeFixture(main, original);
+    // A user can create their main file between the absence check and publication.
+    installStarter(root, defaults);
+    check(selectedConfig(root, starter.c_str()) == main, "real user main selected without wrapper");
+    file = Fd(open(main.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+    check(file && read(file.n, bytes.data(), bytes.size()) == ssize_t(original.size())
+          && std::string_view(bytes.data(), original.size()) == original, "concurrent and repeat logins never overwrite");
+
+    fs::remove(main);
+    fs::create_symlink("missing.lua", main);
+    check(selectedConfig(root, starter.c_str()).empty() && fs::is_symlink(main), "dangling link preserved");
+    fs::remove(main);
+    check(mkfifo(main.c_str(), 0600) == 0 && selectedConfig(root, starter.c_str()).empty()
+          && fs::is_fifo(main), "special file is not replaced");
+    fs::remove(main);
+    check(chmod(hypr.c_str(), 0777) == 0 && selectedConfig(root, starter.c_str()) == starter
+          && !fs::exists(main), "unsafe directory falls back without writing");
+    fs::remove(hypr);
+    fs::create_directory_symlink(temp.path, hypr);
+    check(selectedConfig(root, starter.c_str()) == starter && !fs::exists(temp.path + "/hyprland.lua"),
+          "never install through a symlink");
+}
 void bootstrapFixture(const Temporary& temp, const char* reply, bool wrongPid, ShellStart expected) {
     const auto base = temp.path + "/hypr/instance-boot";
     std::filesystem::create_directories(base);
@@ -188,15 +229,8 @@ int main(int argc, char** argv) {
         chmod(temp.path.c_str(), 0755);
         check(!Runtime().root, "reject public runtime root");
         chmod(temp.path.c_str(), 0700);
-        check(selectedConfig(temp.path) == HSD_SESSION_CONFIG, "minimal config only when user main absent");
+        configSelectionFixture();
         std::filesystem::create_directory(temp.path + "/hypr");
-        writeFixture(temp.path + "/hypr/hyprland.lua", "-- preserve user entrypoint\n");
-        check(selectedConfig(temp.path) == temp.path + "/hypr/hyprland.lua", "real user main selected without wrapper");
-        std::filesystem::remove(temp.path + "/hypr/hyprland.lua");
-        std::filesystem::create_symlink("missing.lua", temp.path + "/hypr/hyprland.lua");
-        check(selectedConfig(temp.path).empty(), "broken existing user main is not replaced by fallback");
-        std::filesystem::remove(temp.path + "/hypr/hyprland.lua");
-        check(selectedConfig("relative").empty(), "relative config root rejected");
         std::string shellInstance;
         check(startShell(Runtime(), process(getpid()), getppid(), shellInstance) == ShellStart::Waiting, "missing native instance waits");
         check(shellInstance.empty(), "missing native instance cannot authorize cleanup");

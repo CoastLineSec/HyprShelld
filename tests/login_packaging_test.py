@@ -53,7 +53,14 @@ def main():
     base, login = inventory(args.base_stage), inventory(args.login_stage)
     check(not (base.keys() & login.keys()), f"package path collisions: {base.keys() & login.keys()}")
     check(not any(p.startswith("etc/") for p in login), "login package owns mutable /etc configuration")
-    check(not any("usr/lib/systemd/system/" in p for p in base), "base stage includes machine-login units")
+    # The base package also ships the three system networking helpers.
+    network_units = {
+        "usr/lib/systemd/system/hyprshelld-incoming-firewall.service",
+        "usr/lib/systemd/system/hyprshelld-network-sharing@.service",
+        "usr/lib/systemd/system/hyprshelld-nm-preview@.service",
+    }
+    unexpected = {p for p in base if p.startswith("usr/lib/systemd/system/")} - network_units
+    check(not unexpected, f"unexpected system units in the base stage: {sorted(unexpected)}")
     check(not any(p.startswith("usr/share/hyprshelld/login/") for p in base), "base stage includes optional login runtime data")
     expected_executables = {
         "hyprshelld-hyprlogin", "hyprshelld-login-image", "hyprshelld-login-prepare",
@@ -77,6 +84,10 @@ def main():
     subprocess.run(["bash", "-n", str(session_start)], check=True)
     check(login["usr/lib/hyprshelld/login-start-shell"].read_text().splitlines()[-1] ==
           "exec /usr/bin/hyprshelld-session-start", "login shell bootstrap bypasses the base session starter")
+    starter = login["usr/share/hyprshelld/login/desktop.lua"].read_text()
+    check('hl.monitor({output = "", mode = "preferred", position = "auto"' in starter and
+          'hl.bind("SUPER + space", hl.dsp.global("hyprshelld:launcher")' in starter,
+          "missing automatic display setup or launcher shortcut in the starter configuration")
     legacy_session = login["usr/lib/systemd/user/hyprshelld-legacy-session@.service"].read_text()
     check("\nBindsTo=graphical-session.target\n" in legacy_session and "\n[Install]" not in legacy_session,
           "legacy session lease does not belong to the optional login companion")

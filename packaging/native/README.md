@@ -80,8 +80,10 @@ omits this component; install it explicitly with `--component Login`. The
 [upstream Hyprlogin BSD notice](hyprlogin.LICENSE) is included in the optional component.
 
 The package launcher retains an existing user's ordinary `hyprland.lua` as
-Hyprland's real main config, without modifying or adopting it. A package
-minimal main config is used only when that file is absent. The fixed shell
+Hyprland's real main config, without modifying or adopting it. If absent,
+the launcher installs a private copy of the starter `desktop.lua` at the
+user's normal path without replacing any file. When that path cannot be
+created, the session can still start directly from the package copy. The fixed shell
 startup command is sent once to the launcher's authenticated compositor
 instance. Custom startup directives remain intact and may launch another
 shell or produce arbitrary output; they are outside the quiet packaged-default
