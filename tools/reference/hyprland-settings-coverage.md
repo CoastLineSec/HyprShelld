@@ -1,5 +1,9 @@
 # Hyprland Settings coverage
 
+> **Hyprland 0.56.2 archive.** For the current Settings interface, use the
+> [Hyprland guide](../../docs/hyprland.md). The Arch build targets the
+> [0.57.2 configuration catalog](../../data/hyprland/config-catalog-057.json).
+
 This document is the requirement-level coverage contract for the Settings UI's
 managed Hyprland Lua configuration. The target authority is Hyprland **0.56.2**,
 not the moving latest-git interface. Coverage was reconciled on 2026-08-23

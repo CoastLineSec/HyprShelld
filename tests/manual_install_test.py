@@ -20,18 +20,33 @@ def run(*args, **kwargs):
     return result
 
 
-def links_in(page):
+def prose(page):
     # Current manual syntax: inline Markdown links/images and HTML href/src.
     # Ignore literal examples so commands and sample markup are not hyperlinks.
-    text = re.sub(r"^```[^\n]*\n.*?^```\s*$", "", page.read_text(),
+    return re.sub(r"^```[^\n]*\n.*?^```\s*$", "", page.read_text(),
                   flags=re.MULTILINE | re.DOTALL)
+
+
+def links_in(page):
+    text = prose(page)
     return re.findall(r"\]\(([^()\s]+)\)", text) + re.findall(
-        r'''(?:href|src)=["']([^"']+)["']''', text)
+        r'''(?:href|src|srcset)=["']([^"']+)["']''', text)
+
+
+def anchors_in(page):
+    # GitHub-style fragments for the manual's ATX headings and explicit aliases.
+    text = prose(page)
+    anchors = set(re.findall(r"""<a (?:id|name)=["']([^"']+)["']""", text))
+    for title in re.findall(r"^#{1,6} +(.+)$", text, re.MULTILINE):
+        slug = re.sub(r"[^\w -]", "", title.strip().lower()).replace(" ", "-")
+        anchors.add(slug)
+    return anchors
 
 
 def check_local_links(root):
     errors = []
     count = 0
+    anchors = {}
     for page in root.rglob("*.md"):
         for link in links_in(page):
             parsed = urlsplit(link)
@@ -42,11 +57,40 @@ def check_local_links(root):
             target = (page.parent / unquote(parsed.path)).resolve() if parsed.path else page
             if not target.is_relative_to(root) or not target.exists():
                 errors.append(f"{page.relative_to(root)}: missing/outside manual {link}")
+            elif target.suffix == ".md" and parsed.fragment:
+                if target not in anchors:
+                    anchors[target] = anchors_in(target)
+                if unquote(parsed.fragment) not in anchors[target]:
+                    errors.append(f"{page.relative_to(root)}: missing section {link}")
             count += 1
     return count, errors
 
 
 class ManualInstall(unittest.TestCase):
+    def test_guide_reaches_every_topic(self):
+        manual = ROOT / "docs"
+        pending = [manual / "index.md"]
+        reached = set()
+        while pending:
+            page = pending.pop()
+            if page in reached:
+                continue
+            reached.add(page)
+            for link in links_in(page):
+                url = urlsplit(link)
+                if url.scheme or not url.path.endswith(".md"):
+                    continue
+                target = (page.parent / unquote(url.path)).resolve()
+                if target.is_relative_to(manual):
+                    pending.append(target)
+        # Old contributor links remain valid without taking up space in the user guide.
+        redirects = ROOT / "tools/reference"
+        for page in manual.rglob("*.md"):
+            if page.parent == manual and (redirects / page.name).is_file():
+                self.assertIn(f"](../tools/reference/{page.name})", page.read_text())
+                continue
+            self.assertIn(page, reached, f"Unlinked guide: {page.relative_to(manual)}")
+
     def test_installed_and_relocated_manual(self):
         with tempfile.TemporaryDirectory(prefix="hyprshelld-manual-") as directory:
             scratch = Path(directory)
@@ -111,6 +155,8 @@ class ManualInstall(unittest.TestCase):
             # check, so passing cannot depend on the surrounding source tree.
             (relocated / "data/branding/hyprshelld-logo.png").unlink()
             self.assertTrue(check_local_links(relocated)[1])
+            (relocated / "broken.md").write_text("[missing](docs/index.md#no-such-section)\n")
+            self.assertTrue(any("missing section" in error for error in check_local_links(relocated)[1]))
             (relocated / "broken.md").write_text("[outside](../project/CMakeLists.txt)\n")
             self.assertTrue(any("outside" in error for error in check_local_links(relocated)[1]))
 

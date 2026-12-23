@@ -1,0 +1,64 @@
+# Notifications and history
+
+[User guide](../index.md) · [Bar](../bar.md)
+
+## Read active notifications
+
+Click the bell on a display with a bar to open the center there. A dot on the bell
+means at least one notification is active. New arrivals appear first. When an
+application updates a notification, its text changes in place. Use the × on
+an item to dismiss it, or press Escape to close the center and keep the item.
+Expired notifications and notifications closed by the sending application leave
+the list automatically.
+
+On a standalone bar, the center opens from the bell and detaches. If a dock
+on that display appears beside the open center, the panel makes room for the
+dock. Dismissing the center closes the gap before the panel shrinks back to
+the same bell. In a connected
+frame, the bell’s region determines where the panel joins and retracts. In
+**Center**, it joins the bar edge. In **Start** or **End**, it also joins the
+adjacent frame edge. On a side bar, Start is at the top and End is at the
+bottom. A new banner at the same corner sits against the open panel.
+When the focused display uses the standalone layout,
+incoming notifications appear in the center without opening a banner on another
+display. Moving the frame to another monitor withdraws its visible banner.
+
+Emaild alerts can offer **Open**, **Mark read** and **Archive** in the center
+and on connected-frame banners. Group labels indicate when an action applies
+to all messages in that alert. Press the arrow keys in the center to choose an
+item, then Tab to its actions and Enter to activate one. Press Delete or click
+× to dismiss the alert without changing the messages. On very narrow banners,
+use the center for actions. Actions are unavailable on the lock screen and
+in history. Emaild alerts never enter session history.
+
+HyprShelld starts its own notification service on demand as
+`org.hyprshelld.Notifications1` and leaves the desktop notification provider
+in place. For a dedicated D-Bus broker, set `HYPRSHELLD_NOTIFICATION_BUS_ADDRESS`
+for the shell and use the same address with the notification service’s
+`--bus-address` option. The center shows **Notifications unavailable** until the
+provider connects. A connected provider with an empty list shows
+**No active notifications**.
+
+Locking closes the desktop center and withdraws the bar and frame notification
+indicators. The lock screen hides notification details by default. Open the
+bell and select **Privacy**, or choose **Lock screen privacy…** in
+**Settings → Desktop & panels → Notifications**. Both links open the same
+switch in **Lock & Login**. Open the bell after unlocking to read active
+notifications. [Hyprlock notification privacy](locking.md#notification-privacy-with-hyprlock)
+
+## Keep expired notifications for this session
+
+Open **Settings → Desktop & panels → Notifications** and enable
+**Session history**. This option starts off. Click the bell, then **History**,
+to read the latest 50 eligible
+notifications in order of expiry, newest first. Choose **Active** to return to
+items that are still open.
+
+A notification must arrive or be updated while history is enabled, then
+expire naturally. The service skips items marked transient by their sender
+and items dismissed by you or closed by their application. A replacement
+uses the latest text and transient flag.
+
+**Clear** empties history and preserves active notifications. Turning off
+**Session history** also empties it. The preference is saved. Notification
+text is held in memory and disappears when the notification service stops.

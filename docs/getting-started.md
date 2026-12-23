@@ -1,111 +1,49 @@
-# Getting Started
+# Your first session
 
 [User guide](index.md) · [Installation](installation.md)
 
-Start with the shell and Settings, then opt into the features you want.
-Installing HyprShelld does not require handing it your Hyprland configuration.
+You can try the shell and keep your own Hyprland configuration.
 
 ## Before you begin
 
-You need an existing Arch Linux x86-64 desktop with a working Hyprland session,
-a systemd user manager, and a user D-Bus session. HyprShelld does not install or
-configure a display manager or create a separate login session for you.
-
-The current source targets **Hyprland 0.57.2** with Lua configuration,
-**Quickshell 0.3.2**, and **hyprsunset 0.4.0**. Other dependencies and their
-minimum versions are declared by the [Arch recipe](../packaging/arch/PKGBUILD.in).
-Read [Installation](installation.md) before building: the available workflow is
-a local source snapshot, not a supported desktop release.
-
-You can check installed package versions without starting the shell:
-
-```sh
-pacman -Q hyprland quickshell hyprsunset hyprpaper hyprwire hyprpicker
-```
-
-Do not bypass dependency pins or downgrade individual packages blindly to make
-a newer Arch installation fit. Use a compatible test environment when your
-installed stack does not match.
-
-For upstream configuration reference, select your release in the
-[Hyprland wiki](https://wiki.hypr.land/); its default pages describe latest git,
-which may differ from this build.
+Start with a working Hyprland session on Arch Linux x86-64, a systemd user
+manager and a user D-Bus session. [Check versions and install the development
+package](installation.md) first. Keep a terminal open.
 
 ## If you already use another shell
 
-Keep your existing configuration and a way to reopen a terminal. Running two
-shells can give you duplicate bars and competing shortcuts. Wallpaper renderers
-and Night Light tools can also conflict.
-
-For the first test, use [manual startup](managing.md#start-for-this-session)
-rather than enabling HyprShelld at login. Stop only the existing components you
-deliberately want to replace, using their own documented controls. HyprShelld
-does not disable another shell or rewrite its startup configuration for you.
-
-Wallpaper management and Night Light start off disabled. They will not adopt
-or kill an unrelated hyprpaper or hyprsunset process. Leave those features off
-until you have chosen which application should manage them.
+Use its own controls to stop overlapping bars, shortcuts and notifications
+for this session. Keep its startup files until you've tried HyprShelld.
+Leave wallpaper management and Night Light off while other tools run those jobs.
 
 ## First launch
 
-1. Follow [Installation](installation.md), then return here.
-2. From a terminal inside your working Hyprland session,
-   [start HyprShelld](managing.md#start-for-this-session).
-3. Open **HyprShelld Settings** from an application launcher, or run
-   `hyprshelld-settings`. Settings opens on **Home**.
-4. Check the sidebar's desktop status. If a service failed, follow
-   [Troubleshooting](troubleshooting.md) before changing compositor settings.
-5. Select the bar's Launcher button. To try both modes, open
-   **Settings → Desktop & panels → Search & launcher → Experience**. Try
-   **Open Full launcher** and **Open Search bar**, then choose your default.
+1. In your Hyprland terminal, run `hyprshelld-session-start`.
+2. Run `hyprshelld-settings`. On **Home**, check the desktop status in
+   the sidebar. If a service failed, [check that service](troubleshooting.md#desktop-health-and-recovery).
+3. Click **Launcher** on the bar and type `Calculator`. Press **Esc** to close
+   the launcher. **Super+Space** needs a [configured shortcut](launcher.md#managed-shortcut).
+4. Try **Ctrl+F** in Settings outside a text field. Search for `autohide`
+   and press **Enter** to visit the result.
 
-**Super+Space** works only when the corresponding binding is present in your
-active Hyprland configuration. Starting the shell does not attach bindings to
-an unmanaged configuration. Use the bar button or Settings actions first;
-see [Searchd shortcuts](launcher.md#managed-shortcut) for the managed behavior.
+To end the trial, [stop the shell](managing.md#stop-the-shell) and restart
+your usual desktop tools. To keep it, [set up automatic startup](managing.md#start-automatically-at-login).
 
 ## Make it yours
 
-Begin with settings that do not need compositor takeover:
-
-1. Adjust the [Bar](bar.md) height and workspace-switcher presentation.
-2. Choose light or dark appearance and your [Colors](colors.md) palette.
-3. Set your [Searchd](launcher.md) Favorites and preferred Web engine.
-4. Optionally enable [Wallpaper](wallpaper.md), choose Quiet Peaks or your own
-   images, and save the assignment.
-
-File and folder indexing is off with no selected folders. Contents, metadata,
-GPS, excerpts, hidden items, symlinks, and mounted/remote filesystem options
-are also off. Choose folders and privacy options deliberately before enabling
-search. Web search opens the default browser only when you activate its result.
-
-Use [Settings basics](settings.md) to learn which controls save automatically
-and which keep a draft.
+Choose a [style](appearance.md), add a [bar widget](bar.md) or set
+[a different wallpaper on each display](wallpaper.md). File indexing is off
+until you [choose what to search](desktop/file-search.md) and enable it.
 
 ## Before managing Hyprland
 
-Starting the shell keeps your existing shortcuts. A shortcut that calls
-a previous desktop shell still needs that program until you replace it.
+**Take control** in Displays replaces `~/.config/hypr/hyprland.lua` with a
+managed loader. It doesn't import your existing settings. Back up your files
+and [read the takeover instructions](displays.md#before-the-first-change-take-control)
+before confirming. Your [custom Lua](custom-lua.md) loads last and can
+override a setting.
 
-On releases supported by the managed configuration editor, **Take control**
-in Displays is a separate, explicit action. It replaces
-`~/.config/hypr/hyprland.lua` with HyprShelld's managed loader. It does
-**not** import the previous file's settings.
+HyprShelld keeps the original for recovery. Stopping or uninstalling the
+shell won't restore it. There is no **Stop managing** button.
 
-Read the [complete takeover guidance](displays.md#before-the-first-change-take-control)
-before confirming. Back up your configuration and review the custom Lua you
-want to retain. User-owned `user-custom.lua` loads after managed settings and
-can override what Settings displays.
-
-HyprShelld preserves the original entrypoint as recovery material, but Settings
-does not provide **Stop managing**. Stopping or uninstalling the shell does not
-restore that original. Do not remove the managed loader, generated files, or
-state as an uninstall shortcut.
-
-You can keep using the bar, Searchd, shell colors, and wallpaper preferences
-without taking control of Hyprland.
-
-## Next
-
-[Settings basics](settings.md) · [Start, stop, update, and remove](managing.md) ·
-[Troubleshooting](troubleshooting.md)
+[Desktop guide](desktop.md) · [Apps](applications.md) · [Get help](troubleshooting.md)

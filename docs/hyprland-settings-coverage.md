@@ -1,5 +1,9 @@
 # Hyprland Settings coverage
 
+> **Hyprland 0.56.2 archive.** For the current Settings interface, use the
+> [Hyprland guide](hyprland.md). The Arch build targets the
+> [0.57.2 configuration catalog](../data/hyprland/config-catalog-057.json).
+
 This technical reference has moved to
 [Hyprland Settings coverage](../tools/reference/hyprland-settings-coverage.md).
 For usage instructions, see [Settings](settings.md) or the [User guide](index.md).

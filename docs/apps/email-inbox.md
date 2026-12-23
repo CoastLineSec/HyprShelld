@@ -1,0 +1,77 @@
+# Bring your inboxes together
+
+[User guide](../index.md) · [Emaild](../emaild.md)
+
+Press **F5** to use the current toolbar refresh action. In a mailbox this
+checks the selected folder or combined view. When the toolbar shows a local
+reload action, it refreshes the local status instead.
+
+Choose **All Inboxes** and **Sync all** to discover each enabled account's
+folders and load its Inbox headers. **All Sent**, **All Trash** and **All Junk**
+each have a **Sync all** action. Each combined list shows the account and folder
+alongside the message. Switching lists reads the saved headers on this device.
+
+To check one account, choose **Sync inbox**. Choose a folder under that
+account and use **Sync folder** to load just that folder. The server's
+Drafts folder stays separate from **Local drafts**.
+
+- **Fastmail** works with a browser-authorized JMAP account or an IMAP app
+  password. **iCloud** uses IMAP with an app-specific password.
+- **Gmail** shows labels and **Microsoft** shows Graph Mail folders. Browser
+  sign-in requires the corresponding provider registration in Online Accounts.
+- Other connected **IMAP/SMTP** accounts use IMAP for reading. For **Proton
+  Mail Bridge**, keep Bridge running while you sync.
+
+## Include an alias folder
+
+If you route an alias to its own folder, select that folder and turn on
+**Include in All Inboxes**. Then use **Sync all** in **All Inboxes**. Repeat for
+each folder you want to include. Your choices are saved on this device.
+Turning the option off keeps the original folder and its mail intact.
+
+If several addresses share one Inbox, check the visible recipients on the
+message. Emaild cannot reliably tell which alias received a message when
+the provider omits that address, for example after blind copying or forwarding.
+Emaild leaves your delivery rules alone.
+
+## Find older mail
+
+**Newer** and **Older** move through saved pages of up to 100 headers.
+**Load older** requests another batch from the server
+when there is more to fetch. Each request covers up to 50 headers per folder.
+If a busy account returns messages newer than ones already listed from a
+quieter account, Emaild reopens the affected page in date order.
+Missing IMAP identifiers can leave gaps. A manual Gmail, Graph or JMAP refresh
+starts a new page sequence for that folder. Scheduled checks keep older cached
+pages when refreshing the latest headers. If a burst of mail fills the whole
+new page, use **Load older** to fill any gap. Server counts can include
+messages you have yet to load.
+
+If a refresh fails, the last saved page for the folder stays available.
+Check the Email connection in Online Accounts and try the sync again.
+
+## Protect Fastmail notes
+
+[Fastmail Notes](https://www.fastmail.help/hc/en-us/articles/360058753194-Troubleshooting-notes)
+can appear as mail in other clients. Moving a note to Trash or another
+mailbox can make it disappear in Fastmail and Apple Notes.
+
+Emaild skips the Fastmail **Notes** folder and its subfolders during sync.
+On Fastmail profiles, older cached folders under **Notes** become
+unavailable after upgrade. Renaming a folder locally doesn't change
+this protection. **MailNotes** and ordinary mail with “Notes” in the
+subject remain usable. Use Fastmail or Apple Notes to manage your notes.
+
+For Fastmail JMAP, Emaild checks all current mailbox memberships before
+moving mail, undoing a move or changing flags. If any membership belongs
+to Notes or cannot be identified, Emaild leaves that message alone.
+Other messages in a bulk action can still change. An older copy under a
+second label may remain visible offline until that folder refreshes.
+
+For IMAP, Emaild checks the current server folders before acting. It
+recognizes the **Notes** path on `imap.fastmail.com` and the `\XNotes` flag
+on servers that advertise it. A note previously moved to an ordinary mail
+folder by another app may look like regular mail. Check Fastmail before
+moving or deleting such a message.
+
+For saved notes, see [Notepadd and Fastmail](notepad-fastmail.md).

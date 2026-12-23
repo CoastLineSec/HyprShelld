@@ -1,10 +1,15 @@
-# Image credits
+# Preview credits
 
-The README images show HyprShelld's actual interface with sample applications,
-files and settings. The hero combines separately captured shell components;
-the personalization images show selected Settings pages and cards. They are
-product previews, not untouched desktop screenshots. Applications shown are
-examples, not bundled software. File search is shown after opting in.
+[Watch the loop](../../../README.md) · [Browse the stills](../../tour.md)
+
+The Quiet Peaks loop brings together captures of the HyprShelld bar,
+Searchd, Weather and Clock. The transitions are staged for the preview.
+Locations, dates, forecasts, apps and files are examples. The forecast
+screen credits [Open-Meteo](https://open-meteo.com/).
+
+The [original desktop composition](hero.png) and Settings previews also
+use sample data. The launcher shows example applications installed separately.
+File search requires opting in.
 
 ## HyprShelld identity and Quiet Peaks
 
