@@ -1,0 +1,405 @@
+#include "screen_capture_monitor.h"
+
+#include <QSet>
+#include <QSocketNotifier>
+
+#include <pipewire/pipewire.h>
+
+#include <algorithm>
+#include <cerrno>
+#include <cstring>
+#include <map>
+#include <utility>
+
+namespace HyprShelld {
+namespace {
+QString mediaProperty(const spa_dict *props, const char *key)
+{
+    const char *value = props ? spa_dict_lookup(props, key) : nullptr;
+    return value ? QString::fromUtf8(value) : QString();
+}
+
+QString appLabel(const spa_dict *props)
+{
+    auto name = mediaProperty(props, PW_KEY_APP_NAME).trimmed();
+    if (name.isEmpty())
+        name = mediaProperty(props, PW_KEY_SEC_APP_ID).trimmed();
+    if (name.isEmpty())
+        name = mediaProperty(props, PW_KEY_APP_ID).trimmed();
+    if (name.isEmpty() || name.size() > 96 || name.contains(u'/')
+        || std::ranges::any_of(name, [](QChar c) {
+            return c.category() == QChar::Other_Control || c.category() == QChar::Other_Format
+                || c == QChar::LineSeparator || c == QChar::ParagraphSeparator;
+        }))
+        return {};
+    const auto key = name.toLower();
+    if (key.startsWith("xdg-desktop-portal") || key.startsWith("org.freedesktop.portal.")
+        || key == "pipewire" || key == "wireplumber" || key == "pipewire-pulse"
+        || key == "unknown" || key == "portal")
+        return {};
+    if (key == "obs" || key == "com.obsproject.studio")
+        return QStringLiteral("OBS Studio");
+    return name;
+}
+
+bool screenSource(const spa_dict *props)
+{
+    const auto role = mediaProperty(props, PW_KEY_MEDIA_ROLE);
+    if (role == "Camera")
+        return false;
+    // XDPH names its stream even when the optional Screen role is absent.
+    // The stream name is a source marker only, never a recipient label.
+    return role == "Screen" || role == "ScreenCast"
+        || mediaProperty(props, PW_KEY_NODE_NAME).startsWith("xdph-streaming-")
+        || mediaProperty(props, PW_KEY_MEDIA_NAME).startsWith("xdph-streaming-")
+        || mediaProperty(props, PW_KEY_NODE_NAME) == "xdg-desktop-portal-hyprland";
+}
+
+struct Subscription {
+    pw_proxy *proxy = nullptr;
+    spa_hook listener{};
+
+    ~Subscription()
+    {
+        if (proxy)
+            pw_proxy_destroy(proxy);
+    }
+};
+
+struct ReceiverClient : Subscription {
+    QString name;
+    static void info(void *data, const pw_client_info *info)
+    {
+        if (info->change_mask & PW_CLIENT_CHANGE_MASK_PROPS)
+            static_cast<ReceiverClient *>(data)->name = appLabel(info->props);
+    }
+};
+
+struct VideoNode : Subscription {
+    bool screen = false;
+    bool receiver = false;
+    bool running = false;
+    uint32_t client = PW_ID_ANY;
+    QString application;
+
+    static void info(void *data, const pw_node_info *info)
+    {
+        auto &node = *static_cast<VideoNode *>(data);
+        if (info->change_mask & PW_NODE_CHANGE_MASK_STATE)
+            node.running = info->state == PW_NODE_STATE_RUNNING;
+        if (!(info->change_mask & PW_NODE_CHANGE_MASK_PROPS))
+            return;
+        const auto cls = mediaProperty(info->props, PW_KEY_MEDIA_CLASS);
+        node.screen = cls == "Video/Source" && screenSource(info->props);
+        node.receiver = cls == "Stream/Input/Video";
+        node.application = node.receiver ? appLabel(info->props) : QString();
+        bool valid;
+        const auto id = mediaProperty(info->props, PW_KEY_CLIENT_ID).toUInt(&valid);
+        node.client = valid ? id : PW_ID_ANY;
+    }
+};
+
+struct VideoLink : Subscription {
+    uint32_t output = PW_ID_ANY;
+    uint32_t input = PW_ID_ANY;
+    bool active = false;
+
+    static void info(void *data, const pw_link_info *info)
+    {
+        auto &link = *static_cast<VideoLink *>(data);
+        link.output = info->output_node_id;
+        link.input = info->input_node_id;
+        if (info->change_mask & PW_LINK_CHANGE_MASK_STATE)
+            link.active = info->state == PW_LINK_STATE_ACTIVE;
+    }
+};
+} // namespace
+
+// Drive the PipeWire registry from Qt without a polling timer, stream or media buffers.
+class ScreenCaptureMonitor::Graph {
+public:
+    bool open(ScreenCaptureMonitor *owner)
+    {
+        pw_init(nullptr, nullptr);
+        loop = pw_loop_new(nullptr);
+        if (!loop)
+            return false;
+        context = pw_context_new(loop, nullptr, 0);
+        if (!context)
+            return false;
+        core = pw_context_connect(context, pw_properties_new(PW_KEY_APP_NAME, "HyprShelld", nullptr), 0);
+        if (!core)
+            return false;
+        static const pw_core_events coreEvents{
+            .version = PW_VERSION_CORE_EVENTS,
+            .done = [](void *data, uint32_t id, int seq) {
+                auto &g = *static_cast<Graph *>(data);
+                if (id != PW_ID_CORE || seq != g.sequence)
+                    return;
+                // The second round trip includes initial states for newly bound objects.
+                if (g.enumerated)
+                    g.ready = true;
+                else {
+                    g.enumerated = true;
+                    g.sequence = pw_core_sync(g.core, PW_ID_CORE, seq);
+                }
+            },
+            .error = [](void *data, uint32_t id, int, int res, const char *) {
+                // An object can vanish between a registry event and binding it.
+                if (id == PW_ID_CORE && res == -ENOENT)
+                    return;
+                if (id == PW_ID_CORE || res == -EPIPE)
+                    static_cast<Graph *>(data)->failed = true;
+            }
+        };
+        pw_core_add_listener(core, &coreHook, &coreEvents, this);
+        registry = pw_core_get_registry(core, PW_VERSION_REGISTRY, 0);
+        if (!registry)
+            return false;
+        static const pw_registry_events registryEvents{
+            .version = PW_VERSION_REGISTRY_EVENTS,
+            .global = [](void *data, uint32_t id, uint32_t permissions, const char *type,
+                         uint32_t version, const spa_dict *props) {
+                if (permissions & PW_PERM_R)
+                    static_cast<Graph *>(data)->observe(id, type, version, props);
+            },
+            .global_remove = [](void *data, uint32_t id) {
+                auto &g = *static_cast<Graph *>(data);
+                // Removal of the receiving client can precede its stream and
+                // link. Never bind its old ID again during teardown.
+                if (g.clientIds.remove(id)) {
+                    g.clients.erase(id);
+                    for (auto &[nodeId, node] : g.nodes) {
+                        if (node.client == id) {
+                            node.client = PW_ID_ANY;
+                            node.application.clear();
+                        }
+                    }
+                }
+                g.nodes.erase(id);
+                g.links.erase(id);
+            }
+        };
+        pw_registry_add_listener(registry, &registryHook, &registryEvents, this);
+        sequence = pw_core_sync(core, PW_ID_CORE, 0);
+        if (sequence < 0 || pw_loop_get_fd(loop) < 0)
+            return false;
+        notifier = std::make_unique<QSocketNotifier>(pw_loop_get_fd(loop), QSocketNotifier::Read);
+        connect(notifier.get(), &QSocketNotifier::activated, owner, [owner, this] {
+            pw_loop_enter(loop);
+            const int result = pw_loop_iterate(loop, 0);
+            pw_loop_leave(loop);
+            if (failed || (result < 0 && result != -EINTR && result != -EAGAIN))
+                owner->disconnectGraph();
+            else if (ready) {
+                owner->startup_.stop();
+                owner->update();
+            }
+        });
+        return true;
+    }
+
+    ~Graph()
+    {
+        notifier.reset();
+        clients.clear();
+        links.clear();
+        nodes.clear();
+        if (registry)
+            pw_proxy_destroy(reinterpret_cast<pw_proxy *>(registry));
+        if (core)
+            pw_core_disconnect(core);
+        if (context)
+            pw_context_destroy(context);
+        if (loop)
+            pw_loop_destroy(loop);
+        pw_deinit();
+    }
+
+    QStringList recipients(int compositorCount)
+    {
+        QSet<uint32_t> sources, receivingClients;
+        QStringList result;
+        for (const auto &[id, link] : links) {
+            if (!link.active)
+                continue;
+            const auto from = nodes.find(link.output);
+            const auto to = nodes.find(link.input);
+            if (from == nodes.end() || !from->second.screen || !from->second.running
+                || to == nodes.end() || !to->second.receiver || !to->second.running)
+                continue;
+            sources.insert(link.output);
+            const auto &receiver = to->second;
+            QString label;
+            if (clientIds.contains(receiver.client)) {
+                receivingClients.insert(receiver.client);
+                label = clientName(receiver.client);
+            }
+            result.append(label.isEmpty() ? receiver.application : label);
+        }
+        std::erase_if(clients, [&](const auto &client) {
+            return !receivingClients.contains(client.first);
+        });
+        // A compositor-only share has no known receiving application. Count
+        // distinct sources before deduplicating several streams from one app.
+        if (compositorCount > sources.size())
+            result.append(QString());
+        result.removeDuplicates();
+        result.sort(Qt::CaseInsensitive);
+        return result;
+    }
+
+    bool ready = false;
+
+private:
+    // Portal clients often publish application.name only on the client
+    // object. Subscribe to that object only while it receives a screen.
+    QString clientName(uint32_t id)
+    {
+        auto [it, added] = clients.try_emplace(id);
+        auto &client = it->second;
+        if (added) {
+            auto *proxy = static_cast<pw_client *>(pw_registry_bind(
+                registry, id, PW_TYPE_INTERFACE_Client, PW_VERSION_CLIENT, 0));
+            if (proxy) {
+                client.proxy = reinterpret_cast<pw_proxy *>(proxy);
+                static const pw_client_events events{
+                    .version = PW_VERSION_CLIENT_EVENTS, .info = ReceiverClient::info
+                };
+                pw_client_add_listener(proxy, &client.listener, &events, &client);
+            }
+        }
+        return client.name;
+    }
+
+    void observe(uint32_t id, const char *type, uint32_t version, const spa_dict *props)
+    {
+        if (!std::strcmp(type, PW_TYPE_INTERFACE_Client)) {
+            clientIds.insert(id);
+        } else if (!std::strcmp(type, PW_TYPE_INTERFACE_Node)) {
+            const auto cls = mediaProperty(props, PW_KEY_MEDIA_CLASS);
+            if (cls != "Video/Source" && cls != "Stream/Input/Video")
+                return;
+            auto *proxy = static_cast<pw_node *>(pw_registry_bind(
+                registry, id, type, std::min(version, uint32_t(PW_VERSION_NODE)), 0));
+            if (!proxy)
+                return;
+            auto &node = nodes[id];
+            node.proxy = reinterpret_cast<pw_proxy *>(proxy);
+            static const pw_node_events events{.version = PW_VERSION_NODE_EVENTS, .info = VideoNode::info};
+            pw_node_add_listener(proxy, &node.listener, &events, &node);
+        } else if (!std::strcmp(type, PW_TYPE_INTERFACE_Link)) {
+            if (!nodes.contains(mediaProperty(props, PW_KEY_LINK_OUTPUT_NODE).toUInt())
+                && !nodes.contains(mediaProperty(props, PW_KEY_LINK_INPUT_NODE).toUInt()))
+                return;
+            auto *proxy = static_cast<pw_link *>(pw_registry_bind(
+                registry, id, type, std::min(version, uint32_t(PW_VERSION_LINK)), 0));
+            if (!proxy)
+                return;
+            auto &link = links[id];
+            link.proxy = reinterpret_cast<pw_proxy *>(proxy);
+            static const pw_link_events events{.version = PW_VERSION_LINK_EVENTS, .info = VideoLink::info};
+            pw_link_add_listener(proxy, &link.listener, &events, &link);
+        }
+    }
+
+    pw_loop *loop = nullptr;
+    pw_context *context = nullptr;
+    pw_core *core = nullptr;
+    pw_registry *registry = nullptr;
+    spa_hook coreHook{}, registryHook{};
+    std::unique_ptr<QSocketNotifier> notifier;
+    std::map<uint32_t, VideoNode> nodes;
+    std::map<uint32_t, VideoLink> links;
+    QSet<uint32_t> clientIds;
+    std::map<uint32_t, ReceiverClient> clients;
+    int sequence = -1;
+    bool enumerated = false;
+    bool failed = false;
+};
+
+ScreenCaptureMonitor::ScreenCaptureMonitor(QObject *parent) : QObject(parent)
+{
+    retry_.setSingleShot(true);
+    startup_.setSingleShot(true);
+    connect(&retry_, &QTimer::timeout, this, &ScreenCaptureMonitor::connectGraph);
+    connect(&startup_, &QTimer::timeout, this, &ScreenCaptureMonitor::disconnectGraph);
+}
+
+ScreenCaptureMonitor::~ScreenCaptureMonitor() = default;
+
+void ScreenCaptureMonitor::setEnabled(bool enabled)
+{
+    if (enabled == enabled_)
+        return;
+    enabled_ = enabled;
+    if (enabled_)
+        connectGraph();
+    else {
+        captures_.clear();
+        disconnectGraph();
+    }
+    emit enabledChanged();
+}
+
+void ScreenCaptureMonitor::setCompositorLive(bool live)
+{
+    if (compositorLive_ == live)
+        return;
+    compositorLive_ = live;
+    if (!live)
+        captures_.clear();
+    update();
+    emit compositorLiveChanged();
+}
+
+void ScreenCaptureMonitor::captureChanged(bool started, const QString &kind)
+{
+    if (!enabled_ || !compositorLive_)
+        return;
+    if (started)
+        ++captures_[kind];
+    else if (captures_.value(kind) > 0)
+        --captures_[kind];
+    update();
+}
+
+void ScreenCaptureMonitor::connectGraph()
+{
+    graph_ = std::make_unique<Graph>();
+    if (!graph_->open(this))
+        disconnectGraph();
+    else
+        startup_.start(5000);
+}
+
+void ScreenCaptureMonitor::disconnectGraph()
+{
+    startup_.stop();
+    retry_.stop();
+    graph_.reset();
+    if (enabled_)
+        retry_.start(3000);
+    update();
+}
+
+void ScreenCaptureMonitor::update()
+{
+    int count = 0;
+    for (const auto n : std::as_const(captures_))
+        count += n;
+    const bool ready = graph_ && graph_->ready;
+    const bool available = ready && compositorLive_;
+    QStringList names;
+    if (ready)
+        names = graph_->recipients(count);
+    else if (count > 0)
+        names.append(QString());
+    if (available == available_ && applications_ == names)
+        return;
+    available_ = available;
+    applications_ = names;
+    emit changed();
+}
+
+} // namespace HyprShelld

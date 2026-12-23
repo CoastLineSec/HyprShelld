@@ -1,0 +1,25 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.coastlinesec.hyprshelld.privacy-indicator",
+  "version": "0.1.0",
+  "type": "bar-widget",
+  "name": "Privacy Indicator",
+  "description": "Show screen capture activity and identify the apps receiving your screen when available.",
+  "authors": [
+    {
+      "name": "CoastLineSec",
+      "homepage": "https://github.com/CoastLineSec/HyprShelld"
+    }
+  ],
+  "license": "LicenseRef-HyprShelld",
+  "homepage": "https://github.com/CoastLineSec/HyprShelld",
+  "source": "https://github.com/CoastLineSec/HyprShelld",
+  "issues": "https://github.com/CoastLineSec/HyprShelld/issues",
+  "componentApiVersion": "1.0",
+  "runtime": {
+    "kind": "builtin-v1",
+    "factory": "privacy-indicator"
+  },
+  "settingsSchema": "settings.schema.json",
+  "requestedCapabilities": []
+}

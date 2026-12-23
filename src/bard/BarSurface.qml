@@ -36,6 +36,7 @@ PanelWindow { // qmllint disable uncreatable-type
     readonly property bool panelTakesKeyboard: popoutKind === BarWidgetPopout.Notifications
         || popoutKind === BarWidgetPopout.ScratchPad
         || popoutKind === BarWidgetPopout.Weather
+        || popoutKind === BarWidgetPopout.PrivacyIndicator
         || popoutKind === BarWidgetPopout.NightLight || popoutKind === BarWidgetPopout.KeepAwake
         || popoutKind === BarWidgetPopout.KeyboardLayout || popoutKind === BarWidgetPopout.SystemMonitor
         || popoutKind === BarWidgetPopout.Media || popoutKind === BarWidgetPopout.ActiveWindow
@@ -85,6 +86,7 @@ PanelWindow { // qmllint disable uncreatable-type
         : popoutKind === BarWidgetPopout.KeyboardLayout ? keyboardContent
         : popoutKind === BarWidgetPopout.ScratchPad ? scratchPadContent
         : popoutKind === BarWidgetPopout.Weather ? weatherContent
+        : popoutKind === BarWidgetPopout.PrivacyIndicator ? privacyContent
         : popoutKind === BarWidgetPopout.SystemMonitor ? monitorContent
         : popoutKind === BarWidgetPopout.Network ? networkContent
         : popoutKind === BarWidgetPopout.Audio ? audioContent
@@ -95,6 +97,7 @@ PanelWindow { // qmllint disable uncreatable-type
     readonly property int panelWidth: popoutKind === BarWidgetPopout.Calendar ? FrameGeometry.calendarPanelWidth
         : [BarWidgetPopout.ScratchPad, BarWidgetPopout.Weather].includes(popoutKind) ? 384
         : popoutKind === BarWidgetPopout.ActiveWindow ? 264
+        : popoutKind === BarWidgetPopout.PrivacyIndicator ? 326
         : [BarWidgetPopout.KeepAwake, BarWidgetPopout.NightLight, BarWidgetPopout.KeyboardLayout, BarWidgetPopout.Power, BarWidgetPopout.Bluetooth].includes(popoutKind) ? 312
         : popoutKind === BarWidgetPopout.SystemMonitor || popoutKind === BarWidgetPopout.Network || popoutKind === BarWidgetPopout.Media ? 348
         : pluginPanel ? 352
@@ -108,9 +111,11 @@ PanelWindow { // qmllint disable uncreatable-type
     property int nightLightPanelHeight: 288
     property int monitorPanelHeight: 310
     property int weatherPanelHeight: 356
+    property int privacyPanelHeight: 166
     property int powerPanelHeight: 300
     readonly property int panelHeight: popoutKind === BarWidgetPopout.Calendar ? FrameGeometry.calendarPanelHeight
         : popoutKind === BarWidgetPopout.Weather ? weatherPanelHeight
+        : popoutKind === BarWidgetPopout.PrivacyIndicator ? privacyPanelHeight
         : popoutKind === BarWidgetPopout.ScratchPad ? 320
         : popoutKind === BarWidgetPopout.ActiveWindow ? 274
         : popoutKind === BarWidgetPopout.Bluetooth ? bluetoothPanelHeight
@@ -211,6 +216,29 @@ PanelWindow { // qmllint disable uncreatable-type
                 target: root
                 property: "nightLightPanelHeight"
                 value: Math.ceil(panel.implicitHeight)
+            }
+        }
+    }
+
+    Component {
+        id: privacyContent
+        PrivacyIndicatorPanel {
+            id: panel
+            trigger: root.popoutTrigger as PrivacyIndicatorButton
+            visible: SessionLockState.desktopVisible
+            enabled: root.popoutOpen && root.widgetsAvailable && SessionLockState.desktopVisible
+            onDismissRequested: root.popoutDismissRequested()
+            // Only a local desktop entry supplies an icon. Never load a path from a stream label.
+            iconResolver: name => {
+                const matches = DesktopEntries.applications.values.filter(entry =>
+                    entry.name === name || entry.id === name);
+                const icon = matches.length === 1 ? matches[0].icon : "";
+                return icon ? Quickshell.iconPath(icon, true) : "";
+            }
+            Binding {
+                target: root
+                property: "privacyPanelHeight"
+                value: Math.min(420, Math.ceil(panel.implicitHeight))
             }
         }
     }
@@ -516,6 +544,7 @@ PanelWindow { // qmllint disable uncreatable-type
     property var bluetooth: null
     property var keyboardSource: null
     property var systemMonitor: null
+    property var captureMonitor: null
     property var network: null
     property int shellInnerSpacing: 8
     property int shellOuterSpacing: 12
@@ -569,6 +598,9 @@ PanelWindow { // qmllint disable uncreatable-type
     readonly property bool hasSystemMonitor: [componentRegions.start, componentRegions.center, componentRegions.end]
         .some(region => region.some(instance => instance.componentId === "io.github.coastlinesec.hyprshelld.system-monitor"
             && instance.factory === "system-monitor" && SystemMonitorWidgetSettings.valid(instance.settings)))
+    readonly property bool hasPrivacyIndicator: [componentRegions.start, componentRegions.center, componentRegions.end]
+        .some(region => region.some(instance => instance.componentId === "io.github.coastlinesec.hyprshelld.privacy-indicator"
+            && instance.factory === "privacy-indicator" && PrivacyIndicatorWidgetSettings.valid(instance.settings)))
     readonly property var barGpuDevices: {
         const devices = [];
         for (const region of [componentRegions.start, componentRegions.center, componentRegions.end]) {
@@ -692,6 +724,7 @@ PanelWindow { // qmllint disable uncreatable-type
                 bluetooth: root.bluetooth
                 keyboardSource: root.keyboardSource
                 systemMonitor: root.systemMonitor
+                captureMonitor: root.captureMonitor
                 network: root.network
                 interactive: true
                 keyboardNavigationEnabled: false
@@ -716,6 +749,7 @@ PanelWindow { // qmllint disable uncreatable-type
                 bluetooth: root.bluetooth
                 keyboardSource: root.keyboardSource
                 systemMonitor: root.systemMonitor
+                captureMonitor: root.captureMonitor
                 network: root.network
                 interactive: true
                 keyboardNavigationEnabled: false
@@ -740,6 +774,7 @@ PanelWindow { // qmllint disable uncreatable-type
                 bluetooth: root.bluetooth
                 keyboardSource: root.keyboardSource
                 systemMonitor: root.systemMonitor
+                captureMonitor: root.captureMonitor
                 network: root.network
                 interactive: true
                 keyboardNavigationEnabled: false

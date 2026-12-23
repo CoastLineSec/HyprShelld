@@ -25,6 +25,13 @@ system components. The bar hosts built-in widgets such as the workspace
 switcher, Launcher, Date & Time and Scratch Pad. Third-party bar widgets use
 data-only declarative runtimes.
 
+The optional `io.github.coastlinesec.hyprshelld.privacy-indicator` widget uses
+the `privacy-indicator` factory. Its instance settings are `showIdle` (default
+`true`), `idleColor` (`gray`) and `captureColor` (`amber`). The color values
+accept lowercase `#rrggbb` or `gray`, `amber`, `primary`, `secondary`,
+`tertiary`, `companion`, `monochrome`, `success`, `warning` and `error`.
+Capture state and app labels stay in the bar process.
+
 The optional `io.github.coastlinesec.hyprshelld.scratch-pad` widget uses the
 `scratch-pad` factory. Its only instance setting is the boolean
 `showIndicator`, which defaults to `true`. All placements share one local

@@ -1562,6 +1562,10 @@ private slots:
             << QJsonObject{{QStringLiteral("placeId"), QStringLiteral("c-0123456789abcdef0123")},
                            {QStringLiteral("showUnit"), true},
                            {QStringLiteral("display"), QStringLiteral("feels")}};
+        QTest::newRow("privacy-indicator") << QString::fromLatin1(Components::privacyIndicatorComponentId)
+            << QJsonObject{{QStringLiteral("showIdle"), false},
+                           {QStringLiteral("idleColor"), QStringLiteral("secondary")},
+                           {QStringLiteral("captureColor"), QStringLiteral("#ffc375")}};
         QTest::newRow("keyboard-layout") << QString::fromLatin1(Components::keyboardLayoutComponentId)
             << QJsonObject{{QStringLiteral("display"), QStringLiteral("name")},
                            {QStringLiteral("keyboard"), QStringLiteral("external-keyboard-2")},

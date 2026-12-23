@@ -1,0 +1,195 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import HyprShelld.Client
+import HyprShelld.UI
+
+BarWidgetSettingsDialog {
+    id: root
+
+    required property string barEdge
+    required property int barHeight
+    readonly property bool vertical: FrameGeometry.vertical(barEdge)
+    property string customField
+    readonly property ColorPicker colorPicker: picker.item as ColorPicker
+    readonly property var defaults: PrivacyIndicatorWidgetSettings.defaults
+    readonly property var sampleSettings: validDraft ? draft : defaults
+    readonly property var roles: Array.from(PrivacyIndicatorWidgetSettings.colors)
+    readonly property var names: ({
+        gray: qsTr("Gray"), amber: qsTr("Amber"), primary: qsTr("Primary"),
+        secondary: qsTr("Secondary"), tertiary: qsTr("Tertiary"), companion: qsTr("Companion"),
+        monochrome: qsTr("Monochrome"), success: qsTr("Success"), warning: qsTr("Warning"), error: qsTr("Error")
+    })
+
+    objectName: "barPrivacyWidgetDialog"
+    title: qsTr("Privacy Indicator widget")
+    saveButtonName: "saveBarPrivacyWidget"
+    current: {
+        if (!savedSettings)
+            return null;
+        const values = Object.assign({}, defaults, savedSettings);
+        return PrivacyIndicatorWidgetSettings.valid(values) ? values : null;
+    }
+    validDraft: PrivacyIndicatorWidgetSettings.valid(draft)
+    onEditableChanged: if (!editable && colorPicker?.visible) colorPicker.reject()
+
+    function setValue(key, value) {
+        if (editable)
+            draft = Object.assign({}, draft, { [key]: value });
+    }
+
+    Loader {
+        id: picker
+        active: root.visible
+        sourceComponent: ColorPicker {
+            objectName: "barPrivacyColorPicker"
+            parent: Overlay.overlay
+            allowAlpha: false
+            screenPickingAvailable: false
+            onColorAccepted: color => root.setValue(root.customField, color.toString().toLowerCase())
+            onCopyRequested: text => errorMessage = ColorClient.copyText(text) ? "" : qsTr("The color could not be copied.")
+        }
+    }
+
+    component ColorRow: SettingsRow {
+        id: row
+        required property string field
+        readonly property string token: root.sampleSettings[field]
+        readonly property color swatch: PrivacyIndicatorWidgetSettings.color(token, ShellTheme)
+        readonly property int index: token.startsWith("#") ? root.roles.length : root.roles.indexOf(token)
+
+        function chooseCustom() {
+            if (enabled && root.colorPicker) {
+                root.customField = field;
+                root.colorPicker.begin(swatch);
+            }
+        }
+
+        Layout.fillWidth: true
+        enabled: root.editable
+
+        ShellButton {
+            objectName: "privacySwatch-" + row.field
+            Layout.preferredHeight: row.minimumTargetSize
+            Layout.preferredWidth: row.minimumTargetSize
+            Accessible.name: qsTr("Choose custom %1").arg(row.title.toLowerCase())
+            Accessible.description: row.swatch.toString()
+            onClicked: row.chooseCustom()
+            contentItem: Item {
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 20
+                    height: width
+                    radius: width / 2
+                    border.color: ShellTheme.outline
+                    color: row.swatch
+                }
+            }
+        }
+
+        ShellComboBox {
+            objectName: "privacyColor-" + row.field
+            Layout.preferredHeight: row.minimumTargetSize
+            Layout.preferredWidth: 168
+            Layout.minimumWidth: 112
+            Accessible.name: row.title
+            model: root.roles.map(role => root.names[role]).concat([qsTr("Custom…")])
+            currentIndex: row.index
+            onActivated: index => {
+                if (index === root.roles.length)
+                    row.chooseCustom();
+                else if (index >= 0 && index < root.roles.length)
+                    root.setValue(row.field, root.roles[index]);
+                currentIndex = Qt.binding(() => row.index);
+            }
+        }
+    }
+
+    contentItem: ColumnLayout {
+        spacing: 12
+
+        RowLayout {
+            Layout.alignment: Qt.AlignHCenter
+            spacing: 24
+            Repeater {
+                model: [false, true]
+                delegate: RowLayout {
+                    id: example
+                    required property bool modelData
+                    Label {
+                        text: example.modelData ? qsTr("Capturing") : qsTr("Idle")
+                        color: ShellTheme.onSurfaceMuted
+                    }
+                    PrivacyIndicatorButton {
+                        objectName: example.modelData ? "privacyCapturePreview" : "privacyIdlePreview"
+                        Layout.preferredWidth: root.vertical ? root.barHeight : implicitWidth
+                        Layout.preferredHeight: root.vertical ? implicitHeight : root.barHeight
+                        enabled: false
+                        edge: root.barEdge
+                        monitor: ({available: true, active: example.modelData})
+                        displaySettings: root.sampleSettings
+                    }
+                    Label {
+                        visible: !example.modelData && !root.sampleSettings.showIdle
+                        text: qsTr("Hidden")
+                        color: ShellTheme.onSurface
+                    }
+                }
+            }
+        }
+
+        SettingsScrollView {
+            id: scroll
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.preferredHeight: rows.implicitHeight
+            Layout.minimumHeight: 0
+            clip: true
+            contentWidth: availableWidth
+            contentHeight: rows.implicitHeight
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+
+            ColumnLayout {
+                id: rows
+                width: Math.max(0, scroll.availableWidth - scroll.effectiveScrollBarWidth)
+                SettingsToggleRow {
+                    Layout.fillWidth: true
+                    enabled: root.editable
+                    title: qsTr("Show idle icons")
+                    description: qsTr("Keep the screen icon visible when nothing is capturing.")
+                    controlObjectName: "privacyShowIdle"
+                    checked: root.sampleSettings.showIdle
+                    onValueModified: value => root.setValue("showIdle", value)
+                }
+                ColorRow { field: "idleColor"; title: qsTr("Idle color") }
+                ColorRow { field: "captureColor"; title: qsTr("Capture color") }
+                Label {
+                    Layout.fillWidth: true
+                    text: ControlMetrics.highContrast
+                        ? qsTr("High contrast overrides icon colors. The dot marks active screen capture.")
+                        : qsTr("The dot marks active screen capture, even when both colors match.")
+                    color: ShellTheme.onSurfaceMuted
+                    wrapMode: Text.Wrap
+                }
+                ShellButton {
+                    objectName: "barPrivacyReset"
+                    text: qsTr("Restore defaults")
+                    enabled: root.editable && !root.same(root.draft, root.defaults)
+                    onClicked: root.draft = Object.assign({}, root.defaults)
+                }
+            }
+        }
+        Label {
+            Layout.fillWidth: true
+            text: root.feedback
+            visible: text.length > 0
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+            color: ShellTheme.errorContainerForeground
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: text
+        }
+    }
+}

@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "settings": [
+    {
+      "key": "showIdle",
+      "scope": "instance",
+      "type": "boolean",
+      "label": "Show idle icons",
+      "description": "Keep the indicator visible when no capture is active.",
+      "group": "appearance",
+      "order": 10,
+      "default": true
+    },
+    {
+      "key": "idleColor",
+      "scope": "instance",
+      "type": "string",
+      "label": "Idle color",
+      "description": "Choose a color for idle icons.",
+      "group": "appearance",
+      "order": 20,
+      "minimumLength": 4,
+      "maximumLength": 10,
+      "default": "gray"
+    },
+    {
+      "key": "captureColor",
+      "scope": "instance",
+      "type": "string",
+      "label": "Capture color",
+      "description": "Choose a color for active capture icons.",
+      "group": "appearance",
+      "order": 30,
+      "minimumLength": 4,
+      "maximumLength": 10,
+      "default": "amber"
+    }
+  ]
+}

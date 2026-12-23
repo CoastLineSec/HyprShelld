@@ -16,6 +16,7 @@ Item {
     property var bluetooth: null
     property var keyboardSource: null
     property var systemMonitor: null
+    property var captureMonitor: null
     property var network: null
     property bool verticalBar: false
     property string barEdge: verticalBar ? "left" : "top"
@@ -82,6 +83,7 @@ Item {
     readonly property bool keyboardFactorySupported: matchesStatusWidget("keyboard-layout")
     readonly property bool scratchPadFactorySupported: matchesStatusWidget("scratch-pad")
     readonly property bool weatherFactorySupported: matchesStatusWidget("weather")
+    readonly property bool privacyFactorySupported: matchesStatusWidget("privacy-indicator")
     readonly property bool systemMonitorFactorySupported: matchesStatusWidget("system-monitor")
     readonly property bool networkFactorySupported: matchesStatusWidget("network")
     readonly property bool trayFactorySupported: matchesStatusWidget("system-tray")
@@ -97,6 +99,7 @@ Item {
                 : factory === "keyboard-layout" ? KeyboardLayoutWidgetSettings.valid(root.settings)
                 : factory === "scratch-pad" ? ScratchPadWidgetSettings.valid(root.settings)
                 : factory === "weather" ? WeatherWidgetSettings.valid(root.settings)
+                : factory === "privacy-indicator" ? PrivacyIndicatorWidgetSettings.valid(root.settings)
                 : factory === "system-monitor" ? SystemMonitorWidgetSettings.valid(root.settings)
                 : factory === "bluetooth" ? BluetoothWidgetSettings.valid(root.settings)
                 : factory === "active-window" ? ActiveWindowWidgetSettings.valid(root.settings)
@@ -174,6 +177,7 @@ Item {
             || root.activeWindowFactorySupported || root.mediaFactorySupported || root.keyboardFactorySupported
             || root.scratchPadFactorySupported
             || root.weatherFactorySupported
+            || root.privacyFactorySupported
             || root.nightLightFactorySupported || root.keepAwakeFactorySupported || root.systemMonitorFactorySupported
             || root.bluetoothFactorySupported || root.powerFactorySupported || root.networkFactorySupported || root.trayFactorySupported || root.audioFactorySupported || root.microphoneFactorySupported
         sourceComponent: root.workspaceFactorySupported
@@ -191,6 +195,7 @@ Item {
                 : root.keyboardFactorySupported ? keyboardComponent
                 : root.scratchPadFactorySupported ? scratchPadComponent
                 : root.weatherFactorySupported ? weatherComponent
+                : root.privacyFactorySupported ? privacyComponent
                 : root.systemMonitorFactorySupported ? monitorComponent
                 : root.networkFactorySupported ? networkComponent
                 : root.trayFactorySupported ? trayComponent : notificationsComponent
@@ -295,6 +300,20 @@ Item {
             focusPolicy: root.keyboardNavigationEnabled ? Qt.StrongFocus : Qt.NoFocus
             selected: root.selectedTrigger === nightLightButton
             onMenuRequested: if (enabled) root.panelRequested(nightLightButton, BarWidgetPopout.NightLight)
+        }
+    }
+
+    Component {
+        id: privacyComponent
+        PrivacyIndicatorButton {
+            id: privacyButton
+            displaySettings: root.settings
+            monitor: root.captureMonitor
+            edge: root.barEdge
+            enabled: root.interactive && shown && SessionLockState.desktopVisible
+            focusPolicy: root.keyboardNavigationEnabled ? Qt.StrongFocus : Qt.NoFocus
+            selected: root.selectedTrigger === privacyButton
+            onClicked: if (enabled) root.panelRequested(privacyButton, BarWidgetPopout.PrivacyIndicator)
         }
     }
 

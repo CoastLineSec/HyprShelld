@@ -31,6 +31,7 @@ ShellRoot {
     property Item microphoneTrigger
     property Item bluetoothTrigger
     property Item mediaTrigger
+    property Item privacyTrigger
     property Item powerTrigger
     property Item monitorTrigger
     property Item networkTrigger
@@ -207,6 +208,10 @@ ShellRoot {
             if (!root.check(media && !media.shown && media.implicitHeight === 0,
                     "an idle player did not release its bar slot"))
                 return;
+            const privacy = root.findNamed(launcherHost, "privacyIndicatorButton");
+            if (!root.check(privacy && !privacy.shown && privacy.implicitHeight === 0,
+                    "an idle privacy indicator did not release its bar slot"))
+                return;
             const tray = root.findNamed(launcherHost, "systemTrayWidget");
             if (!root.check(tray && tray.vertical && tray.implicitHeight === 0 && launcherHost.implicitWidth === 376,
                     "empty tray did not collapse between launcher and audio; region width " + launcherHost.implicitWidth))
@@ -334,6 +339,7 @@ ShellRoot {
 
             launcherHost.media = {activeTrack: true, stopped: false, player: {identity: "Radio",
                 isPlaying: true, trackTitle: "The shipping forecast", trackArtist: "", trackArtUrl: ""}};
+            launcherHost.captureMonitor = {available: true, active: true, applications: ["OBS Studio"]};
             // A crowded side rail must shorten the graphs without clipping fixed controls.
             launcherHost.width = Qt.binding(() => launcherHost.implicitWidth - 110);
             launcherHost.instances = launcherHost.instances.map(entry => {
@@ -376,6 +382,16 @@ ShellRoot {
             media.click();
             if (!root.check(root.mediaTrigger === media, "media click lost its panel anchor"))
                 return;
+            const privacy = root.findNamed(launcherHost, "privacyIndicatorButton");
+            if (!root.check(privacy && privacy.capturing && privacy.width === 64 && privacy.height === 40
+                    && privacy.monitor.applications[0] === "OBS Studio",
+                    "screen capture did not restore the upright privacy indicator"))
+                return;
+            privacy.enabled = true;
+            privacy.click();
+            if (!root.check(root.privacyTrigger === privacy, "privacy click lost its panel anchor"))
+                return;
+            launcherHost.captureMonitor = {available: true, active: false, applications: []};
             const bluetooth = root.findNamed(launcherHost, "bluetoothButton");
             if (!root.check(bluetooth && bluetooth.stackedReadout && bluetooth.width === 64
                     && bluetooth.height === bluetooth.implicitHeight && bluetooth.readout === "2",
@@ -410,6 +426,10 @@ ShellRoot {
             root.schedule(100);
             return;
         }
+
+        if (!root.check(root.privacyTrigger && !root.privacyTrigger.shown && root.privacyTrigger.height === 0,
+                "ending capture did not collapse the privacy indicator"))
+            return;
 
         if (!root.check(host.implicitWidth === 0
                 && !root.findNamed(
@@ -587,6 +607,7 @@ ShellRoot {
             connectedDevices: [{name: "Fixture keyboard"}, {name: "Fixture mouse"}],
             adapters: [{address: "00:00:00:00:00:01", name: "Fixture adapter", powered: true, powerKnown: true}]})
         systemMonitor: ({available: true, cpuPercent: 35, memoryPercent: 61, usedKiB: 610, totalKiB: 1000})
+        captureMonitor: ({available: true, active: false, applications: []})
         network: ({kind: "ethernet", connectionName: "Fixture connection", interfaceName: "eth0", strength: -1})
         instances: [root.launcherActivation(), {
             instanceId: "test-tray",
@@ -661,6 +682,15 @@ ShellRoot {
             compiledFallback: false,
             settings: MediaWidgetSettings.defaults
         }, {
+            instanceId: "test-privacy",
+            componentId: "io.github.coastlinesec.hyprshelld.privacy-indicator",
+            componentType: "bar-widget",
+            packageDigest: "a".repeat(64),
+            runtimeKind: "builtin-v1",
+            factory: "privacy-indicator",
+            compiledFallback: false,
+            settings: Object.assign({}, PrivacyIndicatorWidgetSettings.defaults, {showIdle: false})
+        }, {
             instanceId: "test-power",
             componentId: "io.github.coastlinesec.hyprshelld.power",
             componentType: "bar-widget",
@@ -689,6 +719,8 @@ ShellRoot {
                 root.bluetoothTrigger = trigger;
             else if (kind === BarWidgetPopout.Media)
                 root.mediaTrigger = trigger;
+            else if (kind === BarWidgetPopout.PrivacyIndicator)
+                root.privacyTrigger = trigger;
             else if (kind === BarWidgetPopout.Power)
                 root.powerTrigger = trigger;
             else if (kind === BarWidgetPopout.SystemMonitor)

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QJsonObject>
+#include <QStringList>
 #include <QString>
 
 namespace HyprShelld::Components {
@@ -33,6 +34,10 @@ inline constexpr auto defaultBarLayoutId = "main";
 [[nodiscard]] bool isValidNetworkWidgetSettings(const QJsonObject &settings);
 [[nodiscard]] QJsonObject activeWindowWidgetDefaults();
 [[nodiscard]] bool isValidActiveWindowWidgetSettings(const QJsonObject &settings);
+[[nodiscard]] QJsonObject privacyIndicatorWidgetDefaults();
+[[nodiscard]] const QStringList &privacyIndicatorColors();
+[[nodiscard]] bool isValidPrivacyIndicatorColor(const QString &color);
+[[nodiscard]] bool isValidPrivacyIndicatorWidgetSettings(const QJsonObject &settings);
 [[nodiscard]] QJsonObject keyboardLayoutWidgetDefaults();
 [[nodiscard]] bool isValidKeyboardSelector(QStringView selector);
 [[nodiscard]] bool isValidKeyboardLayoutWidgetSettings(const QJsonObject &settings);

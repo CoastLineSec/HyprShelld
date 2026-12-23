@@ -14,6 +14,16 @@ Open **Settings → Network & sharing → Screen sharing**. **Refresh** checks w
 
 Start and stop an actual share in the calling application. If a picker never appears, see [Troubleshooting](../troubleshooting.md).
 
+## See who is capturing your screen
+
+[Add **Privacy Indicator** to your bar](../bar.md#build-your-bar). A gray monitor turns amber and gains a dot during capture. Click it for a live list of receiving apps. An OBS Studio preview can appear here even when you aren't recording. Stop sharing in the app that started it.
+
+- **App unavailable** means the desktop reported capture without identifying a recipient. A browser may appear under its own name for a tab's share.
+- **Status unavailable** means monitoring is incomplete. Check the portal and PipeWire connection above. A direct capture already running when the bar starts may be missed if it bypasses PipeWire.
+- Under **Desktop & panels → Widgets**, choose **Configure…**. Turn off **Show idle icons** to hide the monitor between captures. Choose **Idle color** and **Capture color** independently, then **Save**. Theme colors follow your palette. High contrast takes precedence.
+
+The widget reads live status and app labels. It keeps no capture history and never reads the shared image.
+
 ## Check graphical authentication
 
 Open **Settings → Privacy & security → Authentication**. The checks run without requesting credentials or changing authorization rules.

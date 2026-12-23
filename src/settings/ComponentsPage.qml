@@ -273,6 +273,7 @@ Page {
                     "io.github.coastlinesec.hyprshelld.night-light",
                     "io.github.coastlinesec.hyprshelld.scratch-pad",
                     "io.github.coastlinesec.hyprshelld.weather",
+                    "io.github.coastlinesec.hyprshelld.privacy-indicator",
                     "io.github.coastlinesec.hyprshelld.system-monitor"
                 ].includes(component.id)))
             && component.type === "bar-widget"

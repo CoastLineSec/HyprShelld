@@ -346,6 +346,7 @@ private slots:
                          QString::fromLatin1(HyprShelld::Components::notepaddComponentId),
                          QString::fromLatin1(HyprShelld::Components::notificationsComponentId),
                          QString::fromLatin1(HyprShelld::Components::powerComponentId),
+                         QString::fromLatin1(HyprShelld::Components::privacyIndicatorComponentId),
                          QString::fromLatin1(HyprShelld::Components::scratchPadComponentId),
                          QString::fromLatin1(HyprShelld::Components::systemMonitorComponentId),
                          QString::fromLatin1(HyprShelld::Components::systemTrayComponentId), timeId,
@@ -639,9 +640,12 @@ private slots:
 
         const auto archivePath = root.filePath(QStringLiteral("fixture.pkg"));
         const auto folderName = QStringLiteral("source");
-        QVERIFY(writeFolderFixture(root.filePath(folderName)));
+        // The inbox and its parent must both be private, even with a shared system temp directory.
+        QTemporaryDir inbox(root.filePath(QStringLiteral("plugins-XXXXXX")));
+        QVERIFY(inbox.isValid());
+        QVERIFY(writeFolderFixture(inbox.filePath(folderName)));
         QString archiveDigest;
-        const auto snapshot = HyprShelld::snapshotComponentFolder(root.path(), folderName, archiveDigest, error);
+        const auto snapshot = HyprShelld::snapshotComponentFolder(inbox.path(), folderName, archiveDigest, error);
         QVERIFY2(snapshot != nullptr, qPrintable(error));
         const auto archiveBytes = snapshot->readAll();
         {

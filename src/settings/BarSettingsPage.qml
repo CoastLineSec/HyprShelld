@@ -402,6 +402,20 @@ Page {
         onSettingsRequested: settings => root.saveWidgetSettings(instanceId, settings)
     }
 
+    BarPrivacyWidgetDialog {
+        id: privacyEditor
+        readonly property var row: root.widgetEditorRow(instanceId, "privacy-indicator")
+
+        definitions: root.widgetDefinitions(instanceId)
+        savedSettings: row?.settings ?? null
+        writable: !!row?.available && !root.widgetOrder?.protectedLayout && root.componentWritable
+        busy: root.componentBusy
+        errorText: root.componentErrorText
+        barEdge: barPreview.barEdge
+        barHeight: barPreview.barHeight
+        onSettingsRequested: settings => root.saveWidgetSettings(instanceId, settings)
+    }
+
     BarNetworkWidgetDialog {
         id: networkEditor
         readonly property var row: root.widgetEditorRow(instanceId, "network")
@@ -962,6 +976,10 @@ Page {
                         }
                         if (factory === "network") {
                             networkEditor.edit(instanceId);
+                            return;
+                        }
+                        if (factory === "privacy-indicator") {
+                            privacyEditor.edit(instanceId);
                             return;
                         }
                         deviceEditor.factory = factory;

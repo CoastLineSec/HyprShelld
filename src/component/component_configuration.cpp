@@ -668,6 +668,16 @@ ValidationResult<ComponentConfiguration> parseComponentConfiguration(
                     );
                     if (!normalized) {
                         result.errors += normalized.errors;
+                    } else if (instance.componentId == QLatin1StringView(privacyIndicatorComponentId)
+                               && catalogEntry->origin == ComponentOrigin::System
+                               && catalogEntry->runtimeKind == RuntimeKind::BuiltinV1
+                               && !isValidPrivacyIndicatorWidgetSettings(*normalized.value)) {
+                        addError(
+                            result.errors,
+                            path + QStringLiteral(".settings"),
+                            QStringLiteral("component-config.invalid-privacy-color"),
+                            QStringLiteral("Choose a Privacy Indicator color or a lowercase #rrggbb value.")
+                        );
                     } else if (instance.componentId == QLatin1StringView(keyboardLayoutComponentId)
                                && catalogEntry->origin == ComponentOrigin::System
                                && catalogEntry->runtimeKind == RuntimeKind::BuiltinV1

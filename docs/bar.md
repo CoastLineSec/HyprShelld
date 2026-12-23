@@ -50,6 +50,7 @@ Try [auto-hide and shared borders](desktop/bar-layout.md) or [connect your bar a
 | Change workspaces or control a window | [Workspace Switcher and Active Window](desktop/windows.md) |
 | Switch language or show lock keys | [Keyboard Layout](desktop/keyboard-widget.md) |
 | Show a separate date or browse events | [Date & Time](desktop/clock-widget.md) |
+| See which apps are capturing my screen | [Privacy Indicator](desktop/portals.md#see-who-is-capturing-your-screen) |
 | Check a forecast | [Weather](weather.md) |
 | See performance graphs and sensor readings | [System Monitor](desktop/monitor.md) · [Graphics](desktop/gpu.md) · [Drives](desktop/storage.md) |
 | Connect a headset or change the output | [Bluetooth](desktop/bluetooth.md) · [Audio and Microphone](desktop/audio.md) |

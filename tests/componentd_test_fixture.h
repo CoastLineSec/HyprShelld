@@ -120,6 +120,8 @@ inline bool createValidCatalog(
         QString::fromLatin1(Components::bluetoothComponentId));
     const auto activeWindowDestination = QDir(catalogRoot).filePath(
         QString::fromLatin1(Components::activeWindowComponentId));
+    const auto privacyIndicatorDestination = QDir(catalogRoot).filePath(
+        QString::fromLatin1(Components::privacyIndicatorComponentId));
     const auto keyboardLayoutDestination = QDir(catalogRoot).filePath(
         QString::fromLatin1(Components::keyboardLayoutComponentId));
     const auto keepAwakeDestination = QDir(catalogRoot).filePath(
@@ -155,6 +157,7 @@ inline bool createValidCatalog(
         || !QDir().mkpath(trayDestination)
         || !QDir().mkpath(bluetoothDestination)
         || !QDir().mkpath(activeWindowDestination)
+        || !QDir().mkpath(privacyIndicatorDestination)
         || !QDir().mkpath(keyboardLayoutDestination)
         || !QDir().mkpath(keepAwakeDestination)
         || !QDir().mkpath(nightLightDestination)
@@ -266,6 +269,14 @@ inline bool createValidCatalog(
                QDir(sourceCatalogDirectory).filePath(QString::fromLatin1(Components::scratchPadComponentId)
                    + QStringLiteral("/settings.schema.json")),
                scratchPadDestination + QStringLiteral("/settings.schema.json"), error)
+        && copyFile(
+               QDir(sourceCatalogDirectory).filePath(QString::fromLatin1(Components::privacyIndicatorComponentId)
+                   + QStringLiteral("/manifest.json")),
+               privacyIndicatorDestination + QStringLiteral("/manifest.json"), error)
+        && copyFile(
+               QDir(sourceCatalogDirectory).filePath(QString::fromLatin1(Components::privacyIndicatorComponentId)
+                   + QStringLiteral("/settings.schema.json")),
+               privacyIndicatorDestination + QStringLiteral("/settings.schema.json"), error)
         && copyFile(
                QDir(sourceCatalogDirectory).filePath(QString::fromLatin1(Components::weatherComponentId)
                    + QStringLiteral("/manifest.json")),

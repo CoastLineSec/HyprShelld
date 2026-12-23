@@ -272,6 +272,62 @@ private slots:
         QVERIFY(!Components::isValidScratchPadWidgetSettings(extra));
     }
 
+    void privacyIndicatorOnlyAcceptsDisplayPreferences()
+    {
+        const auto live = catalog();
+        const auto id = QString::fromLatin1(Components::privacyIndicatorComponentId);
+        const auto entry = live.entries.value(id);
+        const auto defaults = Components::normalizeSettings(entry.settingsSchema, Components::SettingScope::Instance, {});
+        QVERIFY(defaults);
+        QCOMPARE(*defaults.value, Components::privacyIndicatorWidgetDefaults());
+        QCOMPARE(*defaults.value, Components::statusWidgetDefaults(id));
+        QVERIFY(!Components::normalizeSettings(entry.settingsSchema, Components::SettingScope::Component, *defaults.value));
+
+        auto config = Components::parseComponentConfiguration(defaultsBytes(), live);
+        QVERIFY(config);
+        QVERIFY(!config.value->components.contains(id));
+        const auto instance = QStringLiteral("c0734533-c2a5-4bab-9cad-ad270b092295");
+        config.value->components.insert(id, {.packageDigest = entry.packageDigest, .enabled = true});
+        config.value->instances.insert(instance, {.componentId = id, .enabled = true, .settings = *defaults.value});
+        config.value->bars[QString::fromLatin1(Components::defaultBarLayoutId)].end.append(instance);
+        auto &settings = config.value->instances[instance].settings;
+        const auto parse = [&] {
+            return Components::parseComponentConfiguration(
+                Components::serializeComponentConfiguration(*config.value), live);
+        };
+        const auto idle = QStringLiteral("idleColor");
+        const auto capture = QStringLiteral("captureColor");
+        QCOMPARE(settings.value(QStringLiteral("showIdle")), QJsonValue(true));
+        QCOMPARE(settings.value(idle).toString(), QStringLiteral("gray"));
+        QCOMPARE(settings.value(capture).toString(), QStringLiteral("amber"));
+        settings[QStringLiteral("showIdle")] = false;
+        for (const auto &color : Components::privacyIndicatorColors()) {
+            settings[idle] = color;
+            settings[capture] = QStringLiteral("#a8b9cf");
+            QVERIFY(Components::isValidStatusWidgetSettings(id, settings));
+            const auto checked = parse();
+            QVERIFY(checked);
+            QCOMPARE(checked.value->instances.value(instance).settings, settings);
+        }
+        for (const auto &key : {idle, capture}) {
+            for (const auto &bad : QJsonArray{"#fff", "#00000000", "#ab12GG", "#FFFFFF", "red", "invalid",
+                                              " primary", "amber\n", false, 1, QJsonValue::Null}) {
+                settings = *defaults.value;
+                settings[key] = bad;
+                QVERIFY(!Components::isValidStatusWidgetSettings(id, settings));
+                QVERIFY(!parse());
+            }
+        }
+        settings = *defaults.value;
+        settings[QStringLiteral("showIdle")] = QStringLiteral("false");
+        QVERIFY(!Components::isValidStatusWidgetSettings(id, settings));
+        QVERIFY(!parse());
+        settings = *defaults.value;
+        settings[QStringLiteral("appName")] = QStringLiteral("Example");
+        QVERIFY(!Components::isValidStatusWidgetSettings(id, settings));
+        QVERIFY(!parse());
+    }
+
     void keyboardLayoutSchemaMatchesProtectedPlanSettings()
     {
         const auto id = QString::fromLatin1(Components::keyboardLayoutComponentId);
@@ -818,6 +874,7 @@ private slots:
                                   .value(QStringLiteral("components")).toObject();
         auto preconfigured = system.catalog->componentIds();
         QVERIFY(preconfigured.removeOne(QString::fromLatin1(Components::activeWindowComponentId)));
+        QVERIFY(preconfigured.removeOne(QString::fromLatin1(Components::privacyIndicatorComponentId)));
         QVERIFY(preconfigured.removeOne(QString::fromLatin1(Components::keyboardLayoutComponentId)));
         QVERIFY(preconfigured.removeOne(QString::fromLatin1(Components::keepAwakeComponentId)));
         QVERIFY(preconfigured.removeOne(QString::fromLatin1(Components::nightLightComponentId)));

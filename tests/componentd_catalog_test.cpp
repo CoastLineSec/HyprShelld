@@ -87,6 +87,7 @@ private slots:
         const auto networkId = QString::fromLatin1(HyprShelld::Components::networkComponentId);
         const auto bluetoothId = QString::fromLatin1(HyprShelld::Components::bluetoothComponentId);
         const auto systemMonitorId = QString::fromLatin1(HyprShelld::Components::systemMonitorComponentId);
+        const auto privacyId = QString::fromLatin1(HyprShelld::Components::privacyIndicatorComponentId);
         const auto keyboardLayoutId = QString::fromLatin1(HyprShelld::Components::keyboardLayoutComponentId);
         const auto keepAwakeId = QString::fromLatin1(HyprShelld::Components::keepAwakeComponentId);
         const auto nightLightId = QString::fromLatin1(HyprShelld::Components::nightLightComponentId);
@@ -112,7 +113,7 @@ private slots:
                          keepAwakeId, keyboardLayoutId, launcherId, mediaId, microphoneId, networkId, nightLightId,
                          QString::fromLatin1(HyprShelld::Components::notepaddComponentId), notificationsId,
                          QString::fromLatin1(HyprShelld::Components::powerComponentId),
-                         scratchPadId, systemMonitorId, trayId, timeId, weatherId,
+                         privacyId, scratchPadId, systemMonitorId, trayId, timeId, weatherId,
                          QString::fromLatin1(HyprShelld::Components::weatherdComponentId), workspaceId})
         );
         QCOMPARE(
@@ -168,7 +169,7 @@ private slots:
         QVERIFY(tray->settingsSchema.isEmpty());
         QVERIFY(tray->manifest.requestedCapabilities.isEmpty());
         for (const auto &id : {activeWindowId, audioId, microphoneId, bluetoothId, keyboardLayoutId,
-                               mediaId, keepAwakeId, nightLightId, scratchPadId, systemMonitorId, weatherId}) {
+                               mediaId, keepAwakeId, nightLightId, privacyId, scratchPadId, systemMonitorId, weatherId}) {
             const auto *entry = first.catalog->find(id);
             QVERIFY(entry);
             QVERIFY(entry->manifest.origin == HyprShelld::Components::ComponentOrigin::System);
@@ -204,6 +205,8 @@ private slots:
                                     << QStringLiteral("missing Bluetooth");
         QTest::newRow("active-window") << QString::fromLatin1(HyprShelld::Components::activeWindowComponentId)
                                         << QStringLiteral("missing Active Window");
+        QTest::newRow("privacy-indicator") << QString::fromLatin1(HyprShelld::Components::privacyIndicatorComponentId)
+                                            << QStringLiteral("missing Privacy Indicator");
         QTest::newRow("keyboard-layout") << QString::fromLatin1(HyprShelld::Components::keyboardLayoutComponentId)
                                           << QStringLiteral("missing Keyboard Layout");
         QTest::newRow("keep-awake") << QString::fromLatin1(HyprShelld::Components::keepAwakeComponentId)

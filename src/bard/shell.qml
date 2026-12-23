@@ -178,6 +178,13 @@ ShellRoot {
         }
     }
 
+    // Keep watching across temporary bar hides, including fullscreen shares.
+    ScreenCaptureMonitor {
+        id: screenCapture
+        compositorLive: hyprlandWorkspaceSource.live
+        enabled: root.desktopVisible && bars.instances.some(output => (output as BarOutput)?.hasPrivacyIndicator)
+    }
+
     SystemMonitorClient {
         id: hardware
         monitorGpus: gpuDevices.length > 0
@@ -355,13 +362,16 @@ ShellRoot {
                 : trayAnchor.token === TrayClient.menuToken))
     readonly property bool mediaAnchorValid: popoutKind !== BarWidgetPopout.Media
         || !!(popoutTrigger as MediaButton)?.shown
+    readonly property bool privacyAnchorValid: popoutKind !== BarWidgetPopout.PrivacyIndicator
+        || !!(popoutTrigger as PrivacyIndicatorButton)?.shown
     // A direct switch to another widget updates the trigger and kind in sequence.
     function checkPanelAnchor() {
-        if (!trayAnchorValid || !mediaAnchorValid)
+        if (!trayAnchorValid || !mediaAnchorValid || !privacyAnchorValid)
             clearPopout();
     }
     onTrayAnchorValidChanged: { if (!trayAnchorValid) Qt.callLater(checkPanelAnchor); }
     onMediaAnchorValidChanged: { if (!mediaAnchorValid) Qt.callLater(checkPanelAnchor); }
+    onPrivacyAnchorValidChanged: { if (!privacyAnchorValid) Qt.callLater(checkPanelAnchor); }
     onPopoutSourceChanged: { if (!popoutSource) popoutOpen = false; }
 
     property bool failureNoticeVisible: false
@@ -404,6 +414,7 @@ ShellRoot {
         eventSocketPath: Hyprland.eventSocketPath
         onDispatchRequested: command => Hyprland.dispatch(command)
         onKeyboardChanged: keyboardLayouts.layoutChanged()
+        onCaptureChanged: (started, kind) => screenCapture.captureChanged(started, kind)
         onDockLayersChanged: closing => root.panelLayers?.refreshAfterLayerEvent(closing)
     }
 
@@ -616,6 +627,7 @@ ShellRoot {
         readonly property var barGpuDevices: barSurface.barGpuDevices
         readonly property bool showsNetwork: barSurface.visible && barSurface.widgetsAvailable && barSurface.hasNetworkWidget
         readonly property bool hasTrayWidget: barSurface.hasTrayWidget
+        readonly property bool hasPrivacyIndicator: barSurface.hasPrivacyIndicator
         readonly property bool hasNotificationsWidget: barSurface.hasNotificationsWidget
 
         BarSurface {
@@ -624,6 +636,7 @@ ShellRoot {
             bluetooth: bluetoothStatus
             media: mediaSession
             keyboardSource: keyboardLayouts
+            captureMonitor: screenCapture
             systemMonitor: hardware.reading
             network: networkStatus
             connectedFrameEnabled: root.frameScreens.includes(barSurface.modelData)

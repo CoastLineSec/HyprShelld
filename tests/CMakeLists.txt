@@ -166,6 +166,12 @@ add_dependencies(hyprshelld-colors-cli-test hyprshelld-colors)
 add_test(NAME colors-cli COMMAND hyprshelld-colors-cli-test)
 set_tests_properties(colors-cli PROPERTIES TIMEOUT 30)
 
+qt_add_executable(hyprshelld-screen-capture-test screen_capture_test.cpp)
+target_include_directories(hyprshelld-screen-capture-test PRIVATE "${PROJECT_SOURCE_DIR}/src/qml/HyprShelld/UI")
+target_link_libraries(hyprshelld-screen-capture-test PRIVATE hyprshelld-ui PkgConfig::PipeWire Qt6::Test)
+add_test(NAME screen-capture COMMAND hyprshelld-screen-capture-test)
+set_tests_properties(screen-capture PROPERTIES TIMEOUT 30)
+
 qt_add_executable(hyprshelld-color-picker-test color_picker_test.cpp)
 foreach(time_test IN ITEMS formatter clock)
     qt_add_executable(hyprshelld-time-${time_test}-test time_${time_test}_test.cpp)
@@ -397,6 +403,9 @@ add_test(
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/KeyboardLayoutPanel.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/ScratchPadButton.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/ScratchPadPanel.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/PrivacyIndicatorButton.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/PrivacyIndicatorIcon.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/PrivacyIndicatorPanel.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/WeatherButton.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/WeatherPanel.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/WeatherFormat.qml"
@@ -537,6 +546,7 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/settings/BarMediaSample.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/MonitorSectionEditor.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BarDeviceWidgetDialog.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/BarPrivacyWidgetDialog.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BarTimeWidgetDialog.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BarPreview.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BarSettingsPage.qml"
@@ -3146,7 +3156,7 @@ set_tests_properties(
 
 # Keep the generic Basic style in coverage: its larger controls exposed real
 # minimum-window layout loops and clicks outside the scroll viewport.
-foreach(page IN ITEMS locations keyboard_layout_catalog keyboard_layout_preview keyboard_layouts keyboard_layout_widget scratch_pad weather_widget weather_app calculator_app calculator_history calculator_converter calculator_programmer clock_app clock_bar clock_focus clock_world clock_stopwatch clock_alarms weather_map keep_awake_widget night_light_widget system_monitor_widget active_window_widget active_window_panel media_widget bluetooth_widget authentication screen_sharing power_widget power_settings bar_popout_focus bar_settings_launch bar_surface_styles bar_widget_styles bar_panel_styles notification_center audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_traffic network_sharing network_ip_page network_credentials storage_credentials file_preferences firewall_settings incoming_firewall system_tray color_palette control_style_picker control_styles settings_styles settings_controls settings_dialogs settings_dropdowns settings_focus settings_numbers settings_selectors hyprtoolkit_card launcher_settings_page settings_page gesture_editor_geometry keyboard_journey structured_settings binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts contact_accounts calendard email email_recipients email_attachment_reminder calendar_views calendar_editor)
+foreach(page IN ITEMS locations keyboard_layout_catalog keyboard_layout_preview keyboard_layouts keyboard_layout_widget scratch_pad privacy_indicator_widget weather_widget weather_app calculator_app calculator_history calculator_converter calculator_programmer clock_app clock_bar clock_focus clock_world clock_stopwatch clock_alarms weather_map keep_awake_widget night_light_widget system_monitor_widget active_window_widget active_window_panel media_widget bluetooth_widget authentication screen_sharing power_widget power_settings bar_popout_focus bar_settings_launch bar_surface_styles bar_widget_styles bar_panel_styles notification_center audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_traffic network_sharing network_ip_page network_credentials storage_credentials file_preferences firewall_settings incoming_firewall system_tray color_palette control_style_picker control_styles settings_styles settings_controls settings_dialogs settings_dropdowns settings_focus settings_numbers settings_selectors hyprtoolkit_card launcher_settings_page settings_page gesture_editor_geometry keyboard_journey structured_settings binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts contact_accounts calendard email email_recipients email_attachment_reminder calendar_views calendar_editor)
     string(REPLACE "_" "-" test_page "${page}")
     add_test(
         NAME "qml-${test_page}-basic"

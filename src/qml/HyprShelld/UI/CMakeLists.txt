@@ -32,6 +32,9 @@ qt_add_qml_module(
         keyboard_layout_catalog.cpp
         keyboard_layout_catalog.h
         keyboard_layout_widget_settings.h
+        privacy_indicator_widget_settings.h
+        screen_capture_monitor.h
+        screen_capture_monitor.cpp
         scratch_pad_widget_settings.h
         weather_widget_settings.h
         keep_awake_widget_settings.h
@@ -102,6 +105,9 @@ qt_add_qml_module(
         BluetoothIcon.qml
         BluetoothButton.qml
         MonitorMiniGraph.qml
+        PrivacyIndicatorButton.qml
+        PrivacyIndicatorIcon.qml
+        PrivacyIndicatorPanel.qml
         KeyboardLayoutButton.qml
         KeyboardLayoutPanel.qml
         ScratchPadButton.qml
@@ -216,6 +222,7 @@ target_link_libraries(
     PRIVATE
         Qt6::Concurrent
         PkgConfig::KeyboardLayout
+        PkgConfig::PipeWire
         hyprshelld-wall-clock
 )
 target_include_directories(hyprshelld-ui PRIVATE "${PROJECT_SOURCE_DIR}/src")

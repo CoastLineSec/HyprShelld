@@ -3338,7 +3338,7 @@ TestCase {
             {tag: "active-window", name: "Active Window"}, {tag: "system-monitor", name: "System Monitor"},
             {tag: "keyboard-layout", name: "Keyboard Layout"}, {tag: "night-light", name: "Night Light"},
             {tag: "keep-awake", name: "Keep Awake"}, {tag: "scratch-pad", name: "Scratch Pad"},
-            {tag: "weather", name: "Weather"}];
+            {tag: "weather", name: "Weather"}, {tag: "privacy-indicator", name: "Privacy Indicator"}];
     }
 
     function test_unplacedSystemWidgetOffersAddEvenInThirdPartySafeMode(data) {
@@ -7689,6 +7689,108 @@ TestCase {
         compare(sample().displaySettings, defaults);
         page.componentWritable = false;
         verify(!findChild(page, "barConfigureDevice-first").enabled);
+    }
+
+    function test_privacyIndicatorWidgetAppearance_data() {
+        return ["top", "bottom", "left", "right"].map(edge => ({tag: edge, edge}));
+    }
+
+    function test_privacyIndicatorWidgetAppearance(data) {
+        const window = createTemporaryObject(widgetOrderWindow, this);
+        const page = createTemporaryObject(pageComponent, window.contentItem, {width: 520, standaloneBarEdge: data.edge});
+        enableCoreSettings(page);
+        enableWorkspaceSettings(page);
+        const id = "io.github.coastlinesec.hyprshelld.privacy-indicator";
+        const defaults = ShellUI.PrivacyIndicatorWidgetSettings.defaults;
+        const roles = Array.from(ShellUI.PrivacyIndicatorWidgetSettings.colors);
+        compare(defaults, {showIdle: true, idleColor: "gray", captureColor: "amber"});
+        page.widgetCatalog = [{id, name: "Privacy Indicator", origin: "system", runtime: {factory: "privacy-indicator"},
+            packageDigest: "aa", settingsDefinitions: [
+                {key: "showIdle", type: "boolean"}, {key: "idleColor", type: "string"}, {key: "captureColor", type: "string"}
+            ]}];
+        const snapshot = {
+            revision: "17", components: {[id]: {enabled: true, packageDigest: "aa"}},
+            instances: {first: {componentId: id, enabled: true, settings: {}},
+                other: {componentId: id, enabled: true, settings: {showIdle: false, idleColor: "primary", captureColor: "success"}}},
+            layouts: {bars: {main: {regions: {start: ["other"], center: [], end: ["first"]}}}}
+        };
+        page.widgetSnapshot = snapshot;
+        let submitted = null;
+        page.widgetOrderSaveRequested.connect(next => { submitted = next; });
+        const sample = () => findChild(page, "barPreviewWidget-first").widget;
+        const open = () => findChild(page, "barConfigureDevice-first").click();
+        compare(sample().displaySettings, defaults);
+        compare(sample().edge, data.edge);
+        verify(!sample().enabled && sample().capturing);
+        compare(findChild(page, "barPreviewWidget-first").uprightOnSide, ["left", "right"].includes(data.edge));
+
+        open();
+        const dialog = findChild(page, "barPrivacyWidgetDialog");
+        tryCompare(dialog, "opened", true);
+        const control = name => findChild(dialog.contentItem, name);
+        const idle = control("privacyIdlePreview");
+        const active = control("privacyCapturePreview");
+        const toggle = control("privacyShowIdle");
+        const idleColor = control("privacyColor-idleColor");
+        const captureColor = control("privacyColor-captureColor");
+        const reset = control("barPrivacyReset");
+        const save = findChild(dialog.footer, "saveBarPrivacyWidget");
+        verify(toggle.checked && !save.enabled && !reset.enabled);
+        verify(!idle.enabled && !active.enabled && idle.shown && !idle.capturing && active.capturing);
+        compare(idle.tone, ShellUI.ShellTheme.onSurfaceMuted);
+        compare(active.tone, Qt.color("#ffc375"));
+        idleColor.activated(roles.indexOf("secondary"));
+        captureColor.activated(roles.indexOf("primary"));
+        const previous = ShellUI.ShellTheme.previewMode;
+        try {
+            for (const mode of ["light", "dark"]) {
+                ShellUI.ShellTheme.previewMode = mode;
+                compare(idle.tone, ShellUI.ShellTheme.secondary);
+                compare(active.tone, ShellUI.ShellTheme.primary);
+            }
+        } finally {
+            ShellUI.ShellTheme.previewMode = previous;
+        }
+        toggle.click();
+        verify(!idle.shown && active.shown && save.enabled && reset.enabled);
+        compare(sample().displaySettings, defaults);
+        reset.click();
+        verify(toggle.checked && idle.shown && !save.enabled);
+        compare(dialog.draft, defaults);
+        captureColor.activated(roles.length);
+        const picker = dialog.colorPicker;
+        tryCompare(picker, "opened", true);
+        verify(!picker.allowAlpha && !picker.screenPickingAvailable);
+        picker.model.text = "#ABCDEF";
+        picker.reject();
+        tryCompare(picker, "visible", false);
+        compare(dialog.draft, defaults);
+        compare(captureColor.currentIndex, roles.indexOf("amber"));
+        control("privacySwatch-captureColor").click();
+        tryCompare(picker, "opened", true);
+        picker.model.text = "#ABCDEF";
+        picker.accept();
+        tryCompare(picker, "visible", false);
+        compare(dialog.draft.captureColor, "#abcdef");
+        compare(active.tone, Qt.color("#abcdef"));
+        toggle.click();
+        save.click();
+        compare(submitted.instances.first.settings, {showIdle: false, idleColor: "gray", captureColor: "#abcdef"});
+        compare(submitted.instances.other, snapshot.instances.other);
+        compare(submitted.layouts, snapshot.layouts);
+        page.widgetSnapshot = submitted;
+        tryCompare(dialog, "visible", false);
+        compare(sample().tone, Qt.color("#abcdef"));
+        open();
+        tryCompare(dialog, "opened", true);
+        verify(!toggle.checked && !idle.shown);
+        compare(captureColor.currentIndex, roles.length);
+        reset.click();
+        save.click();
+        compare(submitted.instances.first.settings, defaults);
+        page.widgetSnapshot = submitted;
+        tryCompare(dialog, "visible", false);
+        compare(sample().displaySettings, defaults);
     }
 
     function test_weatherWidgetAppearance() {

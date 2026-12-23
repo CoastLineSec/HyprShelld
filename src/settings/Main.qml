@@ -635,8 +635,9 @@ ApplicationWindow {
 
     Shortcut {
         sequences: [StandardKey.Find]
-        enabled: !root.activeFocusItem || root.activeFocusItem === settingsFinder
-            || typeof root.activeFocusItem.insert !== "function"
+        readonly property var focusedControl: root.activeFocusItem
+        enabled: !focusedControl || focusedControl === settingsFinder
+            || typeof focusedControl.insert !== "function"
         onActivated: root.focusSearch()
     }
 

@@ -39,6 +39,7 @@ Scope {
 
     signal dispatchRequested(string command)
     signal keyboardChanged()
+    signal captureChanged(bool started, string kind)
     signal dockLayersChanged(bool closing)
 
     property var _snapshot: WorkspaceProtocol.emptySnapshot()
@@ -255,6 +256,16 @@ Scope {
         if (String(line || "").length > 256 * 1024) {
             root._eventGeneration += 1;
             root._queueRefresh(0);
+            return;
+        }
+
+        // Hyprland pairs these events. Only the original form omits private target titles.
+        if (line.startsWith("screencastv2>>"))
+            return;
+        if (line.startsWith("screencast>>")) {
+            const capture = /^screencast>>([01]),(monitor|window|region|workspace)$/.exec(line);
+            if (capture)
+                root.captureChanged(capture[1] === "1", capture[2]);
             return;
         }
 

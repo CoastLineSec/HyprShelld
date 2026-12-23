@@ -300,6 +300,9 @@ install(FILES "components/io.github.coastlinesec.hyprshelld.notifications/manife
 install(FILES "components/io.github.coastlinesec.hyprshelld.active-window/manifest.json"
               "components/io.github.coastlinesec.hyprshelld.active-window/settings.schema.json"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.active-window")
+install(FILES "components/io.github.coastlinesec.hyprshelld.privacy-indicator/manifest.json"
+              "components/io.github.coastlinesec.hyprshelld.privacy-indicator/settings.schema.json"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.privacy-indicator")
 install(FILES "components/io.github.coastlinesec.hyprshelld.keyboard-layout/manifest.json"
               "components/io.github.coastlinesec.hyprshelld.keyboard-layout/settings.schema.json"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.keyboard-layout")

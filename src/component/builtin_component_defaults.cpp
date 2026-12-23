@@ -136,6 +136,39 @@ bool isValidActiveWindowWidgetSettings(const QJsonObject &settings)
         && isExactInteger(settings.value(QStringLiteral("maxWidth")), 100, 500);
 }
 
+QJsonObject privacyIndicatorWidgetDefaults()
+{
+    return {
+        {QStringLiteral("showIdle"), true},
+        {QStringLiteral("idleColor"), QStringLiteral("gray")},
+        {QStringLiteral("captureColor"), QStringLiteral("amber")},
+    };
+}
+
+const QStringList &privacyIndicatorColors()
+{
+    static const QStringList colors{
+        QStringLiteral("gray"), QStringLiteral("amber"), QStringLiteral("primary"),
+        QStringLiteral("secondary"), QStringLiteral("tertiary"), QStringLiteral("companion"),
+        QStringLiteral("monochrome"), QStringLiteral("success"), QStringLiteral("warning"),
+        QStringLiteral("error"),
+    };
+    return colors;
+}
+
+bool isValidPrivacyIndicatorColor(const QString &color)
+{
+    static const QRegularExpression rgb(QStringLiteral(R"(\A#[0-9a-f]{6}\z)"));
+    return privacyIndicatorColors().contains(color) || rgb.match(color).hasMatch();
+}
+
+bool isValidPrivacyIndicatorWidgetSettings(const QJsonObject &settings)
+{
+    return settings.size() == 3 && settings.value(QStringLiteral("showIdle")).isBool()
+        && isValidPrivacyIndicatorColor(settings.value(QStringLiteral("idleColor")).toString())
+        && isValidPrivacyIndicatorColor(settings.value(QStringLiteral("captureColor")).toString());
+}
+
 QJsonObject keyboardLayoutWidgetDefaults()
 {
     return {
@@ -454,6 +487,8 @@ QJsonObject statusWidgetDefaults(QStringView componentId)
 {
     if (componentId == QLatin1StringView(activeWindowComponentId))
         return activeWindowWidgetDefaults();
+    if (componentId == QLatin1StringView(privacyIndicatorComponentId))
+        return privacyIndicatorWidgetDefaults();
     if (componentId == QLatin1StringView(keyboardLayoutComponentId))
         return keyboardLayoutWidgetDefaults();
     if (componentId == QLatin1StringView(keepAwakeComponentId))
@@ -481,6 +516,8 @@ bool isValidStatusWidgetSettings(QStringView componentId, const QJsonObject &set
 {
     if (componentId == QLatin1StringView(activeWindowComponentId))
         return isValidActiveWindowWidgetSettings(settings);
+    if (componentId == QLatin1StringView(privacyIndicatorComponentId))
+        return isValidPrivacyIndicatorWidgetSettings(settings);
     if (componentId == QLatin1StringView(keyboardLayoutComponentId))
         return isValidKeyboardLayoutWidgetSettings(settings);
     if (componentId == QLatin1StringView(keepAwakeComponentId))

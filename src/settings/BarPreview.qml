@@ -189,6 +189,7 @@ Control {
                 : modelData.factory === "night-light" ? instanceNightLight
                 : modelData.factory === "scratch-pad" ? instanceScratchPad
                 : modelData.factory === "weather" ? instanceWeather
+                : modelData.factory === "privacy-indicator" ? instancePrivacy
                 : modelData.factory === "system-monitor" ? instanceSystemMonitor
                 : modelData.factory === "network" ? instanceNetwork : region.factories[modelData.factory] || null
             uprightOnSide: region.verticalBar && builtin !== null
@@ -259,6 +260,16 @@ Control {
                     edge: root.barEdge
                     displaySettings: Object.assign({}, WeatherWidgetSettings.defaults, widget.modelData.settings)
                     forecast: WeatherFormat.sample
+                }
+            }
+
+            Component {
+                id: instancePrivacy
+                PrivacyIndicatorButton {
+                    enabled: false
+                    edge: root.barEdge
+                    displaySettings: Object.assign({}, PrivacyIndicatorWidgetSettings.defaults, widget.modelData.settings)
+                    monitor: ({available: true, active: true})
                 }
             }
 

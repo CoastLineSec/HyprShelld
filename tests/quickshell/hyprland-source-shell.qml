@@ -20,6 +20,7 @@ ShellRoot {
     readonly property string requestPath: runtimeRoot + "/hyprshelld-request.sock"
     readonly property string eventPath: runtimeRoot + "/hyprshelld-event.sock"
 
+    property var captures: []
     property int phase: 0
     property int activeGroup: 0
     property bool customKeymap: false
@@ -320,6 +321,14 @@ ShellRoot {
                     "event-invalidated query cycle was not discarded and restarted atomically")) {
                 return;
             }
+            for (const line of ["screencast>>1,monitor", "screencastv2>>1,monitor,Virtual-1",
+                    "screencast>>1,window", "screencastv2>>1,window,Private title, commas",
+                    "screencast>>1,region", "screencast>>1,workspace", "screencast>>0,window",
+                    "screencast>>0,window,extra", "screencast>>2,monitor", "screencast>>1,other"])
+                source._handleEventLine(line);
+            if (!root.check(root.captures.join(",") === "+monitor,+window,+region,+workspace,-window",
+                    "capture events must strip targets and ignore duplicate or malformed events"))
+                return;
             if (!root.validateLuaActions())
                 return;
             root.legacyStatus = true;
@@ -575,6 +584,7 @@ ShellRoot {
         requestSocketPath: root.requestPath
         eventSocketPath: root.eventPath
         onKeyboardChanged: keyboardSource.layoutChanged()
+        onCaptureChanged: (started, kind) => root.captures.push((started ? "+" : "-") + kind)
         onDispatchRequested: command => {
             root.dispatches = root.dispatches.concat([command]);
         }

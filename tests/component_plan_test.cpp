@@ -187,6 +187,9 @@ private slots:
         QTest::newRow("weather") << QStringLiteral("f7cd77d2-180a-4f82-a829-0333e65a9cbe")
                                       << QString::fromLatin1(weatherComponentId)
                                       << QString::fromLatin1(weatherComponentFactory);
+        QTest::newRow("privacy-indicator") << QStringLiteral("c0734533-c2a5-4bab-9cad-ad270b092295")
+                                            << QString::fromLatin1(privacyIndicatorComponentId)
+                                            << QString::fromLatin1(privacyIndicatorComponentFactory);
         QTest::newRow("keyboard-layout") << QStringLiteral("5bf1b129-5319-46d7-a84f-19d838db4ef6")
                                           << QString::fromLatin1(keyboardLayoutComponentId)
                                           << QString::fromLatin1(keyboardLayoutComponentFactory);
@@ -263,13 +266,14 @@ private slots:
         const bool media = component == QLatin1StringView(mediaComponentId);
         const bool activeWindow = component == QLatin1StringView(activeWindowComponentId);
         const bool systemMonitor = component == QLatin1StringView(systemMonitorComponentId);
+        const bool privacy = component == QLatin1StringView(privacyIndicatorComponentId);
         const bool keyboardLayout = component == QLatin1StringView(keyboardLayoutComponentId);
         const bool keepAwake = component == QLatin1StringView(keepAwakeComponentId);
         const bool nightLight = component == QLatin1StringView(nightLightComponentId);
         const bool scratchPad = component == QLatin1StringView(scratchPadComponentId);
         const bool weather = component == QLatin1StringView(weatherComponentId);
         if (activeWindow || keyboardLayout || keepAwake || nightLight || scratchPad || weather || systemMonitor
-            || media || isAudioWidget(component)
+            || privacy || media || isAudioWidget(component)
             || component == QLatin1StringView(bluetoothComponentId)) {
             auto settings = statusWidgetDefaults(component);
             if (activeWindow) {
@@ -288,6 +292,10 @@ private slots:
                 settings[QStringLiteral("showUnit")] = true;
             } else if (scratchPad) {
                 settings[QStringLiteral("showIndicator")] = false;
+            } else if (privacy) {
+                settings[QStringLiteral("showIdle")] = false;
+                settings[QStringLiteral("idleColor")] = QStringLiteral("#789abc");
+                settings[QStringLiteral("captureColor")] = QStringLiteral("primary");
             } else if (keyboardLayout) {
                 settings[QStringLiteral("keyboard")] = QStringLiteral("external-keyboard-2");
                 settings[QStringLiteral("display")] = QStringLiteral("icon-code");

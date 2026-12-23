@@ -548,11 +548,12 @@ Page {
                             id: retainedRows
                             model: Object.keys(root.retainedOverrides || {})
                             delegate: RowLayout {
+                                id: retainedRow
                                 required property string modelData
                                 Layout.fillWidth: true
                                 Label {
                                     Layout.fillWidth: true
-                                    text: modelData + "  ·  " + JSON.stringify(root.retainedOverrides[modelData])
+                                    text: retainedRow.modelData + "  ·  " + JSON.stringify(root.retainedOverrides[retainedRow.modelData])
                                     textFormat: Text.PlainText
                                     wrapMode: Text.WrapAnywhere
                                 }
@@ -560,7 +561,7 @@ Page {
                                     text: qsTr("Remove…")
                                     enabled: root.canRemoveRetained
                                     onClicked: {
-                                        removeValue.key = modelData;
+                                        removeValue.key = retainedRow.modelData;
                                         removeValue.revision = root.revisionToken;
                                         removeValue.open();
                                     }

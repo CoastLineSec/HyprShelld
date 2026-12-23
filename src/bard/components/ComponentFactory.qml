@@ -14,6 +14,7 @@ Item {
     property var bluetooth: null
     property var keyboardSource: null
     property var systemMonitor: null
+    property var captureMonitor: null
     property var network: null
     property bool verticalBar: false
     property string barEdge: verticalBar ? "left" : "top"
@@ -153,6 +154,7 @@ Item {
             bluetooth: root.bluetooth
             keyboardSource: root.keyboardSource
             systemMonitor: root.systemMonitor
+            captureMonitor: root.captureMonitor
             network: root.network
             interactive: root.interactive
             keyboardNavigationEnabled: root.keyboardNavigationEnabled

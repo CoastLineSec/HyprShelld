@@ -8,6 +8,7 @@ Rectangle {
     property bool hovered: control?.hovered ?? false
     property bool focused: control?.visualFocus ?? false
     property bool selected: false
+    property color accent: ShellTheme.primary
     property bool dragging: false
     property bool filled: false
     property bool animationsEnabled: true
@@ -22,7 +23,7 @@ Rectangle {
         if (pressed)
             return ShellTheme.surfacePressed;
         if (selected)
-            return ShellTheme.overlay(ShellTheme.primary, ControlMetrics.fluid ? 0.17 : 0.11, ShellTheme.card);
+            return ShellTheme.overlay(accent, ControlMetrics.fluid ? 0.17 : 0.11, ShellTheme.card);
         if (highlighted)
             return ShellTheme.surfaceHover;
         return filled ? ShellTheme.track : Qt.alpha(ShellTheme.surfaceHover, 0);
@@ -38,7 +39,7 @@ Rectangle {
     }
     border.color: focused ? ControlMetrics.focusColor
         : ControlMetrics.highContrast ? ShellTheme.onSurface
-        : dragging || (selected && ControlMetrics.precise) ? ShellTheme.primary
+        : dragging || (selected && ControlMetrics.precise) ? accent
         : ControlMetrics.fluid ? Qt.alpha(ShellTheme.onSurface, 0.16)
         : ControlMetrics.precise ? ShellTheme.outlineStrong : ShellTheme.outline
 
@@ -68,6 +69,6 @@ Rectangle {
         height: 2
         radius: 1
         visible: ControlMetrics.structured && surface.selected
-        color: ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.primary
+        color: ControlMetrics.highContrast ? ShellTheme.onSurface : surface.accent
     }
 }
