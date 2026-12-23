@@ -176,6 +176,47 @@ TestCase {
         page.synchronizeProjection(true);
     }
 
+    function test_currentDraftAndSavedOverridesHaveOneChangedFilter() {
+        const window = createTemporaryObject(catalogComponent, this);
+        const page = window.page;
+        configureCatalog(page, "appearance");
+        page.tierFilter = "changed";
+        compare(page.filteredOptions.length, 0);
+        page.savedOverrides = { "hyprland.animations.enabled": true };
+        page.editValue("hyprland.decoration.rounding", 18);
+        compare(page.filteredOptions.length, 2);
+        page.searchText = "decoration:rounding";
+        compare(page.filteredOptions.length, 1);
+        page.searchText = "hyprland.animations.enabled";
+        compare(page.filteredOptions[0].module, "animations");
+        page.searchText = "";
+        page.editValue("hyprland.decoration.rounding", 10);
+        compare(page.filteredOptions.length, 1);
+        compare(page.draftDirty, false);
+    }
+
+    function test_connectedAndOfflineOutputChoices() {
+        const window = createTemporaryObject(catalogComponent, this);
+        const page = window.page;
+        configureCatalog(page, "input");
+        const id = "hyprland.input.tablet.output";
+        const touch = "hyprland.input.touchdevice.output";
+        page.connectedDisplays = [{selector: "HDMI-A-1"}, {selector: "DP-2"}];
+        page.allOptions = [option(id, "input", "string", ""), option(touch, "input", "string", "[[Auto]]"),
+            option("hyprland.input.scroll_points", "input", "string", "")];
+        page.allValues = {[id]: "DP-1", [touch]: "[[Auto]]", "hyprland.input.scroll_points": "0.5 0 0.5 1"};
+        page.synchronizeProjection(true);
+        const combo = findChild(page, "displayChoice-" + id);
+        verify(combo);
+        compare(combo.currentText, "DP-1");
+        combo.activated(2);
+        compare(page.savePatch[id], "HDMI-A-1");
+        const auto = findChild(page, "displayChoice-" + touch);
+        compare(auto.currentIndex, 0);
+        auto.activated(1);
+        compare(page.savePatch[touch], "");
+    }
+
     function test_catalogTaxonomySearchSparseSaveAndReadOnlyPreservation() {
         const window = createTemporaryObject(catalogComponent, this);
         verify(window !== null);

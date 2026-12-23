@@ -174,39 +174,69 @@ Page {
     signal windowSpacingSyncRequested(bool sync)
     signal retrySharedSpacingSyncRequested()
 
-    property bool nightLightRoute: false
+    property Item routeTarget: null
+    readonly property bool nightLightRoute: root.routeTarget === nightLightCard
+
     onVisibleChanged: {
-        if (!visible)
-            nightLightRoute = false;
+        if (!visible) {
+            appearanceRouteRevealTimer.stop();
+            root.routeTarget = null;
+        }
     }
 
     function revealRouteTab(index) {
         if (index !== 0 && index !== 1)
             return false;
-        nightLightRoute = false;
         root.appearanceTabIndex = index;
         revealAppearanceItem(appearanceTabBar, false);
         return true;
     }
 
     function revealNightLight() {
-        nightLightRoute = true;
+        root.appearanceTabIndex = 0;
         revealAppearanceItem(nightLightCard, false);
+        return true;
+    }
+
+    function revealTypography() {
+        if (!typographyLoader.active)
+            return false;
+        root.appearanceTabIndex = 0;
+        revealAppearanceItem(typographyLoader, false);
+        return true;
     }
 
     Connections {
         target: appearanceOptionsScrollView.contentItem as Flickable
         function onMovementEnded() {
             const view = appearanceOptionsScrollView.contentItem as Flickable;
-            if (!root.nightLightRoute || !view)
+            const target = root.routeTarget;
+            if (!target || !view)
                 return;
-            const y = nightLightCard.mapToItem(view, 0, 0).y;
-            if (y >= view.height || y + nightLightCard.height <= 0)
-                root.nightLightRoute = false;
+            const y = target.mapToItem(view, 0, 0).y;
+            if (y >= view.height || y + target.height <= 0)
+                root.routeTarget = null;
+        }
+    }
+
+    // A warning or an expanded section above the link can move the
+    // target after it gains focus. Keep its position until the user scrolls.
+    onRouteTargetChanged: routePosition.previousY = routeTarget ? routeTarget.y : -1
+    Connections {
+        id: routePosition
+        target: root.nightLightRoute ? null : root.routeTarget
+        property real previousY: -1
+        function onYChanged() {
+            const view = appearanceOptionsScrollView.contentItem as Flickable;
+            if (view && previousY > 0 && !view.moving
+                    && Math.abs(view.contentY - previousY) <= 9)
+                view.contentY += target.y - previousY;
+            previousY = target.y;
         }
     }
 
     function revealAppearanceItem(item: Item, onlyIfClipped: bool) {
+        root.routeTarget = onlyIfClipped ? null : item;
         appearanceRouteRevealTimer.section = item;
         appearanceRouteRevealTimer.onlyIfClipped = onlyIfClipped;
         appearanceRouteRevealTimer.attemptsRemaining = 12;
@@ -225,7 +255,7 @@ Page {
         onTriggered: {
             const flickable = appearanceOptionsScrollView.contentItem
                 as Flickable;
-            if (!flickable || !section || section.height <= 0
+            if (!flickable || !section || !section.visible || section.height <= 0
                     || flickable.height <= 0
                     || flickable.contentHeight <= flickable.height) {
                 attemptsRemaining -= 1;
@@ -233,6 +263,15 @@ Page {
                     stop();
                 return;
             }
+            if (!onlyIfClipped && section !== nightLightCard) {
+                appearanceOptionsScrollView.revealTarget(
+                    section === typographyLoader ? root.typographyCard : section
+                );
+                stop();
+                return;
+            }
+            // Night Light stays flush with the top when automation controls
+            // above it expand. Other links use the normal focus inset.
             const visibleY = section.mapToItem(flickable, 0, 0).y;
             const overflow = visibleY + section.height - flickable.height;
             const offset = onlyIfClipped && visibleY >= 0 ? Math.max(0, overflow) : visibleY;
@@ -387,6 +426,8 @@ Page {
         "fadePopupsOut", "fadeDpms", "workspacesIn", "workspacesOut",
         "specialWorkspace", "specialWorkspaceIn", "specialWorkspaceOut"
     ]
+    readonly property bool supportsHyprland057:
+        root.optionById(root.roundingId)?.max === 100
     readonly property bool trustedDefinitionsValid: root.validateOptions()
     readonly property bool trustedValuesValid:
         root.appearanceProjectionAvailable
@@ -1414,7 +1455,7 @@ Page {
                 1, 0, 20)
             && root.validateIntegerOption(
                 root.optionById(root.roundingId), root.roundingId,
-                0, 0, 20)
+                0, 0, root.supportsHyprland057 ? 100 : 20)
             && root.validateCssGapOption(
                 root.optionById(root.gapsInId), root.gapsInId,
                 [5, 5, 5, 5])
@@ -1499,7 +1540,7 @@ Page {
                 root.borderPartOfWindowId, true)
             && root.validateNumberOption(
                 root.optionById(root.roundingPowerId),
-                root.roundingPowerId, 2, 2, 10)
+                root.roundingPowerId, 2, root.supportsHyprland057 ? 1 : 2, 10)
             && root.validateIntegerOption(
                 root.optionById(root.shadowRangeId),
                 root.shadowRangeId, 4, 0, 100)
@@ -1514,7 +1555,8 @@ Page {
                 root.shadowOffsetId, [0, 0], [-250, -250], [250, 250])
             && root.validateNumberOption(
                 root.optionById(root.shadowScaleId),
-                root.shadowScaleId, 1, 0, 1)
+                root.shadowScaleId, 1, root.supportsHyprland057 ? 0.01 : 0,
+                root.supportsHyprland057 ? 2 : 1)
             && root.validateBooleanOption(
                 root.optionById(root.glowEnabledId),
                 root.glowEnabledId, false)
@@ -2261,9 +2303,8 @@ Page {
             return;
         Qt.callLater(function() {
             const view = appearanceOptionsScrollView.contentItem as Flickable;
-            // An asynchronous compositor warning must not undo an explicit
-            // jump to the independent Night Light controls.
-            if (root.statusIsDanger && view && !root.nightLightRoute)
+            // A late compositor warning must not undo a direct link.
+            if (root.statusIsDanger && view && !root.routeTarget)
                 view.contentY = 0;
         });
     }
@@ -2440,8 +2481,8 @@ Page {
                         objectName: "appearanceAnimationPreviewDisclaimer"
                         Layout.fillWidth: true
                         text: root.compactPreview
-                            ? qsTr("Inner glow size, falloff, color, opacity, blur, and motion are not simulated. Shadow rendering, window corner power, border-inclusive bounds, blur details, fullscreen/contextual dimming, and animation details are summary-only; blur is on/off only.")
-                            : qsTr("Window corner power, true fullscreen, modal-dialog parent, special-workspace dimming, Dim around Rule, border-inclusive shadow bounds, custom curve shapes, animation speeds, styles, and rule order are not simulated. Shadow range, falloff, sharp edges, shadow offset, and shadow scale are not simulated. Inner glow size, falloff, color, opacity, blur, and motion are not simulated. Blur is illustrated only as on or off; Kawase renderer tuning, brightness, contrast, noise, vibrancy, dark-area vibrancy, opacity handling, optimized and X-ray rendering, special-workspace blur, popup blur, and input-method blur are not simulated.")
+                            ? qsTr("Inner glow size, falloff, color, opacity, blur, and motion are not simulated. Shadow scale and offsets are approximate. Shadow falloff, window corner power, border-inclusive bounds, blur details, fullscreen/contextual dimming, and animation details are summary-only; blur is on/off only.")
+                            : qsTr("Window corner power, true fullscreen, modal-dialog parent, special-workspace dimming, Dim around Rule, border-inclusive shadow bounds, custom curve shapes, animation speeds, styles, and rule order are not simulated. Shadow scale and offsets are approximate. Shadow range, falloff and sharp edges are not simulated. Inner glow size, falloff, color, opacity, blur, and motion are not simulated. Blur is illustrated only as on or off; Kawase renderer tuning, brightness, contrast, noise, vibrancy, dark-area vibrancy, opacity handling, optimized and X-ray rendering, special-workspace blur, popup blur, and input-method blur are not simulated.")
                         color: root.palette.placeholderText
                         font.pixelSize: 11
                         wrapMode: Text.Wrap
@@ -3257,7 +3298,9 @@ Page {
                             objectName: "appearanceRoundingPowerRow"
                             Layout.fillWidth: true
                             title: qsTr("Window corner power")
-                            description: qsTr("Set the corner power from 2 through 10. The default 2 is circular; higher values make corners squarer, and Hyprland adjusts the effective corner radius with the power. This direct compositor choice stays editable while shared borders are synced or the global radius is zero because a Window Rule may still use it.")
+                            description: root.supportsHyprland057
+                                ? qsTr("Set corner power from 1 to 10. Use 1 for straight cuts, 2 for circular corners and higher values for squarer curves.")
+                                : qsTr("Set the corner power from 2 through 10. The default 2 is circular; higher values make corners squarer, and Hyprland adjusts the effective corner radius with the power. This direct compositor choice stays editable while shared borders are synced or the global radius is zero because a Window Rule may still use it.")
                             value: root.draftValue(root.roundingPowerId)
                             minimumValue:
                                 root.optionMinimum(root.roundingPowerId)
@@ -3508,7 +3551,9 @@ Page {
                             objectName: "appearanceShadowScaleRow"
                             Layout.fillWidth: true
                             title: qsTr("Shadow scale")
-                            description: qsTr("Scale each window shadow around its center from 0 through 1. The default 1 keeps its full size; lower exact values shrink it, and 0 makes it invisible. The saved value is retained while window shadows are off and applies to both soft and sharp shadows.")
+                            description: root.supportsHyprland057
+                                ? qsTr("Scale the shadow around its center from 0.01 to 2. At 1 the shadow matches the window size.")
+                                : qsTr("Scale each window shadow around its center from 0 through 1. The default 1 keeps its full size; lower exact values shrink it, and 0 makes it invisible. The saved value is retained while window shadows are off and applies to both soft and sharp shadows.")
                             value: root.draftValue(root.shadowScaleId)
                             minimumValue: root.optionMinimum(
                                 root.shadowScaleId
@@ -3999,7 +4044,9 @@ Page {
                             objectName: "appearanceBlurSpecialRow"
                             Layout.fillWidth: true
                             title: qsTr("Special-workspace blur")
-                            description: qsTr("Blur behind the special workspace. This is expensive. In Hyprland 0.56.1, changing it while a special workspace is already open takes effect after that workspace is closed and reopened.")
+                            description: root.supportsHyprland057
+                                ? qsTr("Blur behind the special workspace. This can increase graphics workload.")
+                                : qsTr("Blur behind the special workspace. This is expensive. In Hyprland 0.56.1, changing it while a special workspace is already open takes effect after that workspace is closed and reopened.")
                             checked: root.draftValue(
                                 root.blurSpecialId
                             ) === true
@@ -4265,7 +4312,9 @@ Page {
                             objectName: "appearanceDimSpecialRow"
                             Layout.fillWidth: true
                             title: qsTr("Special-workspace dimming")
-                            description: qsTr("Choose how strongly the ordinary workspace is darkened behind an open special workspace. In Hyprland 0.56.1, changing this while a special workspace is already open takes effect after it is closed and reopened.")
+                            description: root.supportsHyprland057
+                                ? qsTr("Choose how much to dim the ordinary workspace behind a special workspace.")
+                                : qsTr("Choose how strongly the ordinary workspace is darkened behind an open special workspace. In Hyprland 0.56.1, changing this while a special workspace is already open takes effect after it is closed and reopened.")
                             from: root.optionMinimum(root.dimSpecialId)
                             to: root.optionMaximum(root.dimSpecialId)
                             value: Number(root.draftValue(

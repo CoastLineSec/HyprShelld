@@ -8,6 +8,8 @@ import HyprShelld.UI
 Page {
     id: root
 
+    property bool supportsHyprland057: false
+
     property bool serviceAvailable: false
     property bool writable: false
     property bool catalogAvailable: false
@@ -317,6 +319,8 @@ Page {
     readonly property bool tabletMappedRegionControlsEnabled:
         root.controlsEnabled
         && root.draftValue(root.tabletRelativeInputId) !== true
+    readonly property bool customTabletSize: !root.supportsHyprland057
+        || !root.valueEqual(root.draftValue(root.tabletRegionSizeId), [0, 0])
     readonly property bool statusVisible:
         !root.serviceAvailable
         || !root.writable
@@ -634,7 +638,8 @@ Page {
                 || record.modifiers.length > 8
                 || typeof record.scale !== "number"
                 || !Number.isFinite(record.scale)
-                || record.scale < 0.1 || record.scale > 10
+                || Math.abs(record.scale) < 0.1 || Math.abs(record.scale) > 10
+                || (record.scale < 0 && !root.supportsHyprland057)
                 || typeof record.disableInhibit !== "boolean"
                 || !root.validateGestureAction(record.action)) {
             return false;
@@ -1051,7 +1056,9 @@ Page {
                 root.sensitivityId, 0, -1, 1)
             && root.validateStringEnumerationOption(
                 root.optionById(root.accelerationProfileId),
-                root.accelerationProfileId, "", ["", "adaptive", "flat"])
+                root.accelerationProfileId, "", root.supportsHyprland057
+                    ? ["", "adaptive", "flat", "custom 0.5 0 0.5 1"]
+                    : ["", "adaptive", "flat"])
             && root.validateBooleanOption(
                 root.optionById(root.naturalScrollId),
                 root.naturalScrollId, false)
@@ -1060,7 +1067,7 @@ Page {
                 root.leftHandedId, false)
             && root.validateNumberOption(
                 root.optionById(root.scrollFactorId),
-                root.scrollFactorId, 1, 0, 2)
+                root.scrollFactorId, 1, 0, root.supportsHyprland057 ? 100 : 2)
             && root.validateBooleanOption(
                 root.optionById(root.touchpadTapToClickId),
                 root.touchpadTapToClickId, true)
@@ -1075,7 +1082,7 @@ Page {
                 root.touchpadDisableWhileTypingId, true)
             && root.validateNumberOption(
                 root.optionById(root.touchpadScrollFactorId),
-                root.touchpadScrollFactorId, 1, 0, 2)
+                root.touchpadScrollFactorId, 1, 0, root.supportsHyprland057 ? 100 : 2)
             && root.validateStringEnumerationOption(
                 root.optionById(root.scrollMethodId),
                 root.scrollMethodId, "",
@@ -1165,7 +1172,7 @@ Page {
                 root.cursorHideOnTabletId, false)
             && root.validateNumberOption(
                 root.optionById(root.cursorInactiveTimeoutId),
-                root.cursorInactiveTimeoutId, 0, 0, 20)
+                root.cursorInactiveTimeoutId, 0, 0, root.supportsHyprland057 ? 1000 : 20)
             && root.validateIntegerOption(
                 root.optionById(root.cursorHotspotPaddingId),
                 root.cursorHotspotPaddingId, 0, 0, 20)
@@ -1183,14 +1190,16 @@ Page {
             && root.validateVector2Option(
                 root.optionById(root.tabletRegionPositionId),
                 root.tabletRegionPositionId, [0, 0],
-                [-20000, -20000], [20000, 20000])
+                root.supportsHyprland057 ? [-100000, -100000] : [-20000, -20000],
+                root.supportsHyprland057 ? [100000, 100000] : [20000, 20000])
             && root.validateBooleanOption(
                 root.optionById(root.tabletAbsoluteRegionPositionId),
                 root.tabletAbsoluteRegionPositionId, false)
             && root.validateVector2Option(
                 root.optionById(root.tabletRegionSizeId),
                 root.tabletRegionSizeId, [0, 0],
-                [-100, -100], [4000, 4000])
+                root.supportsHyprland057 ? [1, 1] : [-100, -100],
+                root.supportsHyprland057 ? [100000, 100000] : [4000, 4000])
             && root.validateBooleanOption(
                 root.optionById(root.resolveBindsBySymbolId),
                 root.resolveBindsBySymbolId, false);
@@ -1224,6 +1233,11 @@ Page {
                     return false;
                 }
             } else if (option.type === "vector2") {
+                // In 0.57.2 the implicit size is [0, 0]. Only a positive
+                // rectangle may be sent as an explicit override.
+                if (root.supportsHyprland057 && id === root.tabletRegionSizeId
+                        && root.valueEqual(value, [0, 0]))
+                    continue;
                 if (!Array.isArray(value) || value.length !== 2
                         || !Array.isArray(option.min)
                         || option.min.length !== 2
@@ -1313,7 +1327,10 @@ Page {
     }
 
     function accelerationLabels() {
-        return [qsTr("Automatic"), qsTr("Adaptive"), qsTr("Flat")];
+        const labels = [qsTr("Automatic"), qsTr("Adaptive"), qsTr("Flat")];
+        if (root.supportsHyprland057)
+            labels.push(qsTr("Custom scroll curve"));
+        return labels;
     }
 
     function accelerationIndex(value) {
@@ -1353,6 +1370,16 @@ Page {
         const canonical = root.canonicalInteractionValue(id, value);
         if (canonical !== null)
             root.setDraftValue(id, canonical);
+    }
+
+    function setCustomTabletSize(enabled) {
+        if (!root.supportsHyprland057 || !root.tabletMappedRegionControlsEnabled
+                || enabled === root.customTabletSize)
+            return;
+        const next = root.clone(root.draftValues);
+        // Keep a new size incomplete until both dimensions are entered.
+        next[root.tabletRegionSizeId] = enabled ? ["", ""] : [0, 0];
+        root.draftValues = next;
     }
 
     function setExactVectorComponentDraftValue(id, index, value) {
@@ -1923,6 +1950,7 @@ Page {
                 visible: root.inputTabIndex === 2
                     && root.editingGestureId.length > 0
                 gesture: root.editingGesture()
+                supportsHyprland057: root.supportsHyprland057
                 controlsEnabled: root.controlsEnabled
                 issue: root.gestureEditorIssue
                 minimumTargetSize: root.minimumTargetSize
@@ -2187,7 +2215,9 @@ Page {
                     SettingsSelectRow {
                         Layout.fillWidth: true
                         title: qsTr("Acceleration profile")
-                        description: qsTr("Automatic follows the device default; Adaptive changes with speed; Flat keeps a constant response.")
+                        description: root.supportsHyprland057
+                            ? qsTr("Custom scroll curve keeps pointer motion linear and uses Scroll points for scrolling on compatible devices.")
+                            : qsTr("Automatic follows the device default; Adaptive changes with speed; Flat keeps a constant response.")
                         model: root.accelerationLabels()
                         currentIndex: root.accelerationIndex(
                             root.draftValue(root.accelerationProfileId)
@@ -2238,7 +2268,9 @@ Page {
                     SettingsSliderRow {
                         Layout.fillWidth: true
                         title: qsTr("Scroll speed")
-                        description: qsTr("Multiply external mouse scroll movement from 0.0 to 2.0.")
+                        description: root.supportsHyprland057
+                            ? qsTr("Set the mouse scroll multiplier. Use the arrow keys for fine adjustments.")
+                            : qsTr("Multiply external mouse scroll movement from 0.0 to 2.0.")
                         from: root.optionMinimum(root.scrollFactorId)
                         to: root.optionMaximum(root.scrollFactorId)
                         value: root.numericDraftValue(root.scrollFactorId)
@@ -2635,7 +2667,9 @@ Page {
                     SettingsSliderRow {
                         Layout.fillWidth: true
                         title: qsTr("Scroll speed")
-                        description: qsTr("Multiply touchpad scroll movement from 0.0 to 2.0.")
+                        description: root.supportsHyprland057
+                            ? qsTr("Set the touchpad scroll multiplier. Use the arrow keys for fine adjustments.")
+                            : qsTr("Multiply touchpad scroll movement from 0.0 to 2.0.")
                         from: root.optionMinimum(root.touchpadScrollFactorId)
                         to: root.optionMaximum(root.touchpadScrollFactorId)
                         value: root.numericDraftValue(
@@ -3141,11 +3175,28 @@ Page {
                         )
                     }
 
+                    SettingsToggleRow {
+                        Layout.fillWidth: true
+                        visible: root.supportsHyprland057
+                        title: qsTr("Custom mapped size")
+                        description: qsTr("Enter a width and height, or turn this off to use the whole output.")
+                        checked: root.customTabletSize
+                        enabled: root.tabletMappedRegionControlsEnabled
+                        controlObjectName: "inputTabletCustomSize"
+                        accessibleName: title
+                        minimumTargetSize: root.minimumTargetSize
+
+                        onValueModified: value => root.setCustomTabletSize(value)
+                    }
+
                     SettingsDecimalRow {
                         objectName: "inputTabletRegionSizeWidthRow"
+                        visible: root.customTabletSize
                         Layout.fillWidth: true
                         title: qsTr("Mapped width")
-                        description: qsTr("Replace the selected width only when both width and height have magnitude at least 0.000000001. A negative width reverses the horizontal axis.")
+                        description: root.supportsHyprland057
+                            ? qsTr("Enter the width of the mapped region in logical pixels.")
+                            : qsTr("Replace the selected width only when both width and height have magnitude at least 0.000000001. A negative width reverses the horizontal axis.")
                         value: root.vectorDraftComponent(
                             root.tabletRegionSizeId, 0
                         )
@@ -3172,9 +3223,12 @@ Page {
 
                     SettingsDecimalRow {
                         objectName: "inputTabletRegionSizeHeightRow"
+                        visible: root.customTabletSize
                         Layout.fillWidth: true
                         title: qsTr("Mapped height")
-                        description: qsTr("Replace the selected height only when both width and height have magnitude at least 0.000000001. A negative height reverses the vertical axis.")
+                        description: root.supportsHyprland057
+                            ? qsTr("Enter the height of the mapped region in logical pixels.")
+                            : qsTr("Replace the selected height only when both width and height have magnitude at least 0.000000001. A negative height reverses the vertical axis.")
                         value: root.vectorDraftComponent(
                             root.tabletRegionSizeId, 1
                         )

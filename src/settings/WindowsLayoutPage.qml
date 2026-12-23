@@ -421,6 +421,8 @@ Page {
         root.swallowExceptionRegexId,
         root.followMouseThresholdId
     ]
+    readonly property bool supportsHyprland057:
+        root.optionById(root.scrollingFollowFocusId)?.type === "enum"
     readonly property bool trustedDefinitionsValid: root.validateOptions()
     readonly property bool trustedValuesValid:
         root.windowsProjectionAvailable
@@ -495,7 +497,7 @@ Page {
         && root.draftValue(root.masterOrientationId) === "center"
     readonly property bool scrollingFollowChildrenEnabled:
         root.controlsEnabled
-        && root.draftValue(root.scrollingFollowFocusId) === true
+        && Boolean(root.draftValue(root.scrollingFollowFocusId))
     readonly property bool groupDragChildrenEnabled:
         root.controlsEnabled
         && root.draftValue(root.groupDragIntoGroupId) !== 0
@@ -991,9 +993,13 @@ Page {
             && root.validateEnumOption(
                 root.optionById(root.scrollingFocusFitMethodId),
                 root.scrollingFocusFitMethodId, 1, [0, 1], 0, 1)
-            && root.validateBooleanOption(
-                root.optionById(root.scrollingFollowFocusId),
-                root.scrollingFollowFocusId, true)
+            && (root.supportsHyprland057
+                ? root.validateEnumOption(
+                    root.optionById(root.scrollingFollowFocusId),
+                    root.scrollingFollowFocusId, 1, [0, 1, 2], 0, 2)
+                : root.validateBooleanOption(
+                    root.optionById(root.scrollingFollowFocusId),
+                    root.scrollingFollowFocusId, true))
             && root.validateNumberOption(
                 root.optionById(root.scrollingFollowMinimumVisibleId),
                 root.scrollingFollowMinimumVisibleId, 0.4, 0, 1)
@@ -1067,7 +1073,7 @@ Page {
                 root.groupbarIndicatorGapId, 0, 0, 64)
             && root.validateIntegerOption(
                 root.optionById(root.groupbarIndicatorHeightId),
-                root.groupbarIndicatorHeightId, 3, 1, 64)
+                root.groupbarIndicatorHeightId, 3, root.supportsHyprland057 ? 0 : 1, 64)
             && root.validateBooleanOption(
                 root.optionById(root.groupbarStackedId),
                 root.groupbarStackedId, false)
@@ -1085,16 +1091,16 @@ Page {
                 root.groupbarMiddleClickCloseId, true)
             && root.validateIntegerOption(
                 root.optionById(root.groupbarRoundingId),
-                root.groupbarRoundingId, 1, 0, 20)
+                root.groupbarRoundingId, 1, 0, root.supportsHyprland057 ? 40 : 20)
             && root.validateNumberOption(
                 root.optionById(root.groupbarRoundingPowerId),
-                root.groupbarRoundingPowerId, 2, 2, 10)
+                root.groupbarRoundingPowerId, 2, root.supportsHyprland057 ? 1 : 2, 10)
             && root.validateIntegerOption(
                 root.optionById(root.groupbarGradientRoundingId),
-                root.groupbarGradientRoundingId, 2, 0, 20)
+                root.groupbarGradientRoundingId, 2, 0, root.supportsHyprland057 ? 40 : 20)
             && root.validateNumberOption(
                 root.optionById(root.groupbarGradientRoundingPowerId),
-                root.groupbarGradientRoundingPowerId, 2, 2, 10)
+                root.groupbarGradientRoundingPowerId, 2, root.supportsHyprland057 ? 1 : 2, 10)
             && root.validateBooleanOption(
                 root.optionById(root.groupbarRoundOnlyEdgesId),
                 root.groupbarRoundOnlyEdgesId, true)
@@ -1159,9 +1165,13 @@ Page {
                 root.optionById(root.onFocusUnderFullscreenId),
                 root.onFocusUnderFullscreenId,
                 2, [0, 1, 2], 0, 2)
-            && root.validateBooleanOption(
-                root.optionById(root.exitWindowRetainsFullscreenId),
-                root.exitWindowRetainsFullscreenId, false)
+            && (root.supportsHyprland057
+                ? root.validateEnumOption(
+                    root.optionById(root.exitWindowRetainsFullscreenId),
+                    root.exitWindowRetainsFullscreenId, 0, [0, 1, 2, 3], 0, 3)
+                : root.validateBooleanOption(
+                    root.optionById(root.exitWindowRetainsFullscreenId),
+                    root.exitWindowRetainsFullscreenId, false))
             && root.validateBooleanOption(
                 root.optionById(root.enableSwallowId),
                 root.enableSwallowId, false)
@@ -2530,7 +2540,9 @@ Page {
                                 SettingsSliderRow {
                                     Layout.fillWidth: true
                                     title: qsTr("Special-workspace scale")
-                                    description: qsTr("Scale Dwindle windows on special workspaces by this factor.")
+                                    description: root.supportsHyprland057
+                                        ? qsTr("This option is deprecated. Use workspace rules for special workspaces.")
+                                        : qsTr("Scale Dwindle windows on special workspaces by this factor.")
                                     from: root.optionMinimum(
                                         root.dwindleSpecialScaleFactorId
                                     )
@@ -2779,7 +2791,9 @@ Page {
                                 SettingsSliderRow {
                                     Layout.fillWidth: true
                                     title: qsTr("Special-workspace scale")
-                                    description: qsTr("Scale Master windows on special workspaces by this factor.")
+                                    description: root.supportsHyprland057
+                                        ? qsTr("This option is deprecated. Use workspace rules for special workspaces.")
+                                        : qsTr("Scale Master windows on special workspaces by this factor.")
                                     from: root.optionMinimum(
                                         root.masterSpecialScaleFactorId
                                     )
@@ -2956,7 +2970,29 @@ Page {
                                         )
                                 }
 
+                                SettingsSelectRow {
+                                    Layout.fillWidth: true
+                                    visible: root.supportsHyprland057
+                                    title: qsTr("Follow focused columns")
+                                    description: qsTr("Bring focused columns into view. Choose Always on click to move the view even when the clicked window is already visible.")
+                                    model: [
+                                        qsTr("Off"),
+                                        qsTr("Always on click"),
+                                        qsTr("When needed")
+                                    ]
+                                    currentIndex: root.choiceIndex(root.scrollingFollowFocusId)
+                                    enabled: root.controlsEnabled
+                                    controlObjectName: "windowsScrollingFollowFocusMode"
+                                    accessibleName: title
+                                    minimumTargetSize: root.minimumTargetSize
+
+                                    onValueModified: index => root.setChoiceFromIndex(
+                                        root.scrollingFollowFocusId, index
+                                    )
+                                }
+
                                 SettingsToggleRow {
+                                    visible: !root.supportsHyprland057
                                     Layout.fillWidth: true
                                     title: qsTr("Follow focused columns")
                                     description: qsTr("Move the Scrolling view automatically to bring an ordinarily focused column into view.")
@@ -3555,7 +3591,9 @@ Page {
                         SettingsSpinBoxRow {
                             Layout.fillWidth: true
                             title: qsTr("Indicator height")
-                            description: qsTr("Set the member indicator height from 1 through 64 layout pixels.")
+                            description: root.supportsHyprland057
+                                ? qsTr("Set the member indicator height. Zero hides the indicator.")
+                                : qsTr("Set the member indicator height from 1 through 64 layout pixels.")
                             from: root.optionMinimum(
                                 root.groupbarIndicatorHeightId
                             )
@@ -3659,7 +3697,9 @@ Page {
                         SettingsSpinBoxRow {
                             Layout.fillWidth: true
                             title: qsTr("Indicator corner radius")
-                            description: qsTr("Round member indicators by 0 through 20 layout pixels. Set 0 for square corners.")
+                            description: root.supportsHyprland057
+                                ? qsTr("Round member indicators by up to 40 layout pixels. Set 0 for square corners.")
+                                : qsTr("Round member indicators by 0 through 20 layout pixels. Set 0 for square corners.")
                             from: root.optionMinimum(root.groupbarRoundingId)
                             to: root.optionMaximum(root.groupbarRoundingId)
                             value: Number(root.draftValue(
@@ -3678,7 +3718,9 @@ Page {
                         SettingsSliderRow {
                             Layout.fillWidth: true
                             title: qsTr("Indicator corner power")
-                            description: qsTr("Shape indicator corners from circular at 2 toward squarer curves at 10.")
+                            description: root.supportsHyprland057
+                                ? qsTr("Use 1 for straight cuts, 2 for circular corners or a higher value for squarer curves.")
+                                : qsTr("Shape indicator corners from circular at 2 toward squarer curves at 10.")
                             from: root.optionMinimum(
                                 root.groupbarRoundingPowerId
                             )
@@ -4062,7 +4104,9 @@ Page {
                         SettingsSpinBoxRow {
                             Layout.fillWidth: true
                             title: qsTr("Background corner radius")
-                            description: qsTr("Round drawn backgrounds by 0 through 20 layout pixels. Set 0 for square corners.")
+                            description: root.supportsHyprland057
+                                ? qsTr("Round drawn backgrounds by up to 40 layout pixels. Set 0 for square corners.")
+                                : qsTr("Round drawn backgrounds by 0 through 20 layout pixels. Set 0 for square corners.")
                             from: root.optionMinimum(
                                 root.groupbarGradientRoundingId
                             )
@@ -4086,7 +4130,9 @@ Page {
                         SettingsSliderRow {
                             Layout.fillWidth: true
                             title: qsTr("Background corner power")
-                            description: qsTr("Shape background corners from circular at 2 toward squarer curves at 10.")
+                            description: root.supportsHyprland057
+                                ? qsTr("Use 1 for straight cuts, 2 for circular corners or a higher value for squarer curves.")
+                                : qsTr("Shape background corners from circular at 2 toward squarer curves at 10.")
                             from: root.optionMinimum(
                                 root.groupbarGradientRoundingPowerId
                             )
@@ -4587,7 +4633,30 @@ Page {
                             )
                         }
 
+                        SettingsSelectRow {
+                            Layout.fillWidth: true
+                            visible: root.supportsHyprland057
+                            title: qsTr("Keep fullscreen or maximized after closing")
+                            description: qsTr("Choose when the next window inherits the mode of the window you closed.")
+                            model: [
+                                qsTr("Never"),
+                                qsTr("Always"),
+                                qsTr("Same group only"),
+                                qsTr("Outside group only")
+                            ]
+                            currentIndex: root.choiceIndex(root.exitWindowRetainsFullscreenId)
+                            enabled: root.controlsEnabled
+                            controlObjectName: "windowsExitWindowRetainsFullscreenMode"
+                            accessibleName: title
+                            minimumTargetSize: root.minimumTargetSize
+
+                            onValueModified: index => root.setChoiceFromIndex(
+                                root.exitWindowRetainsFullscreenId, index
+                            )
+                        }
+
                         SettingsToggleRow {
+                            visible: !root.supportsHyprland057
                             Layout.fillWidth: true
                             title: qsTr("Keep fullscreen or maximized after closing")
                             description: qsTr("When the focused fullscreen or maximized window closes, transfer its internal mode to the chosen replacement. The next member of the same group inherits it regardless of this setting.")

@@ -10,6 +10,21 @@ Rectangle {
 
     required property var definition
     required property var settingValue
+    property var connectedDisplays: []
+    readonly property bool touchOutput: optionId === "hyprland.input.touchdevice.output"
+    readonly property bool outputChoice: touchOutput || optionId === "hyprland.input.tablet.output"
+    readonly property var outputChoices: {
+        if (!outputChoice || !writable)
+            return [];
+        const names = touchOutput ? ["[[Auto]]", ""] : ["", "current"];
+        for (const display of connectedDisplays || []) {
+            if (display && display.selector && !names.includes(display.selector))
+                names.push(display.selector);
+        }
+        if (typeof settingValue === "string" && !names.includes(settingValue))
+            names.push(settingValue);
+        return names;
+    }
     property bool controlsEnabled: true
     property real minimumTargetSize: 44
     property string validationError: ""
@@ -428,6 +443,24 @@ Rectangle {
             onEditingFinished: root.commitNumber(text, root.settingType !== "number")
         }
 
+        ShellComboBox {
+            visible: root.outputChoice && root.writable && !root.inherited
+            objectName: "displayChoice-" + root.optionId
+            Layout.fillWidth: true
+            implicitHeight: root.minimumTargetSize
+            model: root.outputChoices.map(value => {
+                if (value === "[[Auto]]")
+                    return qsTr("Detect automatically");
+                if (value === "current")
+                    return qsTr("Current display");
+                return value || (root.touchOutput ? qsTr("Disable detection") : qsTr("All displays"));
+            })
+            currentIndex: root.outputChoices.indexOf(root.settingValue)
+            enabled: root.canEdit
+            Accessible.name: qsTr("Choose a display for %1").arg(root.titleText())
+            onActivated: index => root.commitString(root.outputChoices[index])
+        }
+
         ShellTextField {
             visible: root.settingType === "string" && !root.inherited
             Layout.fillWidth: true
@@ -435,9 +468,58 @@ Rectangle {
             text: root.settingValue === undefined || root.settingValue === null ? "" : String(root.settingValue)
             enabled: root.canEdit
             selectByMouse: true
-            placeholderText: qsTr("Hyprland value")
+            placeholderText: root.outputChoice ? qsTr("Custom or disconnected output name")
+                : root.optionId === "hyprland.input.scroll_points" ? "0.5 0 0.5 1"
+                : root.optionId === "hyprland.scrolling.explicit_column_widths" ? "0.25, 0.5, 1" : qsTr("Hyprland value")
             Accessible.name: root.titleText()
             onEditingFinished: root.commitString(text)
+        }
+
+        Canvas {
+            id: listPreview
+
+            readonly property bool widths: root.optionId === "hyprland.scrolling.explicit_column_widths"
+            readonly property color ink: root.palette.highlight
+            readonly property var samples: {
+                if (!root.writable || (!widths && root.optionId !== "hyprland.input.scroll_points")
+                        || typeof root.settingValue !== "string" || !root.settingValue.length)
+                    return [];
+                const points = root.settingValue.split(widths ? / *, */ : / +/).map(Number);
+                return widths ? points : points.slice(1);
+            }
+
+            visible: samples.length > 0
+            Layout.fillWidth: true
+            Layout.preferredHeight: 52
+            Accessible.role: Accessible.Graphic
+            Accessible.name: widths ? qsTr("Relative preset column widths") : qsTr("Scroll speed curve")
+            onSamplesChanged: requestPaint()
+            onInkChanged: requestPaint()
+            onPaint: {
+                const ctx = getContext("2d");
+                ctx.clearRect(0, 0, width, height);
+                if (!visible || !samples.length)
+                    return;
+                ctx.strokeStyle = ink;
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                const maximum = Math.max(0.001, ...samples);
+                for (let i = 0; i < samples.length; ++i) {
+                    if (widths) {
+                        const y = (i + 0.5) * height / samples.length;
+                        ctx.moveTo(0, y);
+                        ctx.lineTo(width * samples[i], y);
+                    } else {
+                        const x = width * i / Math.max(1, samples.length - 1);
+                        const y = height - 2 - (height - 4) * samples[i] / maximum;
+                        if (i === 0)
+                            ctx.moveTo(x, y);
+                        else
+                            ctx.lineTo(x, y);
+                    }
+                }
+                ctx.stroke();
+            }
         }
 
         RowLayout {

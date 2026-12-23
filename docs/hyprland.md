@@ -146,10 +146,12 @@ is likewise not a live test, except for the explicitly timed Displays workflow.
 The catalog describes supported configuration, not an arbitrary Lua editor:
 
 - `debug:manual_crash` is deliberately not offered as a Settings action.
-- Custom scroll-point lists, global tablet/touch output selection, and explicit
-  Scrolling column-width lists are read-only catalog values. Their required
-  structured or selector editing is not available there; see [Input](input.md)
-  and [Windows & Layout](windows-layout.md) for the specific limits.
+- On 0.57.2, **Input** lets you select a connected display or enter a saved
+  connector name for a tablet or touch device. Custom scroll points show
+  the speed curve. **Windows** previews Scrolling column width presets.
+  These four controls remain read-only on the earlier catalog.
+- Choose **Changed** in the level filter to see saved overrides and current
+  edits in this category. Other filters still narrow the results.
 - Animation curve editing changes existing curves; it is not a curve
   add/remove/rename editor. See [Appearance](appearance.md).
 - Environment publication through UWSM is not available in the Environment

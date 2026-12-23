@@ -24,6 +24,8 @@ Page {
     property string errorName: ""
     property string errorMessage: ""
     property var allOptions: []
+    property var savedOverrides: ({})
+    property var connectedDisplays: []
     property var allValues: ({})
     property real contentTopMargin: SettingsMetrics.pageTop
 
@@ -96,7 +98,8 @@ Page {
         const map = {
             appearance: ["animations", "decoration", "cursor"],
             input: ["input", "gestures"],
-            windows: ["general", "layout", "dwindle", "master", "scrolling", "group"],
+            windows: ["general", "layout", "dwindle", "master", "scrolling", "group"]
+                .concat(root.listValue(root.allOptions).some(o => o.module === "layers") ? ["layers"] : []),
             shortcuts: ["binds"],
             system: ["misc", "render", "xwayland", "opengl", "quirks", "debug", "experimental"],
             session: ["ecosystem"]
@@ -150,12 +153,21 @@ Page {
             if (root.selectedModule.length > 0 && option.module !== root.selectedModule) {
                 return false;
             }
-            if (root.tierFilter !== "all" && option.uiTier !== root.tierFilter) {
+            if (root.tierFilter === "changed") {
+                if (root.savedOverrides[option.id] === undefined
+                        && root.valuesEqual(root.draftValues[option.id], root.synchronizedValues[option.id]))
+                    return false;
+            } else if (root.tierFilter !== "all" && option.uiTier !== root.tierFilter) {
                 return false;
             }
             if (query.length === 0)
                 return true;
-            return String(option.id || "").toLowerCase().includes(query) || String(option.path || "").toLowerCase().includes(query) || String(option.description || "").toLowerCase().includes(query);
+            if (query.startsWith("hyprland.") && root.categoryOptions.some(item => item.id === query))
+                return option.id === query;
+            const key = query.replace(/:/g, ".");
+            return String(option.id || "").toLowerCase().includes(key)
+                || [option.path, option.description, option.module, option.uiTier, option.risk,
+                    option.writable === false ? qsTr("Read only") : ""].join(" ").toLowerCase().includes(query);
         });
     }
 
@@ -477,10 +489,10 @@ Page {
                 objectName: "hyprlandCatalogTierFilter"
                 Layout.preferredWidth: 154
                 implicitHeight: 44
-                model: [qsTr("All levels"), qsTr("Common"), qsTr("Advanced"), qsTr("Expert"), qsTr("External")]
-                currentIndex: ["all", "common", "advanced", "expert", "external"].indexOf(root.tierFilter)
+                model: [qsTr("All levels"), qsTr("Common"), qsTr("Advanced"), qsTr("Expert"), qsTr("External"), qsTr("Changed")]
+                currentIndex: ["all", "common", "advanced", "expert", "external", "changed"].indexOf(root.tierFilter)
                 Accessible.name: qsTr("Hyprland option level")
-                onActivated: index => root.tierFilter = ["all", "common", "advanced", "expert", "external"][index]
+                onActivated: index => root.tierFilter = ["all", "common", "advanced", "expert", "external", "changed"][index]
             }
         }
 
@@ -516,6 +528,7 @@ Page {
 
                         Layout.fillWidth: true
                         definition: modelData
+                        connectedDisplays: root.connectedDisplays
                         settingValue: root.draftValues[modelData.id]
                         controlsEnabled: root.controlsEnabled
                         onValueEdited: value => root.editValue(modelData.id, value)

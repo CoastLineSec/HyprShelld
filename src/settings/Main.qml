@@ -8,6 +8,8 @@ import HyprShelld.UI
 
 ApplicationWindow {
     id: root
+    readonly property bool supportsHyprland057: CompositorClient.allOptionsAvailable
+        && CompositorClient.allOptions.some(option => option.id === "hyprland.decoration.blur.variant")
     property var contactAccounts: null
     property var networkCredentials: null
     property var filePreferences: null
@@ -1328,7 +1330,7 @@ ApplicationWindow {
                             objectName: "hyprlandNavigationItem"
                             checked: root.currentPage === "hyprland" && root.hyprlandSection !== "bindings"
                             Accessible.name: qsTr("Hyprland settings")
-                            Accessible.description: qsTr("All reviewed Hyprland 0.56.2 scalar options and structured configuration editors.")
+                            Accessible.description: qsTr("All reviewed Hyprland options and structured configuration editors.")
 
                             onClicked: {
                                 root.hyprlandSection = "overview";
@@ -2661,6 +2663,7 @@ ApplicationWindow {
                 }
 
                 InputPage {
+                    supportsHyprland057: root.supportsHyprland057
                     id: inputPage
 
                     objectName: "inputPage"
@@ -2987,6 +2990,11 @@ ApplicationWindow {
                         id: hyprlandOverviewPage
 
                         objectName: "hyprlandOverviewPage"
+                        retainedOverrides: CompositorClient.snapshot.retainedOverrides || ({})
+                        canRemoveRetained: CompositorClient.writable && !CompositorClient.busy
+                        revisionToken: CompositorClient.revisionToken
+                        retainedError: CompositorClient.allOptionsErrorMessage
+                        onRemoveRetainedRequested: (key, revision) => CompositorClient.removeRetainedOverride(key, revision)
                         allOptions: CompositorClient.allOptions
 
                         onOpenCategoryRequested: categoryId => {
@@ -2998,6 +3006,9 @@ ApplicationWindow {
 
                     HyprlandCatalogPage {
                         id: hyprlandCatalogPage
+
+                        connectedDisplays: CompositorClient.connectedDisplays
+                        savedOverrides: CompositorClient.snapshot.overrides || ({})
 
                         objectName: "hyprlandCatalogPage"
                         onKeyboardLayoutsRequested: keyboardLayouts.open()

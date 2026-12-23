@@ -966,7 +966,7 @@ Page {
                     SettingsToggleRow {
                         Layout.fillWidth: true
                         title: qsTr("Blur behind lock surfaces")
-                        description: qsTr("With X-ray on, blur is visible only through non-opaque lock-surface pixels. Hyprland 0.55.0 has no session-lock blur setting; it was introduced in 0.56.0 and is present in 0.56.1. The saved choice is retained while X-ray is off.")
+                        description: qsTr("With X-ray on, blur is visible only through non-opaque lock-surface pixels. Session-lock blur is available from Hyprland 0.56.0. The saved choice is retained while X-ray is off.")
                         checked: root.draftValue(
                             root.sessionLockBlurId
                         ) === true

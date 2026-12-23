@@ -10251,6 +10251,138 @@ TestCase {
             "inactive");
     }
 
+    function use057Definitions(page, group, changes) {
+        const values = Object.assign({}, page[group + "Values"]);
+        page[group + "Options"] = page[group + "Options"].map(option => {
+            if (!changes[option.id])
+                return option;
+            const updated = Object.assign({}, option, changes[option.id]);
+            values[option.id] = updated.defaultValue;
+            return updated;
+        });
+        page[group + "Values"] = values;
+        page.reviewProjection();
+        wait(0);
+        verify(page.trustedDefinitionsValid);
+        verify(page.trustedValuesValid);
+        verify(page.controlsEnabled);
+    }
+
+    function test_appearance057RangesAndPreview() {
+        const page = createTemporaryObject(appearancePageComponent, this).page;
+        configureAppearancePage(page);
+        use057Definitions(page, "appearance", {
+            [page.roundingId]: {max: 100},
+            [page.roundingPowerId]: {min: 1},
+            [page.shadowScaleId]: {min: 0.01, max: 2}
+        });
+        page.setDraftValue(page.roundingId, 100);
+        page.setExactDecimalDraftValue(page.roundingPowerId, 1);
+        page.setExactDecimalDraftValue(page.shadowScaleId, 2);
+        verify(page.draftValuesValid);
+        compare(page.draftValue(page.roundingId), 100);
+        compare(page.draftValue(page.roundingPowerId), 1);
+        compare(findChild(page, "appearancePreviewActiveShadow").scale, 2);
+    }
+
+    function test_input057CustomTabletAndScroll() {
+        const page = createTemporaryObject(inputPageComponent, this).page;
+        page.supportsHyprland057 = true;
+        configureInputPage(page);
+        use057Definitions(page, "input", {
+            [page.accelerationProfileId]: enumDefinition(page.accelerationProfileId,
+                "", ["", "adaptive", "flat", "custom 0.5 0 0.5 1"]),
+            [page.scrollFactorId]: {max: 100},
+            [page.touchpadScrollFactorId]: {max: 100},
+            [page.cursorInactiveTimeoutId]: {max: 1000},
+            [page.tabletRegionPositionId]: {min: [-100000, -100000], max: [100000, 100000]},
+            [page.tabletRegionSizeId]: {min: [1, 1], max: [100000, 100000]}
+        });
+        compare(page.accelerationLabels().length, 4);
+        page.setDraftValue(page.accelerationProfileId, page.accelerationChoices()[3]);
+        page.setDraftValue(page.scrollFactorId, 50);
+        compare(page.draftValue(page.scrollFactorId), 50);
+        verify(!page.customTabletSize);
+        verify(page.draftValuesValid);
+        page.setCustomTabletSize(true);
+        verify(!page.draftValuesValid);
+        page.setExactVectorComponentDraftValue(page.tabletRegionSizeId, 0, 5120);
+        verify(!page.draftValuesValid);
+        page.setExactVectorComponentDraftValue(page.tabletRegionSizeId, 1, 2880);
+        verify(page.draftValuesValid);
+        compare(page.draftValue(page.tabletRegionSizeId), [5120, 2880]);
+        page.setCustomTabletSize(false);
+        compare(page.draftValue(page.tabletRegionSizeId), [0, 0]);
+        verify(page.draftValuesValid);
+    }
+
+    function test_windows057ModesAndGroupBarRanges() {
+        const page = createTemporaryObject(windowsLayoutPageComponent, this).page;
+        configureWindowsPage(page);
+        use057Definitions(page, "windows", {
+            [page.scrollingFollowFocusId]: enumDefinition(page.scrollingFollowFocusId,
+                1, [0, 1, 2], 0, 2),
+            [page.exitWindowRetainsFullscreenId]: enumDefinition(
+                page.exitWindowRetainsFullscreenId, 0, [0, 1, 2, 3], 0, 3),
+            [page.groupbarIndicatorHeightId]: {min: 0},
+            [page.groupbarRoundingId]: {max: 40},
+            [page.groupbarRoundingPowerId]: {min: 1},
+            [page.groupbarGradientRoundingId]: {max: 40},
+            [page.groupbarGradientRoundingPowerId]: {min: 1}
+        });
+        findChild(page, "windowsScrollingFollowFocusMode").activated(2);
+        findChild(page, "windowsExitWindowRetainsFullscreenMode").activated(3);
+        compare(page.draftValue(page.scrollingFollowFocusId), 2);
+        compare(page.draftValue(page.exitWindowRetainsFullscreenId), 3);
+        page.setDraftValue(page.groupbarIndicatorHeightId, 0);
+        page.setDraftValue(page.groupbarRoundingId, 40);
+        compare(page.draftValue(page.groupbarIndicatorHeightId), 0);
+        compare(page.draftValue(page.groupbarRoundingId), 40);
+        verify(page.draftValid);
+    }
+
+    function test_workspaces057HistoryMode() {
+        const page = createTemporaryObject(workspacesPageComponent, this).page;
+        configureWorkspacesPage(page);
+        use057Definitions(page, "workspaces", {
+            [page.workspaceBackAndForthId]: enumDefinition(
+                page.workspaceBackAndForthId, 0, [0, 1, 2], 0, 2)
+        });
+        findChild(page, "workspacesBackAndForthMode").activated(2);
+        compare(page.draftValue(page.workspaceBackAndForthId), 2);
+        verify(page.draftValid);
+    }
+
+    function test_appearanceDirectLinksPreservePreviewsAndRevealTarget() {
+        const page = createTemporaryObject(appearancePageComponent, this).page;
+        configureAppearancePage(page);
+        page.identityConfiguration = ConfigClient;
+        const viewport = findChild(page, "appearanceOptionsScrollView").contentItem;
+        const preview = findChild(page, "appearanceStickyPreview");
+        const tabs = findChild(page, "appearanceTabBar");
+        const card = findChild(page, "nightLightCard");
+        const atTop = item => {
+            const y = item.mapToItem(viewport, 0, 0).y;
+            return y >= -1 && y <= 9;
+        };
+        verify(page.revealRouteTab(1));
+        tryVerify(() => atTop(tabs));
+        compare(page.appearanceTabIndex, 1);
+        verify(page.revealNightLight());
+        tryVerify(() => atTop(card));
+        compare(page.appearanceTabIndex, 0);
+        verify(!preview.visible);
+        verify(page.revealTypography());
+        tryVerify(() => atTop(page.typographyCard));
+        verify(preview.visible);
+        page.managementState = "conflict";
+        wait(50);
+        verify(atTop(page.typographyCard));
+        verify(page.revealRouteTab(0));
+        tryVerify(() => atTop(tabs));
+        verify(preview.visible);
+    }
+
     function test_appearanceUsesExactTrustedDefinitions() {
         const testWindow = createTemporaryObject(
             appearancePageComponent,
@@ -10948,7 +11080,7 @@ TestCase {
         compare(page.draftDirty, true);
     }
 
-    function test_appearanceShadowRenderingRetainsDependenciesAndIsSummaryOnly() {
+    function test_appearanceShadowRenderingRetainsDependenciesAndPreviewsTransform() {
         const testWindow = createTemporaryObject(
             appearancePageComponent,
             this
@@ -11093,6 +11225,10 @@ TestCase {
             String(secondaryShadow.color), secondaryShadow.visible
         ];
 
+        const activeShadow = findChild(preview, "appearancePreviewActiveShadow");
+        const initialCenter = activeShadow.mapToItem(
+            preview, activeShadow.width / 2, activeShadow.height / 2
+        );
         page.setDraftValue(page.shadowRangeId, 91);
         page.setDraftValue(page.shadowRenderPowerId, 2);
         page.setDraftValue(page.shadowSharpId, true);
@@ -11117,6 +11253,12 @@ TestCase {
         compare(preview.shadowScale, 0.625);
         compare(preview.shadowOffsetX, 125.5);
         compare(preview.shadowOffsetY, -80.25);
+        compare(activeShadow.scale, 0.625);
+        const center = activeShadow.mapToItem(
+            preview, activeShadow.width / 2, activeShadow.height / 2
+        );
+        verify(center.x > initialCenter.x);
+        verify(center.y < initialCenter.y);
         verify(String(summary.text).includes(
             "Shadows on. Shadow range 91. Soft-shadow falloff power 2. Sharp shadow edges on."
         ));
@@ -11140,7 +11282,7 @@ TestCase {
             String(secondaryShadow.color), secondaryShadow.visible
         ], previewGeometry);
         verify(String(disclaimer.text).includes(
-            "Shadow range, falloff, sharp edges, shadow offset, and shadow scale are not simulated"
+            "Shadow scale and offsets are approximate. Shadow range, falloff and sharp edges are not simulated"
         ));
 
         page.setDraftValue(page.shadowId, false);
@@ -23419,9 +23561,7 @@ TestCase {
         verify(xrayCopy.includes("change input"));
         const blurCopy = String(settingsRow(lockBlur).description);
         verify(blurCopy.includes("non-opaque lock-surface pixels"));
-        verify(blurCopy.includes("0.55.0 has no"));
-        verify(blurCopy.includes("introduced in 0.56.0"));
-        verify(blurCopy.includes("present in 0.56.1"));
+        verify(blurCopy.includes("available from Hyprland 0.56.0"));
         verify(blurCopy.includes("retained while X-ray is off"));
         verify(String(lockRenderingCopy.text).includes(
             "session remains locked"

@@ -9,18 +9,39 @@ Page {
     id: root
 
     property var allOptions: []
+    SettingsDialog {
+        id: removeValue
+        property string key
+        property string revision
+        anchors.centerIn: parent
+        width: Math.min(root.width - 32, 420)
+        modal: true
+        title: qsTr("Remove saved value?")
+        standardButtons: Dialog.Cancel | Dialog.Ok
+        onAccepted: root.removeRetainedRequested(key, revision)
+        contentItem: Label {
+            text: qsTr("%1 is inactive. Removing the saved copy cannot be undone.").arg(removeValue.key)
+            wrapMode: Text.Wrap
+        }
+    }
 
     signal openCategoryRequested(string categoryId)
     signal openSurfaceRequested(string pageId)
 
-    readonly property string reviewedHyprlandVersion: "0.56.2"
-    readonly property int reviewedOptionCount: 353
+    property var retainedOverrides: ({})
+    property bool canRemoveRetained: false
+    property string revisionToken: ""
+    property string retainedError: ""
+    signal removeRetainedRequested(string key, string revision)
+    readonly property bool release057: normalizedCatalogOptions().some(option => option.id === "hyprland.decoration.blur.variant")
+    readonly property string reviewedHyprlandVersion: release057 ? "0.57.2" : "0.56.1"
+    readonly property int reviewedOptionCount: release057 ? 407 : 353
     readonly property int loadedCatalogOptionCount: root.normalizedCatalogOptions().length
     readonly property int displayedOptionCount: root.normalizedCatalogOptions().filter(option => option.id !== "hyprland.debug.manual_crash").length
     readonly property int editableOptionCount: root.normalizedCatalogOptions().filter(option => option.id !== "hyprland.debug.manual_crash" && option.writable === true).length
     readonly property string controlsSummary: qsTr("%1 editable controls · %2 read-only · %3 deliberately excluded").arg(root.editableOptionCount).arg(root.displayedOptionCount - root.editableOptionCount).arg(root.loadedCatalogOptionCount - root.displayedOptionCount)
     readonly property real coverageFraction: Math.min(1, root.loadedCatalogOptionCount / root.reviewedOptionCount)
-    readonly property bool coverageComplete: root.loadedCatalogOptionCount >= root.reviewedOptionCount
+    readonly property bool coverageComplete: root.loadedCatalogOptionCount === root.reviewedOptionCount
     readonly property int cardColumnCount: width >= 760 ? 2 : 1
     readonly property bool wideHero: width >= 650
     readonly property color coverageColor: {
@@ -78,7 +99,7 @@ Page {
             id: "windows",
             title: qsTr("Windows & Layouts"),
             description: qsTr("Focus, snapping, window groups and the dwindle, master, scrolling and monocle layouts."),
-            modules: ["dwindle", "general", "group", "layout", "master", "scrolling"],
+            modules: ["dwindle", "general", "group", "layout", "master", "scrolling", "layers"],
             moduleSummary: qsTr("General · Layout engines · Groups"),
             pageId: "windows",
             pageLabel: qsTr("Windows"),
@@ -514,6 +535,46 @@ Page {
                         }
                     }
 
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        visible: retainedRows.count > 0
+                        Label {
+                            Layout.fillWidth: true
+                            text: qsTr("Saved 0.56 values which this release cannot apply")
+                            color: ShellTheme.onSurface
+                            wrapMode: Text.Wrap
+                        }
+                        Repeater {
+                            id: retainedRows
+                            model: Object.keys(root.retainedOverrides || {})
+                            delegate: RowLayout {
+                                required property string modelData
+                                Layout.fillWidth: true
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: modelData + "  ·  " + JSON.stringify(root.retainedOverrides[modelData])
+                                    textFormat: Text.PlainText
+                                    wrapMode: Text.WrapAnywhere
+                                }
+                                ShellButton {
+                                    text: qsTr("Remove…")
+                                    enabled: root.canRemoveRetained
+                                    onClicked: {
+                                        removeValue.key = modelData;
+                                        removeValue.revision = root.revisionToken;
+                                        removeValue.open();
+                                    }
+                                }
+                            }
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            visible: root.retainedError.length > 0
+                            text: root.retainedError
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                        }
+                    }
                     Label {
                         objectName: "hyprlandEditorCoverageSummary"
                         Layout.fillWidth: true

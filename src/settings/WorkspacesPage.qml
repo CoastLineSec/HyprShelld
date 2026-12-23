@@ -125,6 +125,8 @@ Page {
         root.warpOnChangeWorkspaceId,
         root.warpOnToggleSpecialId
     ]
+    readonly property bool supportsHyprland057:
+        root.optionById(root.workspaceBackAndForthId)?.type === "enum"
     readonly property bool trustedDefinitionsValid: root.validateOptions()
     readonly property bool trustedValuesValid:
         root.workspacesProjectionAvailable
@@ -922,9 +924,13 @@ Page {
             && root.validateBooleanOption(
                 root.optionById(root.hideSpecialOnWorkspaceChangeId),
                 root.hideSpecialOnWorkspaceChangeId, false)
-            && root.validateBooleanOption(
-                root.optionById(root.workspaceBackAndForthId),
-                root.workspaceBackAndForthId, false)
+            && (root.supportsHyprland057
+                ? root.validateEnumOption(
+                    root.optionById(root.workspaceBackAndForthId),
+                    root.workspaceBackAndForthId, 0, [0, 1, 2], 0, 2)
+                : root.validateBooleanOption(
+                    root.optionById(root.workspaceBackAndForthId),
+                    root.workspaceBackAndForthId, false))
             && root.validateEnumOption(
                 root.optionById(root.workspaceCenterOnId),
                 root.workspaceCenterOnId,
@@ -1598,7 +1604,29 @@ Page {
                         )
                     }
 
+                    SettingsSelectRow {
+                        Layout.fillWidth: true
+                        visible: root.supportsHyprland057
+                        title: qsTr("Switch back from the current workspace")
+                        description: qsTr("Choose which history to use when you select the current workspace again.")
+                        model: [
+                            qsTr("Disabled"),
+                            qsTr("All monitors"),
+                            qsTr("Current monitor")
+                        ]
+                        currentIndex: root.choiceIndex(root.workspaceBackAndForthId)
+                        enabled: root.controlsEnabled
+                        controlObjectName: "workspacesBackAndForthMode"
+                        accessibleName: title
+                        minimumTargetSize: root.minimumTargetSize
+
+                        onValueModified: index => root.setChoiceFromIndex(
+                            root.workspaceBackAndForthId, index
+                        )
+                    }
+
                     SettingsToggleRow {
+                        visible: !root.supportsHyprland057
                         Layout.fillWidth: true
                         title: qsTr("Switch back from the current workspace")
                         description: qsTr("When a workspace command targets the workspace that is already focused, return to the previously focused workspace.")

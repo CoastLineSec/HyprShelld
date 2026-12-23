@@ -58,6 +58,9 @@ Control {
     property string motionPhase: "resting"
     readonly property real minimumTargetSize: 44
     readonly property bool motionRunning: motionLoop.running && !motionLoop.paused
+    // Scale around the center of each moving window. Invalid draft text
+    // must not introduce NaN into the scene graph.
+    readonly property real previewShadowScale: Number.isFinite(root.shadowScale) ? root.shadowScale : 1
     readonly property real effectiveDimStrength: typeof root.dimStrength === "number" && Number.isFinite(root.dimStrength) ? Math.max(0, Math.min(1, root.dimStrength)) : 0
     readonly property real effectiveActiveOpacity: root.boundedUnitValue(root.activeOpacity)
     readonly property real effectiveInactiveOpacity: root.boundedUnitValue(root.inactiveOpacity)
@@ -219,6 +222,10 @@ Control {
             readonly property real masterWidth: (windowAreaWidth - windowGap) * 0.55
             readonly property real masterStackWidth: windowAreaWidth - windowGap - masterWidth
             readonly property real masterStackTileHeight: (windowAreaHeight - windowGap) / 2
+            readonly property real shadowX: Number.isFinite(root.shadowOffsetX)
+                ? root.shadowOffsetX * Math.min(1, width / 1920) : 0
+            readonly property real shadowY: Number.isFinite(root.shadowOffsetY)
+                ? root.shadowOffsetY * Math.min(1, height / 1080) : 0
             readonly property real scrollingAreaTop: 54
             readonly property real scrollingAreaHeight: height - 74
             readonly property real scrollingTravel: halfWindowWidth + windowGap
@@ -326,6 +333,8 @@ Control {
 
             Rectangle {
                 id: secondaryShadow
+                transform: Translate { x: stage.shadowX; y: stage.shadowY }
+                scale: root.previewShadowScale
 
                 objectName: "appearancePreviewSecondaryShadow"
                 visible: root.shadowEnabled && secondaryWindow.visible
@@ -371,6 +380,9 @@ Control {
 
             Rectangle {
                 id: activeShadow
+                objectName: "appearancePreviewActiveShadow"
+                transform: Translate { x: stage.shadowX; y: stage.shadowY }
+                scale: root.previewShadowScale
 
                 visible: root.shadowEnabled
                 x: activeWindow.x + 8
@@ -484,6 +496,8 @@ Control {
 
             Rectangle {
                 id: spawnedShadow
+                objectName: "appearancePreviewSpawnedShadow"
+                transform: Translate { x: stage.shadowX; y: stage.shadowY }
 
                 visible: root.shadowEnabled && spawnedWindow.opacity > 0
                 x: spawnedWindow.x + 8
@@ -493,7 +507,7 @@ Control {
                 radius: spawnedWindow.radius
                 color: "#90000000"
                 opacity: spawnedWindow.opacity * 0.9
-                scale: spawnedWindow.scale
+                scale: spawnedWindow.scale * root.previewShadowScale
                 Accessible.ignored: true
             }
 

@@ -206,7 +206,7 @@ TestCase {
         verify(window !== null);
         const page = window.page;
 
-        compare(page.reviewedHyprlandVersion, "0.56.2");
+        compare(page.reviewedHyprlandVersion, "0.56.1");
         compare(page.reviewedOptionCount, 353);
         tryCompare(page, "cardColumnCount", 2);
 
@@ -217,6 +217,22 @@ TestCase {
         verify(page.coverageSummary.indexOf("23") >= 0);
         verify(page.coverageSummary.indexOf("353") >= 0);
         verify(!page.coverageComplete);
+    }
+
+    function test_versionSpecificCoverageAndInactiveValues() {
+        const window = createTemporaryObject(overviewComponent, this);
+        const page = window.page;
+        const options = [{ id: "hyprland.decoration.blur.variant", writable: true }];
+        for (let i = 1; i < 407; ++i)
+            options.push({ id: "hyprland.layers.test" + i, writable: true });
+        page.allOptions = options;
+        compare(page.reviewedHyprlandVersion, "0.57.2");
+        verify(page.coverageComplete);
+        compare(page.optionCountForCategory("windows"), 406);
+        page.allOptions = options.slice(0, 353);
+        verify(!page.coverageComplete);
+        page.retainedOverrides = ({ "hyprland.decoration.shadow.scale": 0 });
+        verify(page.retainedOverrides["hyprland.decoration.shadow.scale"] === 0);
     }
 
     function test_inventoryDoesNotPromiseEveryOptionIsEditableOrActive() {
