@@ -8,6 +8,8 @@ import HyprShelld.UI
 Frame {
     id: root
 
+    property bool supportsHyprland057: false
+
     property var binding: null
     property var submaps: []
     property var actions: []
@@ -91,7 +93,11 @@ Frame {
             label: qsTr("Input capture"),
             description: qsTr("Allow during input capture")
         }
-    ]
+    ].concat(root.supportsHyprland057 ? [{
+        key: "mouse",
+        label: qsTr("Mouse handling"),
+        description: qsTr("Mark this shortcut as a mouse binding. Choose its button separately in the key field.")
+    }] : [])
 
     onBindingChanged: {
         root.argumentsIssue = "";
@@ -267,7 +273,20 @@ Frame {
         root.modify(function (candidate) {
             if (!candidate.options)
                 candidate.options = {};
+            if (key === "mouse" && !enabled) {
+                delete candidate.options.mouse;
+                return;
+            }
             candidate.options[key] = enabled;
+            if (key === "mouse" && enabled) {
+                candidate.options.repeating = false;
+                candidate.options.release = false;
+                candidate.options.locked = false;
+                candidate.options.click = false;
+                candidate.options.drag = false;
+            }
+            if (enabled && ["locked", "repeating", "click", "release", "drag"].includes(key))
+                delete candidate.options.mouse;
             if (key === "repeating" && enabled) {
                 candidate.options.release = false;
                 candidate.options.click = false;
@@ -442,6 +461,20 @@ Frame {
                     }
                 }
             }
+        }
+
+        Label {
+            objectName: "bindingSleepNotice"
+            Layout.fillWidth: true
+            visible: root.supportsHyprland057 && root.binding?.actionType === "dispatcher"
+                && ["dpms", "force_idle"].includes(root.binding.action)
+            text: root.binding?.action === "dpms"
+                ? qsTr("Applies to all displays half a second after the shortcut triggers.")
+                : qsTr("Forces idle after half a second. This ignores idle inhibitors and can trigger a lock or sleep.")
+            color: ShellTheme.warningContainerForeground
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+            Accessible.name: text
         }
 
         GroupBox {
@@ -752,7 +785,9 @@ Frame {
                         text: root.deviceListText()
                         enabled: root.controlsEnabled
                         selectByMouse: true
-                        placeholderText: qsTr("All devices · comma separated")
+                        placeholderText: root.supportsHyprland057
+                            ? qsTr("Device names or tags · comma separated")
+                            : qsTr("All devices · comma separated")
                         Accessible.name: qsTr("Shortcut input devices")
                         onEditingFinished: root.commitDeviceList(text)
                     }

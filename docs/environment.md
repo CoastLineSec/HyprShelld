@@ -16,7 +16,7 @@ Choose variables for a specific need, not a list of generic performance tweaks.
 Incorrect display-backend or graphics variables can prevent the next session
 from starting. Keep a copy of your working choices before changing them.
 
-The supported **Startup owner** is **Hyprland startup**. **UWSM session
+The default **Startup owner** is **Hyprland startup**. **UWSM session
 environment** appears in the editor, but publishing to UWSM is unavailable.
 Do not change an existing UWSM record to Hyprland merely to bypass that warning:
 the two owners do not provide the same environment to services and applications.
@@ -38,9 +38,11 @@ Lua; you do not need to copy it into another file.
 
 **Done** is not Save. Existing processes keep their current environment, and
 successful preparation is not evidence that the value is active in them.
-Managed variables are emitted through `hl.env()` without its optional D-Bus
-environment-publication argument; they are not a general systemd/UWSM
-environment editor.
+On Hyprland 0.57.2, select **Hyprland and D-Bus activation** if newly
+activated services should inherit this variable too. Settings adds the optional
+third argument to `hl.env()` for this variable only. This can affect services
+started by D-Bus or the systemd user manager. Switching the owner back does
+not clear a value already imported into a running session.
 
 ### Values are literal
 
@@ -93,6 +95,5 @@ Hyprland or another launcher/service, and whether custom Lua or another startup
 source assigns the same name.
 
 For variable meanings and UWSM-specific setup, consult the
-[Hyprland 0.56 environment reference](https://wiki.hypr.land/0.56.0/Configuring/Advanced-and-Cool/Environment-variables/).
-This editor follows the managed 0.56 catalog. Check
-[compositor compatibility](hyprland.md#compositor-compatibility) for newer sessions.
+[Hyprland environment reference](https://wiki.hypr.land/0.57.0/configuring/core/environment-variables/).
+Check [compositor compatibility](hyprland.md#compositor-compatibility) for newer sessions.

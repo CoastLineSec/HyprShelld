@@ -217,6 +217,12 @@ Leave these advanced flags off unless the action needs them:
 | Universal | Make the binding available in every submap |
 | Click / Drag | Select mouse click or drag behavior |
 | Input capture | Permit the binding during input capture |
+| Mouse handling (0.57.2) | Mark the binding as a mouse action. Choose a button separately in the key field. |
+
+**Mouse handling** cannot be combined with **Repeat**, **Locked** or
+**On release**. On Hyprland 0.57.2, **DPMS** and **Force Idle** run half a
+second after the shortcut triggers. DPMS controls all displays. Force Idle can
+trigger a lock or sleep even if an application is keeping the session awake.
 
 **Locked**, **Ignore inhibitor**, and **Input capture** intentionally cross
 normal shortcut restrictions. They do not grant applications capture permission
@@ -228,7 +234,9 @@ flags for the common combinations; the complete collection is validated again
 before saving.
 
 Under **Input devices (optional)**, enter comma-separated exact device names
-and choose **Only** or **Except**. Leave the field empty to remove the filter.
+and choose **Only** or **Except**. On Hyprland 0.57.2 you can also enter a
+tag shared by several keyboards or pointers in [device profiles](input.md#choose-per-device-overrides).
+Leave the field empty to remove the filter.
 The editor trims names and removes repeated entries; at most 64 names of up to
 512 characters are accepted. Names are session selectors, not hardware serial
 numbers; see [device diagnostics](input.md#session-device-diagnostics).

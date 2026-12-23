@@ -401,6 +401,36 @@ SettingsScrollView {
                         }
                     }
                 }
+
+                Loader {
+                    id: layoutPreview
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    active: !!root.rule && ["master", "dwindle", "scrolling", "monocle"].includes(root.rule.layout)
+                    visible: active
+                    sourceComponent: AppearancePreview {
+                        objectName: "workspaceRuleLayoutPreview"
+                        compact: true
+                        summaryMode: "windows"
+                        layoutMode: root.rule?.layout || "dwindle"
+                        borderSize: root.rule?.overrides?.no_border ? 0
+                            : Math.min(20, Math.max(0, root.rule?.overrides?.border_size ?? 1))
+                        rounding: root.rule?.overrides?.no_rounding ? 0 : 10
+                        shadowEnabled: !root.rule?.overrides?.no_shadow
+                        animationsEnabled: root.visible
+                        motionButtonObjectName: "toggleWorkspaceLayoutMotionButton"
+                    }
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    visible: layoutPreview.active
+                    text: qsTr("Layout example with this rule’s border, rounding and shadow choices. Direction, orientation and gaps depend on the active layout.")
+                    color: root.palette.placeholderText
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                }
             }
         }
 

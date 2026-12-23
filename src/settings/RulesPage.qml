@@ -8,6 +8,8 @@ import HyprShelld.UI
 Page {
     id: root
 
+    property bool supportsHyprland057: false
+
     property bool serviceAvailable: false
     property bool writable: false
     property bool catalogAvailable: false
@@ -79,7 +81,7 @@ Page {
         "sync_fullscreen", "immediate", "xray", "render_unfocused",
         "no_screen_share", "no_vrr", "no_auto_hdr", "stay_focused",
         "confine_pointer", "tonemap"
-    ]
+    ].concat(root.supportsHyprland057 ? ["no_glow", "no_wobble", "no_xdg_drags"] : [])
     readonly property var layerMatcherKeys: ["namespace"]
     readonly property var layerEffectKeys: [
         "no_anim", "blur", "blur_popups", "ignore_alpha", "dim_around",
@@ -167,7 +169,11 @@ Page {
         root.field("no_vrr", qsTr("Disable VRR"), qsTr("Set whether variable refresh rate is disabled for the window."), "boolean", true, "windowEffectNoVrr", "behavior"),
         root.field("no_auto_hdr", qsTr("Disable automatic HDR"), qsTr("Set whether automatic HDR is disabled for the window."), "boolean", true, "windowEffectNoAutoHdr", "behavior"),
         root.field("tonemap", qsTr("Tone mapping"), qsTr("Choose the managed tone-mapping mode."), "enum", "on", "windowEffectTonemap", "behavior", { values: ["on", "off", "clamp", "limited"], labels: [qsTr("On"), qsTr("Off"), qsTr("Clamp"), qsTr("Limited")] })
-    ]
+    ].concat(root.supportsHyprland057 ? [
+        root.field("no_glow", qsTr("Disable glow"), qsTr("Remove the glow around matching windows."), "boolean", true, "windowEffectNoGlow", "appearance"),
+        root.field("no_wobble", qsTr("Disable wobble"), qsTr("Keep matching windows rigid while moving or resizing."), "boolean", true, "windowEffectNoWobble", "appearance"),
+        root.field("no_xdg_drags", qsTr("Block app-initiated drags"), qsTr("Prevent a window from requesting a drag through its own title bar."), "boolean", true, "windowEffectNoXdgDrags", "behavior")
+    ] : [])
 
     readonly property var layerMatcherDefinitions: [
         root.field("namespace", qsTr("Layer namespace"), qsTr("Match the layer surface namespace with an RE2 pattern."), "text", "^$", "layerMatchNamespace", "identity", { maximumLength: 512, validation: "regex", placeholder: "^(waybar|launcher)$" })
@@ -209,7 +215,7 @@ Page {
         && root.validateRuleCollection(root.draftWindowRules, "window")
         && root.validateRuleCollection(root.draftLayerRules, "layer")
         && root.draftWindowRules.every(rule => root.windowRuleAuthorable(rule))
-    readonly property string windowNamespaceWarning: qsTr("Hyprland 0.56.2 ignores Namespace for ordinary windows, so this rule can affect more windows than intended. Remove this matcher and choose a supported class or title matcher, or disable the rule. Unchanged saved records are preserved; Layer namespace is supported.")
+    readonly property string windowNamespaceWarning: qsTr("Hyprland ignores Namespace for ordinary windows, so this rule can affect more windows than intended. Remove this matcher and choose a supported class or title matcher, or disable the rule. Unchanged saved records are preserved; Layer namespace is supported.")
     readonly property bool hasWindowNamespace: root.draftWindowRules.some(
         rule => root.hasNamespace(rule))
     readonly property bool draftDirty:

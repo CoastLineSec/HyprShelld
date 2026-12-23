@@ -200,6 +200,10 @@ This selects a style, not a new animation curve or global enablement; see
 (**Left**, **Right**, **Up**, or **Down**). Each has a separate include choice;
 it matters when the workspace uses that layout.
 
+When you pick a layout, the example shows its window arrangement with the
+draft border, rounding and shadow choices. Direction, orientation and exact
+gaps depend on the layout running on the display.
+
 ### Edit, disable, reorder, or remove a rule
 
 Use **Edit** to reopen a saved rule, **Move up** or **Move down** to change its

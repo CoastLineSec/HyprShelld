@@ -8,6 +8,8 @@ import HyprShelld.UI
 Frame {
     id: root
 
+    property bool supportsHyprland057: false
+
     property var gesture: null
     property bool controlsEnabled: false
     property string issue: ""
@@ -296,7 +298,7 @@ Frame {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 Layout.maximumWidth: Math.max(0, root.width - root.leftPadding - root.rightPadding)
-                value: root.gesture ? root.gesture.scale : 1
+                value: root.gesture ? Math.abs(root.gesture.scale) : 1
                 minimumValue: 0.1
                 maximumValue: 10
                 enabled: root.controlsEnabled
@@ -304,7 +306,21 @@ Frame {
                 minimumTargetSize: root.minimumTargetSize
 
                 onValueModified: value => root.modify(function(candidate) {
-                    candidate.scale = value;
+                    candidate.scale = candidate.scale < 0 ? -value : value;
+                })
+            }
+
+            ShellCheckBox {
+                objectName: "gestureReverseMovement"
+                Layout.fillWidth: true
+                implicitHeight: Math.max(root.minimumTargetSize, implicitContentHeight + topPadding + bottomPadding)
+                visible: root.supportsHyprland057
+                enabled: root.controlsEnabled
+                text: qsTr("Reverse swipe movement")
+                checked: !!root.gesture && root.gesture.scale < 0
+                Accessible.name: text
+                onToggled: root.modify(function(candidate) {
+                    candidate.scale = Math.abs(candidate.scale) * (checked ? -1 : 1);
                 })
             }
         }

@@ -8,6 +8,8 @@ import HyprShelld.UI
 Page {
     id: root
 
+    property bool supportsHyprland057: false
+
     property bool serviceAvailable: false
     property bool writable: false
     property bool catalogAvailable: false
@@ -58,8 +60,10 @@ Page {
     readonly property int maximumIdLength: 128
     readonly property int maximumNameLength: 128
     readonly property int maximumValueLength: 4096
-    readonly property var scopeValues: ["hyprland", "uwsm"]
+    readonly property var scopeValues: root.supportsHyprland057
+        ? ["hyprland", "uwsm", "hyprland-dbus"] : ["hyprland", "uwsm"]
     readonly property var scopeLabels: [qsTr("Hyprland startup"), qsTr("UWSM session environment")]
+        .concat(root.supportsHyprland057 ? [qsTr("Hyprland and D-Bus activation")] : [])
     readonly property bool revisionTokenValid: /^(0|[1-9][0-9]*)$/.test(root.revisionToken)
     readonly property bool synchronizedRevisionTokenValid: /^(0|[1-9][0-9]*)$/.test(root.synchronizedRevisionToken)
     readonly property bool trustedValuesValid: root.environmentProjectionAvailable && root.validateEnvironmentCollection(root.environmentVariables)
@@ -411,7 +415,11 @@ Page {
     }
 
     function scopeSummary(scope) {
-        return scope === "uwsm" ? qsTr("UWSM publishing is unavailable") : qsTr("Hyprland startup variable; staged for the next sign-in after apply succeeds");
+        if (scope === "uwsm")
+            return qsTr("UWSM publishing is unavailable");
+        if (scope === "hyprland-dbus")
+            return qsTr("Hyprland and newly activated session services");
+        return qsTr("Hyprland startup variable for the next sign-in");
     }
 
     function environmentExample(record) {
@@ -419,7 +427,8 @@ Page {
         const value = record && typeof record.value === "string" ? record.value : "24";
         if (record && record.scope === "uwsm")
             return "export " + name + "=\"" + value + "\"";
-        return "hl.env(\"" + name + "\", \"" + value + "\")";
+        return "hl.env(" + JSON.stringify(name) + ", " + JSON.stringify(value)
+            + (record?.scope === "hyprland-dbus" ? ", true)" : ")");
     }
 
     onEnvironmentVariablesChanged: root.scheduleProjectionReview()
@@ -944,6 +953,17 @@ Page {
                                     Accessible.name: qsTr("Environment variable startup owner")
 
                                     onActivated: index => root.setVariableField(String(variableCard.modelData.id), "scope", root.scopeValues[index])
+                                }
+
+                                Label {
+                                    objectName: "environmentActivationNotice" + variableCard.index
+                                    Layout.fillWidth: true
+                                    visible: variableCard.modelData.scope === "hyprland-dbus"
+                                    text: qsTr("New D-Bus and systemd user services can inherit this value. Never put passwords or access tokens here. Changing the scope later does not clear values already imported into a running session.")
+                                    color: ShellTheme.warningContainerForeground
+                                    wrapMode: Text.Wrap
+                                    textFormat: Text.PlainText
+                                    Accessible.name: text
                                 }
 
                                 Label {

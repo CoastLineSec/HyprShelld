@@ -39,8 +39,12 @@ Frame {
         return current;
     }
 
+    readonly property bool customCurve: root.definition.key === "accel_profile"
+        && root.enumValues.includes("custom") && typeof root.value === "string"
+        && root.value.startsWith("custom ")
+
     function enumIndex() {
-        return root.enumValues.indexOf(root.value);
+        return root.enumValues.indexOf(root.customCurve ? "custom" : root.value);
     }
 
     objectName: "inputDeviceOverrideRow_" + String(root.definition.key)
@@ -141,8 +145,23 @@ Frame {
 
             onActivated: index => {
                 if (index >= 0 && index < root.enumValues.length)
-                    root.valueModified(root.enumValues[index]);
+                    root.valueModified(root.enumValues[index] === "custom"
+                        ? "custom 0.5 0 0.5 1" : root.enumValues[index]);
             }
+        }
+
+        ShellTextField {
+            objectName: "inputDeviceAccelerationCurve"
+            Layout.fillWidth: true
+            Layout.leftMargin: 12
+            implicitHeight: root.minimumTargetSize
+            visible: root.included && root.customCurve
+            enabled: root.controlsEnabled && root.included
+            text: root.customCurve ? root.value.substring(7) : ""
+            maximumLength: 249
+            placeholderText: "0.5 0 0.5 1"
+            Accessible.name: qsTr("Pointer acceleration step and speed points")
+            onTextEdited: root.valueModified("custom " + text)
         }
 
         ShellTextField {

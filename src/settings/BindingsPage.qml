@@ -8,6 +8,8 @@ import HyprShelld.UI
 Page {
     id: root
 
+    property bool supportsHyprland057: false
+
     property bool serviceAvailable: false
     property bool writable: false
     property bool catalogAvailable: false
@@ -700,6 +702,11 @@ Page {
             return qsTr("%1 has incomplete binding behavior.").arg(record.id);
         }
         const actualOptionKeys = Object.keys(options);
+        if (root.supportsHyprland057 && actualOptionKeys.includes("mouse")) {
+            if (options.mouse !== true || options.repeating || options.release || options.locked)
+                return qsTr("Mouse handling cannot be combined with repeat, release or locked mode.");
+            optionKeys.push("mouse");
+        }
         if (actualOptionKeys.some(key => !optionKeys.includes(key) && key !== "device")) {
             return qsTr("%1 has an unknown binding option.").arg(record.id);
         }
@@ -1316,6 +1323,7 @@ Page {
                             objectName: "bindingEditor"
                             width: parent.width
                             binding: root.selectedBinding
+                            supportsHyprland057: root.supportsHyprland057
                             submaps: root.draftSubmaps
                             actions: root.bindingActions
                             controlsEnabled: root.controlsEnabled

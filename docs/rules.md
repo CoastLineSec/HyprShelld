@@ -82,8 +82,8 @@ or the application's display name.
 | **Internal fullscreen mode**, **Client fullscreen mode** | **None**, **Maximized**, or **Fullscreen**. Internal state and the state reported to the client are separate. |
 | **Workspace** | An exact selector such as `3`, `name:work`, `special`, or `special:scratchpad`. |
 
-New Window Rules cannot use Namespace: Hyprland 0.56.2 ignores it for ordinary
-windows, which can make a rule affect more windows than intended. Use a
+Hyprland ignores Namespace for ordinary windows, so a rule could affect more
+windows than intended. Settings excludes this matcher from new Window Rules. Use a
 class/title matcher for windows and **Layer namespace** for layer surfaces.
 
 If a saved Window Rule already contains Namespace, Settings shows its exact
@@ -154,6 +154,10 @@ The editor groups its supported effects into these cards:
 | **Focus and input effects** | Initial focus, input allowance, focus on activation, focus blocking, pointer-follow exclusion, persistent focus, pointer confinement, shortcut inhibition. |
 | **Appearance effects** | Corner radius/power, border size/gradient, active/inactive/fullscreen opacity, decorations, surrounding dimming, animation/blur/dimming/shadow disablement, opaque and X-ray treatment, unfocused rendering, RGBX and nearest-neighbor scaling. |
 | **Behavior effects** | Suppressed events, content classification, closing delay, Scrolling column width, mouse/touchpad scroll factors, animation style, idle inhibition, tags, size limits/memory, aspect ratio, maximum-size hints, fullscreen synchronization, immediate presentation, screen-sharing exclusion, VRR/automatic HDR disablement and tone mapping. |
+
+On Hyprland 0.57.2, **Disable glow** and **Disable wobble** apply to just
+the matching windows. Under **Behavior effects**, **Block app-initiated drags**
+prevents an application from requesting a window drag through its own title bar.
 
 ### Targets and numeric values
 

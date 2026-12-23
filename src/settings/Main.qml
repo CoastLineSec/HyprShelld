@@ -2853,6 +2853,7 @@ ApplicationWindow {
                 }
 
                 RulesPage {
+                    supportsHyprland057: root.supportsHyprland057
                     id: rulesPage
 
                     objectName: "rulesPage"
@@ -3039,6 +3040,7 @@ ApplicationWindow {
                     }
 
                     BindingsPage {
+                        supportsHyprland057: root.supportsHyprland057
                         id: bindingsPage
 
                         objectName: "bindingsPage"
@@ -3082,6 +3084,7 @@ ApplicationWindow {
                     }
 
                     InputDevicesPage {
+                        supportsHyprland057: root.supportsHyprland057
                         id: inputDevicesPage
 
                         objectName: "inputDevicesPage"
@@ -3131,6 +3134,7 @@ ApplicationWindow {
                     }
 
                     EnvironmentVariablesPage {
+                        supportsHyprland057: root.supportsHyprland057
                         id: environmentVariablesPage
 
                         objectName: "environmentVariablesPage"

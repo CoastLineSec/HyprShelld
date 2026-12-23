@@ -114,6 +114,7 @@ SettingsScrollView {
             selector: root.device ? String(root.device.selector) : ""
             deviceEnabled: !!root.device && root.device.enabled === true
             overrideCount: root.overrideCount()
+            overrides: root.device?.overrides || ({})
             compact: root.compact
         }
 

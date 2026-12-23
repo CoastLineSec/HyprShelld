@@ -8,6 +8,8 @@ import HyprShelld.UI
 Page {
     id: root
 
+    property bool supportsHyprland057: false
+
     property bool serviceAvailable: false
     property bool writable: false
     property bool catalogAvailable: false
@@ -168,9 +170,13 @@ Page {
         {
             key: "accel_profile", group: "pointer", type: "enum",
             title: qsTr("Acceleration profile"),
-            description: qsTr("Use the device default, adaptive acceleration, or flat unaccelerated motion."),
-            values: ["", "adaptive", "flat"],
-            labels: [qsTr("Device default"), qsTr("Adaptive"), qsTr("Flat")],
+            description: root.supportsHyprland057
+                ? qsTr("Choose a preset or enter a custom step and 2–64 speed points. Use a positive step and nonnegative speeds.")
+                : qsTr("Use the device default, adaptive acceleration, or flat unaccelerated motion."),
+            values: root.supportsHyprland057 ? ["", "adaptive", "flat", "custom"] : ["", "adaptive", "flat"],
+            labels: root.supportsHyprland057
+                ? [qsTr("Device default"), qsTr("Adaptive"), qsTr("Flat"), qsTr("Custom curve")]
+                : [qsTr("Device default"), qsTr("Adaptive"), qsTr("Flat")],
             defaultValue: ""
         },
         {
@@ -347,7 +353,29 @@ Page {
             description: qsTr("Release pressed keys when a virtual keyboard disconnects. Checked at close time. A new override starts Off; existing saved choices are preserved."),
             defaultValue: false
         }
-    ]
+    ].concat(root.supportsHyprland057 ? [
+        {
+            key: "tags", group: "compatibility", type: "string",
+            title: qsTr("Device tags"),
+            description: qsTr("Group keyboards and pointers for shortcut filters with comma-separated names."),
+            placeholder: qsTr("desk, editing"),
+            defaultValue: ""
+        },
+        {
+            key: "output", group: "tablet", type: "string",
+            title: qsTr("Mapped display"),
+            description: qsTr("Enter a display connector. Use current for a tablet or [[Auto]] for a touchscreen. An empty value maps across displays."),
+            placeholder: qsTr("DP-1"),
+            defaultValue: ""
+        },
+        {
+            key: "scroll_points", group: "pointer", type: "string",
+            title: qsTr("Scroll curve"),
+            description: qsTr("For custom acceleration, enter a positive step and 2–64 nonnegative speeds. Leave empty for a flat scroll curve."),
+            placeholder: "0.5 0 0.5 1",
+            defaultValue: ""
+        }
+    ] : [])
     readonly property bool revisionTokenValid:
         /^(0|[1-9][0-9]*)$/.test(root.revisionToken)
     readonly property bool synchronizedRevisionTokenValid:
@@ -468,7 +496,7 @@ Page {
         if (root.managementState === "unmanaged")
             return qsTr("HyprShelld is not managing the Hyprland entrypoint yet. Review takeover from Displays before changing device records.");
         if (!root.catalogAvailable)
-            return qsTr("The trusted Hyprland 0.56.2 catalog is unavailable or does not match the compositor authority. Device changes are disabled.%1").arg(detail);
+            return qsTr("The trusted Hyprland catalog is unavailable or does not match the compositor authority. Device changes are disabled.%1").arg(detail);
         if (root.busy) {
             if (root.busyOperation === "input-devices-save")
                 return qsTr("Saving the validated per-device collection…");
@@ -574,13 +602,35 @@ Page {
         return root.overrideDefinitions.find(item => item.key === key) || null;
     }
 
+    function validCurve(value) {
+        const parts = value.split(" ");
+        return parts.length >= 3 && parts.length <= 65
+            && Number(parts[0]) > 0
+            && parts.every(point => /^[0-9]+(?:[.][0-9]+)?$/.test(point)
+                && Number.isFinite(Number(point)));
+    }
+
     function overrideValueValid(definition, value) {
         if (!definition)
             return false;
         if (definition.type === "boolean")
             return typeof value === "boolean";
-        if (definition.type === "string")
-            return root.validCanonicalText(value, 256, true);
+        if (definition.type === "string") {
+            if (!root.validCanonicalText(value, 256, true))
+                return false;
+            if (definition.key === "output")
+                return /^(?:|[A-Za-z0-9][A-Za-z0-9._:-]*|\[\[Auto\]\])$/.test(value);
+            if (definition.key === "tags")
+                return /^(?:|[A-Za-z0-9][A-Za-z0-9._:-]*(?:, *[A-Za-z0-9][A-Za-z0-9._:-]*)*)$/.test(value);
+            if (definition.key === "scroll_points")
+                return value === "" || root.validCurve(value);
+            return true;
+        }
+        if (definition.key === "accel_profile" && root.supportsHyprland057
+                && typeof value === "string" && value.startsWith("custom")) {
+            return value.length <= 256 && value.startsWith("custom ")
+                && root.validCurve(value.substring(7));
+        }
         if (definition.type === "enum")
             return Array.isArray(definition.values)
                 && definition.values.includes(value);

@@ -25,7 +25,7 @@ and then **Save device settings** from the profile list.
 | Tune workspace-swipe behavior | [Workspaces](workspaces.md) |
 
 The guided Global page covers everyday controls; the Hyprland category exposes
-the remaining scalar options from the supported 0.56.2 catalog. Device profiles
+the remaining scalar options for your Hyprland version. Device profiles
 are a separate saved collection, not a fourth Global tab. A control's presence
 does not prove that attached hardware supports it.
 
@@ -197,7 +197,8 @@ other still follows the global value until you edit the list.
 
 ### Choose per-device overrides
 
-All 39 supported fields are grouped below. Every override starts unchecked on
+Hyprland 0.57.2 has 42 per-device fields. The 0.56 catalog supports 39.
+Every override starts unchecked on
 a new record. Values in the last column are the value inserted when checking
 an absent override, **not a reading of the device or inherited global value**.
 
@@ -220,7 +221,8 @@ keymap file takes precedence over the ordinary layout fields.
 | Pointer, touchpad, and scrolling | Accepted value | Initial override |
 | --- | --- | --- |
 | Pointer sensitivity | −1 through 1 | 0 |
-| Acceleration profile | Device default, Adaptive, Flat | Device default |
+| Acceleration profile | Device default, Adaptive, Flat, or Custom curve on 0.57.2 | Device default |
+| Scroll curve (0.57.2) | Scroll speeds for a custom acceleration profile | Empty |
 | Device rotation | 0–359° clockwise | 0 |
 | Natural scrolling | On/off | Off |
 | Tap button map | Device default, Left · Right · Middle, Left · Middle · Right | Device default |
@@ -237,8 +239,14 @@ keymap file takes precedence over the ordinary layout fields.
 | Reverse horizontal axis / Reverse vertical axis | Independent axis reversal | Off |
 | Multi-finger drag | Off, Three fingers, Four fingers | Off |
 
+With **Custom curve**, enter a positive step followed by 2–64 nonnegative
+speeds, separated by single spaces. For example, `0.5 0 0.5 1` defines three
+speeds with a step of 0.5. You can give **Scroll curve** its own values or
+leave the override empty for flat scrolling.
+
 | Touch and tablet mapping | Accepted value | Initial override |
 | --- | --- | --- |
+| Mapped display (0.57.2) | Connector such as `DP-1`, `current` for a tablet or `[[Auto]]` for a touchscreen | Empty |
 | Input transform | −1, or transform codes 0–7 | Device default (−1) |
 | Mapped-region position | Two finite coordinates in logical layout units | 0, 0 |
 | Absolute region position | Interpret position as compositor coordinates | Off |
@@ -253,14 +261,13 @@ proof that an unusual physical size is sensible. Code 7 is Flipped 270°.
 An explicit −1 transform skips matrix assignment, rather than explicitly
 applying the identity matrix. Use code 0 for Normal.
 
-The managed per-device fields do not include an output selector or tablet-tool
-eraser/pressure fields. Global eraser and pressure settings are editable in the
-Input & Gestures category, but global output bindings are read-only there. An
-output binding or a per-device option outside this list needs deliberate manual
-Lua.
+Leaving **Mapped display** explicitly empty maps across displays. Uncheck
+**Override** to inherit the global choice. Use the Input & Gestures category
+for tablet-tool eraser and pressure settings.
 
 | Virtual input and compatibility | Accepted value | Initial override |
 | --- | --- | --- |
+| Device tags (0.57.2) | Comma-separated names such as `desk, editing` for [shortcut filters](keyboard-shortcuts.md) | Empty |
 | Participate in keybinds | Allow this device to trigger bindings | On |
 | Share virtual-keyboard states | Never, Always, Except input methods | Never |
 | Release keys when closed | Release held keys when the virtual keyboard disconnects | Off |
@@ -326,6 +333,8 @@ Choose:
 - whether the binding may run while an application inhibits compositor
   gestures.
 
+On Hyprland 0.57.2, **Reverse swipe movement** flips the sign of the scale
+while keeping the selected speed. Uncheck it to restore normal movement.
 Pinch scale is fixed at 1 and is not shown as an editable field. The inhibit
 override is advanced: it can activate a managed gesture during an interaction
 that expects compositor gestures to remain reserved.

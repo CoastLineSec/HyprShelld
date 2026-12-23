@@ -11,6 +11,17 @@ Frame {
     property string selector: ""
     property bool deviceEnabled: true
     property int overrideCount: 0
+    property var overrides: ({})
+    readonly property string mappingSummary: {
+        const parts = [];
+        if (Object.prototype.hasOwnProperty.call(root.overrides, "output"))
+            parts.push(qsTr("Display · %1").arg(root.overrides.output || qsTr("All displays")));
+        if (root.overrides.tags)
+            parts.push(qsTr("Tags · %1").arg(root.overrides.tags));
+        if (root.overrides.scroll_points)
+            parts.push(qsTr("Scroll speeds · %1").arg(String(root.overrides.scroll_points).split(" ").slice(1).join(" → ")));
+        return parts.join("\n");
+    }
     readonly property string overrideSummary: root.overrideCount === 1
         ? qsTr("1 override") : qsTr("%1 overrides").arg(root.overrideCount)
     property bool compact: width < 560
@@ -298,6 +309,17 @@ Frame {
                 font.pixelSize: 12
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
+            }
+
+            Label {
+                Layout.fillWidth: true
+                visible: root.mappingSummary.length > 0
+                text: root.mappingSummary
+                color: "#c9b7e8"
+                font.pixelSize: 12
+                wrapMode: Text.WrapAnywhere
+                textFormat: Text.PlainText
+                Accessible.name: text
             }
 
             RowLayout {
