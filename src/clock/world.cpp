@@ -68,7 +68,8 @@ WorldClock::WorldClock(QString file, QObject *parent) : QObject(parent), file_(s
     if (data.value("version").toInt() != 1 || data.value("cities").typeId() != QMetaType::QVariantList
         || data.value("analog").typeId() != QMetaType::Bool || data.value("weather").typeId() != QMetaType::Bool
         || rows.size() > maxCities) {
-        error_ = tr("Could not read World Clock preferences. Weather is off.");
+        readOnly_ = true;
+        error_ = tr("World Clock preferences could not be read. Changes are disabled to protect your saved clocks.");
         return;
     }
     QSet<QString> ids;
@@ -76,7 +77,8 @@ WorldClock::WorldClock(QString file, QObject *parent) : QObject(parent), file_(s
         const auto place = canonical(item.toMap());
         const auto id = place.value("id").toString();
         if (place.isEmpty() || ids.contains(id)) {
-            error_ = tr("Some saved clocks are missing from the offline catalog.");
+            readOnly_ = true;
+            error_ = tr("Some saved clocks could not be loaded. Check the offline city catalog and reopen Clock to make changes.");
             continue;
         }
         ids.insert(id);
@@ -147,13 +149,17 @@ QVariantMap WorldClock::reading(int index, const QDateTime &now) const
 
 bool WorldClock::fail(const QString &message)
 {
-    error_ = message;
+    if (!readOnly_)
+        error_ = message;
     emit changed();
     return false;
 }
 
 bool WorldClock::save(const QVariantList &cities, bool analog, bool weather)
 {
+    // A partial list is useful for viewing, but cannot replace the original.
+    if (readOnly_)
+        return false;
     const bool show = weather && !cities.isEmpty();
     if (file_.isEmpty() || !Weather::saveFile(file_, {{"version", 1}, {"cities", cities},
                                                      {"analog", analog}, {"weather", show}}))

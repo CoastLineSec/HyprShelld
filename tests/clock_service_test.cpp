@@ -146,6 +146,16 @@ private slots:
         const auto args = notifications.messages.last();
         QCOMPARE(args.at(3).toString(), "Alarm");
         QVERIFY(!args.at(4).toString().contains("Private appointment"));
+        service.reset();
+        QTest::qWait(50);
+        launch();
+        QTRY_COMPARE(notifications.messages.size(), before + 2);
+        QVERIFY(notifications.messages.last().last().toInt() < 60000);
+        QVERIFY(server.unregisterService(BannerProtocol::shellServer));
+        QVERIFY(server.registerService(BannerProtocol::shellServer));
+        QTRY_COMPARE(notifications.messages.size(), before + 3);
+        QVERIFY(notifications.messages.last().last().toInt() < 60000);
+        QTest::qWait(50);
         auto signal = QDBusMessage::createTargetedSignal(host.baseService(), "/org/freedesktop/Notifications",
                                                          BannerProtocol::server, "ActionInvoked");
         signal << quint32(42) << QStringLiteral("snooze");
@@ -258,6 +268,26 @@ private slots:
         }
         QVERIFY(!call({{"action", "remove"}, {"id", timer.value("id")}}).contains("error"));
         QVERIFY(!call({{"action", "alarmRemove"}, {"id", id}}).contains("error"));
+    }
+
+    void unrelatedWarningDoesNotFailSave()
+    {
+        service.reset();
+        QFile damaged(directory.filePath("stopwatch.json"));
+        QVERIFY(damaged.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(damaged.write("{"), 1);
+        damaged.close();
+        launch();
+        auto saved = call({{"action", "alarmSave"}, {"hour", 8}, {"minute", 15}, {"enabled", false}});
+        QVERIFY(saved.contains("warning"));
+        QVERIFY(!saved.contains("error"));
+        QCOMPARE(saved.value("alarms").toList().size(), 1);
+        auto id = saved.value("alarms").toList().first().toMap().value("id");
+        QVERIFY(!call({{"action", "alarmRemove"}, {"id", id}}).contains("error"));
+        QVERIFY(call({{"action", "stopwatchStart"}}).contains("error"));
+        service.reset();
+        QVERIFY(damaged.remove());
+        launch();
     }
 
     void noClientNeeded()

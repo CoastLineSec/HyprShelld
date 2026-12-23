@@ -45,7 +45,7 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.leftMargin: view.margin
         Layout.rightMargin: view.margin
-        text: view.clock.error || (!view.clock.available ? qsTr("Clock service unavailable.") : "")
+        text: view.clock.error || view.clock.state.warning || (!view.clock.available ? qsTr("Clock service unavailable.") : "")
         textFormat: Text.PlainText
         visible: text.length > 0
         wrapMode: Text.Wrap

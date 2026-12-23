@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
 Name=Clock
-Comment=Create timers and receive completion alerts
+Comment=Set alarms and timers, track laps, compare world clocks and run focus sessions
 Exec=@CMAKE_INSTALL_FULL_BINDIR@/hyprshelld-clock
 Icon=preferences-system-time
 Terminal=false
 Categories=Utility;Qt;
-Keywords=timer;countdown;
+Keywords=alarm;timer;countdown;stopwatch;lap;world;time zone;focus;break;
 StartupNotify=true

@@ -60,6 +60,8 @@ private:
     QStringList active_;
     Store::Time started_{};
     bool previewing_ = false;
+    bool playbackRamp_ = false;
+    qreal playbackLevel_ = 0;
     bool loaded_;
     QString error_;
 };

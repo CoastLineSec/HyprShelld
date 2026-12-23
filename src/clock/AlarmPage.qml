@@ -175,7 +175,9 @@ ShellScrollView {
                             Layout.minimumWidth: 0
                             Layout.preferredWidth: 36
                             horizontalPadding: 1
-                            text: page.regional.dayName(modelData % 7, Locale.NarrowFormat)
+                            readonly property string shortName: page.regional.dayName(modelData % 7, Locale.ShortFormat)
+                            text: shortName.length <= 3 ? shortName
+                                : page.regional.dayName(modelData % 7, Locale.NarrowFormat)
                             Accessible.name: qsTr("Repeat on %1").arg(page.regional.dayName(modelData % 7, Locale.LongFormat))
                             Accessible.checkable: true
                             Accessible.checked: highlighted

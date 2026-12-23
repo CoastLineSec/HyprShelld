@@ -69,6 +69,7 @@ bool Alarms::Alarm::restore(const QJsonObject &row)
     id = row.value("id").toString();
     nextMs = row.value("nextMs").toInteger(-1);
     pending = row.value("pending").toBool();
+    deliveredAtMs = row.contains("deliveredAtMs") ? row.value("deliveredAtMs").toInteger(-1) : 0;
     occurrence = row.value("occurrence").toString();
     snoozeMinutes = row.value("snoozeMinutes").toInt(-1);
     snoozeBootMs = row.value("snoozeBootMs").toInteger(-1);
@@ -80,6 +81,8 @@ bool Alarms::Alarm::restore(const QJsonObject &row)
         !row.value("snoozeBootId").isString() || snoozeBootId.size() > 128 ||
         nextMs < 0 || nextMs > maxTimestamp || (pending && occurrence.isEmpty()))
         return false;
+    if (deliveredAtMs < 0 || deliveredAtMs > maxTimestamp || (deliveredAtMs && (pending || occurrence.isEmpty())))
+        return false;
     if (snoozeMinutes > 0 && (!enabled || !occurrence.isEmpty()))
         return false;
     if (!snoozeMinutes && (snoozeBootMs || !snoozeBootId.isEmpty()))
@@ -87,7 +90,7 @@ bool Alarms::Alarm::restore(const QJsonObject &row)
     if (!enabled && !occurrence.isEmpty())
         return false;
     const bool waiting = enabled && (occurrence.isEmpty() || !days.isEmpty());
-    return waiting == (nextMs > 0) && row.size() == 14 &&
+    return waiting == (nextMs > 0) && row.size() == (row.contains("deliveredAtMs") ? 15 : 14) &&
            row.value("ringing") == !occurrence.isEmpty() && row.value("snoozed") == (snoozeMinutes > 0);
 }
 
@@ -111,6 +114,7 @@ void Alarms::Alarm::arm(bool active, qint64 utcMs, const QTimeZone &zone)
     enabled = active;
     nextMs = active ? nextAfter(utcMs, zone) : 0;
     occurrence.clear();
+    deliveredAtMs = 0;
     pending = false;
     snoozeMinutes = 0;
     snoozeBootMs = 0;
@@ -151,6 +155,7 @@ bool Alarms::Alarm::advance(const Store::Time &now, const QTimeZone &zone, bool 
     }
     // A long suspend or shutdown results in one outstanding occurrence, never an alert per missed day.
     occurrence = newId();
+    deliveredAtMs = 0;
     pending = true;
     snoozeMinutes = 0;
     snoozeBootMs = 0;
@@ -196,6 +201,7 @@ bool Alarms::commit(QList<Alarm> rows, const QByteArray &zone)
     QJsonArray entries;
     for (const Alarm &alarm : std::as_const(rows)) {
         auto row = QJsonObject::fromVariantMap(alarm.fields());
+        row["deliveredAtMs"] = alarm.deliveredAtMs;
         row["snoozeMinutes"] = alarm.snoozeMinutes;
         row["snoozeBootMs"] = alarm.snoozeBootMs;
         row["snoozeBootId"] = alarm.snoozeBootId;
@@ -232,8 +238,14 @@ bool Alarms::tick()
 QVariantMap Alarms::snapshot(const QString &error) const
 {
     QVariantList list;
-    for (const auto &alarm : alarms_)
-        list.append(alarm.fields());
+    const auto now = now_().utcMs;
+    for (const auto &alarm : alarms_) {
+        auto row = alarm.fields();
+        const auto elapsed = now - alarm.deliveredAtMs;
+        if (alarm.deliveredAtMs && elapsed >= 0 && elapsed < 60000)
+            row.insert("bannerMs", 60000 - elapsed);
+        list.append(row);
+    }
     QVariantMap result{{"alarms", list}};
     if (!error.isEmpty() || !error_.isEmpty())
         result["error"] = error.isEmpty() ? error_ : error;
@@ -289,7 +301,11 @@ QVariantMap Alarms::request(const QVariantMap &action)
         row->snoozeBootId = now.bootId;
         row->nextMs = now.utcMs + minutes * 60000;
     } else if (name == "alarmDelivered" && !row->occurrence.isEmpty() && action.contains("occurrence")) {
+        if (row->pending)
+            row->deliveredAtMs = now.utcMs;
         row->pending = false;
+    } else if (name == "alarmBannerClosed" && !row->occurrence.isEmpty() && action.contains("occurrence")) {
+        row->deliveredAtMs = 0;
     } else {
         return snapshot("That action is unavailable for this alarm.");
     }

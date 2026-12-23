@@ -98,11 +98,40 @@ private slots:
         time_.utcMs += 7200000;
         elapse(12000);
         QCOMPARE(state(recovered).value("elapsedMs").toLongLong(), 61000);
-        command(recovered, "stopwatchPause");
+        Stopwatch restarted(directory.path(), now_);
+        QCOMPARE(state(restarted).value("elapsedMs").toLongLong(), 61000);
+        command(restarted, "stopwatchPause");
         time_.bootId.clear();
         elapse(60000);
         Stopwatch paused(directory.path(), now_);
         QCOMPARE(state(paused).value("elapsedMs").toLongLong(), 61000);
+    }
+
+    void failedRebootCheckpointKeepsTimingUntilNextSave()
+    {
+        QTemporaryDir directory;
+        Stopwatch initial(directory.path(), now_);
+        QVERIFY(!command(initial, "stopwatchStart").contains("error"));
+        elapse(3000);
+        time_.bootId = "boot-2";
+        time_.bootMs = 100;
+        const auto path = QFile::encodeName(directory.path());
+        int samples = 0;
+        Stopwatch recovered(directory.path(), [&] {
+            // Make the directory fail the private-state check after reading the previous run.
+            if (++samples == 2)
+                ::chmod(path.constData(), 0755);
+            return time_;
+        });
+        QVERIFY(command(recovered).contains("error"));
+        QVERIFY(!state(recovered).contains("error"));
+        QCOMPARE(::chmod(path.constData(), 0700), 0);
+        time_.utcMs += 3600000;
+        elapse(1200);
+        QVERIFY(!command(recovered, "stopwatchPause").contains("error"));
+        Stopwatch reopened(directory.path(), now_);
+        QCOMPARE(state(reopened).value("elapsedMs").toLongLong(), 4200);
+        QCOMPARE(state(reopened).value("status"), "paused");
     }
 
     void invalidTransitionsAndLapLimit()

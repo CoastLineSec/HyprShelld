@@ -95,6 +95,7 @@ TestCase {
     function test_addAndRetry() {
         ShellTime.preferenceProvider = {timeHourCycle: "12h", timeLocale: "en_US"};
         const win = open();
+        compare(item(win, "Day1").text, win.page.regional.dayName(1, Locale.ShortFormat));
         const time = item(win, "Time");
         compare(time.twelveHour, true);
         compare(time.minuteOfDay, 420);

@@ -25,6 +25,7 @@ private:
         bool enabled = false;
         qint64 nextMs = 0;
         bool pending = false;
+        qint64 deliveredAtMs = 0;
         QString occurrence;
         int snoozeMinutes = 0;
         qint64 snoozeBootMs = 0;

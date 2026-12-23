@@ -141,6 +141,27 @@ TestCase {
         }
     }
 
+    function test_compactNavigationAndCaption() {
+        ShellTime.preferenceProvider = {timeHourCycle: "12h", timeLocale: "en_US", timeShowPeriod: true};
+        const win = open({width: 380, height: 410});
+        const compact = findChild(win.app, "compactNavigation");
+        const tabs = item(win, "Navigation");
+        verify(compact.visible && !tabs.visible);
+        const caption = item(win, "DialCaption");
+        const dial = item(win, "TimerDial");
+        verify(caption.width < dial.height * 0.6);
+        verify(!caption.truncated);
+        compact.activated(1);
+        compare(tabs.currentIndex, 1);
+        win.width = 880;
+        tryCompare(tabs, "visible", true);
+        compare(tabs.currentIndex, 1);
+        tabs.currentIndex = 0;
+        win.width = 380;
+        tryCompare(compact, "visible", true);
+        compare(compact.currentIndex, 0);
+    }
+
     function test_unavailableAndBusy() {
         const win = open();
         win.service.state = {timers: samples(win)};

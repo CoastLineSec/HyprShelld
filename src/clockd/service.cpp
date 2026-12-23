@@ -5,6 +5,7 @@
 #include <QDBusConnectionInterface>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
+#include <QDBusServiceWatcher>
 #include <QJsonObject>
 #include <QUrl>
 #include <utility>
@@ -60,6 +61,19 @@ Service::Service(QDBusConnection bus, const QString &directory, Authorized autho
     wake_.setSingleShot(true);
     wake_.setTimerType(Qt::PreciseTimer);
     connect(&wake_, &QTimer::timeout, this, &Service::reconcile);
+    auto *watcher = new QDBusServiceWatcher(BannerProtocol::shellServer, bus_,
+                                            QDBusServiceWatcher::WatchForOwnerChange, this);
+    connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this,
+            [this](const QString &, const QString &before, const QString &after) {
+                if (!before.isEmpty())
+                    banners_.clear();
+                if (!after.isEmpty()) {
+                    retryAt_ = 0;
+                    reconcile();
+                }
+            });
+    bus_.connect(BannerProtocol::shellServer, notificationsPath, BannerProtocol::server, "NotificationClosed",
+                 this, SLOT(bannerClosed(uint, uint, QDBusMessage)));
     bus_.connect(BannerProtocol::shellServer, notificationsPath, BannerProtocol::server, "ActionInvoked",
                  this, SLOT(actionInvoked(uint, QString, QDBusMessage)));
 }
@@ -95,6 +109,9 @@ QVariantMap Service::snapshot(bool bar)
                                      {"id", "enabled", "ringing", "snoozed", "nextMs", "occurrence"});
         state["focus"] = selectFields(state.value("focus").toMap(), {"status", "phase", "remainingMs"});
     }
+    // A warning from a different page must never make a successful save look like a failed command.
+    if (state.contains("error"))
+        state["warning"] = state.take("error");
     state.insert("sampleMs", elapsedMs());
     return state;
 }
@@ -228,20 +245,24 @@ void Service::notify(const QVariantMap &state)
     };
     for (const auto &item : state.value("alarms").toList()) {
         const auto alarm = item.toMap();
-        if (!alarm.value("pending").toBool())
+        // Notification actions are bound to both bus owners. Renew a lost binding only for
+        // the unexpired part of the original banner, never for a dismissed or historical alert.
+        const bool first = alarm.value("pending").toBool();
+        const int timeout = first ? 60000 : alarm.value("bannerMs").toInt();
+        if (!timeout || (!first && banners_.contains(alarm.value("occurrence").toString())))
             continue;
         QVariantMap ack{{"action", "alarmDelivered"},
                         {"id", alarm.value("id")},
                         {"occurrence", alarm.value("occurrence")}};
         if (collect(ack) && next.receipts.isEmpty())
-            next = {tr("Alarm"), tr("Your scheduled alarm is ringing."), {ack}, true};
+            next = {tr("Alarm"), tr("Your scheduled alarm is ringing."), {ack}, timeout};
     }
     for (const auto &item : state.value("timers").toList()) {
         const auto timer = item.toMap();
         if (!timer.value("pending").toBool())
             continue;
         QVariantMap ack{{"action", "delivered"}, {"id", timer.value("id")}};
-        if (collect(ack) && !next.alarm)
+        if (collect(ack) && !next.alarmMs)
             next.receipts.append(ack);
     }
     const auto session = state.value("focus").toMap();
@@ -281,21 +302,22 @@ void Service::send(const Notice &notice)
     call.setAutoStartService(false);
     // Keep labels private even when the desktop allows lock screen previews.
     QStringList actions;
-    if (notice.alarm)
+    if (notice.alarmMs)
         actions = {"snooze", tr("Snooze 9 min"), "dismiss", tr("Dismiss")};
     call << tr("Clock") << quint32(0) << QStringLiteral("alarm-symbolic") << notice.title << notice.body
          << actions << QVariantMap{{"transient", true}, {"urgency", QVariant::fromValue(quint8(2))}}
-         << (notice.alarm ? 60000 : 15000);
+         << (notice.alarmMs ? notice.alarmMs : 15000);
     sending_ = true;
     auto *watcher = new QDBusPendingCallWatcher(bus_.asyncCall(call, 5000), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, notice, owner] {
         const QDBusPendingReply<quint32> reply = *watcher;
         watcher->deleteLater();
         sending_ = false;
-        if (reply.isError() || !reply.value())
+        if (reply.isError() || !reply.value() ||
+            (notice.alarmMs && bus_.interface()->serviceOwner(BannerProtocol::shellServer).value() != owner))
             retryAt_ = elapsedMs() + 5000;
         else {
-            if (notice.alarm) {
+            if (notice.alarmMs) {
                 const auto &ack = notice.receipts.first();
                 banners_.insert(ack.value("occurrence").toString(), {owner, reply.value(), ack});
             }
@@ -335,6 +357,21 @@ void Service::retireBanners(const QSet<QString> &active)
         close << it->id;
         bus_.asyncCall(close);
         it = banners_.erase(it);
+    }
+}
+
+void Service::bannerClosed(uint id, uint reason, const QDBusMessage &message)
+{
+    if (!enabled_ || (reason != 1 && reason != 2))
+        return;
+    for (auto it = banners_.begin(); it != banners_.end(); ++it) {
+        if (it->owner != message.service() || it->id != id)
+            continue;
+        auto op = it->receipt;
+        op["action"] = "alarmBannerClosed";
+        if (!alarms_.request(op).contains("error"))
+            banners_.erase(it);
+        return;
     }
 }
 

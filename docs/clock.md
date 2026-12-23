@@ -14,7 +14,7 @@ Timers count time spent asleep. Closing the shell or switching off the computer 
 
 Open **Alarms** and choose a local time. Leave the repeat days empty for a one-time alarm, or choose the weekdays when it should repeat. Each alarm can be edited, switched off or removed independently. Clock follows the system time zone. In the spring daylight-saving gap, an unavailable time moves forward by the length of the gap. A time repeated in autumn rings on its first occurrence.
 
-Use **Snooze 9 min** or **Dismiss** in Clock or the alarm notification. Snooze measures elapsed time. Dismissing a repeating alarm keeps its next occurrence. After a long sleep or shutdown Clock shows one outstanding occurrence per missed alarm. It cannot deliver alerts while the session is stopped.
+Use **Snooze 9 min** or **Dismiss** in Clock or the alarm notification. If the Clock or notification service restarts, an active alarm banner returns for the remainder of its original minute. After the banner expires, you can still manage the alarm in Clock. Snooze measures elapsed time. Dismissing a repeating alarm keeps its next occurrence. After a long sleep or shutdown Clock shows one outstanding occurrence per missed alarm. It cannot deliver alerts while the session is stopped.
 
 ## Alarm sound
 
@@ -30,7 +30,7 @@ Start the stopwatch and select **Lap** or press **Ctrl+L** to record a split. Th
 
 Select **World** and search for a city or time zone. You can compare up to 24 locations. **Up** and **Down** change their order. Choose **Analog** to add clock faces. Each card compares the local date and offset with your computer. Locations with coordinates can also show day and night.
 
-**Saved weather** is off by default. When enabled it shows the latest saved conditions for matching catalog cities while Weather is running. An **Out of date** label marks an old reading. Clock does not start Weather, request forecasts or use your current location. If no reading is available, the time still works.
+**Saved weather** is off by default. When enabled it shows the latest saved conditions for matching catalog cities while Weather is running. An **Out of date** label marks an old reading. Clock does not start Weather, request forecasts or use your current location. If no reading is available, the time still works. If saved clocks cannot be read, editing is disabled to preserve your original list. Check the offline city catalog and reopen Clock.
 
 ## Focus
 

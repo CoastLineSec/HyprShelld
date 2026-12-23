@@ -117,6 +117,39 @@ private slots:
         QVERIFY(broken.cities().isEmpty());
         QVERIFY(!broken.analog());
     }
+
+    void protectIncompletePreferences_data()
+    {
+        QTest::addColumn<QByteArray>("bytes");
+        QTest::addColumn<int>("visible");
+        QTest::newRow("truncated") << QByteArray(R"({"version":1,"cities":[)") << 0;
+        QTest::newRow("newer format") << QByteArray(R"({"version":2,"cities":[],"weather":true,"analog":false})") << 0;
+        QTest::newRow("missing city") << QByteArray(R"({"version":1,"weather":false,"analog":false,
+            "cities":[{"id":"zone:UTC"},{"id":"c-00000000000000000000","lat":0,"lon":0},{"id":"zone:Asia/Tokyo"}]})") << 2;
+    }
+    void protectIncompletePreferences()
+    {
+        QFETCH(QByteArray, bytes);
+        QFETCH(int, visible);
+        QTemporaryDir dir;
+        QFile file(dir.filePath("world.json"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(bytes), bytes.size());
+        file.close();
+        WorldClock clock(file.fileName());
+        QVERIFY(!clock.error().isEmpty());
+        QCOMPARE(clock.cities().size(), visible);
+        QVERIFY(!clock.setAnalog(true));
+        QVERIFY(!clock.setWeather(true));
+        QVERIFY(!clock.add(zone("Europe/Paris")));
+        QVERIFY(!clock.remove(0));
+        QVERIFY(!clock.move(0, 1));
+        QCOMPARE(clock.cities().size(), visible);
+        QVERIFY(!clock.analog());
+        QVERIFY(!clock.showWeather());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), bytes);
+    }
 };
 
 QTEST_GUILESS_MAIN(WorldClockTest)

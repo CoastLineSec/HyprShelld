@@ -153,6 +153,53 @@ private slots:
         QVERIFY(!capture->playing);
     }
 
+    void latePreviewCommandsCannotSilenceAnAlarm()
+    {
+        QTemporaryDir directory;
+        auto *capture = new Capture;
+        Sound sound(directory.path(), std::unique_ptr<Capture>(capture), now_);
+        QVERIFY(!save(sound, "chime").contains("error"));
+        QVERIFY(read(sound, "soundPreview").value("previewing").toBool());
+        sound.setRinging({"wake"});
+        QVERIFY(!read(sound).value("previewing").toBool());
+        QCOMPARE(capture->starts, 2);
+
+        // A close request may still be in flight when an actual alarm takes over.
+        read(sound, "soundStop");
+        QVERIFY(capture->playing);
+        QVERIFY(!save(sound, "silent", {}, 0, false).contains("error"));
+        QCOMPARE(read(sound).value("tone").toString(), "silent");
+        elapse(sound, 15000);
+        QVERIFY(capture->playing);
+        QCOMPARE(capture->volume, .345);
+        QCOMPARE(capture->starts, 2);
+        sound.setRinging({});
+        QVERIFY(!capture->playing);
+        sound.setRinging({"next"});
+        QVERIFY(!capture->playing);
+        QCOMPARE(capture->starts, 2);
+    }
+
+    void newOccurrenceGetsItsOwnFullMinute()
+    {
+        QTemporaryDir directory;
+        auto *capture = new Capture;
+        Sound sound(directory.path(), std::unique_ptr<Capture>(capture), now_);
+        sound.setRinging({"first"});
+        elapse(sound, 59900);
+        sound.setRinging({"first", "second"});
+        QCOMPARE(capture->starts, 2);
+        QCOMPARE(capture->pcm.size(), 48000 * 2 * 60);
+        elapse(sound, 100);
+        sound.setRinging({"second"});
+        QVERIFY(capture->playing);
+        elapse(sound, 59899);
+        QVERIFY(capture->playing);
+        QCOMPARE(capture->starts, 2);
+        elapse(sound, 1);
+        QVERIFY(!capture->playing);
+    }
+
     void privateImportAndRestore()
     {
         QTemporaryDir directory;

@@ -51,7 +51,7 @@ FocusScope {
                 Detail {
                     objectName: "barClockError"
                     visible: !!text
-                    text: root.clock?.error || (root.clock?.available ? "" : qsTr("Connecting to Clock…"))
+                    text: root.clock?.error || root.clock?.state?.warning || (root.clock?.available ? "" : qsTr("Connecting to Clock…"))
                     color: root.clock?.error ? ShellTheme.error : ShellTheme.onSurfaceMuted
                     wrapMode: Text.Wrap
                 }

@@ -111,6 +111,42 @@ private slots:
         QCOMPARE(alarm(rebooted, 1).value("nextMs").toLongLong(), utc("2026-03-06T07:00:00"));
     }
 
+    void recoveredBannerHasOriginalDeadline()
+    {
+        QTemporaryDir directory;
+        Alarms model(directory.path(), now_, zoneProvider_);
+        QVERIFY(!create(model, 7, 0).contains("error"));
+        elapse(60000);
+        QVERIFY(model.tick());
+        const auto first = alarm(model);
+        const QVariantMap token{{"occurrence", first.value("occurrence")}};
+        QVERIFY(!command(model,"alarmDelivered",first,token).contains("error"));
+        elapse(25000);
+        Alarms restored(directory.path(),now_,zoneProvider_);
+        QCOMPARE(alarm(restored).value("bannerMs").toInt(),35000);
+        QVERIFY(!command(restored,"alarmDelivered",first,token).contains("error"));
+        QCOMPARE(alarm(restored).value("bannerMs").toInt(),35000);
+        elapse(35000);
+        QVERIFY(!alarm(restored).contains("bannerMs"));
+        QVERIFY(alarm(restored).value("ringing").toBool());
+    }
+
+    void closedBannerIsNotReissued()
+    {
+        QTemporaryDir directory;
+        Alarms model(directory.path(), now_, zoneProvider_);
+        QVERIFY(!create(model,7,0).contains("error"));
+        elapse(60000);
+        QVERIFY(model.tick());
+        const auto first = alarm(model);
+        const QVariantMap token{{"occurrence",first.value("occurrence")}};
+        QVERIFY(!command(model,"alarmDelivered",first,token).contains("error"));
+        QVERIFY(!command(model,"alarmBannerClosed",first,token).contains("error"));
+        Alarms restored(directory.path(),now_,zoneProvider_);
+        QVERIFY(!alarm(restored).contains("bannerMs"));
+        QVERIFY(alarm(restored).value("ringing").toBool());
+    }
+
     void missedDaysAndStaleCallbacks()
     {
         QTemporaryDir directory;

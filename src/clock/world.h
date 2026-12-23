@@ -43,6 +43,7 @@ private:
     QVariantList cities_;
     bool analog_ = false;
     bool weather_ = false;
+    bool readOnly_ = false;
 };
 
 } // namespace HyprShelld::Clock

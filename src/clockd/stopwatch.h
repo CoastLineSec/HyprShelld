@@ -27,6 +27,7 @@ private:
     Store::Time checkpoint_;
     State state_;
     bool loaded_;
+    bool checkpointUnsaved_ = false;
 };
 
 } // namespace HyprShelld::Clock

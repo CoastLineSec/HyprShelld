@@ -56,7 +56,7 @@ Applications**, turn **Files** on or off without changing the default file
 manager or your documents. Finish or cancel active transfers before disabling
 Files. Closing the window lets accepted transfers continue in the background.
 
-[Clock](clock.md) runs timers independently of its window. Enable Clock under Shell Applications to resume saved timers.
+[Clock](clock.md) keeps alarms, timers, the stopwatch and focus sessions running when you close the window. Enable Clock under Shell Applications to restore its bar shortcuts and alerts.
 
 [Weather](weather.md) shares a forecast between the application and bar widgets. Enable Weather under Shell Applications and choose **Weather settings…** to select a place.
 

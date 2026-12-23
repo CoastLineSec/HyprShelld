@@ -47,9 +47,10 @@ Stopwatch::Stopwatch(const QString &directory, Store::Now now)
         return;
     // Bridge a reboot once with UTC, then track the new boot's elapsed time.
     const auto current = now_();
-    if (checkpoint_.bootId != current.bootId) {
+    if (!current.bootId.isEmpty() && checkpoint_.bootId != current.bootId) {
         state_.elapsedMs = elapsed(current);
         checkpoint_ = current;
+        checkpointUnsaved_ = !save(state_, checkpoint_);
     }
 }
 
@@ -109,6 +110,10 @@ QVariantMap Stopwatch::snapshot(const Store::Time &time, const QString &error) c
         watch.insert("error", error);
         return {{"stopwatch", watch}, {"error", error}};
     }
+    // Keep the controls available so a lap or pause can retry the failed write.
+    if (checkpointUnsaved_)
+        return {{"stopwatch", watch},
+                {"error", QStringLiteral("Could not save the recovered stopwatch time. Check storage and permissions.")}};
     return {{"stopwatch", watch}};
 }
 
@@ -158,6 +163,7 @@ QVariantMap Stopwatch::request(const QVariantMap &action)
         return snapshot(time, "Could not save the stopwatch. Check available space and permissions.");
     state_ = std::move(next);
     checkpoint_ = checkpoint;
+    checkpointUnsaved_ = false;
     return snapshot(time);
 }
 

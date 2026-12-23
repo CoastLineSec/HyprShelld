@@ -73,7 +73,7 @@ packages, add a compatible widget to the bar, and update or remove it.
 
 ### Applications
 
-- [Clock](clock.md) — run timers and receive completion notifications.
+- [Clock](clock.md) — set alarms and timers, record laps, compare world clocks and run focus sessions.
 - [Weather](weather.md) — view forecasts and add weather to the bar.
 - [Notepadd](notepadd.md) — edit text and code, recover drafts, keep local notes or connect Nextcloud and Fastmail Notes.
 - [Files](files.md) — browse folders, copy paths, rename groups of files, move items and resolve transfer conflicts.

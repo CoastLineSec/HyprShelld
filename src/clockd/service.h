@@ -32,13 +32,14 @@ public slots:
     QByteArray Request(const QByteArray &data);
 
 private slots:
+    void bannerClosed(uint id, uint reason, const QDBusMessage &message);
     void actionInvoked(uint id, const QString &action, const QDBusMessage &message);
 
 private:
     struct Notice {
         QString title, body;
         QList<QVariantMap> receipts;
-        bool alarm = false;
+        int alarmMs = 0;
     };
     struct Banner {
         QString owner;

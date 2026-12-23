@@ -226,7 +226,7 @@ QString Sound::save(const QVariantMap &action)
         return QStringLiteral("Could not save Clock sound settings. Check available space and permissions.");
     settings_ = std::move(next);
     error_.clear();
-    if (timer_.isActive())
+    if (previewing_)
         stop();
     return {};
 }
@@ -242,11 +242,10 @@ qint64 Sound::elapsed() const
 
 qreal Sound::gain(qint64 elapsed) const
 {
-    const auto level = settings_.volume / 100.;
-    if (!settings_.ramp)
-        return level;
+    if (!playbackRamp_)
+        return playbackLevel_;
     const double progress = std::min(1., elapsed / (previewing_ ? 3000. : 30000.));
-    return level * (.15 + .85 * progress);
+    return playbackLevel_ * (.15 + .85 * progress);
 }
 
 void Sound::play(bool preview)
@@ -260,6 +259,9 @@ void Sound::play(bool preview)
     if (left <= 0)
         return;
     previewing_ = preview;
+    // A settings dialog can still be saving when an alarm takes over its preview.
+    playbackLevel_ = settings_.volume / 100.;
+    playbackRamp_ = settings_.ramp;
     const auto clip = settings_.tone == "custom" ? decode(settings_.wav) : melody(settings_.tone == "chime");
     if (clip.samples.isEmpty()) {
         fail();
@@ -369,7 +371,8 @@ QVariantMap Sound::request(const QVariantMap &action)
         stop();
         play(true);
     } else if (name == "soundStop") {
-        stop();
+        if (previewing_)
+            stop();
     } else {
         return snapshot("That sound action is unavailable.");
     }

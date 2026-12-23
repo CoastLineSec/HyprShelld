@@ -69,10 +69,11 @@ Item {
     ColumnLayout {
         anchors.centerIn: parent
         width: Math.min(dial.width, dial.height) * 0.74
-        spacing: 5
+        spacing: dial.height < 230 ? 1 : 5
         Label {
             objectName: "clockDialHeading"
             Layout.fillWidth: true
+            Layout.maximumWidth: Math.min(dial.width, dial.height) * 0.56
             Layout.minimumWidth: 0
             Layout.alignment: Qt.AlignHCenter
             horizontalAlignment: Text.AlignHCenter
@@ -98,14 +99,18 @@ Item {
         }
         Label {
             objectName: "clockDialCaption"
+            Layout.alignment: Qt.AlignHCenter
+            fontSizeMode: Text.HorizontalFit
+            font.pixelSize: dial.height < 230 ? 12 : 14
+            minimumPixelSize: 11
             Layout.fillWidth: true
+            Layout.maximumWidth: Math.min(dial.width, dial.height) * 0.59
             Layout.minimumWidth: 0
             horizontalAlignment: Text.AlignHCenter
             text: dial.caption
             textFormat: Text.PlainText
             color: ShellTheme.accentText
             font.weight: Font.Medium
-            elide: Text.ElideRight
         }
     }
 }
