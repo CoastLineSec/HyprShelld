@@ -385,6 +385,7 @@ private slots:
             sorted({
                 QStringLiteral("hyprshelld-configd.service"),
                 QStringLiteral("hyprshelld-network-usage-expire.timer"),
+                QStringLiteral("hyprshelld-weatherd.service"),
                 QStringLiteral("hyprshelld-componentd.service"),
                 QStringLiteral("hyprshelld-compositord.service"),
                 QStringLiteral("hyprshelld-searchd.service"),

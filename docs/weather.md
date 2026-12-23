@@ -34,3 +34,11 @@ Select a date to explore up to ten local days where available. Choose a measurem
 Precipitation amounts cover the indicated period. Probability is the chance of precipitation, not its intensity. A clear-sky UV estimate does not include the effect of clouds.
 
 Sunrise, sunset and moon information are approximate calculations on the computer. Weather uses the selected place’s local time, including daylight saving changes. Near the poles the sun may stay above or below the horizon. Some local dates have no moonrise or moonset.
+
+## U.S. weather alerts
+
+Choose a saved place and open **Alerts**. Enable **National Weather Service alerts** to send that place’s coordinates to [api.weather.gov](https://www.weather.gov/documentation/services-web-alerts). Notifications are a separate choice for each place. The service checks watched places even when Weather is closed. **Pause updates** suspends checks and **Remove** stops watching that place.
+
+Expand a bulletin to read its official wording, instructions and times. The bar marks active alerts. Desktop notifications summarize new or changed alerts and follow the shell’s [lock-screen privacy](lock-login.md) settings. Notifications require the running shell.
+
+Coverage depends on the location. A failed, stale or unavailable feed cannot establish that conditions are safe. Continue to rely on official local emergency channels.

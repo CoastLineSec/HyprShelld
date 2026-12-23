@@ -1,6 +1,7 @@
 #pragma once
 
 #include "feed.h"
+#include "alerts.h"
 #include <QSet>
 
 namespace HyprShelld::Weather {
@@ -9,7 +10,9 @@ class Engine final : public QObject {
     Q_OBJECT
 public:
     explicit Engine(QString directory, QNetworkAccessManager &network);
-    void setAllowed(bool enabled);
+    void setAllowed(bool enabled, bool visible = true);
+    bool background() const;
+    bool notifications() const;
     void setConditions(const SyncConditions &conditions);
     void setPins(const QSet<QString> &pins);
     QVariantMap request(const QVariantMap &op);
@@ -29,6 +32,8 @@ private:
     QVariantMap settings_;
     QHash<QString, Feed *> feeds_;
     QSet<QString> pins_;
+    Alerts alerts_;
+    bool visible_ = true;
     bool allowed_ = false;
 };
 

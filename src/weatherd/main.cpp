@@ -1,5 +1,6 @@
 #include "engine.h"
 #include "protocol.h"
+#include "notificationd/banner_protocol.h"
 #include "application/first_party_application_gate.h"
 #include "application/session_bus_peer.h"
 
@@ -78,7 +79,9 @@ public slots:
         }
         if (!authority_.state().available)
             return encode({{"retry",true}});
-        return encode(engine_.request(action));
+        auto result = engine_.request(action);
+        reconcile();
+        return encode(result);
     }
 private:
     void remove(const QString &name)
@@ -97,10 +100,16 @@ private:
     void reconcile()
     {
         const auto active = !clients_.watchedServices().isEmpty();
-        engine_.setAllowed(active && authority_.state().available && authority_.state().enabled);
-        if (active) idle_.stop();
+        const bool running = (active || engine_.background()) && authority_.state().available && authority_.state().enabled;
+        const bool notify = running && engine_.background() && engine_.notifications();
+        if (notify && !notificationsRequested_)
+            QDBusConnection::sessionBus().asyncCall(BannerProtocol::startShellService());
+        notificationsRequested_ = notify;
+        engine_.setAllowed(running, active);
+        if (active || running) idle_.stop();
         else idle_.start();
     }
+    bool notificationsRequested_ = false;
     QHash<QString,QSet<QString>> pins_;
     QDBusServiceWatcher clients_;
     ApplicationAvailabilityObserver authority_;

@@ -1899,6 +1899,7 @@ qt_add_executable(hyprshelld-notification-fixture
 target_compile_definitions(hyprshelld-notification-fixture PRIVATE
     HYPRSHELLD_LOCK_NOTIFICATION_EXECUTABLE="fixture"
     HYPRSHELLD_CONFIGD_EXECUTABLE="fixture"
+    HYPRSHELLD_WEATHERD_EXECUTABLE="fixture"
     HYPRSHELLD_BARD_EXECUTABLE="fixture" HYPRSHELLD_EMAILD_EXECUTABLE="fixture")
 target_include_directories(hyprshelld-notification-fixture PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(hyprshelld-notification-fixture PRIVATE Qt6::Core Qt6::DBus PkgConfig::Systemd)
@@ -4751,3 +4752,7 @@ foreach(name IN ITEMS service live)
     target_link_libraries(hyprshelld-weather-${name}-test PRIVATE hyprshelld-weather-core Qt6::Test)
     add_test(NAME weather-${name} COMMAND hyprshelld-weather-${name}-test)
 endforeach()
+
+qt_add_executable(hyprshelld-weather-alerts-test weather_alerts_test.cpp)
+target_link_libraries(hyprshelld-weather-alerts-test PRIVATE hyprshelld-weather-core Qt6::Test)
+add_test(NAME weather-alerts COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}" -- $<TARGET_FILE:hyprshelld-weather-alerts-test>)

@@ -12,7 +12,7 @@ FocusScope {
 
     objectName: "weatherPanel"
     implicitWidth: 384
-    implicitHeight: 356
+    implicitHeight: 356 + (showAlerts ? 42 : 0)
     focus: true
     clip: true
     Keys.onEscapePressed: dismissRequested()
@@ -25,6 +25,9 @@ FocusScope {
     readonly property bool configured: forecast.configured === true
     readonly property var current: configured ? forecast.current : null
     readonly property var today: configured ? forecast.daily?.[0] : null
+    readonly property var alerts: configured && forecast.alerts?.enabled ? forecast.alerts : null
+    readonly property int alertCount: alerts?.items?.length ?? 0
+    readonly property bool showAlerts: alertCount > 0 || (!!alerts?.stale && !alerts?.busy)
     readonly property bool readings: Number.isFinite(current?.temp)
     readonly property string units: forecast.units ?? "metric"
     readonly property string status: {
@@ -99,6 +102,24 @@ FocusScope {
                         root.weather.refresh();
                 }
             }
+        }
+        ShellButton {
+            id: alertsButton
+            objectName: "weatherAlerts"
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            visible: root.showAlerts
+            text: !root.alertCount ? qsTr("Alerts unavailable")
+                : (root.alerts?.stale ? qsTr("Last reported · %1") : qsTr("Alert · %1"))
+                    .arg(root.alerts.items[0].event)
+                    + (root.alertCount > 1 ? qsTr(" +%1").arg(root.alertCount - 1) : "")
+            Accessible.name: text
+            contentItem: Caption {
+                text: alertsButton.text
+                font.weight: Font.DemiBold
+                color: root.alerts?.stale ? ShellTheme.onSurfaceMuted : ShellTheme.warning
+            }
+            onClicked: root.launch(0)
         }
         Item { Layout.fillHeight: true; visible: !root.readings }
         WeatherIcon {

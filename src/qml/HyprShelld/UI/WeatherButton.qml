@@ -14,6 +14,7 @@ AbstractButton {
     readonly property bool vertical: FrameGeometry.vertical(edge)
     readonly property bool stackedReadout: face.column
     readonly property var current: forecast.configured ? forecast.current : null
+    readonly property var alerts: forecast.configured && forecast.alerts?.enabled ? forecast.alerts.items ?? [] : []
     readonly property bool feels: displaySettings.display === "feels"
     readonly property string readout: displaySettings.display === "icon" ? ""
         : WeatherFormat.temperature(feels ? current?.feels : current?.temp, forecast.units, displaySettings.showUnit)
@@ -25,6 +26,9 @@ AbstractButton {
         const place = forecast.place?.label || forecast.place?.name || qsTr("Weather");
         const actual = WeatherFormat.temperature(current?.temp, forecast.units, true);
         const description = [place, actual + " · " + WeatherFormat.condition(current)];
+        if (alerts.length)
+            description.push((forecast.alerts.stale ? qsTr("Last reported · %1") : qsTr("Weather alert · %1"))
+                .arg(alerts[0].event));
         if (feels)
             description.push(qsTr("Feels like %1").arg(WeatherFormat.temperature(current?.feels, forecast.units, true)));
         if (forecast.paused || forecast.stale)
@@ -73,6 +77,20 @@ AbstractButton {
                 anchors.centerIn: parent
                 reading: root.current
                 size: face.iconSize
+                Rectangle {
+                    objectName: "weatherAlertIndicator"
+                    visible: root.alerts.length > 0
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: -1
+                    width: 9
+                    height: width
+                    radius: width / 2
+                    border.width: 1
+                    border.color: ShellTheme.card
+                    color: root.forecast.alerts?.stale ? ShellTheme.onSurfaceMuted : ShellTheme.warning
+                    Accessible.ignored: true
+                }
             }
         }
     }

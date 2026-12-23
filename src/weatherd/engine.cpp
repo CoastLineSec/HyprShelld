@@ -17,6 +17,30 @@ int indexOf(const QVariantList &places, const QString &id)
     return -1;
 }
 
+QVariantMap watches(const QVariantMap &data, const QString &name, const QVariantList &places)
+{
+    QVariantMap saved;
+    const auto choices = data.value(name).toMap();
+    for (const auto &place : places) {
+        const auto id = idOf(place);
+        if (choices.value(id).typeId() == QMetaType::Bool) saved[id] = choices.value(id);
+    }
+    return saved;
+}
+
+QVariantList monitored(const QVariantMap &data, const QString &name)
+{
+    const auto choices = data.value(name).toMap();
+    QVariantList list;
+    for (const auto &item : data.value("places").toList()) {
+        auto place = item.toMap();
+        if (!choices.contains(idOf(item))) continue;
+        place["notify"] = choices.value(idOf(item)).toBool();
+        list.append(place);
+    }
+    return list;
+}
+
 QVariantMap validated(const QVariantMap &data)
 {
     const auto place = canonicalPlace(data.value("place").toMap());
@@ -34,7 +58,8 @@ QVariantMap validated(const QVariantMap &data)
     }
     if (indexOf(places,idOf(place)) < 0) places.append(place);
     if (places.size() > maximumPlaces) return {};
-    return {{"place", place}, {"places", places}, {"provider", provider}, {"units", units},
+    return {{"alertWatches", watches(data,"alertWatches",places)},
+            {"place", place}, {"places", places}, {"provider", provider}, {"units", units},
             {"paused", data.value("paused").toBool()}};
 }
 
@@ -42,16 +67,28 @@ QVariantMap failure(const QString &error) { return {{"ok",false},{"error",error}
 }
 
 Engine::Engine(QString directory, QNetworkAccessManager &network)
-    : directory_(std::move(directory)), network_(network)
+    : directory_(std::move(directory)), network_(network), alerts_(directory_,network)
 {
+    connect(&alerts_,&Alerts::changed,this,&Engine::changed);
     settings_ = validated(readFile(directory_ + "/settings.json", 65536));
     clock_.setInterval(60000);
     connect(&clock_, &QTimer::timeout, this, &Engine::tick);
 }
 
-void Engine::setAllowed(bool enabled)
+bool Engine::background() const
 {
-    if (allowed_ == enabled) return;
+    return !settings_.value("paused").toBool() && !settings_.value("alertWatches").toMap().isEmpty();
+}
+
+bool Engine::notifications() const
+{
+    return settings_.value("alertWatches").toMap().values().contains(true);
+}
+
+void Engine::setAllowed(bool enabled, bool visible)
+{
+    if (allowed_ == enabled && visible_ == visible) return;
+    visible_ = visible;
     allowed_ = enabled;
     if (enabled) clock_.start();
     else clock_.stop();
@@ -74,15 +111,18 @@ void Engine::setPins(const QSet<QString> &pins)
 
 void Engine::reconcile(bool manual)
 {
+    const bool running = allowed_ && !settings_.value("paused").toBool()
+        && conditions_.online && !conditions_.sleeping;
+    alerts_.setWatches(monitored(settings_,"alertWatches"),running);
     const auto selected = idOf(settings_.value("place"));
     const auto places = settings_.value("places").toList();
     const auto provider = settings_.value("provider").toString();
     for (const auto &id : feeds_.keys()) {
-        if (!allowed_ || indexOf(places,id) < 0 || (id != selected && !pins_.contains(id))
+        if (!allowed_ || !visible_ || indexOf(places,id) < 0 || (id != selected && !pins_.contains(id))
             || feeds_[id]->provider() != provider)
             delete feeds_.take(id);
     }
-    if (allowed_) {
+    if (allowed_ && visible_) {
         for (const auto &item : places) {
             const auto id = idOf(item);
             if (id != selected && !pins_.contains(id)) continue;
@@ -122,6 +162,10 @@ QVariantMap Engine::snapshot() const
         state["units"] = QLocale().measurementSystem() == QLocale::ImperialUSSystem ? "imperial" : "metric";
         state["provider"] = "met";
     }
+    state.remove("alertWatches");
+    auto alerts = alerts_.snapshot(selected);
+    alerts["supported"] = Alerts::supports(settings_.value("place").toMap());
+    state["alerts"] = alerts;
     QVariantMap pinned;
     for (const auto &id : pins_) {
         if (!feeds_.contains(id)) continue;
@@ -130,6 +174,12 @@ QVariantMap Engine::snapshot() const
         card["hourly"] = card.value("hourly").toList().mid(0,24);
         card["busy"] = summary.value("busy");
         card["error"] = summary.value("error");
+        auto warning = alerts_.snapshot(id);
+        QVariantList items;
+        for (const auto &value : warning.value("items").toList().mid(0,32))
+            items.append(QVariantMap{{"event",value.toMap().value("event").toString().left(160)}});
+        warning["items"] = items;
+        card["alerts"] = warning;
         pinned[id] = card;
     }
     state["pinned"] = pinned;
@@ -162,6 +212,16 @@ QVariantMap Engine::request(const QVariantMap &op)
         prefs = validated(prefs);
         if (prefs.isEmpty()) return failure(tr("Choose a valid city and forecast source."));
         manual = selected != idOf(place) || prefs.value("provider") != settings_.value("provider");
+    } else if (action == "alerts" && index >= 0
+               && op.value("enabled").typeId() == QMetaType::Bool
+               && op.value("notify").typeId() == QMetaType::Bool) {
+        auto choices = prefs.value("alertWatches").toMap();
+        if (op.value("enabled").toBool()) {
+            if (!Alerts::supports(places.at(index).toMap()))
+                return failure(tr("U.S. alerts are unavailable here."));
+            choices[id] = op.value("notify");
+        } else choices.remove(id);
+        prefs["alertWatches"] = choices;
     } else if (action == "pause" && !settings_.isEmpty() && op.value("paused").typeId() == QMetaType::Bool) {
         prefs["paused"] = op.value("paused");
     } else if (action == "select" && index >= 0) {
@@ -172,6 +232,7 @@ QVariantMap Engine::request(const QVariantMap &op)
         if (places.isEmpty()) prefs.clear();
         else {
             prefs["places"] = places;
+            prefs["alertWatches"] = watches(prefs,"alertWatches",places);
             if (id == selected) prefs["place"] = places.first();
         }
     } else if (action == "move" && index >= 0) {

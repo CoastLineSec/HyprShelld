@@ -28,7 +28,7 @@ QVariantMap invoke(const QVariantMap &op)
     auto call = QDBusMessage::createMethodCall(owner,Weather::busPath,Weather::busName,"Request");
     call << Weather::encode(op);
     const QDBusReply<QByteArray> reply = bus.call(call,QDBus::Block,7000);
-    if (!reply.isValid() || reply.value().size() > 1024*1024) return {};
+    if (!reply.isValid() || reply.value().size() > 3*1024*1024) return {};
     return QJsonDocument::fromJson(reply.value()).object().toVariantMap();
 }
 }
@@ -136,6 +136,11 @@ void WeatherClient::configure(const QVariantMap &place,const QString &provider,c
 }
 void WeatherClient::removePlace(const QString &id) { send({{"action","remove"},{"id",id}}); }
 void WeatherClient::movePlace(const QString &id,int offset) { send({{"action","move"},{"id",id},{"offset",offset}}); }
+void WeatherClient::watchAlerts(bool enabled,bool notify)
+{
+    send({{"action","alerts"},{"id",state_.value("place").toMap().value("id")},
+          {"enabled",enabled},{"notify",notify}});
+}
 void WeatherClient::clearCache() { send({{"action","clearCache"}}); }
 void WeatherClient::selectPlace(const QString &id) { send({{"action","select"},{"id",id}}); }
 void WeatherClient::pin(const QString &id)

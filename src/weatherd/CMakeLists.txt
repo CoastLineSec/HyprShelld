@@ -1,8 +1,12 @@
 qt_add_library(hyprshelld-weather-core STATIC forecast.h forecast.cpp places.cpp places.h engine.cpp engine.h feed.h feed.cpp storage.h storage.cpp
-    astronomy.cpp astronomy.h ../configd/appearance_schedule.cpp)
+    alerts.cpp alerts.h astronomy.cpp astronomy.h ../configd/appearance_schedule.cpp)
 set_target_properties(hyprshelld-weather-core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(hyprshelld-weather-core PUBLIC "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(hyprshelld-weather-core PUBLIC Qt6::Core Qt6::Network hyprshelld-time-zones hyprshelld-sync-conditions)
+
+target_link_libraries(hyprshelld-weather-core PUBLIC hyprshelld-application-gate)
+target_compile_definitions(hyprshelld-weather-core PRIVATE
+    WEATHER_NOTIFICATIOND_EXECUTABLE="${CMAKE_INSTALL_FULL_LIBEXECDIR}/hyprshelld/hyprshelld-notificationd")
 
 qt_add_executable(hyprshelld-weatherd main.cpp)
 target_compile_definitions(hyprshelld-weatherd PRIVATE

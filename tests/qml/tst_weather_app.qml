@@ -53,6 +53,11 @@ TestCase {
                 property int clearances: 0
                 property int lookups: 0
                 property var writes: []
+                property var watches: []
+                function watchAlerts(enabled, notify) {
+                    watches.push({enabled, notify});
+                    state = Object.assign({}, state, {alerts: Object.assign({}, state.alerts, {enabled, notify})});
+                }
                 signal configurationFinished(bool ok)
                 signal located(var place, string error)
                 function locate() { ++lookups; }
@@ -120,6 +125,61 @@ TestCase {
         compare(win.app.selected, -1);
         mouseClick(item(win, "Source"));
         compare(win.service.credits, 1);
+    }
+
+    function test_watchAndReadAlerts() {
+        const win = open({width: 380, height: 390});
+        item(win, "Pages").select(2);
+        const watch = item(win, "Watch");
+        verify(!watch.visible);
+        win.service.state = Object.assign({}, forecast(), {alerts: {supported: true, enabled: false}});
+        verify(watch.visible);
+        verify(!watch.checked);
+        compare(win.service.watches.length, 0);
+        watch.click();
+        compare(win.service.watches[0], {enabled: true, notify: false});
+        const notify = item(win, "AlertNotifications");
+        verify(notify.visible);
+        notify.click();
+        compare(win.service.watches[1], {enabled: true, notify: true});
+        const status = item(win, "AlertStatus");
+        verify(status.text.includes("unavailable"));
+        win.service.state = Object.assign({}, forecast(), {alerts: {supported: true, enabled: true, updated: 1783879200, items: []}});
+        verify(status.text.includes("No active"));
+        win.service.state = Object.assign({}, forecast(), {alerts: {supported: true, enabled: true, updated: 1783879200, items: [], stale: true}});
+        verify(status.text.includes("unavailable"));
+        item(win, "Pages").select(0);
+        const notice = {id: "nws-1", event: "Test warning", severity: "Severe", sender: "NWS",
+            onset: 1783899200, sent: 1783879100, expires: 1783880200, ends: 1783899800,
+            headline: "Synthetic alert", area: "Test area", instruction: "Test only\nKeep this text unchanged.",
+            description: "<img src='unsafe'>\n" + "Sample ".repeat(600),
+            link: "https://api.weather.gov/alerts/urn:oid:nws-1"};
+        win.service.state = Object.assign({}, forecast(), {alerts: {supported: true, enabled: true, updated: 1783879200, items: [notice]}});
+        const banner = item(win, "AlertBanner");
+        verify(banner.visible);
+        verify(banner.text.includes(notice.event));
+        banner.click();
+        const read = item(win, "ReadAlert0");
+        read.forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Space);
+        const details = item(win, "AlertDescription0");
+        verify(details.visible);
+        compare(details.textFormat, Text.PlainText);
+        compare(details.text, notice.description);
+        compare(item(win, "AlertInstructions0").text, notice.instruction);
+        waitForRendering(win.app);
+        verify(details.height > win.height);
+        verify(details.mapToItem(win.app, details.width, 0).x <= win.width);
+        keyClick(Qt.Key_Tab);
+        tryCompare(item(win, "AlertLink0"), "activeFocus", true);
+        const page = item(win, "Alerts");
+        verify(item(win, "AlertLink0").visible);
+        for (const link of ["http://api.weather.gov/a", "https://api.weather.gov@elsewhere.org/a",
+                            "https://api.weather.gov.test/a", "file:///tmp/test", "https://api.weather.gov/ a"])
+            verify(!page.officialUrl(link));
+        item(win, "Watch").click();
+        compare(win.service.watches[2], {enabled: false, notify: false});
+        verify(!item(win, "AlertNotifications").visible);
     }
 
     function test_forecastAndGraph() {

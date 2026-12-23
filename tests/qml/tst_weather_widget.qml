@@ -199,6 +199,24 @@ TestCase {
         compare(findChild(win.panel, "weatherPlace").text, "Oslo");
     }
 
+    function test_alerts() {
+        const win = createTemporaryObject(fixture, null);
+        const indicator = findChild(win.button, "weatherAlertIndicator");
+        const badge = findChild(win.panel, "weatherAlerts");
+        const active = {enabled: true, items: [{event: "<b>Flash Flood Warning</b>"}, {event: "Watch"}]};
+        win.client.state = Object.assign(forecast(), {alerts: active});
+        verify(indicator.visible && badge.visible);
+        verify(badge.text.includes("+1") && win.button.summary.includes("Flash Flood Warning"));
+        compare(badge.contentItem.textFormat, Text.PlainText);
+        badge.click();
+        compare(win.client.launch, 0);
+        win.client.state = Object.assign(forecast(), {alerts: {enabled: true, stale: true, items: []}});
+        verify(!indicator.visible && badge.visible);
+        compare(badge.text, "Alerts unavailable");
+        win.client.state = {};
+        verify(!indicator.visible && !badge.visible && !win.button.summary.includes("Flash Flood"));
+    }
+
     function test_hourly() {
         const win = createTemporaryObject(fixture, null);
         const panel = win.panel;

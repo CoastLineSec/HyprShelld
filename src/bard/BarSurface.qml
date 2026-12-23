@@ -106,9 +106,10 @@ PanelWindow { // qmllint disable uncreatable-type
     property int keepAwakePanelHeight: 356
     property int nightLightPanelHeight: 288
     property int monitorPanelHeight: 310
+    property int weatherPanelHeight: 356
     property int powerPanelHeight: 300
     readonly property int panelHeight: popoutKind === BarWidgetPopout.Calendar ? FrameGeometry.calendarPanelHeight
-        : popoutKind === BarWidgetPopout.Weather ? 356
+        : popoutKind === BarWidgetPopout.Weather ? weatherPanelHeight
         : popoutKind === BarWidgetPopout.ScratchPad ? 320
         : popoutKind === BarWidgetPopout.ActiveWindow ? 274
         : popoutKind === BarWidgetPopout.Bluetooth ? bluetoothPanelHeight
@@ -216,6 +217,12 @@ PanelWindow { // qmllint disable uncreatable-type
     Component {
         id: weatherContent
         WeatherPanel {
+            id: panel
+            Binding {
+                target: root
+                property: "weatherPanelHeight"
+                value: Math.ceil(panel.implicitHeight)
+            }
             readonly property WeatherButton button: root.popoutTrigger as WeatherButton
             pinnedPlace: button?.placeId ?? ""
             weather: WeatherClient

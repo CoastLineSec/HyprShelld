@@ -323,7 +323,8 @@ quint32 NotificationService::Notify(const QString &app_name, quint32 replaces_id
         return 0;
     }
     if (shellOnly_
-        && !isSessionBusPeer(bus_, sender, "hyprshelld-emaild.service", HYPRSHELLD_EMAILD_EXECUTABLE)) {
+        && !isSessionBusPeer(bus_, sender, "hyprshelld-emaild.service", HYPRSHELLD_EMAILD_EXECUTABLE)
+        && !isSessionBusPeer(bus_, sender, "hyprshelld-weatherd.service", HYPRSHELLD_WEATHERD_EXECUTABLE)) {
         sendErrorReply(QDBusError::AccessDenied, QStringLiteral("Untrusted notification sender."));
         return 0;
     }

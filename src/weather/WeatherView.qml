@@ -31,6 +31,8 @@ Item {
     readonly property var reading: picked ?? snapshot.current ?? ({})
     readonly property var day: days.find(row => row.date === reading.date) ?? ({})
     readonly property bool detailed: page === 1 && days.length > 0
+    readonly property var alerts: snapshot.alerts ?? ({})
+    readonly property var warnings: alerts.enabled ? alerts.items ?? [] : []
     readonly property bool hasForecast: Number.isFinite(reading.temp)
     readonly property string provider: WeatherFormat.source(snapshot.provider)
     readonly property string notice: {
@@ -171,10 +173,11 @@ Item {
 
         ShellChoice {
             objectName: "weatherPages"
-            visible: view.days.length > 0
+            visible: view.snapshot.configured === true
             Layout.fillWidth: true
             Layout.minimumWidth: 0
-            model: [qsTr("Overview"), qsTr("Forecast")]
+            model: [qsTr("Overview"), qsTr("Forecast"),
+                view.warnings.length ? qsTr("Alerts (%1)").arg(view.warnings.length) : qsTr("Alerts")]
             currentIndex: view.page
             Accessible.name: qsTr("Weather view")
             onActivated: index => { view.page = index; }
@@ -197,16 +200,41 @@ Item {
                     objectName: "weatherNotice"
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    visible: text.length > 0
+                    visible: view.page < 2 && text.length > 0
                     text: view.notice
                     textFormat: Text.PlainText
                     color: view.weather.error ? ShellTheme.error : ShellTheme.onSurface
                     wrapMode: Text.Wrap
                 }
+                ShellItemDelegate {
+                    id: banner
+                    objectName: "weatherAlertBanner"
+                    visible: view.page < 2 && view.alerts.enabled === true
+                        && (view.warnings.length > 0 || view.alerts.stale === true || !!view.alerts.error)
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    selectedOption: true
+                    text: {
+                        const entries = view.warnings;
+                        if (!entries.length)
+                            return view.alerts.busy ? qsTr("Checking for alerts…") : qsTr("Alerts unavailable.");
+                        const prefix = view.alerts.stale || view.alerts.error ? qsTr("Saved alerts") : qsTr("Weather alerts");
+                        return qsTr("%1 (%2)  ·  %3").arg(prefix).arg(entries.length).arg(entries[0].event);
+                    }
+                    Accessible.name: text
+                    contentItem: Label {
+                        text: banner.text
+                        textFormat: Text.PlainText
+                        color: ShellTheme.onSurface
+                        font.weight: Font.DemiBold
+                        wrapMode: Text.Wrap
+                    }
+                    onClicked: view.page = 2
+                }
                 Conditions {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    visible: !view.detailed && view.hasForecast
+                    visible: view.page === 0 && view.hasForecast
                     reading: view.reading
                     day: view.day
                     units: view.units
@@ -216,7 +244,7 @@ Item {
                 HourlyStrip {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    visible: !view.detailed && view.hours.length > 0
+                    visible: view.page === 0 && view.hours.length > 0
                     rows: view.hours
                     units: view.units
                     selected: view.selected
@@ -236,9 +264,16 @@ Item {
                         onPicked: time => view.requestedHour = time
                     }
                 }
+                Loader {
+                    active: view.page === 2
+                    visible: active
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    sourceComponent: WeatherAlerts { weather: view.weather }
+                }
                 RowLayout {
                     Layout.fillWidth: true
-                    visible: view.snapshot.configured === true
+                    visible: view.page < 2 && view.snapshot.configured === true
                     Label {
                         objectName: "weatherUpdated"
                         Layout.fillWidth: true

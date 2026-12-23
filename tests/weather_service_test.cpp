@@ -303,6 +303,34 @@ private slots:
         QVERIFY(!state(restarted).value("configured").toBool());
     }
 
+    void monitoringIsExplicitAndCanRunWithoutAWindow()
+    {
+        QTemporaryDir dir;
+        Network network;
+        {
+            Engine engine(dir.path(), network);
+            engine.setAllowed(true);
+            engine.request(configure());
+            QVERIFY(!engine.background());
+            QVERIFY(!engine.notifications());
+            engine.request({{"action","alerts"},{"enabled",true},{"notify",false}});
+            QVERIFY(engine.background());
+            QVERIFY(!engine.notifications());
+        }
+        Engine engine(dir.path(),network);
+        QVERIFY(engine.background());
+        network.requests.clear();
+        engine.setConditions(online);
+        engine.setAllowed(true,false);
+        QCOMPARE(network.requests.size(),1);
+        QCOMPARE(network.requests.first()->url().host(),"api.weather.gov");
+        engine.request({{"action","pause"},{"paused",true}});
+        QVERIFY(network.requests.first()->aborted);
+        QVERIFY(!engine.background());
+        engine.request(forget);
+        QVERIFY(!engine.background());
+    }
+
     void privateCacheAndRefreshCadence()
     {
         QTemporaryDir dir;
