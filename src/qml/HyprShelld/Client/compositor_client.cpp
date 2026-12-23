@@ -268,6 +268,7 @@ const QString clientErrorPrefix = QStringLiteral(
         {QStringLiteral("drag"), options.drag},
         {QStringLiteral("allowInputCapture"), options.allowInputCapture},
     };
+    if (options.mouse) result.insert(QStringLiteral("mouse"), true);
     if (options.device) {
         result.insert(
             QStringLiteral("device"),
@@ -1254,6 +1255,37 @@ void CompositorClient::saveAppearance(
         },
         false
     );
+}
+
+void CompositorClient::removeRetainedOverride(const QString &id, const QString &revision)
+{
+    const auto group = OptionGroup::AllOptions;
+    auto candidate = snapshotObject_;
+    auto retained = candidate.value(QStringLiteral("retainedOverrides")).toObject();
+    if (busy() || !writable() || !optionGroupAvailable(group) || !optionCatalog_ || !actionCatalog_
+        || revision != revisionToken() || !retained.contains(id)) {
+        setOperationError(group, clientErrorPrefix + QStringLiteral("Unavailable"),
+            QStringLiteral("Refresh the saved settings before removing an inactive value."));
+        return;
+    }
+    retained.remove(id);
+    if (retained.isEmpty())
+        candidate.remove(QStringLiteral("retainedOverrides"));
+    else
+        candidate.insert(QStringLiteral("retainedOverrides"), retained);
+    auto bytes = Hyprland::JsonSupport::canonicalJson(candidate) + '\n';
+    const auto parsed = Hyprland::parseDesiredState(bytes, optionCatalog_->catalog(), actionCatalog_->catalog());
+    if (!parsed || parsed.value->readOnly) {
+        setOperationError(group, clientErrorPrefix + QStringLiteral("InvalidInput"),
+            QStringLiteral("The saved profile could not be verified."));
+        return;
+    }
+    clearError();
+    clearOperationError(group);
+    setBusy(true);
+    setBusyOperation(optionGroupSaveOperation(group));
+    sendSnapshotReplace({.group = group, .candidate = bytes, .expectedRevision = revision_,
+                         .catalogDigest = catalogDigest_, .actionCatalogDigest = actionCatalogDigest_}, false);
 }
 
 void CompositorClient::saveOptions(const QVariantMap &values)

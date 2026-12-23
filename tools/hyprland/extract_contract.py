@@ -10766,12 +10766,10 @@ def normalized_default(option: RawOption) -> Any:
 
 
 def _extract_member(expression: str, member: str) -> str | None:
-    marker = f".{member} ="
-    start = expression.find(marker)
-    if start < 0:
+    marker = re.search(rf"\.{re.escape(member)}\s*=", expression)
+    if not marker:
         return None
-    start += len(marker)
-    tail = expression[start:].lstrip()
+    tail = expression[marker.end():].lstrip()
     stack: list[str] = []
     quote: str | None = None
     escaped = False
@@ -10816,7 +10814,10 @@ def source_constraints(option: RawOption) -> dict[str, Any]:
         if not match:
             raise ValueError(f"unsupported OptionMap expression: {map_expression}")
         choices: list[dict[str, Any]] = []
-        for entry in _split_top_level(match.group(1)):
+        entries = _split_top_level(match.group(1))
+        if len(entries) > 1 and not entries[-1]:  # C++ permits a trailing comma.
+            entries.pop()
+        for entry in entries:
             entry_match = re.fullmatch(r"\{\s*(\"(?:\\.|[^\"])*\")\s*,\s*(.+)\}", entry, re.DOTALL)
             if not entry_match:
                 raise ValueError(f"unsupported OptionMap entry: {entry}")

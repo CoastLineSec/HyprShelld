@@ -165,6 +165,7 @@ struct BindingOptions final {
     bool click = false;
     bool drag = false;
     bool allowInputCapture = false;
+    bool mouse = false;
     std::optional<BindingDeviceFilter> device;
 
     friend bool operator==(const BindingOptions &, const BindingOptions &)
@@ -279,6 +280,7 @@ struct PermissionConfiguration final {
 
 enum class EnvironmentScope {
     Hyprland,
+    HyprlandDbus,
     Uwsm,
 };
 
@@ -301,6 +303,7 @@ struct DesiredState final {
     QString catalogDigest;
     QString actionCatalogDigest;
     QMap<QString, QJsonValue> overrides;
+    QJsonObject retainedOverrides;
     QVector<MonitorConfiguration> monitors;
     QVector<DeviceConfiguration> devices;
     QVector<AnimationCurve> curves;
@@ -336,6 +339,8 @@ struct DesiredStateV2 final {
     const QStringList &modifiers,
     const QString &key
 );
+
+[[nodiscard]] bool validScrollPoints(const QString &value);
 
 [[nodiscard]] ValidationResult<QVector<DeviceConfiguration>>
 parseDesiredInputDevices(const QJsonObject &snapshot);

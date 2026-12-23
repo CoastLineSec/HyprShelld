@@ -539,7 +539,13 @@ void normalizeWorkspaceCssGap(QJsonObject &object, const QString &field)
     case Hyprland::InvocationKind::None:
         break;
     case Hyprland::InvocationKind::Table:
-        function.append(luaObject(record.arguments));
+        if (catalog.reviewedVersion.minor == 57 && record.action == QStringLiteral("group.lock")) {
+            auto global = record.arguments;
+            global.insert(QStringLiteral("all"), true);
+            function.append(luaObject(global));
+        } else {
+            function.append(luaObject(record.arguments));
+        }
         break;
     case Hyprland::InvocationKind::Scalar:
         function.append(luaValue(
@@ -582,6 +588,7 @@ void normalizeWorkspaceCssGap(QJsonObject &object, const QString &field)
         std::pair{QStringLiteral("click"), record.options.click},
         std::pair{QStringLiteral("drag"), record.options.drag},
         std::pair{QStringLiteral("allow_input_capture"), record.options.allowInputCapture},
+        std::pair{QStringLiteral("mouse"), record.options.mouse},
     };
     for (const auto &[name, enabled] : pairs) {
         if (enabled) {
@@ -639,6 +646,15 @@ void normalizeWorkspaceCssGap(QJsonObject &object, const QString &field)
     }
     if (action.isEmpty()) {
         return {};
+    }
+    // Hyprland recommends dispatching display sleep and idle changes after
+    // the triggering input event has finished.
+    if (catalog.reviewedVersion.minor == 57
+        && record.actionType == Hyprland::BindingActionType::Dispatcher
+        && (record.action == QStringLiteral("dpms")
+            || record.action == QStringLiteral("force_idle"))) {
+        action = QByteArrayLiteral("function() hl.timer(function() hl.dispatch(")
+            + action + QByteArrayLiteral(") end, {timeout = 500, type = \"oneshot\"}) end");
     }
     return QByteArrayLiteral("hl.bind(") + luaString(bindingChord(record))
         + QByteArrayLiteral(", ") + action + QByteArrayLiteral(", ")
@@ -768,6 +784,13 @@ struct SemanticLuaPayload final {
         const auto modulePath = moduleForCatalogModule(option->module);
         auto root = scalarConfig.value(modulePath);
         auto value = iterator.value();
+        // Lua compares doubles against native float bounds before narrowing.
+        // Match an exact endpoint without rounding unrelated user input.
+        if (option->type == Hyprland::OptionType::Number
+            && ((option->constraints.minimum && *option->constraints.minimum == value)
+                || (option->constraints.maximum && *option->constraints.maximum == value))) {
+            value = static_cast<double>(static_cast<float>(value.toDouble()));
+        }
         // Only the authenticated CssGap type uses Hyprland's named-field
         // binding; vectors and other array-backed values stay positional.
         if (option->type == Hyprland::OptionType::CssGap) {
@@ -805,7 +828,9 @@ struct SemanticLuaPayload final {
         }
         appendStatement(environment, QByteArrayLiteral("hl.env(")
             + luaString(record.name) + QByteArrayLiteral(", ")
-            + luaString(record.value) + QByteArrayLiteral(")"));
+            + luaString(record.value)
+            + (record.scope == Hyprland::EnvironmentScope::HyprlandDbus
+                   ? QByteArrayLiteral(", true)") : QByteArrayLiteral(")")));
     }
     if (!state.environment.isEmpty()) includeSurfaceRequirement(required, catalog, QStringLiteral("environment"));
 
@@ -870,9 +895,9 @@ struct SemanticLuaPayload final {
     );
     appendStatement(
         animations,
-        QByteArrayLiteral(
-            "hl.curve(\"default\", { dampening = 25, mass = 1, stiffness = 250, type = \"spring\" })"
-        )
+        catalog.hyprland.minor == 57
+            ? QByteArrayLiteral("hl.curve(\"default\", { damping = 25, mass = 1, stiffness = 250, type = \"spring\" })")
+            : QByteArrayLiteral("hl.curve(\"default\", { dampening = 25, mass = 1, stiffness = 250, type = \"spring\" })")
     );
     appendStatement(
         animations,
@@ -895,7 +920,9 @@ struct SemanticLuaPayload final {
             const auto &spring = std::get<Hyprland::SpringCurveParameters>(record.parameters);
             object.insert(QStringLiteral("type"), QStringLiteral("spring"));
             object.insert(QStringLiteral("stiffness"), spring.stiffness);
-            object.insert(QStringLiteral("dampening"), spring.dampening);
+            object.insert(catalog.hyprland.minor == 57
+                              ? QStringLiteral("damping") : QStringLiteral("dampening"),
+                          spring.dampening);
             object.insert(QStringLiteral("mass"), spring.mass);
             springCurves.insert(record.name, true);
         }

@@ -2266,7 +2266,8 @@ const std::array advancedExpectedOptions{
     }
     visiting.remove(option.id);
 
-    if (!Hyprland::validateOptionValue(option, value).isEmpty()) {
+    if (overrides.contains(option.id)
+        && !Hyprland::validateOptionValue(option, value).isEmpty()) {
         error = QStringLiteral("The compositor option value %1 is invalid")
                     .arg(option.id);
         return std::nullopt;
@@ -2315,8 +2316,12 @@ template<std::size_t Size>
         const auto *option = Hyprland::findOption(
             catalog, QString::fromLatin1(expected.id)
         );
-        if (option == nullptr || !hasExactContract(*option, expected)
-            || constraintsObject(*option) != expected.constraints) {
+        // The release-specific contract is byte-pinned by parseCatalog.
+        // Confirm that the guided editor still has every required field.
+        const bool currentRelease = catalog.digest == QLatin1String(Hyprland::catalog057Digest);
+        if (option == nullptr || !option->writable
+            || (!currentRelease && (!hasExactContract(*option, expected)
+                || constraintsObject(*option) != expected.constraints))) {
             metadata.clear();
             error = unsupportedError;
             return false;
@@ -2387,7 +2392,8 @@ template<std::size_t Size>
         const auto value = overrides.contains(id)
             ? overrides.value(id)
             : option->defaultValue;
-        if (!Hyprland::validateOptionValue(*option, value).isEmpty()) {
+        if (overrides.contains(id)
+            && !Hyprland::validateOptionValue(*option, value).isEmpty()) {
             error = invalidValueError;
             return std::nullopt;
         }

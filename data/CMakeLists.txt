@@ -213,6 +213,8 @@ install(
 
 install(
     FILES
+        "${CMAKE_CURRENT_SOURCE_DIR}/hyprland/config-catalog-057.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/hyprland/action-catalog-057.json"
         "${CMAKE_CURRENT_SOURCE_DIR}/hyprland/action-catalog-v1.json"
         "${CMAKE_CURRENT_SOURCE_DIR}/hyprland/action-catalog-v2.json"
         "${CMAKE_CURRENT_SOURCE_DIR}/hyprland/config-catalog-v1.json"
@@ -448,3 +450,8 @@ configure_file(
     @ONLY
 )
 install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/remove_obsolete_artifacts.cmake")
+
+install(
+    FILES "${PROJECT_SOURCE_DIR}/interfaces/hyprland/057/config.schema.json"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/schemas/hyprland/057"
+)

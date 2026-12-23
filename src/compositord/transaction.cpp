@@ -6,6 +6,7 @@
 #include "hyprland/json_support.h"
 
 #include <QCryptographicHash>
+#include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSet>
@@ -125,7 +126,28 @@ compatibleHyprlandObject(const Hyprland::Catalog &catalog) {
   return result;
 }
 
+// Decode the old snapshot against its original, independently pinned
+// schemas. Never reinterpret unverified bytes using the newer definitions.
+struct PreviousRelease {
+  Hyprland::ValidationResult<Hyprland::Catalog> catalog;
+  Hyprland::ValidationResult<Hyprland::ActionCatalog> actions;
+};
+
+const PreviousRelease &previousRelease() {
+  const auto read = [](const QString &name) {
+    QFile file(QStringLiteral(":/hyprshelld/previous/") + name);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+  };
+  static const PreviousRelease release{
+      Hyprland::parseCatalog(read(QStringLiteral("data/hyprland/config-catalog-v1.json"))),
+      Hyprland::parseActionCatalog(
+          read(QStringLiteral("data/hyprland/action-catalog-v1.json")),
+          read(QStringLiteral("interfaces/hyprland/v1/config.schema.json")))};
+  return release;
+}
+
 struct CompatibleDesiredState final {
+  bool previousRelease = false;
   DesiredState state;
   bool preSharedSpacingAuthority = false;
   bool preDeviceQuarantineAuthority = false;
@@ -157,6 +179,17 @@ parseCompatibleDesiredState(
   const auto storedActionCatalogDigest = object.value->value(
       QStringLiteral("actionCatalogDigest")
   ).toString();
+  if (catalog.digest == QLatin1String(Hyprland::catalog057Digest)
+      && storedCatalogDigest != catalog.digest) {
+    const auto &prior = previousRelease();
+    if (!prior.catalog || !prior.actions)
+      return std::nullopt;
+    auto parsed = parseCompatibleDesiredState(bytes, *prior.catalog.value, *prior.actions.value);
+    if (!parsed || parsed->state.readOnly)
+      return std::nullopt;
+    parsed->previousRelease = true;
+    return parsed;
+  }
   const auto preDeviceQuarantineAuthority =
       acceptsBindingsQuarantineAuthority(catalog)
       && storedCatalogDigest
@@ -229,12 +262,29 @@ parseCompatibleDesiredState(
     const Hyprland::Catalog &catalog,
     const Hyprland::ActionCatalog &actions
 ) {
-  if (!stored.preSharedSpacingAuthority
+  if (!stored.previousRelease && !stored.preSharedSpacingAuthority
       && !stored.preDeviceQuarantineAuthority
       && !stored.preBindingsQuarantineAuthority) {
     return stored.state;
   }
   auto current = stored.state;
+  if (stored.previousRelease) {
+    current.targetHyprland = Hyprland::toString(catalog.hyprland.reviewedVersion);
+    current.compatibility = Hyprland::CompatibilityDecision::Exact;
+    for (auto it = current.overrides.begin(); it != current.overrides.end();) {
+      const auto *option = Hyprland::findOption(catalog, it.key());
+      if (option && option->type == Hyprland::OptionType::Enumeration
+          && it.value().isBool())
+        it.value() = it.value().toBool() ? 1 : 0;
+      if (!option || !option->writable
+          || !Hyprland::validateOptionValue(*option, it.value()).isEmpty()) {
+        current.retainedOverrides.insert(it.key(), it.value());
+        it = current.overrides.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  }
   current.catalogDigest = Hyprland::catalogDigest(catalog);
   current.actionCatalogDigest = Hyprland::actionCatalogDigest(actions);
   const auto bytes = Hyprland::serializeDesiredState(current);
@@ -763,6 +813,22 @@ struct ConfigurationTransaction::Impl final {
     }
     const auto &generation = *verified.generation;
     const auto candidateCatalogDigest = record.candidate.catalogDigest;
+    if (catalog.digest == QLatin1String(Hyprland::catalog057Digest)
+        && candidateCatalogDigest != catalog.digest) {
+      const auto &prior = previousRelease();
+      if (!prior.catalog || !prior.actions) {
+        error = QStringLiteral("The previous Hyprland contract is unavailable");
+        return false;
+      }
+      return checkManifest(record, generation, *prior.catalog.value, *prior.actions.value, error);
+    }
+    return checkManifest(record, generation, catalog, actions, error);
+  }
+
+  static bool checkManifest(const PendingRecord &record, const auto &generation,
+                            const Hyprland::Catalog &catalog,
+                            const Hyprland::ActionCatalog &actions, QString &error) {
+    const auto candidateCatalogDigest = record.candidate.catalogDigest;
     const auto catalogAuthorityCompatible =
         candidateCatalogDigest == Hyprland::catalogDigest(catalog)
         || (acceptsBindingsQuarantineAuthority(catalog)
@@ -1004,7 +1070,8 @@ struct ConfigurationTransaction::Impl final {
         return false;
       }
       desired = Hyprland::defaultDesiredState(catalog, actions);
-      if (actions.digest == QLatin1String(Hyprland::reviewedActionCatalogDigest))
+      if (actions.digest == QLatin1String(Hyprland::reviewedActionCatalogDigest)
+          || actions.digest == QLatin1String(Hyprland::actionCatalog057Digest))
         desired.bindings = Hyprland::initialKeyBindings();
       desiredBytes = Hyprland::serializeDesiredState(desired);
       const auto written = store.write(StoreFile::Desired, desiredBytes);
@@ -1047,7 +1114,7 @@ struct ConfigurationTransaction::Impl final {
     desired = *currentDesired;
     desiredBytes = Hyprland::serializeDesiredState(desired);
     const auto migrateDesiredAuthority =
-        parsedDesired->preSharedSpacingAuthority
+        parsedDesired->previousRelease || parsedDesired->preSharedSpacingAuthority
         || parsedDesired->preDeviceQuarantineAuthority
         || parsedDesired->preBindingsQuarantineAuthority;
     if (!migrateDesiredAuthority && desiredBytes != desiredRead.bytes) {

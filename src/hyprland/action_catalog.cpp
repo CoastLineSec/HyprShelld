@@ -49,6 +49,24 @@ struct ActionCatalogContract final {
     return contract;
 }
 
+[[nodiscard]] const ActionCatalogContract &release057Contract()
+{
+    static const ActionCatalogContract contract{
+        .contractVersion = currentActionCatalogContractVersion,
+        .reviewedVersion = "0.57.2",
+        .reviewedTag = "v0.57.2",
+        .reviewedCommit = commit057,
+        .requiresPatchRange = true,
+        .minimumPatch = 2,
+        .maximumPatch = 2,
+        .requiresSourceManifestDigest = false,
+        .sourceManifestDigest = nullptr,
+        .dispatcherSourceSha256 = "ffdc65811469685d0520cfcb70c2c4a4991c9b3625bfa9007da32893c18a16d3",
+        .integrityDigest = actionCatalog057Digest,
+    };
+    return contract;
+}
+
 [[nodiscard]] const ActionCatalogContract &dormantActionCatalogContractV2()
 {
     static const ActionCatalogContract contract{
@@ -690,7 +708,8 @@ private:
     const QUrl url(text, QUrl::StrictMode);
     return url.isValid() && url.scheme() == QStringLiteral("https")
         && url.host() == QStringLiteral("wiki.hypr.land")
-        && url.path().startsWith(QStringLiteral("/0.56.0/"))
+        && (url.path().startsWith(QStringLiteral("/0.56.0/"))
+            || url.path().startsWith(QStringLiteral("/0.57.0/")))
         && url.userInfo().isEmpty();
 }
 
@@ -1294,7 +1313,7 @@ void validateContract(
 parseActionCatalogContract(
     const QByteArrayView actionCatalogBytes,
     const QByteArrayView configSchemaBytes,
-    const ActionCatalogContract &contract
+    const ActionCatalogContract &requested
 )
 {
     ValidationResult<ActionCatalog> result;
@@ -1313,6 +1332,10 @@ parseActionCatalogContract(
         return result;
     }
     const auto &root = *actionParsed.value;
+    const bool release057 = requested.contractVersion == 1
+        && root.value(QStringLiteral("hyprland")).toObject()
+               .value(QStringLiteral("reviewedVersion")) == QStringLiteral("0.57.2");
+    const auto &contract = release057 ? release057Contract() : requested;
     const auto &schemaRoot = *schemaParsed.value;
     QSet<QString> rootFields{
         QStringLiteral("contractVersion"), QStringLiteral("hyprland"),
@@ -1458,7 +1481,7 @@ parseActionCatalogContract(
     parseList(QStringLiteral("gestureActions"), ActionKind::Gesture, catalog.gestureActions, 10);
 
     const auto excluded = readArray(root, QStringLiteral("excluded"), QStringLiteral("$"), result.errors);
-    if (excluded.size() != 9) addError(result.errors, QStringLiteral("$.excluded"), QStringLiteral("action-catalog.collection-limit"), QStringLiteral("The closed authority must document exactly nine exclusions."));
+    if (excluded.size() != (release057 ? 8 : 9)) addError(result.errors, QStringLiteral("$.excluded"), QStringLiteral("action-catalog.collection-limit"), QStringLiteral("The exclusion count must match the reviewed release."));
     QSet<QString> exclusionKeys;
     for (qsizetype index = 0; index < excluded.size() && index < maximumExcludedActions; ++index) {
         const auto path = QStringLiteral("$.excluded[") + QString::number(index) + QLatin1Char(']');
@@ -1504,6 +1527,7 @@ parseActionCatalogContract(
             + QLatin1String(expected.id)
         );
     }
+    if (release057) pinnedExclusionKeys.remove(QStringLiteral("bindingOption:mouse"));
     if (exclusionKeys != pinnedExclusionKeys) {
         addError(
             result.errors,

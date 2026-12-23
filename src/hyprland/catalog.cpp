@@ -52,6 +52,24 @@ struct CatalogContract final {
     return contract;
 }
 
+[[nodiscard]] const CatalogContract &release057Contract()
+{
+    static const CatalogContract contract{
+        .contractVersion = currentCatalogContractVersion,
+        .reviewedVersion = "0.57.2",
+        .reviewedTag = "v0.57.2",
+        .reviewedCommit = commit057,
+        .minimumPatch = 2,
+        .maximumPatch = 2,
+        .minimumSupported = "0.57.2",
+        .fullyQualified = "0.57.2",
+        .requiresSourceManifestDigest = false,
+        .sourceManifestDigest = nullptr,
+        .integrityDigest = catalog057Digest,
+    };
+    return contract;
+}
+
 [[nodiscard]] const CatalogContract &dormantCatalogContractV2()
 {
     static const CatalogContract contract{
@@ -304,7 +322,8 @@ void rejectUnknownFields(
     const QUrl url(text, QUrl::StrictMode);
     return url.isValid() && url.scheme() == QStringLiteral("https")
         && url.host() == QStringLiteral("wiki.hypr.land")
-        && url.path().startsWith(QStringLiteral("/0.56.0/"))
+        && (url.path().startsWith(QStringLiteral("/0.56.0/"))
+            || url.path().startsWith(QStringLiteral("/0.57.0/")))
         && url.userInfo().isEmpty();
 }
 
@@ -1176,7 +1195,11 @@ template<typename Enum, typename Converter>
         }
     }
 
-    if (type && !option.inheritedDefaultFrom
+    // An unset tablet region is reported as zero, but explicit sizes
+    // must be positive. A reset omits the key entirely.
+    const bool unsetRegion = option.id == QStringLiteral("hyprland.input.tablet.region_size")
+        && option.defaultValue == QJsonArray{0, 0};
+    if (type && !option.inheritedDefaultFrom && !unsetRegion
         && !constraintAllowsValue(option, option.defaultValue)) {
         addError(
             errors,
@@ -1412,8 +1435,8 @@ template<typename Enum, typename Converter>
             object, QStringLiteral("minor"), path, 65535, errors
         )) {
         result.minor = *value;
-        if (*value != 56) {
-            addError(errors, path + QStringLiteral(".minor"), QStringLiteral("catalog.invalid-release-range"), QStringLiteral("The authority is pinned to Hyprland minor 56."));
+        if (*value != (contract.integrityDigest == catalog057Digest ? 57U : 56U)) {
+            addError(errors, path + QStringLiteral(".minor"), QStringLiteral("catalog.invalid-release-range"), QStringLiteral("The authority is pinned to a different Hyprland minor."));
         }
     }
     const auto reviewedText = readString(
@@ -1573,8 +1596,7 @@ template<typename Enum, typename Converter>
         const auto valuePath = path + QStringLiteral(".fullyQualified[")
             + QString::number(index) + QLatin1Char(']');
         const auto text = qualified.at(index).toString();
-        const auto validPattern = contract.contractVersion
-                == currentCatalogContractVersion
+        const auto validPattern = !contract.maximumPatch
             ? wildcardPattern.match(text).hasMatch()
             : semanticVersionFromString(text).has_value();
         if (!qualified.at(index).isString() || !validPattern) {
@@ -1745,7 +1767,7 @@ std::optional<SemanticVersion> semanticVersionFromString(const QString &value)
 
 [[nodiscard]] static ValidationResult<Catalog> parseCatalogContract(
     const QByteArrayView bytes,
-    const CatalogContract &contract
+    const CatalogContract &requested
 )
 {
     ValidationResult<Catalog> result;
@@ -1757,6 +1779,10 @@ std::optional<SemanticVersion> semanticVersionFromString(const QString &value)
         return result;
     }
     const auto &root = *parsed.value;
+    const bool release057 = requested.contractVersion == 1
+        && root.value(QStringLiteral("hyprland")).toObject()
+               .value(QStringLiteral("reviewedVersion")) == QStringLiteral("0.57.2");
+    const auto &contract = release057 ? release057Contract() : requested;
     QSet<QString> rootFields{
         QStringLiteral("contractVersion"),
         QStringLiteral("hyprland"),

@@ -120,6 +120,17 @@ qt_add_library(
         transaction.h
 )
 
+# Previous pinned documents are needed when opening 0.56 snapshots,
+# including journals and last-good generations from before an upgrade.
+qt_add_resources(hyprshelld-compositord-core previous_release
+    PREFIX "/hyprshelld/previous"
+    BASE "${PROJECT_SOURCE_DIR}"
+    FILES
+        "${PROJECT_SOURCE_DIR}/data/hyprland/config-catalog-v1.json"
+        "${PROJECT_SOURCE_DIR}/data/hyprland/action-catalog-v1.json"
+        "${PROJECT_SOURCE_DIR}/interfaces/hyprland/v1/config.schema.json"
+)
+
 target_include_directories(
     hyprshelld-compositord-core
     PUBLIC
@@ -416,8 +427,11 @@ target_compile_definitions(
     hyprshelld-compositord
     PRIVATE
         HYPRSHELLD_HYPRLAND_CATALOG_FILE="${CMAKE_INSTALL_FULL_DATADIR}/hyprshelld/hyprland/config-catalog-v1.json"
+        HYPRSHELLD_HYPRLAND_CATALOG_FILE_057="${CMAKE_INSTALL_FULL_DATADIR}/hyprshelld/hyprland/config-catalog-057.json"
         HYPRSHELLD_HYPRLAND_ACTION_CATALOG_FILE="${CMAKE_INSTALL_FULL_DATADIR}/hyprshelld/hyprland/action-catalog-v1.json"
+        HYPRSHELLD_HYPRLAND_ACTION_CATALOG_FILE_057="${CMAKE_INSTALL_FULL_DATADIR}/hyprshelld/hyprland/action-catalog-057.json"
         HYPRSHELLD_HYPRLAND_CONFIG_SCHEMA_FILE="${CMAKE_INSTALL_FULL_DATADIR}/hyprshelld/schemas/hyprland/v1/config.schema.json"
+        HYPRSHELLD_HYPRLAND_CONFIG_SCHEMA_FILE_057="${CMAKE_INSTALL_FULL_DATADIR}/hyprshelld/schemas/hyprland/057/config.schema.json"
 )
 
 target_include_directories(

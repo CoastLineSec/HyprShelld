@@ -69,7 +69,11 @@ namespace {
     const QSet<QString> actualFields(
         snapshotKeys.cbegin(), snapshotKeys.cend()
     );
-    return actualFields == exactFields
+    auto expectedFields = exactFields;
+    if (expectedCatalogDigest == QLatin1String(Hyprland::catalog057Digest)
+        && snapshot.value(QStringLiteral("retainedOverrides")).isObject())
+        expectedFields.insert(QStringLiteral("retainedOverrides"));
+    return actualFields == expectedFields
         && snapshot.value(QStringLiteral("formatVersion")).toInt(-1) == 1
         && snapshot.value(QStringLiteral("revision")).isString()
         && revisionText == QString::number(expectedRevision)
@@ -247,6 +251,9 @@ enum class OptionGroup {
         if (!value.isObject()) return false;
         break;
     }
+    // The tablet region sentinel is represented by removing its override.
+    if (option.id == QStringLiteral("hyprland.input.tablet.region_size")
+        && value == option.defaultValue) return true;
     return Hyprland::validateOptionValue(option, value).isEmpty();
 }
 

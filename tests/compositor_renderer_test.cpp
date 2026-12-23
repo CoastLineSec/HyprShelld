@@ -447,6 +447,142 @@ private slots:
         QVERIFY(fixedTime().isValid());
     }
 
+    void structuredOptionsFollowReleaseAndRoundTrip()
+    {
+        const auto options = parseCatalog(readBytes(
+            QFINDTESTDATA("../data/hyprland/config-catalog-057.json")));
+        const auto actions = parseActionCatalog(
+            readBytes(QFINDTESTDATA("../data/hyprland/action-catalog-057.json")),
+            readBytes(QFINDTESTDATA("../interfaces/hyprland/057/config.schema.json"))
+        );
+        QVERIFY2(options, qPrintable(describeErrors(options.errors)));
+        QVERIFY2(actions, qPrintable(describeErrors(actions.errors)));
+        auto state = defaultDesiredState(*options.value, *actions.value);
+        state.devices.append(DeviceConfiguration{
+            .id = QStringLiteral("pointer"), .selector = QStringLiteral("example-pointer"),
+            .kind = QStringLiteral("pointer"), .enabled = true,
+            .overrides = {
+                {QStringLiteral("tags"), QStringLiteral("desk, editing")},
+                {QStringLiteral("accel_profile"), QStringLiteral("custom 1 0 1")},
+                {QStringLiteral("scroll_points"), QStringLiteral("0.5 0 0.5 1")},
+            },
+        });
+        state.devices.append(DeviceConfiguration{
+            .id = QStringLiteral("tablet"), .selector = QStringLiteral("example-tablet"),
+            .kind = QStringLiteral("tablet"), .enabled = true,
+            .overrides = {{QStringLiteral("output"), QStringLiteral("current")}},
+        });
+        state.gestures.append(GestureConfiguration{
+            .id = QStringLiteral("reverse"), .fingers = 4,
+            .direction = QStringLiteral("horizontal"), .modifiers = {},
+            .scale = -1.25, .disableInhibit = false,
+            .action = {QStringLiteral("workspace"), {{QStringLiteral("type"), QStringLiteral("workspace")}}},
+        });
+        state.windowRules.append(WindowRule{
+            .id = QStringLiteral("example"), .name = QStringLiteral("Example"),
+            .enabled = true,
+            .match = {{QStringLiteral("class"), QStringLiteral("^Example$")}},
+            .effects = {
+                {QStringLiteral("no_glow"), true},
+                {QStringLiteral("no_wobble"), true},
+                {QStringLiteral("no_xdg_drags"), false},
+            },
+        });
+        state.environment.append(EnvironmentConfiguration{
+            QStringLiteral("cursor"), QStringLiteral("XCURSOR_SIZE"),
+            QStringLiteral("24"), EnvironmentScope::HyprlandDbus,
+        });
+        BindingConfiguration drag;
+        drag.id = QStringLiteral("drag-example");
+        drag.modifiers = {QStringLiteral("super")};
+        drag.key = QStringLiteral("mouse:276");
+        drag.action = QStringLiteral("window.drag");
+        drag.description = QStringLiteral("Move a window");
+        drag.options.mouse = true;
+        state.bindings.append(drag);
+        BindingConfiguration idle;
+        idle.id = QStringLiteral("idle-example");
+        idle.key = QStringLiteral("F23");
+        idle.action = QStringLiteral("force_idle");
+        idle.arguments = {{QStringLiteral("seconds"), 30}};
+        idle.description = QStringLiteral("Advance idle timers");
+        state.bindings.append(idle);
+        BindingConfiguration power;
+        power.id = QStringLiteral("power-example");
+        power.key = QStringLiteral("F24");
+        power.action = QStringLiteral("dpms");
+        power.description = QStringLiteral("Toggle all displays");
+        power.arguments = {{QStringLiteral("action"), QStringLiteral("toggle")}};
+        state.bindings.append(power);
+
+        const auto parse = [&](const DesiredState &desired) {
+            return parseDesiredState(serializeDesiredState(desired), *options.value, *actions.value);
+        };
+        const auto parsed = parse(state);
+        QVERIFY2(parsed, qPrintable(describeErrors(parsed.errors)));
+        QCOMPARE(serializeDesiredState(*parsed.value), serializeDesiredState(state));
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        const auto rendered = renderGeneration(
+            *parsed.value, *options.value, *actions.value,
+            temporary.filePath(QString::fromLatin1(nonceA)),
+            temporary.filePath(QStringLiteral("user-custom.lua")),
+            QString::fromLatin1(nonceA), fixedTime()
+        );
+        QVERIFY2(rendered, qPrintable(describeErrors(rendered.errors)));
+        const auto contents = [&](const QString &module) {
+            return rendered.value->files.value(
+                QStringLiteral("modules/%1.lua").arg(module)
+            ).contents;
+        };
+        const auto input = contents(QStringLiteral("30-input"));
+        QVERIFY(input.contains("scroll_points = \"0.5 0 0.5 1\""));
+        QVERIFY(input.contains("output = \"current\""));
+        QVERIFY(input.contains("tags = \"desk, editing\""));
+        QVERIFY(contents(QStringLiteral("31-gestures")).contains("scale = -1.25"));
+        QVERIFY(contents(QStringLiteral("20-environment")).contains("hl.env(\"XCURSOR_SIZE\", \"24\", true)"));
+        QVERIFY(contents(QStringLiteral("51-animations")).contains("damping = 25"));
+        const auto rules = contents(QStringLiteral("60-rules"));
+        QVERIFY(rules.contains("no_glow = true"));
+        QVERIFY(rules.contains("no_wobble = true"));
+        QVERIFY(rules.contains("no_xdg_drags = false"));
+        const auto shortcuts = contents(QStringLiteral("70-keybinds"));
+        QVERIFY(shortcuts.contains("mouse = true"));
+        QVERIFY(shortcuts.contains("hl.timer(function() hl.dispatch(hl.dsp.dpms("));
+        QVERIFY(shortcuts.contains("hl.timer(function() hl.dispatch(hl.dsp.force_idle(30))"));
+        QVERIFY(shortcuts.contains("timeout = 500, type = \"oneshot\""));
+
+        auto legacy = state;
+        legacy.targetHyprland = QStringLiteral("0.56.1");
+        legacy.catalogDigest = catalogDigest(catalog);
+        legacy.actionCatalogDigest = actionCatalogDigest(actionCatalog);
+        const auto rejected = parseDesiredState(serializeDesiredState(legacy), catalog, actionCatalog);
+        QVERIFY(!rejected);
+        QVERIFY(hasCode(rejected.errors, QStringLiteral("state.unknown-field")));
+        QVERIFY(hasCode(rejected.errors, QStringLiteral("state.invalid-environment-scope")));
+
+        for (const auto option : {&BindingOptions::release, &BindingOptions::repeating, &BindingOptions::locked}) {
+            auto invalid = state;
+            invalid.bindings.first().options.*option = true;
+            QVERIFY(hasCode(parse(invalid).errors, QStringLiteral("state.incompatible-bind-options")));
+        }
+        for (const auto scale : {-10., -0.1, 0.1, 10.}) {
+            state.gestures.first().scale = scale;
+            QVERIFY(parse(state));
+        }
+        for (const auto scale : {-10.1, -0.05, 0., 0.05, 10.1}) {
+            state.gestures.first().scale = scale;
+            QVERIFY(!parse(state));
+        }
+        QVERIFY(validScrollPoints(QString()));
+        QVERIFY(validScrollPoints(QStringLiteral("1 0 1")));
+        for (const auto &bad : {QStringLiteral("1 1"), QStringLiteral("0 1 2"),
+                                QStringLiteral("1 -2 0"), QStringLiteral("1 0 inf"),
+                                QStringLiteral("1 0  1"), QStringLiteral("1 0 1\n")}) {
+            QVERIFY2(!validScrollPoints(bad), qPrintable(bad));
+        }
+    }
+
     void rendersExactPrivateTreeContract()
     {
         const QStringList expectedModules{

@@ -2362,6 +2362,11 @@ add_test(
 )
 
 add_test(
+    NAME hyprland-catalog-057
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/hyprland_catalog_057_test.py"
+)
+
+add_test(
     NAME hyprland-settings-coverage
     COMMAND
         "${Python3_EXECUTABLE}"

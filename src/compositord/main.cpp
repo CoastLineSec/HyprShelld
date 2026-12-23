@@ -102,6 +102,7 @@ int main(int argc, char *argv[])
         qEnvironmentVariable("HYPRLAND_INSTANCE_SIGNATURE"),
         paths.stableEntrypointPath()
     );
+    auto *session = runtime.get();
     auto activationBackend = std::make_unique<
         HyprShelld::Compositor::LiveActivationBackend
     >(std::move(publisher), std::move(runtime));
@@ -140,18 +141,20 @@ int main(int argc, char *argv[])
     // unique public name. The transaction constructor itself is side-effect
     // free; initializeAuthority() takes the lease and performs recovery.
     QString error;
+    session->setVersionPolicy({.major = 0, .minor = 56, .minimumPatch = 0, .maximumPatch = std::nullopt});
+    const bool release057 = session->isQualifiedRelease057(1000);
     const auto catalogBytes = readBounded(
-        QStringLiteral(HYPRSHELLD_HYPRLAND_CATALOG_FILE),
+        release057 ? QStringLiteral(HYPRSHELLD_HYPRLAND_CATALOG_FILE_057) : QStringLiteral(HYPRSHELLD_HYPRLAND_CATALOG_FILE),
         HyprShelld::Hyprland::maximumCatalogBytes,
         error
     );
     const auto actionCatalogBytes = readBounded(
-        QStringLiteral(HYPRSHELLD_HYPRLAND_ACTION_CATALOG_FILE),
+        release057 ? QStringLiteral(HYPRSHELLD_HYPRLAND_ACTION_CATALOG_FILE_057) : QStringLiteral(HYPRSHELLD_HYPRLAND_ACTION_CATALOG_FILE),
         HyprShelld::Hyprland::maximumActionCatalogBytes,
         error
     );
     const auto configSchemaBytes = readBounded(
-        QStringLiteral(HYPRSHELLD_HYPRLAND_CONFIG_SCHEMA_FILE),
+        release057 ? QStringLiteral(HYPRSHELLD_HYPRLAND_CONFIG_SCHEMA_FILE_057) : QStringLiteral(HYPRSHELLD_HYPRLAND_CONFIG_SCHEMA_FILE),
         HyprShelld::Hyprland::maximumActionSchemaBytes,
         error
     );
@@ -179,6 +182,7 @@ int main(int argc, char *argv[])
         .minor = catalog.value->hyprland.minor,
         .minimumPatch = catalog.value->hyprland.minimumPatch,
         .maximumPatch = catalog.value->hyprland.maximumPatch,
+        .allowRelease057Probe = false,
     });
 
     auto authority = std::make_unique<

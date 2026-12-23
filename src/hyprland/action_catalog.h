@@ -20,6 +20,8 @@
 namespace HyprShelld::Hyprland {
 
 inline constexpr quint32 currentActionCatalogContractVersion = 1;
+inline constexpr char actionCatalog057Digest[] =
+    "6b52e0052cb3a1ad069a25e243c2e2743b64c8603df38d571717f111423cb7e1";
 inline constexpr char reviewedActionCatalogDigest[] =
     "1438f04a169b4ecfc945078403d6286154bc89a0e32cb3a1a5073d209e0c358b";
 // Dormant until the full Hyprland 0.56.2 provenance/catalog rotation and

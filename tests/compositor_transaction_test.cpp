@@ -677,6 +677,57 @@ private slots:
         QVERIFY(fixedTime().isValid());
     }
 
+    void upgradeTo057PreservesEarlierGenerationAndReopens()
+    {
+        const auto next = parseCatalog(readBytes(QFINDTESTDATA("../data/hyprland/config-catalog-057.json")));
+        const auto actions = parseActionCatalog(
+            readBytes(QFINDTESTDATA("../data/hyprland/action-catalog-057.json")),
+            readBytes(QFINDTESTDATA("../interfaces/hyprland/057/config.schema.json")));
+        QVERIFY2(next, qPrintable(describeErrors(next.errors)));
+        QVERIFY2(actions, qPrintable(describeErrors(actions.errors)));
+        StoreFixture fixture;
+        auto old = transaction(fixture.paths);
+        QVERIFY(initializeAppliedDefault(*old));
+        auto state = defaults;
+        state.overrides.insert(QStringLiteral("hyprland.debug.fifo_pending_workaround"), true);
+        state.overrides.insert(QStringLiteral("hyprland.decoration.shadow.scale"), 0);
+        state.overrides.insert(QStringLiteral("hyprland.input.tablet.region_size"), QJsonArray{-100, -100});
+        state.overrides.insert(QStringLiteral("hyprland.scrolling.follow_focus"), false);
+        state.overrides.insert(QStringLiteral("hyprland.binds.workspace_back_and_forth"), true);
+        state.overrides.insert(QStringLiteral("hyprland.misc.exit_window_retains_fullscreen"), true);
+        const auto replaced = old->replaceSnapshot(0, serializeDesiredState(state));
+        QVERIFY2(replaced.success, qPrintable(replaced.errorMessage));
+        const auto good = readBytes(fixture.paths.lastGoodPath());
+        old.reset();
+        {
+            ConfigurationTransaction upgraded(fixture.paths, *next.value, *actions.value);
+            const auto open = upgraded.initialize();
+            QVERIFY2(open.success, qPrintable(open.errorMessage));
+            QCOMPARE(open.snapshot.revision, qulonglong{1});
+            QCOMPARE(readBytes(fixture.paths.lastGoodPath()), good);
+            const auto current = parseDesiredState(open.snapshot.desiredState, *next.value, *actions.value);
+            QVERIFY(current);
+            QCOMPARE(current.value->targetHyprland, QStringLiteral("0.57.2"));
+            QCOMPARE(current.value->retainedOverrides.size(), 3);
+            QCOMPARE(current.value->overrides.size(), 3);
+            QCOMPARE(current.value->overrides.value(QStringLiteral("hyprland.scrolling.follow_focus")), QJsonValue(0));
+            QCOMPARE(current.value->overrides.value(QStringLiteral("hyprland.binds.workspace_back_and_forth")), QJsonValue(1));
+            const auto staged = upgraded.prepareApply(1, QString::fromLatin1(nonceB), fixedTime());
+            QVERIFY2(staged.success, qPrintable(staged.errorMessage));
+            QVERIFY(upgraded.commitApply(staged.prepared->id).success);
+        }
+        const auto saved = readBytes(fixture.paths.desiredPath());
+        {
+            ConfigurationTransaction restarted(fixture.paths, *next.value, *actions.value);
+            const auto result = restarted.initialize();
+            QVERIFY2(result.success, qPrintable(result.errorMessage));
+            QCOMPARE(result.snapshot.desiredState, saved);
+        }
+        const auto downgrade = transaction(fixture.paths)->initialize();
+        QVERIFY(!downgrade.success || !downgrade.snapshot.writable);
+        QCOMPARE(readBytes(fixture.paths.desiredPath()), saved);
+    }
+
     void constructorIsSideEffectFreeAndDefaultIsNotApplied()
     {
         StoreFixture fixture;

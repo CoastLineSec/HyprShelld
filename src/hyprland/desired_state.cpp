@@ -761,6 +761,7 @@ void validateStaticMonitorSelector(
 }
 
 void validateDeviceOverrides(
+    const bool supports057,
     const QJsonObject &object,
     const QString &path,
     ValidationErrors &errors
@@ -776,7 +777,37 @@ void validateDeviceOverrides(
     validateNumericField(object, QStringLiteral("drag_3fg"), 0, 2, path, errors);
     validateNumericField(object, QStringLiteral("share_states"), 0, 2, path, errors);
     validateNumericField(object, QStringLiteral("transform"), -1, 7, path, errors);
-    validateChoiceField(object, QStringLiteral("accel_profile"), {QString(), QStringLiteral("adaptive"), QStringLiteral("flat")}, path, errors);
+    const auto profile = object.value(QStringLiteral("accel_profile")).toString();
+    if (supports057 && profile.startsWith(QStringLiteral("custom "))) {
+        if (profile.size() == 7 || !validScrollPoints(profile.mid(7))) {
+            addError(errors, path + QStringLiteral(".accel_profile"),
+                     QStringLiteral("state.invalid-acceleration-profile"),
+                     QStringLiteral("Custom acceleration requires a positive step and at least two nonnegative points."));
+        }
+    } else {
+        validateChoiceField(object, QStringLiteral("accel_profile"), {QString(), QStringLiteral("adaptive"), QStringLiteral("flat")}, path, errors);
+    }
+    if (!validScrollPoints(object.value(QStringLiteral("scroll_points")).toString())) {
+        addError(errors, path + QStringLiteral(".scroll_points"),
+                 QStringLiteral("state.invalid-scroll-points"),
+                 QStringLiteral("Use a positive step followed by 2 to 64 nonnegative scroll points."));
+    }
+    static const QRegularExpression output(
+        QStringLiteral("^(?:|[A-Za-z0-9][A-Za-z0-9._:-]*|\\[\\[Auto\\]\\])$")
+    );
+    if (!output.match(object.value(QStringLiteral("output")).toString()).hasMatch()) {
+        addError(errors, path + QStringLiteral(".output"),
+                 QStringLiteral("state.invalid-device-output"),
+                 QStringLiteral("Choose an output name, current, auto detection or an empty output."));
+    }
+    static const QRegularExpression tags(
+        QStringLiteral("^(?:|[A-Za-z0-9][A-Za-z0-9._:-]*(?:, *[A-Za-z0-9][A-Za-z0-9._:-]*)*)$")
+    );
+    if (!tags.match(object.value(QStringLiteral("tags")).toString()).hasMatch()) {
+        addError(errors, path + QStringLiteral(".tags"),
+                 QStringLiteral("state.invalid-device-tags"),
+                 QStringLiteral("Device tags must be a comma-separated list of names."));
+    }
     validateChoiceField(object, QStringLiteral("tap_button_map"), {QString(), QStringLiteral("lrm"), QStringLiteral("lmr")}, path, errors);
     validateChoiceField(object, QStringLiteral("scroll_method"), {QString(), QStringLiteral("2fg"), QStringLiteral("edge"), QStringLiteral("on_button_down"), QStringLiteral("no_scroll")}, path, errors);
 }
@@ -919,7 +950,7 @@ void validateLayerMatch(
     );
 }
 
-[[nodiscard]] const NestedFieldTable &deviceFields()
+[[nodiscard]] const NestedFieldTable &deviceFields(const bool supports057)
 {
     static const NestedFieldTable fields{
         {QStringLiteral("sensitivity"), NestedValueKind::Number},
@@ -962,7 +993,14 @@ void validateLayerMatch(
         {QStringLiteral("share_states"), NestedValueKind::Integer},
         {QStringLiteral("release_pressed_on_close"), NestedValueKind::Boolean},
     };
-    return fields;
+    static const NestedFieldTable fields057 = [] {
+        auto extended = fields;
+        extended.insert(QStringLiteral("scroll_points"), NestedValueKind::ShortString);
+        extended.insert(QStringLiteral("output"), NestedValueKind::ShortString);
+        extended.insert(QStringLiteral("tags"), NestedValueKind::ShortString);
+        return extended;
+    }();
+    return supports057 ? fields057 : fields;
 }
 
 [[nodiscard]] const NestedFieldTable &workspaceFields()
@@ -1008,7 +1046,7 @@ void validateLayerMatch(
     return fields;
 }
 
-[[nodiscard]] const NestedFieldTable &windowEffectFields()
+[[nodiscard]] const NestedFieldTable &windowEffectFields(const bool supports057)
 {
     static const NestedFieldTable fields{
         {QStringLiteral("float"), NestedValueKind::Boolean},
@@ -1068,7 +1106,14 @@ void validateLayerMatch(
         {QStringLiteral("confine_pointer"), NestedValueKind::Boolean},
         {QStringLiteral("tonemap"), NestedValueKind::ShortString},
     };
-    return fields;
+    static const NestedFieldTable fields057 = [] {
+        auto extended = fields;
+        extended.insert(QStringLiteral("no_glow"), NestedValueKind::Boolean);
+        extended.insert(QStringLiteral("no_wobble"), NestedValueKind::Boolean);
+        extended.insert(QStringLiteral("no_xdg_drags"), NestedValueKind::Boolean);
+        return extended;
+    }();
+    return supports057 ? fields057 : fields;
 }
 
 [[nodiscard]] const NestedFieldTable &layerMatchFields()
@@ -1587,7 +1632,14 @@ void validateActiveV1Authorities(
             == QStringLiteral("5c9377c15f85c50648f35ca5a213754f95b93ca0")
         && catalog.hyprland.minimumPatch == 0
         && !catalog.hyprland.maximumPatch.has_value();
-    if (!exactCatalog) {
+    const bool release057 = catalog.contractVersion == currentCatalogContractVersion
+        && catalog.digest == QLatin1String(catalog057Digest)
+        && catalog.sourceManifestDigest.isEmpty()
+        && catalog.hyprland.reviewedVersion == SemanticVersion{0, 57, 2}
+        && catalog.hyprland.reviewedTag == QStringLiteral("v0.57.2")
+        && catalog.hyprland.reviewedCommit == QLatin1String(commit057)
+        && catalog.hyprland.minimumPatch == 2 && catalog.hyprland.maximumPatch == 2;
+    if (!exactCatalog && !release057) {
         addError(
             errors,
             QStringLiteral("$.catalogDigest"),
@@ -1608,7 +1660,14 @@ void validateActiveV1Authorities(
             == QStringLiteral("5c9377c15f85c50648f35ca5a213754f95b93ca0")
         && actionCatalog.minimumPatch == 0
         && !actionCatalog.maximumPatch.has_value();
-    if (!exactActions) {
+    const bool actions057 = actionCatalog.contractVersion == currentActionCatalogContractVersion
+        && actionCatalog.digest == QLatin1String(actionCatalog057Digest)
+        && actionCatalog.sourceManifestDigest.isEmpty()
+        && actionCatalog.reviewedVersion == SemanticVersion{0, 57, 2}
+        && actionCatalog.reviewedTag == QStringLiteral("v0.57.2")
+        && actionCatalog.reviewedCommit == QLatin1String(commit057)
+        && actionCatalog.minimumPatch == 2 && actionCatalog.maximumPatch == 2;
+    if (!(exactActions && exactCatalog) && !(actions057 && release057)) {
         addError(
             errors,
             QStringLiteral("$.actionCatalogDigest"),
@@ -1815,17 +1874,37 @@ ValidationResult<QString> normalizeBindingChord(
     return result;
 }
 
+bool validScrollPoints(const QString &value)
+{
+    if (value.isEmpty()) return true;
+    if (value.size() > 256) return false;
+    const auto parts = QStringView(value).split(QLatin1Char(' '));
+    if (parts.size() < 3 || parts.size() > 65) return false;
+    static const QRegularExpression decimal(
+        QStringLiteral("^[0-9]+(?:[.][0-9]+)?\\z")
+    );
+    for (const auto part : parts) {
+        if (!decimal.matchView(part).hasMatch()) return false;
+        bool ok = false;
+        const double point = part.toDouble(&ok);
+        if (!ok || !std::isfinite(point)) return false;
+    }
+    return parts.first().toDouble() > 0;
+}
+
 ValidationResult<QVector<DeviceConfiguration>> parseDesiredInputDevices(
     const QJsonObject &snapshot
 )
 {
+    const bool supports057 = snapshot.value(QStringLiteral("targetHyprland")).toString()
+        == QStringLiteral("0.57.2");
     ValidationResult<QVector<DeviceConfiguration>> result;
     auto devices = parseRecordArray<DeviceConfiguration>(
         snapshot,
         QStringLiteral("devices"),
         maximumDevices,
         result.errors,
-        [](const QJsonObject &object,
+        [supports057](const QJsonObject &object,
            const QString &path,
            ValidationErrors &errors) {
             rejectUnknownFields(
@@ -1881,10 +1960,11 @@ ValidationResult<QVector<DeviceConfiguration>> parseDesiredInputDevices(
                 object,
                 QStringLiteral("overrides"),
                 path,
-                deviceFields(),
+                deviceFields(supports057),
                 errors
             );
             validateDeviceOverrides(
+                supports057,
                 record.overrides,
                 path + QStringLiteral(".overrides"),
                 errors
@@ -2097,6 +2177,7 @@ parseDesiredStateForAuthorities(
             QStringLiteral("targetHyprland"),
             QStringLiteral("catalogDigest"),
             QStringLiteral("actionCatalogDigest"),
+            QStringLiteral("retainedOverrides"),
             QStringLiteral("overrides"),
             QStringLiteral("monitors"),
             QStringLiteral("devices"),
@@ -2149,7 +2230,38 @@ parseDesiredStateForAuthorities(
     const auto overrides = readObject(
         root, QStringLiteral("overrides"), QStringLiteral("$"), result.errors
     );
-    if (overrides.size() > maximumOverrides) {
+    if (root.contains(QStringLiteral("retainedOverrides"))) {
+        state.retainedOverrides = readObject(root, QStringLiteral("retainedOverrides"),
+                                             QStringLiteral("$"), result.errors);
+        for (auto it = state.retainedOverrides.constBegin(); it != state.retainedOverrides.constEnd(); ++it) {
+            const auto v = it.value();
+            const auto xy = v.toArray();
+            const auto oldCoordinate = [](QJsonValue n) {
+                return n.isDouble() && n.toDouble() >= -100 && n.toDouble() <= 4000;
+            };
+            const bool formerValue =
+                (it.key() == QStringLiteral("hyprland.debug.fifo_pending_workaround") && v.isBool())
+                || (it.key() == QStringLiteral("hyprland.debug.manual_crash")
+                    && (v == QJsonValue(0) || v == QJsonValue(1)))
+                || (it.key() == QStringLiteral("hyprland.decoration.shadow.scale")
+                    && v.isDouble() && v.toDouble() >= 0 && v.toDouble() < 0.01)
+                || (it.key() == QStringLiteral("hyprland.input.tablet.region_size")
+                    && xy.size() == 2 && oldCoordinate(xy.at(0)) && oldCoordinate(xy.at(1))
+                    && (xy.at(0).toDouble() < 1 || xy.at(1).toDouble() < 1));
+            if (!formerValue || catalog.hyprland.minor != 57) {
+                addError(result.errors, QStringLiteral("$.retainedOverrides"),
+                         QStringLiteral("state.invalid-retained-value"),
+                         QStringLiteral("Only incompatible values from 0.56 can be retained."));
+            }
+        }
+        if (state.retainedOverrides.isEmpty()) {
+            addError(result.errors, QStringLiteral("$.retainedOverrides"),
+                     QStringLiteral("state.empty-retained-values"),
+                     QStringLiteral("Omit an empty retained settings map."));
+        }
+    }
+    const auto overrideLimit = catalog.hyprland.minor == 57 ? 407 : maximumOverrides;
+    if (overrides.size() > overrideLimit) {
         addError(
             result.errors,
             QStringLiteral("$.overrides"),
@@ -2159,7 +2271,7 @@ parseDesiredStateForAuthorities(
     }
     qsizetype overrideCount = 0;
     for (auto iterator = overrides.constBegin();
-         iterator != overrides.constEnd() && overrideCount < maximumOverrides;
+         iterator != overrides.constEnd() && overrideCount < overrideLimit;
          ++iterator, ++overrideCount) {
         const auto path = QStringLiteral("$.overrides.") + iterator.key();
         const auto *option = findOption(catalog, iterator.key());
@@ -2185,6 +2297,10 @@ parseDesiredStateForAuthorities(
             *option, iterator.value(), path
         );
         result.errors.append(valueErrors);
+        if (option->path == QStringLiteral("input:scroll_points")
+            && !validScrollPoints(iterator.value().toString()))
+            addError(result.errors, path, QStringLiteral("state.invalid-scroll-points"),
+                     QStringLiteral("A scroll curve requires a positive step and 2–64 points."));
         if ((option->path == QStringLiteral("misc:swallow_regex")
                 || option->path
                     == QStringLiteral("misc:swallow_exception_regex"))
@@ -2510,12 +2626,13 @@ parseDesiredStateForAuthorities(
         }
     );
 
+    const bool supports057 = catalog.hyprland.minor == 57;
     state.gestures = parseRecordArray<GestureConfiguration>(
         root,
         QStringLiteral("gestures"),
         maximumGestures,
         result.errors,
-        [&actionCatalog](const QJsonObject &object, const QString &path, ValidationErrors &errors) {
+        [&actionCatalog, supports057](const QJsonObject &object, const QString &path, ValidationErrors &errors) {
             rejectUnknownFields(
                 object,
                 {QStringLiteral("id"), QStringLiteral("fingers"),
@@ -2546,7 +2663,14 @@ parseDesiredStateForAuthorities(
             );
             const auto modifierValidation = normalizeBindingChord(record.modifiers, QStringLiteral("A"));
             for (const auto &error : modifierValidation.errors) addError(errors, path + QStringLiteral(".modifiers") + error.path.sliced(QStringLiteral("$.modifiers").size()), error.code, error.message);
-            if (const auto value = readNumber(object, QStringLiteral("scale"), path, errors, 0.1, 10)) record.scale = *value;
+            if (const auto value = readNumber(object, QStringLiteral("scale"), path, errors, supports057 ? -10 : 0.1, 10)) {
+                if (std::abs(*value) < 0.1) {
+                    addError(errors, path + QStringLiteral(".scale"),
+                             QStringLiteral("state.invalid-gesture-scale"),
+                             QStringLiteral("Gesture scale magnitude must be at least 0.1."));
+                }
+                record.scale = *value;
+            }
             record.disableInhibit = readBoolean(object, QStringLiteral("disableInhibit"), path, errors);
             const auto action = readObject(object, QStringLiteral("action"), path, errors);
             const auto actionPath = path + QStringLiteral(".action");
@@ -2653,7 +2777,7 @@ parseDesiredStateForAuthorities(
         QStringLiteral("windowRules"),
         maximumWindowRules,
         result.errors,
-        [](const QJsonObject &object, const QString &path, ValidationErrors &errors) {
+        [supports057](const QJsonObject &object, const QString &path, ValidationErrors &errors) {
             rejectUnknownFields(object, {QStringLiteral("id"), QStringLiteral("name"), QStringLiteral("enabled"), QStringLiteral("match"), QStringLiteral("effects")}, path, errors);
             WindowRule record;
             record.id = readString(object, QStringLiteral("id"), path, errors, 128);
@@ -2664,7 +2788,7 @@ parseDesiredStateForAuthorities(
             validateWindowMatch(
                 record.match, path + QStringLiteral(".match"), errors
             );
-            record.effects = readClosedMap(object, QStringLiteral("effects"), path, windowEffectFields(), errors);
+            record.effects = readClosedMap(object, QStringLiteral("effects"), path, windowEffectFields(supports057), errors);
             validateWindowEffects(record.effects, path + QStringLiteral(".effects"), errors);
             if (record.match.isEmpty()) addError(errors, path + QStringLiteral(".match"), QStringLiteral("state.empty-rule-match"), QStringLiteral("A window rule requires at least one matcher."));
             if (record.effects.isEmpty()) addError(errors, path + QStringLiteral(".effects"), QStringLiteral("state.empty-rule-effects"), QStringLiteral("A window rule requires at least one effect."));
@@ -2718,7 +2842,7 @@ parseDesiredStateForAuthorities(
         QStringLiteral("bindings"),
         maximumBindings,
         result.errors,
-        [&actionCatalog](const QJsonObject &object, const QString &path, ValidationErrors &errors) {
+        [&actionCatalog, supports057](const QJsonObject &object, const QString &path, ValidationErrors &errors) {
             rejectUnknownFields(object, {QStringLiteral("id"), QStringLiteral("modifiers"), QStringLiteral("key"), QStringLiteral("actionType"), QStringLiteral("action"), QStringLiteral("arguments"), QStringLiteral("description"), QStringLiteral("enabled"), QStringLiteral("submap"), QStringLiteral("options")}, path, errors);
             BindingConfiguration record;
             record.id = readString(object, QStringLiteral("id"), path, errors, 128);
@@ -2779,7 +2903,9 @@ parseDesiredStateForAuthorities(
 
             const auto options = readObject(object, QStringLiteral("options"), path, errors);
             const auto optionsPath = path + QStringLiteral(".options");
-            rejectUnknownFields(options, {QStringLiteral("repeating"), QStringLiteral("locked"), QStringLiteral("release"), QStringLiteral("nonConsuming"), QStringLiteral("autoConsuming"), QStringLiteral("transparent"), QStringLiteral("ignoreMods"), QStringLiteral("dontInhibit"), QStringLiteral("longPress"), QStringLiteral("submapUniversal"), QStringLiteral("click"), QStringLiteral("drag"), QStringLiteral("allowInputCapture"), QStringLiteral("device")}, optionsPath, errors);
+            QSet<QString> optionKeys{QStringLiteral("repeating"), QStringLiteral("locked"), QStringLiteral("release"), QStringLiteral("nonConsuming"), QStringLiteral("autoConsuming"), QStringLiteral("transparent"), QStringLiteral("ignoreMods"), QStringLiteral("dontInhibit"), QStringLiteral("longPress"), QStringLiteral("submapUniversal"), QStringLiteral("click"), QStringLiteral("drag"), QStringLiteral("allowInputCapture"), QStringLiteral("device")};
+            if (supports057) optionKeys.insert(QStringLiteral("mouse"));
+            rejectUnknownFields(options, optionKeys, optionsPath, errors);
             record.options.repeating = readBoolean(options, QStringLiteral("repeating"), optionsPath, errors);
             record.options.locked = readBoolean(options, QStringLiteral("locked"), optionsPath, errors);
             record.options.release = readBoolean(options, QStringLiteral("release"), optionsPath, errors);
@@ -2793,6 +2919,15 @@ parseDesiredStateForAuthorities(
             record.options.click = readBoolean(options, QStringLiteral("click"), optionsPath, errors);
             record.options.drag = readBoolean(options, QStringLiteral("drag"), optionsPath, errors);
             record.options.allowInputCapture = readBoolean(options, QStringLiteral("allowInputCapture"), optionsPath, errors);
+            if (supports057 && options.contains(QStringLiteral("mouse"))) {
+                record.options.mouse = readBoolean(options, QStringLiteral("mouse"), optionsPath, errors);
+                if (!record.options.mouse || record.options.locked
+                    || record.options.repeating || record.options.release) {
+                    addError(errors, optionsPath + QStringLiteral(".mouse"),
+                             QStringLiteral("state.incompatible-bind-options"),
+                             QStringLiteral("Mouse handling requires mouse=true without locked, repeating or release."));
+                }
+            }
             if (options.contains(QStringLiteral("device")) && !options.value(QStringLiteral("device")).isNull()) {
                 const auto device = readObject(options, QStringLiteral("device"), optionsPath, errors);
                 rejectUnknownFields(device, {QStringLiteral("inclusive"), QStringLiteral("list")}, optionsPath + QStringLiteral(".device"), errors);
@@ -2852,7 +2987,7 @@ parseDesiredStateForAuthorities(
             record.mode = readString(object, QStringLiteral("mode"), path, errors, 16);
             static const QSet<QString> types{QStringLiteral("screencopy"), QStringLiteral("cursorpos"), QStringLiteral("plugin"), QStringLiteral("keyboard"), QStringLiteral("input-capture")};
             static const QSet<QString> modes{QStringLiteral("ask"), QStringLiteral("allow"), QStringLiteral("deny")};
-            if (!record.type.isEmpty() && !types.contains(record.type)) addError(errors, path + QStringLiteral(".type"), QStringLiteral("state.invalid-permission-type"), QStringLiteral("The permission type is not supported by 0.56."));
+            if (!record.type.isEmpty() && !types.contains(record.type)) addError(errors, path + QStringLiteral(".type"), QStringLiteral("state.invalid-permission-type"), QStringLiteral("The permission type is not supported by this catalog."));
             if (!record.mode.isEmpty() && !modes.contains(record.mode)) addError(errors, path + QStringLiteral(".mode"), QStringLiteral("state.invalid-permission-mode"), QStringLiteral("The permission mode is not supported."));
             return record;
         }
@@ -2863,7 +2998,7 @@ parseDesiredStateForAuthorities(
         QStringLiteral("environment"),
         maximumEnvironmentVariables,
         result.errors,
-        [](const QJsonObject &object, const QString &path, ValidationErrors &errors) {
+        [supports057](const QJsonObject &object, const QString &path, ValidationErrors &errors) {
             rejectUnknownFields(object, {QStringLiteral("id"), QStringLiteral("name"), QStringLiteral("value"), QStringLiteral("scope")}, path, errors);
             EnvironmentConfiguration record;
             record.id = readString(object, QStringLiteral("id"), path, errors, 128);
@@ -2874,8 +3009,9 @@ parseDesiredStateForAuthorities(
             record.value = readString(object, QStringLiteral("value"), path, errors, maximumStateStringLength, true, true);
             const auto scope = readString(object, QStringLiteral("scope"), path, errors, 16);
             if (scope == QStringLiteral("hyprland")) record.scope = EnvironmentScope::Hyprland;
+            else if (supports057 && scope == QStringLiteral("hyprland-dbus")) record.scope = EnvironmentScope::HyprlandDbus;
             else if (scope == QStringLiteral("uwsm")) record.scope = EnvironmentScope::Uwsm;
-            else if (!scope.isEmpty()) addError(errors, path + QStringLiteral(".scope"), QStringLiteral("state.invalid-environment-scope"), QStringLiteral("Only hyprland and uwsm ownership are supported."));
+            else if (!scope.isEmpty()) addError(errors, path + QStringLiteral(".scope"), QStringLiteral("state.invalid-environment-scope"), QStringLiteral("This version does not support the requested environment scope."));
             return record;
         }
     );
@@ -3134,9 +3270,11 @@ parseDesiredStateForAuthorities(
 
     const bool includesShippedDefaultBindings =
         catalog.contractVersion == currentCatalogContractVersion
-        && catalog.digest == QLatin1String(reviewedCatalogDigest)
         && actionCatalog.contractVersion == currentActionCatalogContractVersion
-        && actionCatalog.digest == QLatin1String(reviewedActionCatalogDigest);
+        && ((catalog.digest == QLatin1String(reviewedCatalogDigest)
+             && actionCatalog.digest == QLatin1String(reviewedActionCatalogDigest))
+            || (catalog.digest == QLatin1String(catalog057Digest)
+                && actionCatalog.digest == QLatin1String(actionCatalog057Digest)));
     QSet<QString> replacedDefaultBindings;
     if (includesShippedDefaultBindings) {
         for (qsizetype index = 0; index < state.bindings.size(); ++index) {
@@ -3525,6 +3663,8 @@ QByteArray serializeDesiredState(const DesiredState &state)
     QJsonObject overrides;
     for (auto iterator = state.overrides.constBegin(); iterator != state.overrides.constEnd(); ++iterator) overrides.insert(iterator.key(), iterator.value());
     root.insert(QStringLiteral("overrides"), overrides);
+    if (!state.retainedOverrides.isEmpty())
+        root.insert(QStringLiteral("retainedOverrides"), state.retainedOverrides);
 
     QJsonArray monitors;
     for (const auto &record : state.monitors) {
@@ -3609,6 +3749,7 @@ QByteArray serializeDesiredState(const DesiredState &state)
         case BindingActionType::HyprShelld: actionType = QStringLiteral("hyprshelld"); break;
         }
         QJsonObject options{{QStringLiteral("repeating"), record.options.repeating}, {QStringLiteral("locked"), record.options.locked}, {QStringLiteral("release"), record.options.release}, {QStringLiteral("nonConsuming"), record.options.nonConsuming}, {QStringLiteral("autoConsuming"), record.options.autoConsuming}, {QStringLiteral("transparent"), record.options.transparent}, {QStringLiteral("ignoreMods"), record.options.ignoreMods}, {QStringLiteral("dontInhibit"), record.options.dontInhibit}, {QStringLiteral("longPress"), record.options.longPress}, {QStringLiteral("submapUniversal"), record.options.submapUniversal}, {QStringLiteral("click"), record.options.click}, {QStringLiteral("drag"), record.options.drag}, {QStringLiteral("allowInputCapture"), record.options.allowInputCapture}};
+        if (record.options.mouse) options.insert(QStringLiteral("mouse"), true);
         if (record.options.device) options.insert(QStringLiteral("device"), QJsonObject{{QStringLiteral("inclusive"), record.options.device->inclusive}, {QStringLiteral("list"), stringArray(record.options.device->list)}});
         bindings.append(QJsonObject{{QStringLiteral("id"), record.id}, {QStringLiteral("modifiers"), stringArray(record.modifiers)}, {QStringLiteral("key"), record.key}, {QStringLiteral("actionType"), actionType}, {QStringLiteral("action"), record.action}, {QStringLiteral("arguments"), record.arguments}, {QStringLiteral("description"), record.description}, {QStringLiteral("enabled"), record.enabled}, {QStringLiteral("submap"), record.submap}, {QStringLiteral("options"), options}});
     }
@@ -3617,7 +3758,20 @@ QByteArray serializeDesiredState(const DesiredState &state)
     for (const auto &record : state.permissions) permissions.append(QJsonObject{{QStringLiteral("id"), record.id}, {QStringLiteral("binary"), record.binary}, {QStringLiteral("type"), record.type}, {QStringLiteral("mode"), record.mode}});
     root.insert(QStringLiteral("permissions"), permissions);
     QJsonArray environment;
-    for (const auto &record : state.environment) environment.append(QJsonObject{{QStringLiteral("id"), record.id}, {QStringLiteral("name"), record.name}, {QStringLiteral("value"), record.value}, {QStringLiteral("scope"), record.scope == EnvironmentScope::Hyprland ? QStringLiteral("hyprland") : QStringLiteral("uwsm")}});
+    for (const auto &record : state.environment) {
+        QString scope;
+        switch (record.scope) {
+        case EnvironmentScope::Hyprland: scope = QStringLiteral("hyprland"); break;
+        case EnvironmentScope::HyprlandDbus: scope = QStringLiteral("hyprland-dbus"); break;
+        case EnvironmentScope::Uwsm: scope = QStringLiteral("uwsm"); break;
+        }
+        environment.append(QJsonObject{
+            {QStringLiteral("id"), record.id},
+            {QStringLiteral("name"), record.name},
+            {QStringLiteral("value"), record.value},
+            {QStringLiteral("scope"), scope},
+        });
+    }
     root.insert(QStringLiteral("environment"), environment);
     auto encoded = JsonSupport::canonicalJson(root);
     encoded.append('\n');

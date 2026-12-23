@@ -1261,6 +1261,27 @@ class CompositorSettingsHelpersTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void release057GuidedGroupsProjectAllDefaults()
+    {
+        const auto parsed = HyprShelld::Hyprland::parseCatalog(
+            readBytes(QFINDTESTDATA("../data/hyprland/config-catalog-057.json")));
+        QVERIFY(parsed);
+        QString error;
+        const auto catalog = HyprShelld::CompositorOptionCatalog::fromBytes(
+            HyprShelld::Hyprland::canonicalCatalogJson(*parsed.value),
+            parsed.value->digest, parsed.value->digest, error);
+        QVERIFY2(catalog, qPrintable(error));
+        const auto snapshot = baselineSnapshot();
+        const auto values = catalog->allValues(snapshot, error);
+        QVERIFY2(values, qPrintable(error));
+        QCOMPARE(values->size(), 407);
+        QVERIFY2(catalog->appearanceValues(snapshot, error), qPrintable(error));
+        QVERIFY2(catalog->inputValues(snapshot, error), qPrintable(error));
+        QVERIFY2(catalog->windowsValues(snapshot, error), qPrintable(error));
+        QVERIFY2(catalog->workspacesValues(snapshot, error), qPrintable(error));
+        QVERIFY2(catalog->advancedValues(snapshot, error), qPrintable(error));
+    }
+
     void projectsSavedAndObservedInputDevicesWithoutFuzzyMatching()
     {
         using HyprShelld::Hyprland::ConnectedInputDevice;

@@ -18,6 +18,9 @@ namespace HyprShelld::Hyprland {
 inline constexpr quint32 currentCatalogContractVersion = 1;
 inline constexpr char reviewedCatalogDigest[] =
     "402c8a8c570dd3760d4d7bea8c358c7f12021a7c51457e62a4771d69a581254b";
+inline constexpr char catalog057Digest[] =
+    "58bcfa9e18f1b5d89dadc1059106e1880068e8669dc252b632cbb2735d15df2f";
+inline constexpr char commit057[] = "11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947";
 // Packaged qualification authority only. Production callers continue to use
 // parseCatalog(), which accepts contract v1 exclusively.
 inline constexpr quint32 dormantCatalogV2ContractVersion = 2;

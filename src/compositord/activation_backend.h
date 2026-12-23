@@ -72,6 +72,7 @@ struct HyprlandVersionPolicy final {
     quint32 minor = 0;
     quint32 minimumPatch = 0;
     std::optional<quint32> maximumPatch;
+    bool allowRelease057Probe = true;
 };
 
 // Opaque, bounded event subscription prepared before an entrypoint namespace
@@ -467,6 +468,7 @@ public:
         InstanceSignatureProvider instanceSignatureProvider = {}
     );
     ~HyprlandIpcRuntime() override;
+    [[nodiscard]] bool isQualifiedRelease057(int timeoutMilliseconds);
 
     void setVersionPolicy(HyprlandVersionPolicy policy) override;
     [[nodiscard]] SessionConfigurationObservation sessionConfiguration(

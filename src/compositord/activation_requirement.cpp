@@ -167,7 +167,8 @@ ActivationRequirement activationRequirementForDelta(
         // Initial adoption full-resets the compositor with the managed keys.
         // Subsequent shortcut edits still use the normal bindings delta policy.
         auto initial = after;
-        if (initial.actionCatalogDigest == QLatin1String(Hyprland::reviewedActionCatalogDigest)
+        if ((initial.actionCatalogDigest == QLatin1String(Hyprland::reviewedActionCatalogDigest)
+             || initial.actionCatalogDigest == QLatin1String(Hyprland::actionCatalog057Digest))
             && (initial.bindings == Hyprland::initialKeyBindings()
                 || initial.bindings == Hyprland::brightnessKeyBindings()))
             initial.bindings.clear();

@@ -309,6 +309,7 @@ public:
     Q_INVOKABLE void refreshConnectedInputDevices();
     Q_INVOKABLE void adoptManagedConfiguration();
     Q_INVOKABLE void applyConfiguration();
+    Q_INVOKABLE void removeRetainedOverride(const QString &id, const QString &revision);
     Q_INVOKABLE void saveOptions(const QVariantMap &values);
     Q_INVOKABLE void saveBindings(
         const QVariantList &bindings,

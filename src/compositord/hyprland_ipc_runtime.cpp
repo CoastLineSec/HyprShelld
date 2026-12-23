@@ -1,6 +1,7 @@
 #include "activation_backend.h"
 
 #include "hyprland/json_support.h"
+#include "hyprland/catalog.h"
 
 #include <QByteArray>
 #include <QCryptographicHash>
@@ -926,16 +927,18 @@ struct SignatureLookup final {
         return false;
     }
     const auto versionString = versionValue.toString();
-    // Only the qualified stock build can use the v1 Lua reload path outside
-    // the catalog's native range. Narrower policies must remain authoritative.
-    if (policy.major == 0 && policy.minor == 56
-        && policy.minimumPatch == 0 && !policy.maximumPatch
-        && versionString == QStringLiteral("0.57.2")
-        && parsed.value->value(QStringLiteral("tag")) == QStringLiteral("v0.57.2")
-        && parsed.value->value(QStringLiteral("commit"))
-               == QStringLiteral("11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947")
-        && parsed.value->value(QStringLiteral("dirty")) == QJsonValue(false)) {
-        return true;
+    if (versionString == QStringLiteral("0.57.2")) {
+        const bool compatible = policy.major == 0
+            && ((policy.minor == 56 && policy.allowRelease057Probe
+                 && policy.minimumPatch == 0 && !policy.maximumPatch)
+                || (policy.minor == 57 && policy.minimumPatch == 2 && policy.maximumPatch == 2));
+        if (compatible
+            && parsed.value->value(QStringLiteral("tag")) == QStringLiteral("v0.57.2")
+            && parsed.value->value(QStringLiteral("commit")) == QLatin1String(Hyprland::commit057)
+            && parsed.value->value(QStringLiteral("dirty")) == QJsonValue(false))
+            return true;
+        error = QStringLiteral("The running build does not match the reviewed Hyprland 0.57.2 release.");
+        return false;
     }
 
     const auto parts = QStringView(versionString).split(u'.');
@@ -1671,7 +1674,7 @@ struct HyprlandIpcRuntime::Impl final {
             result.errorMessage = std::move(error);
             return result;
         }
-        if (!request(*session, command, reply, error)) {
+        if (command != QByteArrayView("j/version") && !request(*session, command, reply, error)) {
             result.errorCode = QStringLiteral("RuntimeUnavailable");
             result.errorMessage = std::move(error);
             return result;
@@ -1853,6 +1856,16 @@ HyprlandIpcRuntime::HyprlandIpcRuntime(
 }
 
 HyprlandIpcRuntime::~HyprlandIpcRuntime() = default;
+
+bool HyprlandIpcRuntime::isQualifiedRelease057(const int timeoutMilliseconds)
+{
+    // Use the same verified connection and identity checks as a real reload.
+    const auto query = impl_->authenticatedQuery(QByteArrayLiteral("j/version"),
+        timeoutMilliseconds, QStringView(u"catalog selection"));
+    QString error;
+    return query.success && parseAndCheckVersion(query.reply,
+        {.major = 0, .minor = 57, .minimumPatch = 2, .maximumPatch = 2}, error);
+}
 
 void HyprlandIpcRuntime::setVersionPolicy(HyprlandVersionPolicy policy)
 {

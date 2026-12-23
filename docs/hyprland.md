@@ -11,8 +11,13 @@ They edit the same saved configuration, not two separate sets of preferences.
 
 Settings supports discovery and managed Lua reloads on the **0.56** series
 and the unmodified **0.57.2** release (tag `v0.57.2`, commit
-`11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947`). The configuration catalog
-still describes 0.56 options. Options added in later versions may be absent.
+`11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947`). The compositor service selects a separate catalog for each
+supported series. On 0.57.2 the catalog contains 407 registered options,
+including 406 editable values. The intentional crash action stays unavailable.
+On upgrade, valid overrides carry forward. Review incompatible values under
+**Hyprland** before removing them. These values stay in the saved state and
+are omitted from generated Lua. The previous generation remains available
+for recovery. An older service cannot write a newer configuration.
 This compatibility does not enable managed compositor restarts.
 
 HyprShelld Login explicitly selects the normal
