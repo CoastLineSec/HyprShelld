@@ -43,6 +43,34 @@ QVariantMap EditorTabs::markdownPreview(bool dark) const
     return {{"html", html}, {"error", error}};
 }
 
+QVariantList EditorTabs::readingPreview(bool dark) const
+{
+    if (!current())
+        return {};
+    QString error;
+    QVariantList blocks;
+    const auto html = Markdown::render(current()->text(), dark, error, &blocks);
+    if (!error.isEmpty())
+        return {QVariantMap{{"html", error.toHtmlEscaped()}}};
+    if (blocks.isEmpty() && !html.isEmpty())
+        blocks.append(QVariantMap{{"html", html}});
+    return blocks;
+}
+
+bool EditorTabs::replaceNoteRange(QObject *source, int start, int end, const QString &text)
+{
+    auto *doc = document(source);
+    if (!current() || current()->noteId().isEmpty() || !current()->collection().isEmpty() || current()->lockedNote()
+        || !doc || start < 0 || end < start || end >= doc->characterCount()
+        || doc->toRawText().replace(QChar::ParagraphSeparator, u'\n') != current()->text())
+        return false;
+    QTextCursor cursor(doc);
+    cursor.setPosition(start);
+    cursor.setPosition(end, QTextCursor::KeepAnchor);
+    cursor.insertText(text);
+    return true;
+}
+
 bool EditorTabs::reportRecovery(const QString &error)
 {
     recoveryError_ = error.isEmpty() ? restoreWarning_ : error;

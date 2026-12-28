@@ -5,7 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
 
-ShellSectionBackground {
+Rectangle {
     id: root
 
     required property var profiles
@@ -29,13 +29,15 @@ ShellSectionBackground {
     signal editSmartRequested(var mailbox)
     signal reloadSmartRequested()
 
-    color: ControlMetrics.structured ? ShellTheme.canvas : ShellTheme.card
+    readonly property color accent: ShellTheme.appAccent("Emaild")
+    color: ShellTheme.sidebar
+    Rectangle { width: 1; height: parent.height; anchors.right: parent.right; color: ShellTheme.divider }
     clip: true
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: ControlMetrics.precise ? 9 : 13
-        spacing: ControlMetrics.panelGap + 2
+        anchors.margins: 11
+        spacing: 3
 
         RowLayout {
             Layout.fillWidth: true
@@ -43,10 +45,18 @@ ShellSectionBackground {
             Label {
                 Layout.fillWidth: true
                 text: qsTr("Mailboxes")
-                color: ShellTheme.onSurface
-                font.pixelSize: ControlMetrics.precise ? 17 : 20
-                font.weight: Font.DemiBold
+                Layout.leftMargin: 11
+                color: ShellTheme.onSurfaceMuted
+                font.pixelSize: 13
+                font.weight: Font.Medium
                 Accessible.role: Accessible.Heading
+            }
+            ShellAction {
+                objectName: root.manageAccountsObjectName
+                glyph: "users"
+                hint: qsTr("Manage Online Accounts")
+                enabled: !root.lifecycleBlocked
+                onClicked: root.accountsRequested()
             }
         }
 
@@ -58,7 +68,7 @@ ShellSectionBackground {
             contentWidth: availableWidth
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
             revealFocus: true
-            stableGutter: true
+            stableGutter: false
 
             ColumnLayout {
                 width: scroll.availableWidth
@@ -77,7 +87,7 @@ ShellSectionBackground {
                             objectName: "emailProfile-" + modelData.profileId
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
-                            implicitHeight: ControlMetrics.precise ? 36 : 40
+                            implicitHeight: ControlMetrics.precise ? 31 : 35
                             horizontalPadding: 10
                             enabled: !root.lifecycleBlocked
                             Accessible.name: modelData.accountName
@@ -93,7 +103,7 @@ ShellSectionBackground {
                                 spacing: 10
                                 EmailIcon {
                                     name: master.modelData.role || "inbox"
-                                    color: ShellTheme.accentText
+                                    color: root.accent
                                 }
                                 Label {
                                     Layout.fillWidth: true
@@ -152,7 +162,7 @@ ShellSectionBackground {
                                 objectName: "emailSmartMailbox-" + entry.modelData.id
                                 Layout.fillWidth: true
                                 Layout.minimumWidth: 0
-                                implicitHeight: ControlMetrics.precise ? 36 : 40
+                                implicitHeight: ControlMetrics.precise ? 31 : 35
                                 horizontalPadding: 10
                                 Accessible.name: entry.modelData.name
                                 Accessible.selected: entry.selected
@@ -167,7 +177,7 @@ ShellSectionBackground {
                                     spacing: 10
                                     EmailIcon {
                                         name: "smart"
-                                        color: ShellTheme.accentText
+                                        color: root.accent
                                     }
                                     Label {
                                         Layout.fillWidth: true
@@ -249,7 +259,8 @@ ShellSectionBackground {
                             objectName: "emailProfile-" + group.modelData.profileId
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
-                            implicitHeight: Math.max(54, account.implicitHeight + 16)
+                            visible: root.profiles.length > 1 || !group.selected || !group.entries.length || root.width >= 260
+                            implicitHeight: Math.max(52, account.implicitHeight + 12)
                             enabled: !root.lifecycleBlocked
                             horizontalPadding: 9
                             verticalPadding: 8
@@ -303,7 +314,7 @@ ShellSectionBackground {
                                 Label {
                                     visible: Number(group.modelData.unread || 0) > 0
                                     text: group.modelData.unread || 0
-                                    color: ShellTheme.accentText
+                                    color: root.accent
                                     font.weight: Font.DemiBold
                                 }
                             }
@@ -311,7 +322,7 @@ ShellSectionBackground {
 
                         ColumnLayout {
                             Layout.fillWidth: true
-                            Layout.leftMargin: 10
+                            Layout.leftMargin: accounts.count === 1 ? 0 : 5
                             visible: group.entries.length > 0
                             spacing: ControlMetrics.precise ? 1 : 3
 
@@ -320,6 +331,19 @@ ShellSectionBackground {
                                 ShellItemDelegate {
                                     id: folderButton
                                     required property var modelData
+                                    required property int index
+                                    readonly property bool firstFolder: modelData.role === "folder"
+                                        && index === group.entries.findIndex(item => item.role === "folder")
+                                    Layout.topMargin: firstFolder ? 34 : 0
+                                    Label {
+                                        visible: folderButton.firstFolder
+                                        x: 11
+                                        y: -26
+                                        text: qsTr("Folders")
+                                        font.pixelSize: 13
+                                        color: ShellTheme.onSurfaceMuted
+                                        Accessible.role: Accessible.Heading
+                                    }
                                     readonly property bool outbox: !!modelData.local && modelData.role === "outbox"
                                     readonly property bool selected: outbox ? root.localOutbox : modelData.local ? root.localDrafts
                                         : root.selectedFolderId === modelData.folderId
@@ -327,7 +351,7 @@ ShellSectionBackground {
                                     objectName: outbox ? "emailLocalOutbox" : modelData.local ? "emailLocalDrafts" : "emailFolder-" + modelData.folderId
                                     Layout.fillWidth: true
                                     Layout.minimumWidth: 0
-                                    implicitHeight: ControlMetrics.precise ? 36 : 40
+                                    implicitHeight: ControlMetrics.precise ? 31 : 35
                                     enabled: !root.lifecycleBlocked && modelData.selectable !== false
                                     horizontalPadding: 10
                                     Accessible.name: [modelData.name, modelData.includedInInbox && modelData.canIncludeInInbox
@@ -352,7 +376,7 @@ ShellSectionBackground {
                                         spacing: 10
                                         EmailIcon {
                                             name: folderButton.modelData.includedInInbox ? "inbox" : folderButton.modelData.role || "folder"
-                                            color: folderButton.selected ? ShellTheme.accentText : ShellTheme.onSurfaceMuted
+                                            color: folderButton.selected ? root.accent : ShellTheme.onSurfaceMuted
                                         }
                                         Label {
                                             Layout.fillWidth: true
@@ -361,12 +385,12 @@ ShellSectionBackground {
                                             textFormat: Text.PlainText
                                             elide: Text.ElideRight
                                             font.weight: folderButton.selected ? Font.DemiBold : Font.Normal
-                                            color: folderButton.enabled ? ShellTheme.onSurface : ShellTheme.onSurfaceDisabled
+                                            color: !folderButton.enabled ? ShellTheme.onSurfaceDisabled : folderButton.selected ? root.accent : ShellTheme.onSurface
                                         }
                                         Label {
                                             visible: folderButton.showUnread
                                             text: folderButton.modelData.unread || 0
-                                            color: ShellTheme.accentText
+                                            color: folderButton.selected ? root.accent : ShellTheme.onSurface
                                             font.pixelSize: 12
                                         }
                                     }
@@ -378,12 +402,5 @@ ShellSectionBackground {
             }
         }
 
-        EmailButton {
-            objectName: root.manageAccountsObjectName
-            Layout.fillWidth: true
-            text: qsTr("Manage Online Accounts")
-            enabled: !root.lifecycleBlocked
-            onClicked: root.accountsRequested()
-        }
     }
 }

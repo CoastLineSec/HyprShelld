@@ -15,6 +15,33 @@ ApplicationWindow {
     readonly property bool dialogOpen: view.dialogOpen
 
     title: (tabs.current.modified ? "● " : "") + tabs.current.title + " — Notepadd"
+    flags: Qt.Window | Qt.FramelessWindowHint
+    header: ShellAppHeader {
+        appId: "Notepadd"
+        ShellAction {
+            glyph: "search"
+            hint: qsTr("Search notes (Ctrl+Shift+F)")
+            visible: root.width >= 590
+            enabled: view.enabled && !view.dialogOpen
+            onClicked: view.showNotes(true)
+        }
+        ShellAction {
+            objectName: "noteMore"
+            glyph: "ellipsis"
+            hint: qsTr("More actions")
+            enabled: view.enabled && !view.dialogOpen
+            onClicked: view.more(this)
+        }
+        ShellAction {
+            glyph: "square-pen"
+            accent: ShellTheme.appAccent("Notepadd")
+            text: root.width >= 470 ? qsTr("New note") : ""
+            hint: qsTr("New note (Ctrl+Shift+N)")
+            enabled: view.enabled && !view.dialogOpen && !view.imageOperationPending
+            onClicked: view.newNote(false)
+        }
+    }
+
     width: 960
     height: 680
     minimumWidth: 420

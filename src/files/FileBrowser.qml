@@ -17,6 +17,15 @@ Item {
     signal dropRequested(var sources, int folder, bool internal)
     property int hoveredFolder: -2
     property var dragItems: []
+    readonly property color accent: ShellTheme.appAccent("Files")
+    readonly property var places: files.places
+    function emblem(name) {
+        const location = places.find(place => place.path === browser.prefix + name);
+        if (location)
+            return ({desktop: "monitor", documents: "file-text", pictures: "images", downloads: "download",
+                videos: "video", music: "music", home: "house"})[location.icon] ?? "";
+        return ({projects: "code", wallpapers: "wallpaper"})[name.toLowerCase()] ?? "";
+    }
     readonly property var selected: row < 0 ? null : files.entry(row)
     property var options: ({})
     readonly property real zoom: (options.zoom ?? 100) / 100
@@ -433,15 +442,17 @@ Item {
             Layout.fillWidth: true
             Layout.fillHeight: !browser.gallery
             Layout.preferredHeight: browser.gallery ? Math.min(108 * browser.zoom, browser.height * 0.5) : -1
-            Layout.topMargin: 6
+            Layout.topMargin: browser.grid ? 12 : 6
+            Layout.leftMargin: browser.grid ? 14 : 0
+            Layout.rightMargin: browser.grid ? 14 : 0
             clip: true
             activeFocusOnTab: true
             focus: true
             model: browser.files
             currentIndex: -1
             flow: browser.gallery ? GridView.FlowTopToBottom : GridView.FlowLeftToRight
-            cellWidth: browser.gallery ? 114 * browser.zoom : browser.tiled ? Math.max(1, Math.floor(width / Math.max(1, Math.floor(width / (128 * browser.zoom))))) : Math.max(1, width)
-            cellHeight: browser.gallery ? Math.max(1, height) : browser.tiled ? browser.rowHeight + 86 * browser.zoom : browser.rowHeight
+            cellWidth: browser.gallery ? 114 * browser.zoom : browser.tiled ? Math.max(1, Math.floor(width / Math.max(1, Math.floor(width / (148 * browser.zoom))))) : Math.max(1, width)
+            cellHeight: browser.gallery ? Math.max(1, height) : browser.tiled ? browser.rowHeight + 89 * browser.zoom : browser.rowHeight
             boundsBehavior: Flickable.StopAtBounds
             keyNavigationEnabled: false
             Accessible.name: qsTr("Folder contents")
@@ -518,6 +529,20 @@ Item {
                 height: view.cellHeight
                 selectedOption: browser.rows.includes(index) || browser.hoveredFolder === index
                 padding: browser.tiled ? 6 : 12
+                background: Item {
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.leftMargin: browser.tiled ? 6 : 0
+                        anchors.rightMargin: anchors.leftMargin
+                        anchors.topMargin: browser.tiled ? 4 : 1
+                        anchors.bottomMargin: anchors.topMargin
+                        radius: browser.tiled ? 13 : ControlMetrics.fieldRadius
+                        color: tile.selectedOption ? ShellTheme.selection(browser.accent)
+                            : tile.hovered ? ShellTheme.surfaceHover : "transparent"
+                        border.width: tile.selectedOption && ControlMetrics.highContrast ? 1 : 0
+                        border.color: browser.accent
+                    }
+                }
                 focusPolicy: Qt.NoFocus
                 Accessible.name: fileName
                 Accessible.description: isLink ? qsTr("Symbolic link") : isFolder ? qsTr("Folder") : sizeText
@@ -557,15 +582,26 @@ Item {
                     rowSpacing: 4
                     Item {
                         Layout.alignment: Qt.AlignCenter
+                        Layout.topMargin: browser.grid ? 20 * browser.zoom : 0
                         Layout.preferredHeight: Math.round((browser.tiled ? (browser.gallery ? 44 : 60) : 25) * browser.zoom)
-                        Layout.preferredWidth: Layout.preferredHeight
+                        Layout.preferredWidth: browser.tiled && !browser.gallery ? 90 * browser.zoom : Layout.preferredHeight
                         FileIcon {
                             anchors.fill: parent
                             visible: !thumbImage.ready
                             name: tile.kind
+                            emblem: tile.isFolder && browser.tiled ? browser.emblem(tile.fileName) : ""
                             link: tile.isLink
                             ink: tile.kind === "pdf" ? ShellTheme.error
                                 : tile.kind === "image" ? ShellTheme.success : ShellTheme.accentText
+                        }
+                        Rectangle {
+                            visible: browser.grid && thumbImage.ready
+                            anchors.centerIn: parent
+                            width: thumbImage.paintedWidth + 4
+                            height: thumbImage.paintedHeight + 4
+                            radius: 5
+                            color: ShellTheme.isLight ? ShellTheme.canvas : ShellTheme.onSurface
+                            border.color: ShellTheme.divider
                         }
                         MediaImage {
                             id: thumbImage
@@ -592,7 +628,7 @@ Item {
                         textFormat: Text.PlainText
                         font.pixelSize: Math.round(14 * Math.min(1.5, browser.zoom))
                         font.weight: tile.selectedOption ? Font.DemiBold : Font.Normal
-                        color: tile.selectedOption ? ShellTheme.accentText : ShellTheme.onSurface
+                        color: tile.selectedOption ? browser.accent : ShellTheme.onSurface
                         maximumLineCount: browser.tiled && !browser.gallery ? 2 : 1
                         horizontalAlignment: browser.tiled ? Text.AlignHCenter : Text.AlignLeft
                         verticalAlignment: Text.AlignVCenter

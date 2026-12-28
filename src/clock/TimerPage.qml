@@ -151,7 +151,7 @@ ShellScrollView {
                         }
                         progress: page.finished ? 1 : page.current ? page.displayedSeconds * 1000 / page.current.durationMs
                             : page.valid ? 1 : 0
-                        accent: page.finished ? ShellTheme.success : page.paused ? ShellTheme.warning : ShellTheme.primary
+                        accent: page.finished ? ShellTheme.success : page.paused ? ShellTheme.warning : ShellTheme.appAccent("Clock")
                     }
 
                     RowLayout {
@@ -333,7 +333,7 @@ ShellScrollView {
                         text: choice.timeLeft
                         font.pixelSize: 18
                         font.features: ({tnum: 1})
-                        color: ShellTheme.accentText
+                        color: ShellTheme.appAccent("Clock")
                     }
                 }
             }

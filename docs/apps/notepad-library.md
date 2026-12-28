@@ -7,8 +7,9 @@ Tags let you find a hike across several folders.
 
 ## Organize local notes
 
-1. Choose **Notes → On This Computer → New Note**. Enter a title and press
-   **Enter**. Wait for **Saved locally** or press **Ctrl+S**.
+1. Choose **New note**. If you have online collections, select **On This
+   Computer**. Enter a title and press **Enter**. Wait for **Saved locally**
+   or press **Ctrl+S**.
 2. Select **Organize**, choose an existing folder or **New**, then add
    tags such as `Travel, Hike`. Select **Save**.
 3. Choose **Pin** to keep a note at the top. **Rename** changes its
@@ -17,8 +18,9 @@ Tags let you find a hike across several folders.
 Each note accepts 16 tags of up to 48 characters each. A leading `#` is
 optional. Duplicate tags count once. Avoid commas, newlines and the name `*`.
 
+The filter icon beside **All notes** opens **Sort and Filter**.
 To rename or remove a folder or tag throughout a collection, choose
-**Filters → Edit** beside it. **Remove** keeps every note. Empty folders
+**Edit** beside it. **Remove** keeps every note. Empty folders
 remain until removed. Tags disappear when unused. Organization stays on this
 computer even for synced notes. **Keep Locally** carries it along.
 
@@ -27,14 +29,14 @@ computer even for synced notes. **Keep Locally** carries it along.
 1. Choose a collection. Press **Ctrl+Shift+F** and search for `#Hike` or
    `sunrise`. Search checks titles, saved text, folders, tags and saved
    captions. It ignores case and skips text inside pictures.
-2. In **Filters**, combine a folder, a tag and **With pictures only**, then
+2. In **Sort and Filter**, combine a folder, a tag and **With pictures only**, then
    **Apply**. The filter includes pictures in downloaded Fastmail originals.
    Press **Enter** to open the first match.
 3. Sort by date or title in either direction. Sorting persists. Filters
    clear on restart or when you switch collections.
 
 **Clear** below the search field drops filters while keeping the query
-and sort. **Filters → Reset → Apply** also restores newest first. A new
+and sort. **Sort and Filter → Reset → Apply** also restores newest first. A new
 note inherits the filtered folder and tag. Search and picture filters clear.
 
 ## Move text into a note

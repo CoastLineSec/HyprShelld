@@ -30,7 +30,7 @@ qt_add_executable(hyprshelld-notepadd main.cpp note_accounts_client.cpp note_acc
 qt_add_qml_module(hyprshelld-notepadd
     URI HyprShelld.Notepadd
     QML_FILES Main.qml EditorView.qml EditorPage.qml FindBar.qml StatisticsBar.qml CodeOptions.qml NotesSidebar.qml NoteDialog.qml NoteOrganizationDialog.qml
-    SpellingOptions.qml SpellingMenu.qml AppearanceOptions.qml PrintDialog.qml MarkdownPreview.qml
+    SpellingOptions.qml SpellingMenu.qml AppearanceOptions.qml PrintDialog.qml MarkdownPreview.qml MarkdownLinkDialog.qml NoteReading.qml
     RecentlyDeletedDialog.qml NoteBackupDialog.qml NoteHistoryDialog.qml HistoryOptions.qml
     OriginalDialog.qml NoteImageDialog.qml LocalImageStrip.qml LocalImageGallery.qml)
 target_compile_definitions(hyprshelld-notepadd PRIVATE

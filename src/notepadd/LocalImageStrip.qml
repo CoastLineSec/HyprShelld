@@ -18,6 +18,16 @@ Item {
     implicitHeight: hasImages ? (compact ? 56 : 88) : 40
     objectName: "localImageStrip"
 
+    function chooseImages() {
+        choose.noteId = note.noteId;
+        choose.open();
+    }
+
+    function viewImage(key) {
+        viewer.returnFocus = false;
+        viewer.showImage(key);
+    }
+
     FileDialog {
         id: choose
         property string noteId
@@ -125,10 +135,7 @@ Item {
             focusPolicy: Qt.TabFocus
             text: strip.hasImages && strip.width < 525 ? qsTr("+ Add") : qsTr("+ Add Images")
             Accessible.name: qsTr("Add images from files")
-            onClicked: {
-                choose.noteId = strip.note.noteId;
-                choose.open();
-            }
+            onClicked: strip.chooseImages()
         }
         ShellToolButton {
             objectName: "pasteNoteImage"

@@ -88,7 +88,7 @@ ShellScrollView {
                         : qsTr("Ready")
                     progress: page.ongoing ? page.remainingSeconds * 1000 / page.session.durationMs : 1
                     accent: page.paused ? ShellTheme.warning
-                        : page.finished || page.resting ? ShellTheme.success : ShellTheme.primary
+                        : page.finished || page.resting ? ShellTheme.success : ShellTheme.appAccent("Clock")
                 }
 
                 RowLayout {
@@ -103,7 +103,7 @@ ShellScrollView {
                             implicitHeight: ControlMetrics.railHeight
                             radius: ControlMetrics.radius(height)
                             color: page.finished || index < page.session.round - 1 || (page.resting && index === page.session.round - 1)
-                                ? ShellTheme.success : index === page.session.round - 1 ? ShellTheme.primary : ShellTheme.track
+                                ? ShellTheme.success : index === page.session.round - 1 ? ShellTheme.appAccent("Clock") : ShellTheme.track
                             Accessible.ignored: true
                         }
                     }
@@ -254,7 +254,7 @@ ShellScrollView {
                     wrapMode: Text.Wrap
                     text: page.silencing ? qsTr("Routine HyprShelld banners are hidden. Urgent alerts still appear.")
                         : qsTr("Hide routine HyprShelld banners during focus intervals. Breaks, pauses and urgent alerts are unaffected.")
-                    color: page.silencing ? ShellTheme.accentText : ShellTheme.onSurfaceMuted
+                    color: page.silencing ? ShellTheme.appAccent("Clock") : ShellTheme.onSurfaceMuted
                 }
 
                 ShellButton {

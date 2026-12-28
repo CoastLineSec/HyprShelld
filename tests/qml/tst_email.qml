@@ -5474,6 +5474,27 @@ TestCase {
         tryVerify(() => !findChild(window, "emailReceivedAttachments"));
     }
 
+    function test_inlinePreviewFollowsExplicitLocalCopy() {
+        const window = receivedWindow({width: 1096, height: 634});
+        const mail = window.mail;
+        const panel = findChild(window, "emailReceivedAttachments");
+        const image = findChild(panel, "emailReceivedImage-1");
+        verify(!image.visible);
+        mail.receivedStore.items = [mail.reading.attachments[1]];
+        verify(!image.visible);
+        findChild(panel, "emailReceivedPreview-1").click();
+        const viewer = findChild(panel, "emailAttachmentDialog");
+        tryCompare(viewer, "opened", true);
+        keyClick(Qt.Key_Escape);
+        tryCompare(viewer, "visible", false);
+        tryCompare(image, "status", Image.Ready);
+        verify(image.visible && !image.cache);
+        findChild(panel, "emailReceivedRelease-1").click();
+        verify(!image.visible);
+        compare(image.source.toString(), "");
+        compare(mail.downloads.length, 0);
+    }
+
     function test_receivedImageAndSelectionChanges() {
         const window = receivedWindow({width: 480, height: 480});
         const mail = window.mail;

@@ -9,6 +9,8 @@ Item {
     required property string name
     property color ink: ShellTheme.accentText
     property bool link: false
+    property string emblem: ""
+    readonly property bool document: (name === "file" || name === "text") && height >= 40
     implicitWidth: 20
     implicitHeight: 20
     Accessible.ignored: true
@@ -16,6 +18,7 @@ Item {
     layer.enabled: GraphicsInfo.api === GraphicsInfo.Software && Screen.devicePixelRatio <= 1
 
     Shape {
+        visible: icon.name !== "folder" && !icon.document
         width: 24
         height: 24
         anchors.centerIn: parent
@@ -26,11 +29,10 @@ Item {
             strokeWidth: ControlMetrics.highContrast ? 2.2 : 1.65
             capStyle: ShapePath.RoundCap
             joinStyle: ShapePath.RoundJoin
-            fillColor: icon.name === "folder" ? icon.ink : "transparent"
+            fillColor: "transparent"
             PathSvg {
                 path: {
                     switch (icon.name) {
-                    case "folder": return "M2 18V6Q2 4 4 4H9L12 7H20Q22 7 22 9V18Q22 20 20 20H4Q2 20 2 18Z";
                     case "trash": return "M3 6H21 M9 6V3H15V6 M5 6L6 21H18L19 6 M10 10V17 M14 10V17";
                     case "home": return "M3 11L12 3L21 11V21H3Z M9 21V13H15V21";
                     case "desktop": return "M2 4H22V17H2Z M8 21H16 M12 21V17";
@@ -61,19 +63,82 @@ Item {
         }
     }
 
-    Rectangle {
-        visible: icon.name === "folder"
-        x: width * 0.046
-        y: parent.height * 0.36
-        width: parent.width * 0.916
-        height: parent.height * 0.50
-        radius: height / 6
-        gradient: Gradient {
-            GradientStop { position: 0; color: ShellTheme.overlay(ShellTheme.primary, 0.47, ShellTheme.card) }
-            GradientStop { position: 1; color: ShellTheme.primary }
+    Loader {
+        anchors.centerIn: parent
+        active: icon.name === "folder"
+        sourceComponent: Shape {
+            width: 78
+            height: 60
+            scale: Math.min(icon.width / 78, icon.height / 60)
+            preferredRendererType: Shape.CurveRenderer
+            ShapePath {
+                strokeWidth: -1
+                fillGradient: LinearGradient {
+                    x1: 0; y1: 0; x2: 10; y2: 33
+                    GradientStop { position: 0; color: ShellTheme.isLight ? "#50f3b3" : "#5ff8cb" }
+                    GradientStop { position: 1; color: ShellTheme.isLight ? "#04b782" : "#09bd9c" }
+                }
+                PathSvg { path: "M0 50V8Q0 1 8 1H24C32 1 32 10 40 10H70Q78 10 78 18V50Q78 59 70 59H8Q0 59 0 50Z" }
+            }
+            ShapePath {
+                strokeWidth: -1
+                fillColor: "#008565"
+                PathSvg { path: "M0 49L7 25Q10 17 18 17H78V47H0Z" }
+            }
+            ShapePath {
+                strokeWidth: -1
+                fillColor: "#f1fff9"
+                PathSvg { path: "M4 42L11 25Q13 20 20 20H74V42H4Z" }
+            }
+            ShapePath {
+                strokeWidth: ControlMetrics.highContrast ? 1 : -1
+                strokeColor: icon.ink
+                fillGradient: LinearGradient {
+                    x1: 20; y1: 22; x2: 24; y2: 59
+                    GradientStop { position: 0; color: ShellTheme.isLight ? "#4af2b0" : "#5bf7c9" }
+                    GradientStop { position: 1; color: ShellTheme.isLight ? "#00a36e" : "#03b99c" }
+                }
+                PathSvg { path: "M0 49L10 27Q13 22 20 22H78V50Q78 59 70 59H8Q0 59 0 49Z" }
+            }
+            ShellGlyph {
+                visible: !!icon.emblem
+                name: icon.emblem
+                size: 21
+                color: "#006c56"
+                anchors.centerIn: parent
+                anchors.verticalCenterOffset: 10
+                anchors.horizontalCenterOffset: 2
+            }
         }
-        border.width: ControlMetrics.highContrast ? 1 : 0
-        border.color: icon.ink
+    }
+
+    Loader {
+        anchors.centerIn: parent
+        active: icon.document
+        sourceComponent: Rectangle {
+            width: 48
+            height: 60
+            scale: Math.min(icon.width / 48, icon.height / 60)
+            radius: 5
+            color: "#f2f5f8"
+            border.color: "#ced7dc"
+            Column {
+                x: 7
+                y: 10
+                spacing: 5
+                Rectangle { width: 20; height: 4; radius: 2; color: "#f6ae21" }
+                Repeater {
+                    model: 4
+                    delegate: Rectangle {
+                        required property int index
+                        width: index === 3 ? 20 : 34
+                        height: 2
+                        radius: 1
+                        color: "#a5b3c3"
+                    }
+                }
+            }
+        }
     }
 
     Rectangle {

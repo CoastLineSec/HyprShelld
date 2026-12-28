@@ -11,16 +11,17 @@ Rectangle {
     required property bool pressed
     required property bool focused
 
-    radius: ControlMetrics.fluid ? 16 : ControlMetrics.fieldRadius
+    readonly property color accent: ShellTheme.appAccent("Emaild")
+    radius: ControlMetrics.fluid ? 16 : ControlMetrics.simple ? 11 : ControlMetrics.fieldRadius
     color: pressed ? ShellTheme.surfacePressed
         : selected ? ControlMetrics.highContrast ? ShellTheme.primaryContainer
-            : ShellTheme.overlay(ShellTheme.primary, ControlMetrics.structured ? 0.12 : 0.18, ShellTheme.card)
+            : ShellTheme.selection(surface.accent)
         : hovered ? ShellTheme.surfaceHover : "transparent"
     border.width: focused ? ControlMetrics.focusWidth
         : selected && (ControlMetrics.highContrast || ControlMetrics.fluid || ControlMetrics.precise)
             || hovered && ControlMetrics.precise ? 1 : 0
     border.color: focused ? ControlMetrics.focusColor : ControlMetrics.highContrast ? ShellTheme.onSurface
-        : ControlMetrics.precise ? ShellTheme.primary : Qt.alpha(ShellTheme.primary, 0.40)
+        : ControlMetrics.precise ? surface.accent : Qt.alpha(surface.accent, 0.40)
     Behavior on color {
         enabled: ControlMetrics.motionEnabled && !ControlMetrics.highContrast
         ColorAnimation { duration: ControlMetrics.feedbackDuration }
@@ -32,6 +33,6 @@ Rectangle {
         width: 3
         height: Math.round(parent.height * 0.6)
         radius: 1.5
-        color: ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.primary
+        color: ControlMetrics.highContrast ? ShellTheme.onSurface : surface.accent
     }
 }

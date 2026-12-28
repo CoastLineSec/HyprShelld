@@ -22,6 +22,7 @@ ApplicationWindow {
     minimumHeight: 480
     visible: true
     title: qsTr("Emaild")
+    flags: Qt.Window | Qt.FramelessWindowHint
     color: ShellTheme.canvas
     font.family: ShellTheme.fontFamily
     LayoutMirroring.enabled: Application.layoutDirection === Qt.RightToLeft

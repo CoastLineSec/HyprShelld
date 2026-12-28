@@ -177,6 +177,7 @@ Item {
         linking = card;
         search.clear();
         filterBy(0);
+        searching = true;
         Qt.callLater(() => search.forceActiveFocus(Qt.ShortcutFocusReason));
     }
     function showList(name, smart) {
@@ -201,7 +202,9 @@ Item {
     readonly property bool writing: !!pending && pending.action !== "list"
     readonly property bool unsavedChanges: writing || (editing && editor.dirty) || booksDialog.unsavedChanges
     readonly property bool compact: width < 760
-    readonly property bool threePanes: width >= 1000
+    readonly property bool threePanes: width >= 1260 && height >= 540
+    readonly property color accent: ShellTheme.appAccent("Contactsd")
+    property bool searching: false
     readonly property bool ready: !pendingDefault && !booksDialog.active && !mailSheet.visible && !root.exchanging && !pending && !contacts.busy && !lifecycleBlocked
         && !discard.visible && !trash.visible && !linkReview.visible && !editor.pickingPhoto
     readonly property var filters: [qsTr("All Contacts"), qsTr("Favorites"), qsTr("Trash"), qsTr("My Card")]
@@ -403,6 +406,7 @@ Item {
         enabled: !booksDialog.active && !mailSheet.visible && !library.visible && !root.exchanging && !root.editing && !root.writing && !trash.visible
         onActivated: {
             root.viewing = false;
+            root.searching = true;
             search.forceActiveFocus(Qt.ShortcutFocusReason);
             search.selectAll();
         }
@@ -441,53 +445,61 @@ Item {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: root.compact ? 12 : 20
-        spacing: ControlMetrics.panelGap + 2
+        spacing: 0
         enabled: !root.lifecycleBlocked
-        RowLayout {
+        ShellAppHeader {
+            appId: "Contactsd"
             Layout.fillWidth: true
-            Heading {
-                text: qsTr("Contactsd")
-                visible: !root.compact || root.width >= 490 || !root.exchange || root.editing
-                font.pixelSize: ControlMetrics.precise ? 21 : 25
-            }
             BusyIndicator {
-                visible: running && (!root.compact || root.width >= 500)
+                visible: running && root.width >= 550
                 running: !!root.pending || root.pendingDefault
-                implicitHeight: 32
-                implicitWidth: 32
+                implicitHeight: 26
+                implicitWidth: 26
             }
-            ShellButton {
-                objectName: "contactsFiles"
-                text: qsTr("Files")
-                visible: !!root.exchange && !root.editing && !root.linking && !(root.compact && root.viewing)
+            ShellAction {
+                visible: !root.editing && !(root.compact && root.viewing)
+                glyph: "search"
+                hint: qsTr("Search contacts")
+                onClicked: {
+                    root.searching = !root.searching;
+                    if (root.searching)
+                        search.forceActiveFocus(Qt.ShortcutFocusReason);
+                    else if (search.text) {
+                        search.clear();
+                        root.resetPage();
+                        root.reload();
+                    }
+                }
+            }
+            ShellAction {
+                objectName: "contactsEdit"
+                glyph: "pencil"
+                hint: qsTr("Edit contact")
+                visible: !!root.selected && !root.selected.bookKey && !root.selected.deleted
+                    && !root.editing && !root.linking && (!root.linked.length || root.source > 0)
+                    && (!root.compact || root.viewing)
                 enabled: root.ready
-                onClicked: root.transfer.showFiles()
+                onClicked: root.edit(root.sourceCard)
             }
-            ShellButton {
-                objectName: "contactsLibrary"
-                visible: !root.editing && !root.linking
-                text: qsTr("Organize")
-                enabled: root.ready
-                onClicked: library.open()
-            }
-            ShellButton {
+            ShellAction {
                 objectName: "contactsBack"
                 visible: root.compact && root.viewing && !root.editing
-                text: qsTr("Back")
+                glyph: "arrow-left"
+                hint: qsTr("Back")
                 enabled: root.ready
                 onClicked: root.back()
             }
-            ShellButton {
+            ShellAction {
                 objectName: "contactsNew"
                 visible: !root.editing && !root.linking && !(root.compact && root.viewing)
                 enabled: root.ready
-                text: qsTr("New contact")
-                highlighted: true
+                glyph: "plus"
+                hint: qsTr("New contact")
+                text: root.width >= 570 ? hint : ""
+                accent: root.accent
                 onClicked: root.newContact()
             }
         }
-
         RowLayout {
             visible: !root.editing && (!!root.linking || !!root.smartName || !!root.listName)
             Layout.fillWidth: true
@@ -537,12 +549,12 @@ Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.minimumHeight: 0
-            spacing: ControlMetrics.panelGap + 3
-            ShellSectionBackground {
+            spacing: 0
+            Rectangle {
                 Layout.fillHeight: true
                 Layout.preferredWidth: Math.min(240, root.width * 0.19)
                 visible: root.threePanes
-                color: ControlMetrics.structured ? ShellTheme.canvas : ShellTheme.card
+                color: ShellTheme.sidebar
                 ColumnLayout {
                     anchors.fill: parent
                     anchors.margins: 13
@@ -596,33 +608,64 @@ Item {
                 }
             }
 
-            ShellSectionBackground {
+            Rectangle {
                 Layout.fillHeight: true
                 Layout.fillWidth: root.compact
-                Layout.preferredWidth: Math.min(330, root.width * 0.30)
+                Layout.preferredWidth: Math.max(240, Math.min(330, root.width * 0.284))
                 visible: !root.compact || (!root.viewing && !root.editing)
                 enabled: !root.editing && !root.writing
+                color: ShellTheme.sidebar
+                Rectangle {
+                    anchors.right: parent.right
+                    width: 1
+                    height: parent.height
+                    color: ShellTheme.divider
+                }
                 ColumnLayout {
                     anchors.fill: parent
-                    anchors.margins: ControlMetrics.precise ? 9 : 13
-                    spacing: ControlMetrics.panelGap
+                    anchors.leftMargin: 11
+                    anchors.rightMargin: 11
+                    spacing: 0
                     RowLayout {
                         Layout.fillWidth: true
-                        Heading { text: root.threePanes ? qsTr("People") : qsTr("On This Device") }
-                        Label { text: root.total.toString(); color: ShellTheme.onSurfaceMuted }
-                    }
-                    ShellChoice {
-                        objectName: "contactsFilter"
-                        Layout.fillWidth: true
-                        visible: !root.threePanes
-                        model: root.filters
-                        currentIndex: root.filterIndex
-                        enabled: root.ready
-                        Accessible.name: qsTr("Show contacts")
-                        onActivated: index => root.filterBy(index)
+                        Layout.preferredHeight: 56
+                        spacing: 2
+                        Heading { text: qsTr("People"); visible: root.threePanes }
+                        ShellComboBox {
+                            objectName: "contactsFilter"
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            visible: !root.threePanes
+                            model: root.filters
+                            flat: true
+                            font.pixelSize: 18
+                            font.weight: Font.DemiBold
+                            currentIndex: root.filterIndex
+                            enabled: root.ready
+                            Accessible.name: qsTr("Show contacts")
+                            onActivated: index => root.filterBy(index)
+                        }
+                        ShellAction {
+                            objectName: "contactsFiles"
+                            glyph: "folder"
+                            hint: qsTr("Import, export and backups")
+                            visible: !!root.exchange && !root.linking
+                            enabled: root.ready
+                            onClicked: root.transfer.showFiles()
+                        }
+                        ShellAction {
+                            objectName: "contactsLibrary"
+                            glyph: "list-filter"
+                            hint: qsTr("Organize contacts")
+                            visible: !root.linking
+                            enabled: root.ready
+                            onClicked: library.open()
+                        }
                     }
                     ShellSearchField {
                         id: search
+                        visible: root.searching || !!text || !!root.linking
+                        Layout.bottomMargin: 6
                         objectName: "contactsSearch"
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
@@ -658,11 +701,18 @@ Item {
                             required property var modelData
                             required property int index
                             objectName: "contactRow" + index
-                            width: people.width - 8
-                            implicitHeight: ControlMetrics.precise ? 51 : 62
-                            horizontalPadding: 9
+                            width: people.width
+                            implicitHeight: ControlMetrics.precise ? 51 : 58
+                            horizontalPadding: 12
                             focusPolicy: Qt.ClickFocus
                             selectedOption: root.selected?.id === modelData.id || (people.activeFocus && ListView.isCurrentItem)
+                            background: Rectangle {
+                                radius: ControlMetrics.structured ? 4 : 11
+                                color: person.selectedOption ? ShellTheme.selection(root.accent)
+                                    : person.hovered ? ShellTheme.surfaceHover : "transparent"
+                                border.width: person.visualFocus || (person.selectedOption && ControlMetrics.highContrast) ? 2 : 0
+                                border.color: ControlMetrics.focusColor
+                            }
                             Accessible.selected: selectedOption
                             Accessible.name: modelData.displayName
                             onClicked: {
@@ -683,12 +733,14 @@ Item {
                                         elide: Text.ElideRight
                                         textFormat: Text.PlainText
                                         font.weight: Font.DemiBold
-                                        color: ShellTheme.onSurface
+                                        font.pixelSize: 14
+                                        color: person.selectedOption ? root.accent : ShellTheme.onSurface
                                     }
                                     Label {
                                         Layout.fillWidth: true
                                         Layout.minimumWidth: 0
-                                        text: person.modelData.bookLabel || person.modelData.organization !== person.modelData.displayName && person.modelData.organization
+                                        font.pixelSize: 12
+                                        text: person.modelData.bookLabel || person.modelData.lists?.[0] || person.modelData.organization !== person.modelData.displayName && person.modelData.organization
                                             || person.modelData.emails[0]?.value || person.modelData.phones[0]?.value || ""
                                         visible: !!text && text !== person.modelData.displayName
                                         elide: Text.ElideRight
@@ -697,7 +749,7 @@ Item {
                                     }
                                 }
                                 Label {
-                                    visible: person.modelData.favorite
+                                    visible: person.modelData.favorite && !person.selectedOption
                                     text: "★"
                                     color: ShellTheme.warning
                                     Accessible.name: qsTr("Favorite")
@@ -759,14 +811,16 @@ Item {
                 }
             }
 
-            ShellSectionBackground {
+            Rectangle {
+                color: ShellTheme.canvas
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.minimumWidth: 0
                 visible: !root.compact || root.viewing || root.editing
                 ColumnLayout {
                     anchors.fill: parent
-                    anchors.margins: ControlMetrics.precise ? 13 : 18
+                    anchors.margins: root.compact || ControlMetrics.precise ? 16 : 32
+                    anchors.leftMargin: root.compact ? 16 : 38
                     visible: !root.editing && !!root.selected
                     ShellChoice {
                         objectName: "contactsSource"
@@ -812,7 +866,6 @@ Item {
                         online: !!root.selected?.bookKey
                         combined: online || (root.linked.length > 0 && root.source === 0)
                         card: root.displayCard
-                        onEditRequested: root.edit(root.sourceCard)
                         onFavoriteRequested: root.request({action: "save",
                             card: Object.assign({}, root.sourceCard, {favorite: !root.sourceCard.favorite})})
                         onTrashRequested: trash.open()

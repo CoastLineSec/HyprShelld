@@ -249,7 +249,7 @@ FocusScope {
                             textFormat: Text.PlainText
                             text: !representation.value ? "—" : representation.binary
                                 ? representation.value.match(/.{1,4}/g).join(" ") : representation.value
-                            color: page.base === representation.modelData.radix ? ShellTheme.accentText : ShellTheme.onSurface
+                            color: page.base === representation.modelData.radix ? ShellTheme.appAccent("Calculator") : ShellTheme.onSurface
                             font.family: "monospace"
                             font.pixelSize: representation.binary ? 15 : page.compact ? 18 : 21
                             fontSizeMode: Text.Fit

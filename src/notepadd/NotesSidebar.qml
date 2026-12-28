@@ -14,6 +14,18 @@ FocusScope {
     required property bool imagesBusy
     required property string currentId
     required property bool canSave
+    property bool reading: false
+    readonly property color accent: ShellTheme.appAccent("Notepadd")
+    function dateLabel(updated) {
+        const date = new Date(updated);
+        const today = new Date();
+        if (date.toDateString() === today.toDateString())
+            return ShellTime.formatTime(date) || Qt.formatTime(date, Locale.ShortFormat);
+        today.setDate(today.getDate() - 1);
+        return date.toDateString() === today.toDateString() ? qsTr("Yesterday")
+            : Qt.formatDate(date, date.getFullYear() === today.getFullYear() ? qsTr("MMM d") : Locale.ShortFormat);
+    }
+
     readonly property bool multiple: sync.collections.length > 1
     readonly property var selected: sync.collections.find(c => c.id === library.collection)
     readonly property bool disconnected: !!selected?.disconnected
@@ -35,7 +47,7 @@ FocusScope {
     signal disconnectRequested(string key, string name, bool remove)
 
     objectName: "notesSidebar"
-    implicitWidth: 270
+    implicitWidth: 254
     Keys.onEscapePressed: root.dismissRequested()
 
     function focusSearch() {
@@ -107,25 +119,26 @@ FocusScope {
 
     Rectangle {
         anchors.fill: parent
-        color: ShellTheme.card
-        radius: ControlMetrics.menuRadius
-        border.width: ControlMetrics.borderWidth
-        border.color: ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.outline
+        color: ShellTheme.sidebar
+        Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: ShellTheme.divider }
     }
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: ControlMetrics.precise || root.height < 380 ? 8 : 10
-        spacing: root.height < 380 ? 2 : ControlMetrics.panelGap
+        anchors.leftMargin: 10
+        anchors.rightMargin: 10
+        spacing: root.reading ? 0 : root.height < 380 ? 2 : ControlMetrics.panelGap
 
         RowLayout {
+            Layout.preferredHeight: root.reading ? 54 : 42
             Label {
                 visible: !root.multiple
                 Layout.fillWidth: true
-                Layout.leftMargin: 4
-                text: qsTr("On This Computer")
+                Layout.leftMargin: 12
+                text: qsTr("All notes")
+                Accessible.description: qsTr("On This Computer")
                 color: ShellTheme.onSurface
-                font.pixelSize: 16
+                font.pixelSize: 17
                 font.weight: Font.DemiBold
                 Accessible.role: Accessible.Heading
                 elide: Text.ElideRight
@@ -145,13 +158,22 @@ FocusScope {
                     root.sync.select(model[index].id);
                 }
             }
-            ShellToolButton {
+            ShellAction {
+                objectName: "filterNotes"
+                glyph: "list-filter"
+                checked: !!root.filters || root.library.sortOrder !== "recent"
+                enabled: root.library.available
+                hint: qsTr("Sort and filter notes")
+                onClicked: {
+                    root.applySearch();
+                    organization.browse();
+                }
+            }
+            ShellAction {
+                visible: !root.reading
                 objectName: "closeNotes"
-                implicitWidth: 34
-                implicitHeight: 34
-                text: "×"
-                font.pixelSize: 20
-                Accessible.name: qsTr("Close notes sidebar")
+                glyph: "x"
+                hint: qsTr("Close notes sidebar")
                 onClicked: root.dismissRequested()
             }
         }
@@ -191,7 +213,7 @@ FocusScope {
         }
 
         RowLayout {
-            visible: root.library.available && !root.disconnected
+            visible: !root.reading && root.library.available && !root.disconnected
             spacing: ControlMetrics.panelGap
             ShellButton {
                 objectName: "newNote"
@@ -210,6 +232,7 @@ FocusScope {
         }
 
         RowLayout {
+            visible: !root.reading || !!search.text
             spacing: 4
             ShellSearchField {
                 id: search
@@ -229,17 +252,7 @@ FocusScope {
                 onAccepted: root.firstResult(true)
                 Keys.onDownPressed: root.firstResult(false)
             }
-            ShellToolButton {
-                objectName: "filterNotes"
-                text: qsTr("Filters")
-                checked: !!root.filters || root.library.sortOrder !== "recent"
-                enabled: root.library.available
-                Accessible.name: qsTr("Sort and filter notes")
-                onClicked: {
-                    root.applySearch();
-                    organization.browse();
-                }
-            }
+
         }
 
         RowLayout {
@@ -251,7 +264,7 @@ FocusScope {
                 text: root.filters
                 textFormat: Text.PlainText
                 font.pixelSize: 12
-                color: ShellTheme.accentText
+                color: root.accent
                 elide: Text.ElideRight
             }
             NoteAction {
@@ -306,10 +319,13 @@ FocusScope {
             clip: true
             model: root.library
             boundsBehavior: Flickable.StopAtBounds
-            spacing: ControlMetrics.panelGap
+            spacing: 0
             highlightMoveDuration: ControlMetrics.feedbackDuration
             Accessible.name: qsTr("Saved notes")
-            ScrollBar.vertical: ShellScrollBar { id: scrollBar }
+            ScrollBar.vertical: ShellScrollBar {
+                id: scrollBar
+                opacity: active || engaged || ControlMetrics.highContrast ? 1 : 0
+            }
 
             delegate: ShellItemDelegate {
                 id: row
@@ -333,14 +349,21 @@ FocusScope {
 
                 objectName: "noteRow" + index
                 width: notes.width - (scrollBar.visible ? scrollBar.width : 0)
-                horizontalPadding: 8
-                verticalPadding: 5
+                horizontalPadding: 13
+                verticalPadding: root.reading ? 10 : 6
+                background: Rectangle {
+                    radius: 11
+                    color: row.selectedOption ? ShellTheme.selection(root.accent)
+                        : row.down ? ShellTheme.surfacePressed : row.hovered ? ShellTheme.surfaceHover : "transparent"
+                    border.width: row.visualFocus ? 2 : 0
+                    border.color: ShellTheme.primary
+                }
                 selectedOption: noteId === root.currentId
                 Accessible.selected: selectedOption
                 Accessible.name: pinned ? qsTr("Pinned, %1").arg(title) : title
                 Accessible.description: [labels, matchedCaption || preview].join(" ")
                 onClicked: root.openRequested(noteId)
-                KeyNavigation.tab: pin.visible ? pin : rename.visible ? rename : organize
+                KeyNavigation.tab: root.reading ? null : pin.visible ? pin : rename.visible ? rename : organize
                 Keys.onReturnPressed: root.openRequested(noteId)
                 Keys.onEnterPressed: root.openRequested(noteId)
                 Keys.onUpPressed: event => {
@@ -358,14 +381,16 @@ FocusScope {
                             text: row.title
                             textFormat: Text.PlainText
                             elide: Text.ElideRight
-                            color: row.selectedOption ? ShellTheme.accentText : ShellTheme.onSurface
+                            color: row.selectedOption ? root.accent : ShellTheme.onSurface
+                            font.pixelSize: 14
                             font.weight: Font.DemiBold
                         }
                         Label {
+                            visible: !root.reading
                             text: row.lockedNote ? qsTr("Read-only")
                                 : row.syncState === "uncertain" ? qsTr("Unconfirmed")
                                 : row.syncState === "queued" ? (root.fastmail ? qsTr("Local draft") : qsTr("Pending"))
-                                : Qt.formatDate(new Date(row.updated), Locale.ShortFormat)
+                                : root.dateLabel(row.updated)
                             color: ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.onSurfaceMuted
                             font.pixelSize: 11
                         }
@@ -374,6 +399,7 @@ FocusScope {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         text: row.matchedCaption ? qsTr("Caption · %1").arg(row.matchedCaption)
+                            : root.reading && row.preview ? row.preview.replace(/^📍\s*/, "")
                             : row.pictureCount ? (row.pictureCount === 1 ? qsTr("1 image")
                             : qsTr("%1 images").arg(row.pictureCount)) + (row.preview ? " · " + row.preview : "")
                             : row.preview || qsTr("Empty note")
@@ -381,6 +407,17 @@ FocusScope {
                         elide: Text.ElideRight
                         color: ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.onSurfaceMuted
                         font.pixelSize: 13
+                    }
+                    RowLayout {
+                        visible: root.reading
+                        spacing: 6
+                        Label {
+                            text: root.dateLabel(row.updated)
+                            color: row.selectedOption ? root.accent : ShellTheme.onSurfaceMuted
+                            font.pixelSize: 12
+                        }
+                        ShellGlyph { visible: row.pinned; name: "pin"; size: 13; color: root.accent }
+                        ShellGlyph { visible: row.pictureCount > 0; name: "image"; size: 13; color: ShellTheme.onSurfaceMuted }
                     }
                     Label {
                         objectName: "noteLabels" + row.index
@@ -390,10 +427,11 @@ FocusScope {
                         text: row.labels
                         textFormat: Text.PlainText
                         elide: Text.ElideRight
-                        color: ShellTheme.accentText
+                        color: root.accent
                         font.pixelSize: 12
                     }
                     RowLayout {
+                        visible: !root.reading
                         spacing: 2
                         NoteAction {
                             id: pin
@@ -442,7 +480,7 @@ FocusScope {
         }
         Item { Layout.fillHeight: true; visible: error.visible }
         RowLayout {
-            visible: root.library.available && !root.library.collection
+            visible: !root.reading && root.library.available && !root.library.collection
             NoteAction {
                 id: deletedButton
                 objectName: "recentlyDeleted"

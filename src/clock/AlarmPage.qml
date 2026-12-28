@@ -283,7 +283,7 @@ ShellScrollView {
                                 Layout.fillWidth: true
                                 Layout.minimumWidth: 0
                                 text: page.alarmTime(card.alarm)
-                                color: card.alarm.enabled ? ShellTheme.accentText : ShellTheme.onSurfaceMuted
+                                color: card.alarm.enabled ? ShellTheme.appAccent("Clock") : ShellTheme.onSurfaceMuted
                                 font.features: ({tnum: 1})
                                 font.pixelSize: 30
                                 font.weight: Font.Medium
@@ -312,7 +312,7 @@ ShellScrollView {
                             objectName: "alarmNext" + card.index
                             Layout.fillWidth: true
                             wrapMode: Text.Wrap
-                            color: card.alerting ? ShellTheme.accentText : ShellTheme.onSurfaceMuted
+                            color: card.alerting ? ShellTheme.appAccent("Clock") : ShellTheme.onSurfaceMuted
                             text: page.repeatText(card.alarm.days ?? []) + " · " + page.nextText(card.alarm)
                         }
                         RowLayout {

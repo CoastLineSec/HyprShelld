@@ -87,6 +87,23 @@ TestCase {
         return control;
     }
 
+    function test_basicKeysAndExactClipboard() {
+        const win = open({width: 328, height: 442});
+        win.page.extraKeys = false;
+        waitForRendering(win.page);
+        verify(!item(win, "Memory_store").visible);
+        verify(!item(win, "Square").visible);
+        for (const key of ["2", "Plus", "3", "Erase"])
+            mouseClick(item(win, key));
+        compare(win.model.expression, "2+");
+        win.model.result = "12345678901234567890.01";
+        keyClick(Qt.Key_C, Qt.ControlModifier);
+        compare(win.model.clipboard, "12345678901234567890.01");
+        win.page.extraKeys = true;
+        verify(item(win, "Memory_store").visible);
+        verify(item(win, "Square").visible);
+    }
+
     function test_livePreviewAndContinue() {
         const win = open();
         for (const suffix of ["2", "Plus", "3"])

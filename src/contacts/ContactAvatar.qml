@@ -10,13 +10,21 @@ Rectangle {
     required property string name
     property int size: 38
     property string cardPhoto: ""
-    readonly property color tint: [ShellTheme.primary, ShellTheme.secondary,
-        ShellTheme.companion, ShellTheme.tertiary][(name.charCodeAt(0) || 0) % 4]
+    readonly property color tint: {
+        const colors = ShellTheme.standardAccent
+            ? ["#b26a40", "#2d8164", "#3874b8", "#ad6175", "#9059cd", "#267b88", "#7562ab", "#ab6239"]
+            : [ShellTheme.primary, ShellTheme.companion, ShellTheme.secondary, ShellTheme.tertiary];
+        return colors[((name.charCodeAt(0) || 1) - 1) % colors.length];
+    }
 
     implicitWidth: size
     implicitHeight: size
     radius: ControlMetrics.structured ? 8 : size / 2
-    color: ControlMetrics.highContrast ? ShellTheme.card : ShellTheme.overlay(tint, 0.26, ShellTheme.card)
+    color: ControlMetrics.highContrast ? ShellTheme.card : tint
+    gradient: Gradient {
+        GradientStop { position: 0; color: ControlMetrics.highContrast ? ShellTheme.card : Qt.lighter(avatar.tint, 1.23) }
+        GradientStop { position: 1; color: ControlMetrics.highContrast ? ShellTheme.card : avatar.tint }
+    }
     border.width: ControlMetrics.precise || ControlMetrics.highContrast ? 1 : 0
     border.color: ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.outlineStrong
     Accessible.ignored: true
@@ -40,7 +48,8 @@ Rectangle {
         horizontalAlignment: Text.AlignHCenter
         font.pixelSize: Math.round(avatar.size * 0.36)
         font.weight: Font.DemiBold
-        color: ShellTheme.onSurface
+        color: ControlMetrics.highContrast ? ShellTheme.onSurface
+            : !ShellTheme.standardAccent && avatar.tint.hslLightness > 0.5 ? "black" : "white"
         textFormat: Text.PlainText
         elide: Text.ElideRight
         text: {

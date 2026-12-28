@@ -13,6 +13,11 @@ Item {
     property bool reviewingReply: false
     signal calendarReplyRequested(string fileId, string decision, var content)
     property string previewSource: ""
+    // Retain only the last explicitly previewed, locally decoded image while
+    // both the current message and its temporary attachment copy are present.
+    property var thumbnail: null
+    onCurrentSourceChanged: thumbnail = null
+    onCopiesChanged: if (thumbnail && !copies.some(file => file.id === thumbnail.id)) thumbnail = null
     readonly property string currentSource: JSON.stringify([mail.reading?.sourceScope, mail.reading?.messageId])
     readonly property var store: mail.receivedStore
     readonly property var files: Array.from(mail.reading?.attachments || [])
@@ -91,12 +96,13 @@ Item {
     ColumnLayout {
         id: rows
         anchors.fill: parent
-        spacing: ControlMetrics.panelGap + 2
+        spacing: 6
 
         RowLayout {
             Layout.fillWidth: true
             spacing: 7
-            EmailIcon { name: "attachment"; color: ShellTheme.accentText }
+            visible: root.files.length > 1 || root.truncated || root.batch
+            EmailIcon { name: "attachment"; color: ShellTheme.appAccent("Emaild") }
             Detail {
                 text: root.batch ? qsTr("Downloading %1 of %2").arg(root.transfer.index).arg(root.transfer.total)
                     : root.truncated ? qsTr("Attachments (%1+)").arg(root.files.length)
@@ -139,7 +145,7 @@ Item {
                 objectName: "emailReceivedSaveStatus"
                 text: exporter.status || (root.copies.length && !root.downloading
                     ? qsTr("Save a copy to keep it after leaving this message.") : "")
-                color: exporter.failed ? ShellTheme.error : exporter.status ? ShellTheme.accentText : ShellTheme.onSurfaceMuted
+                color: exporter.failed ? ShellTheme.error : exporter.status ? ShellTheme.appAccent("Emaild") : ShellTheme.onSurfaceMuted
             }
             Action {
                 objectName: "emailReceivedShowInFolder"
@@ -167,16 +173,33 @@ Item {
 
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                implicitHeight: contents.implicitHeight + 2 * contents.anchors.margins
+                implicitHeight: contents.implicitHeight + 2 * contents.anchors.margins + photo.height
                 radius: ControlMetrics.fieldRadius
-                color: ShellTheme.well
-                border.color: ShellTheme.outline
-                border.width: ControlMetrics.borderWidth
+                color: ShellTheme.soft
+                border.color: ShellTheme.divider
+                border.width: 1
+                Image {
+                    id: photo
+                    objectName: "emailReceivedImage-" + entry.index
+                    width: parent.width
+                    height: visible ? Math.min(168, width * 0.215) : 0
+                    visible: !!entry.copy && root.thumbnail?.id === entry.file.id
+                    source: visible ? root.thumbnail.image : ""
+                    cache: false
+                    fillMode: Image.PreserveAspectCrop
+                    clip: true
+                    Accessible.name: entry.file.name || ""
+                    TapHandler {
+                        enabled: preview.enabled
+                        onTapped: preview.click()
+                    }
+                }
 
                 ColumnLayout {
                     id: contents
                     anchors.fill: parent
-                    anchors.margins: ControlMetrics.precise ? 8 : 11
+                    anchors.margins: ControlMetrics.precise ? 5 : 6
+                    anchors.topMargin: anchors.margins + photo.height
                     spacing: 7
 
                     GridLayout {
@@ -192,7 +215,7 @@ Item {
                                 name: entry.file.mimeType?.startsWith("image/") ? "image" : "document"
                                 implicitWidth: 22
                                 implicitHeight: 22
-                                color: ShellTheme.accentText
+                                color: ShellTheme.appAccent("Emaild")
                             }
                             ColumnLayout {
                                 Layout.fillWidth: true
@@ -284,7 +307,7 @@ Item {
                     Detail {
                         id: feedback
                         objectName: "emailReceivedStatus-" + entry.index
-                        color: entry.fetching ? ShellTheme.accentText
+                        color: entry.fetching ? ShellTheme.appAccent("Emaild")
                             : entry.downloadState === "failed" ? ShellTheme.error : ShellTheme.onSurfaceMuted
                         text: {
                             if (entry.copy)
@@ -332,6 +355,11 @@ Item {
     }
     EmailAttachmentViewer {
         id: viewer
+        onContentChanged: {
+            if (visible && file.mimeType?.startsWith("image/") && content.image?.startsWith("data:image/png;base64,")
+                    && root.previewSource === root.currentSource && root.copies.some(item => item.id === file.id))
+                root.thumbnail = {id: file.id, image: content.image};
+        }
         calendarEligible: root.mail.reading?.calendarEligible === true
         reviewingReply: root.reviewingReply
         replyAvailable: !!root.mail.prepareCalendarReply && root.mail.available && root.mail.reading?.replyReady === true

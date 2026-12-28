@@ -25,6 +25,7 @@ ApplicationWindow {
     minimumWidth: 400
     minimumHeight: 440
     visible: true
+    flags: Qt.Window | Qt.FramelessWindowHint
     color: ShellTheme.canvas
     font.family: ShellTheme.fontFamily
     LayoutMirroring.enabled: Application.layoutDirection === Qt.RightToLeft

@@ -162,6 +162,40 @@ TestCase {
         compare(compact.currentIndex, 0);
     }
 
+    function test_worldOverviewAndManager() {
+        const win = open({width: 816, height: 528});
+        win.app.world = {cities: [{id: "1", name: "London"}], analog: false, showWeather: false,
+            error: "", search: () => [], reading: () => ({minutes: 60, days: 1, offset: 300, day: false})};
+        win.app.weather = {cached: {}};
+        mouseClick(item(win, "Tab_globe"));
+        tryCompare(item(win, "Navigation"), "currentIndex", 3);
+        const face = item(win, "LocalFace");
+        const city = findChild(win.app, "worldCity0");
+        verify(city);
+        for (const width of [816, 380]) {
+            win.width = width;
+            waitForRendering(win.app);
+            verify(face.width > 110);
+            verify(city.width > 260);
+            const p = city.mapToItem(win.app, 0, 0);
+            verify(p.x >= 0 && p.x + city.width <= width);
+        }
+        mouseClick(city);
+        tryCompare(win.app, "editingCities", true);
+        verify(findChild(win.app, "worldSearch"));
+        keyClick(Qt.Key_Escape);
+        tryCompare(win.app, "editingCities", false);
+        win.width = 816;
+        tryCompare(item(win, "Navigation"), "visible", true);
+        mouseClick(item(win, "Tab_hourglass"));
+        tryCompare(item(win, "Navigation"), "currentIndex", 0);
+        mouseClick(item(win, "ToggleFocus"));
+        tryCompare(item(win, "Navigation"), "currentIndex", 4);
+        verify(item(win, "FocusPage").visible);
+        mouseClick(item(win, "ToggleFocus"));
+        tryCompare(item(win, "Navigation"), "currentIndex", 0);
+    }
+
     function test_unavailableAndBusy() {
         const win = open();
         win.service.state = {timers: samples(win)};

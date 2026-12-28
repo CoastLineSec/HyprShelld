@@ -366,6 +366,44 @@ private slots:
         QVERIFY(tabs->current()->noteId().isEmpty());
     }
 
+    void savedNoteReading()
+    {
+        window->resize(920, 610);
+        click("toggleNotes");
+        auto *library = tabs->library();
+        const auto source = QStringLiteral("📍 Café\u00a0stop\n\n## Camera bag\n\n- [x] Charge\n- [ ] Pack");
+        auto note = library->create("Field day", source);
+        QVERIFY(note);
+        click("noteRow0");
+        click("readNote");
+        QTRY_VERIFY(item("noteReading"));
+        QVERIFY(item("notesSidebar"));
+        const auto meta = library->metadata(note->id, note->revision);
+        QVERIFY(meta.value("updated").toLongLong() > 0);
+        QVERIFY(!meta.value("pinned").toBool());
+        click("readingPin");
+        QTRY_VERIFY(tabs->current()->savedNote().pinned);
+        QVERIFY(library->metadata(note->id, note->revision).isEmpty());
+        click("readingTask3");
+        QTRY_COMPARE(tabs->current()->text(), QString(source).replace("[ ]", "[x]"));
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+        QTRY_COMPARE(tabs->current()->text(), source);
+        window->resize(450, 560);
+        QTRY_VERIFY(!item("notesSidebar"));
+        QVERIFY(item("noteReading"));
+        QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier);
+        QTRY_VERIFY(item("searchField") && !item("notesSidebar"));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(item("noteReading"));
+        click("formatBold");
+        QTRY_VERIFY(item("editor0") && !item("noteReading"));
+        QVERIFY(tabs->current()->text().contains("****"));
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+        QTRY_COMPARE(tabs->current()->text(), source);
+        QVERIFY(tabs->flushNotes());
+        QCOMPARE(library->read(note->id)->text, source);
+    }
+
     void noteVersionHistory()
     {
         window->resize(1024, 630);

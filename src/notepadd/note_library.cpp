@@ -469,6 +469,16 @@ bool NoteLibrary::refresh(View view, const QString &collection, const QString &q
     return true;
 }
 
+QVariantMap NoteLibrary::metadata(const QString &id, const QString &revision) const
+{
+    if (!available() || id.isEmpty() || revision.isEmpty())
+        return {};
+    Statement row(db_, "SELECT pinned,updated FROM notes WHERE id=? AND revision=? AND deleted_at=0");
+    if (!row.bind(1, id.toUtf8()) || !row.bind(2, revision.toUtf8()) || sqlite3_step(row.sql) != SQLITE_ROW)
+        return {};
+    return {{"pinned", sqlite3_column_int(row.sql, 0) != 0}, {"updated", sqlite3_column_int64(row.sql, 1)}};
+}
+
 std::optional<NoteLibrary::Note> NoteLibrary::read(const QString &id)
 {
     Statement row(db_, "SELECT title,body,revision,pinned,updated,collection,remote,etag,state,readonly,"

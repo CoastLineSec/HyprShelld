@@ -162,7 +162,7 @@ FocusScope {
                             }
                             font.pixelSize: 12
                             font.weight: Font.Medium
-                            color: ShellTheme.accentText
+                            color: ShellTheme.appAccent("Calculator")
                         }
                         Label {
                             Layout.fillWidth: true

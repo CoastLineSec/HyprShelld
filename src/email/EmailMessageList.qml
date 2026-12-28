@@ -5,8 +5,13 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
 
-ShellSectionBackground {
+Rectangle {
     id: root
+
+    property bool searchOpen: false
+    readonly property color accent: ShellTheme.appAccent("Emaild")
+    color: ShellTheme.canvas
+    Rectangle { width: 1; height: parent.height; anchors.right: parent.right; color: ShellTheme.divider }
 
     required property var messages
     required property var mail
@@ -93,6 +98,7 @@ ShellSectionBackground {
     }
 
     function focusSearch() {
+        searchOpen = true;
         search.forceActiveFocus(Qt.ShortcutFocusReason);
         search.selectAll();
     }
@@ -134,7 +140,7 @@ ShellSectionBackground {
             value = "…" + value.slice(start);
         }
         return value.split(matches).map((part, index) => index % 2
-            ? "<b><u><font color='" + ShellTheme.accentText + "'>" + literal(part) + "</font></u></b>"
+            ? "<b><u><font color='" + root.accent + "'>" + literal(part) + "</font></u></b>"
             : literal(part)).join("");
     }
 
@@ -337,8 +343,8 @@ ShellSectionBackground {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: ControlMetrics.precise ? 9 : 13
-        spacing: ControlMetrics.panelGap
+        anchors.margins: 10
+        spacing: 8
 
         RowLayout {
             Layout.fillWidth: true
@@ -364,19 +370,20 @@ ShellSectionBackground {
             }
             Label {
                 objectName: "emailMessageListTitle"
+                Layout.leftMargin: root.selecting ? 0 : 11
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 text: root.selecting ? qsTr("%1 selected").arg(root.selection.length)
                     : root.results ? root.smartTitle || qsTr("Search results") : root.folderName || qsTr("Messages")
                 textFormat: Text.PlainText
                 color: ShellTheme.onSurface
-                font.pixelSize: root.selecting && root.width < 350 ? 15 : ControlMetrics.precise ? 17 : 20
+                font.pixelSize: root.selecting && root.width < 350 ? 15 : ControlMetrics.precise ? 17 : 18
                 font.weight: Font.DemiBold
                 elide: Text.ElideRight
                 Accessible.role: Accessible.Heading
             }
             Label {
-                visible: !root.selecting && !root.searching
+                visible: !root.selecting && !root.searching && root.width >= 410
                 readonly property double count: root.visibleMessages.filter(message => !message.conversationContext).length
                 text: count === 1 ? qsTr("1 message") : qsTr("%1 messages").arg(count)
                 color: ShellTheme.onSurfaceMuted
@@ -394,15 +401,12 @@ ShellSectionBackground {
                 horizontalPadding: 9
                 onClicked: root.organizeRequested(root.selection)
             }
-            EmailButton {
+            ShellAction {
                 objectName: "emailSelectMessages"
                 visible: root.canManage && root.visibleMessages.length > 0
                 enabled: root.canSelect
-                text: root.selecting ? qsTr("Cancel") : qsTr("Select")
-                Accessible.name: root.selecting ? qsTr("Cancel message selection") : qsTr("Select messages")
-                implicitWidth: contentItem.implicitWidth + 2 * horizontalPadding
-                implicitHeight: 34
-                horizontalPadding: 10
+                glyph: root.selecting ? "x" : "check-check"
+                hint: root.selecting ? qsTr("Cancel message selection") : qsTr("Select messages")
                 onClicked: {
                     if (root.selecting)
                         root.clearSelection();
@@ -410,6 +414,14 @@ ShellSectionBackground {
                         root.selecting = true;
                     list.forceActiveFocus(Qt.TabFocusReason);
                 }
+            }
+            ShellAction {
+                objectName: "emailSearchFilters"
+                visible: root.canSearch && !root.selecting
+                glyph: "list-filter"
+                hint: qsTr("Search filters and history")
+                enabled: root.searchReady
+                onClicked: root.showFilters()
             }
         }
         RowLayout {
@@ -453,6 +465,7 @@ ShellSectionBackground {
             Layout.fillWidth: true
             spacing: 6
 
+            visible: !root.selectedMessageId || root.searchOpen || root.results || !!search.text
             ShellSearchField {
                 id: search
                 objectName: "emailMessageSearch"
@@ -466,12 +479,16 @@ ShellSectionBackground {
                 Accessible.description: root.canSearch ? qsTr("Ctrl+F. Enter searches synced mail. Down moves to results.") : ""
                 Keys.onDownPressed: if (list.count && !root.searching) list.forceActiveFocus(Qt.TabFocusReason)
                 Keys.onEscapePressed: event => {
-                    event.accepted = !inputMethodComposing && (hasQuery || root.results);
+                    event.accepted = !inputMethodComposing && (hasQuery || root.results || root.searchOpen);
                     if (event.accepted) {
                         if (root.results)
                             root.finishSearch();
-                        else
+                        else if (hasQuery)
                             clearQuery();
+                        else {
+                            root.searchOpen = false;
+                            list.forceActiveFocus();
+                        }
                     }
                 }
                 onTextEdited: if (!text && root.results) root.finishSearch()
@@ -495,16 +512,6 @@ ShellSectionBackground {
                 text: qsTr("Go")
                 Accessible.name: qsTr("Search synced mail")
                 onClicked: search.accepted()
-            }
-            EmailButton {
-                objectName: "emailSearchFilters"
-                visible: root.canSearch
-                enabled: root.searchReady
-                implicitWidth: contentItem.implicitWidth + 20
-                horizontalPadding: 9
-                text: qsTr("Filters…")
-                Accessible.name: qsTr("Search filters and history")
-                onClicked: root.showFilters()
             }
         }
         RowLayout {
@@ -616,14 +623,14 @@ ShellSectionBackground {
                     return date.toDateString() === new Date().toDateString()
                         ? ShellTime.formatTime(date, false) : ShellTime.formatDate(date, "short");
                 }
-                readonly property color detailColor: selected || ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.onSurfaceMuted
+                readonly property color detailColor: ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.onSurfaceMuted
                 anchors.left: parent ? parent.left : undefined
                 width: Math.max(0, list.width - (scroll.visible ? scroll.implicitWidth + 2 : 0))
                 height: Math.max(50, details.implicitHeight + 2 * verticalPadding)
                 enabled: !root.lifecycleBlocked && !root.changingFlags && (!root.selecting || root.canSelect)
                 activeFocusOnTab: false
-                horizontalPadding: ControlMetrics.precise ? 8 : 10
-                verticalPadding: root.density === "compact" ? 5 : ControlMetrics.precise ? 7 : ControlMetrics.fluid ? 11 : 9
+                horizontalPadding: ControlMetrics.precise ? 9 : 14
+                verticalPadding: root.density === "compact" ? 5 : ControlMetrics.precise ? 7 : ControlMetrics.fluid ? 13 : 11
                 Accessible.name: [summary ? (modelData.opened ? qsTr("Collapse conversation") : qsTr("Expand conversation"))
                     : modelData.unread ? qsTr("Unread") : "", context, sender, subject, snippet, received, returnLabel,
                     hasAttachment ? qsTr("Has attachment") : "", modelData.flagged ? qsTr("Starred") : ""].filter(Boolean).join(" · ")
@@ -654,6 +661,16 @@ ShellSectionBackground {
                     pressed: row.down
                     hovered: row.hovered
                     focused: list.activeFocus && row.ListView.isCurrentItem
+                    Rectangle {
+                        anchors.bottom: parent.bottom
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.leftMargin: row.horizontalPadding
+                        anchors.rightMargin: row.horizontalPadding
+                        color: ShellTheme.divider
+                        visible: !row.selected && row.index < list.count - 1
+                        height: 1
+                    }
                 }
                 contentItem: RowLayout {
                     id: details
@@ -668,7 +685,7 @@ ShellSectionBackground {
                             height: parent.height
                             radius: 1
                             anchors.centerIn: parent
-                            color: row.selected || ControlMetrics.highContrast ? ShellTheme.accentText : ShellTheme.outline
+                            color: row.selected || ControlMetrics.highContrast ? root.accent : ShellTheme.outline
                         }
                         Item {
                             visible: row.summary
@@ -686,7 +703,7 @@ ShellSectionBackground {
                                     x: index * 4.5
                                     y: 3
                                     rotation: index === 0 ? 45 : -45
-                                    color: ShellTheme.accentText
+                                    color: root.accent
                                 }
                             }
                         }
@@ -707,11 +724,12 @@ ShellSectionBackground {
                             Layout.fillWidth: true
                             spacing: 6
                             Rectangle {
-                                implicitWidth: 8
-                                implicitHeight: 8
-                                radius: 4
+                                implicitWidth: 6
+                                implicitHeight: 6
+                                radius: 3
+                                Layout.leftMargin: -11
                                 visible: !!row.modelData.unread
-                                color: ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.accentText
+                                color: ControlMetrics.highContrast ? ShellTheme.onSurface : root.accent
                             }
                             Label {
                                 Layout.fillWidth: true
@@ -720,16 +738,23 @@ ShellSectionBackground {
                                 textFormat: Text.StyledText
                                 elide: Text.ElideRight
                                 font.pixelSize: 14
-                                font.weight: row.modelData.unread ? Font.Bold : Font.Medium
-                                color: ShellTheme.onSurface
+                                font.weight: row.modelData.unread || row.selected ? Font.DemiBold : Font.Medium
+                                color: row.selected && !ControlMetrics.highContrast ? root.accent : ShellTheme.onSurface
+                            }
+                            EmailIcon {
+                                visible: row.hasAttachment
+                                name: "attachment"
+                                implicitWidth: 14
+                                implicitHeight: 14
+                                color: row.selected ? root.accent : row.detailColor
                             }
                             Label {
                                 Layout.maximumWidth: row.width * 0.34
                                 text: row.received
                                 textFormat: Text.PlainText
                                 elide: Text.ElideRight
-                                color: row.detailColor
-                                font.pixelSize: 11
+                                color: row.selected && !ControlMetrics.highContrast ? root.accent : row.detailColor
+                                font.pixelSize: 12
                             }
                         }
                         RowLayout {
@@ -744,13 +769,6 @@ ShellSectionBackground {
                                 elide: Text.ElideRight
                                 color: ShellTheme.onSurface
                                 font.weight: row.modelData.unread ? Font.DemiBold : Font.Normal
-                            }
-                            EmailIcon {
-                                visible: row.hasAttachment
-                                name: "attachment"
-                                implicitWidth: 14
-                                implicitHeight: 14
-                                color: row.detailColor
                             }
                             EmailIcon {
                                 visible: row.modelData.flagged === true
@@ -781,7 +799,7 @@ ShellSectionBackground {
                                 ? row.context : row.modelData.preview || "", root.criteria.recipient)
                             textFormat: Text.StyledText
                             elide: Text.ElideRight
-                            color: row.summary && row.modelData.unread ? ShellTheme.accentText : row.detailColor
+                            color: row.summary && row.modelData.unread ? root.accent : row.detailColor
                             font.pixelSize: 12
                         }
                         RowLayout {
@@ -791,7 +809,7 @@ ShellSectionBackground {
                             visible: row.snoozed
                             EmailIcon {
                                 name: "snoozed"
-                                color: ShellTheme.accentText
+                                color: root.accent
                                 implicitWidth: 15
                                 implicitHeight: 15
                             }
@@ -801,7 +819,7 @@ ShellSectionBackground {
                                 Layout.minimumWidth: 0
                                 text: row.returnLabel
                                 textFormat: Text.PlainText
-                                color: ShellTheme.accentText
+                                color: root.accent
                                 font.pixelSize: 12
                                 font.weight: Font.Medium
                                 wrapMode: Text.Wrap
@@ -881,7 +899,7 @@ ShellSectionBackground {
                         ToolTip.delay: 350
                         contentItem: EmailIcon {
                             name: "snoozed"
-                            color: snoozeButton.enabled ? ShellTheme.accentText : ShellTheme.onSurfaceDisabled
+                            color: snoozeButton.enabled ? root.accent : ShellTheme.onSurfaceDisabled
                         }
                         onClicked: {
                             list.currentIndex = row.index;

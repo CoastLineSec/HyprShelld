@@ -15,6 +15,10 @@ Item {
     required property var library
     required property var details
     property bool activePane: true
+    property bool externalActions: false
+    function newFolder() { dialogs.edit(-1); }
+    function search() { collection.show(0); }
+    function more(button) { menu.present(button, button.width - menu.width, button.height + 4); }
     property var preferences: null
     property var secretFolder: null
     signal showSecretFolder()
@@ -86,7 +90,7 @@ Item {
     readonly property bool editing: driveDialog.locked || storageDialog.editing || archive.busy || dialogs.editing || operations.editing || recoveryDialogs.editing
     readonly property bool compact: width < 760
     readonly property bool narrow: width < 560
-    readonly property int rail: ControlMetrics.precise ? 182 : 198
+    readonly property int rail: ControlMetrics.precise ? 182 : 199
     readonly property bool grid: options.view === "grid"
     property bool enteringPath: false
     readonly property bool ready: enabled && !files.mutating && !opener.busy && !recovery.busy
@@ -95,9 +99,9 @@ Item {
         && !enteringPath && !filterField.activeFocus && !drawer.visible && !menu.visible && !viewOptions.visible
     readonly property string issue: details.error || recovery.error || operations.error || opener.error || files.error || storageDialog.warning || preferences?.error || pins?.error || ""
     readonly property var selection: browser.selected
-    readonly property color chrome: ShellTheme.overlay(ShellTheme.primary, ShellTheme.isLight ? 0.05 : 0.025,
-        ShellTheme.isLight ? ShellTheme.floating : ShellTheme.canvas)
-    readonly property color divider: ControlMetrics.highContrast ? ShellTheme.outlineStrong : Qt.alpha(ShellTheme.outline, 0.45)
+    readonly property color accent: ShellTheme.appAccent("Files")
+    readonly property color chrome: ShellTheme.sidebar
+    readonly property color divider: ShellTheme.divider
 
     function cancelEdit() {
         if (storageDialog.editing)
@@ -260,65 +264,92 @@ Item {
         }
     }
 
+    component Place: ShellItemDelegate {
+        id: link
+        required property string symbol
+        width: parent.width
+        height: ControlMetrics.precise ? 33 : 36
+        horizontalPadding: 12
+        Accessible.name: text
+        background: Rectangle {
+            radius: 9
+            color: link.selectedOption ? ShellTheme.selection(root.accent)
+                : link.down ? ShellTheme.surfacePressed : link.hovered ? ShellTheme.surfaceHover : "transparent"
+            border.width: link.visualFocus ? 2 : 0
+            border.color: ShellTheme.primary
+        }
+        contentItem: RowLayout {
+            spacing: 11
+            ShellGlyph {
+                name: link.symbol
+                size: 17
+                color: link.selectedOption ? root.accent : ShellTheme.onSurfaceMuted
+            }
+            Label {
+                Layout.fillWidth: true
+                text: link.text
+                textFormat: Text.PlainText
+                color: link.selectedOption ? root.accent : ShellTheme.onSurface
+                font.pixelSize: 14
+                font.weight: link.selectedOption ? Font.DemiBold : Font.Normal
+                elide: Text.ElideRight
+            }
+        }
+    }
+
+    component PlaceHeading: Label {
+        topPadding: 18
+        bottomPadding: 6
+        leftPadding: 12
+        font.pixelSize: 12
+        font.weight: Font.Medium
+        color: ShellTheme.onSurfaceMuted
+    }
+
+    component Location: Place {
+        id: destination
+        required property var entry
+        objectName: "place-" + entry.icon
+        text: entry.label
+        symbol: ({home: "house", desktop: "monitor", documents: "file-text", downloads: "download",
+            pictures: "images", videos: "video", drive: "hard-drive"})[entry.icon] ?? entry.icon
+        selectedOption: root.files.path === entry.path
+        onClicked: {
+            drawer.close();
+            root.leavePath();
+            root.files.navigate(destination.entry.path);
+        }
+    }
+
     component Places: ShellScrollView {
         contentWidth: availableWidth
+        ScrollBar.vertical: ShellScrollBar {
+            opacity: active || engaged || ControlMetrics.highContrast ? 1 : 0
+        }
         clip: true
         revealFocus: true
         Column {
             id: placeList
             width: parent.width
-            spacing: ControlMetrics.precise ? 1 : 3
-            Label {
-                text: qsTr("Places")
-                topPadding: 18
-                bottomPadding: 8
-                leftPadding: 12
-                font.pixelSize: 12
-                font.weight: Font.DemiBold
-                color: ShellTheme.onSurfaceMuted
+            spacing: ControlMetrics.precise ? 1 : 2
+            PlaceHeading { text: qsTr("Places") }
+            Place {
+                objectName: "library-3"
+                symbol: "clock"
+                text: qsTr("Recent")
+                onClicked: { drawer.close(); collection.show(3); }
+            }
+            Place {
+                objectName: "library-1"
+                symbol: "star"
+                text: qsTr("Starred")
+                onClicked: { drawer.close(); collection.show(1); }
             }
             Repeater {
-                model: root.files.places
-                delegate: Column {
+                model: root.files.places.filter(place => place.icon !== "drive" && place.icon !== "desktop")
+                delegate: Location {
                     required property var modelData
-                    id: place
-                    width: placeList.width
-                    Label {
-                        visible: place.modelData.icon === "drive"
-                        text: qsTr("Computer")
-                        font.pixelSize: 12
-                        font.weight: Font.DemiBold
-                        color: ShellTheme.onSurfaceMuted
-                        topPadding: 20
-                        leftPadding: 12
-                        bottomPadding: 10
-                    }
-                    ShellItemDelegate {
-                        id: link
-                        width: parent.width
-                        objectName: "place-" + place.modelData.icon
-                        selectedOption: root.files.path === place.modelData.path
-                        Accessible.name: place.modelData.label
-                        height: ControlMetrics.precise ? 34 : 40
-                        horizontalPadding: 12
-                        onClicked: {
-                            drawer.close();
-                            root.leavePath();
-                            root.files.navigate(place.modelData.path);
-                        }
-                        contentItem: RowLayout {
-                            spacing: 11
-                            FileIcon { name: place.modelData.icon; Layout.preferredWidth: 18; Layout.preferredHeight: 18 }
-                            Label {
-                                Layout.fillWidth: true
-                                text: place.modelData.label
-                                color: link.selectedOption ? ShellTheme.accentText : ShellTheme.onSurface
-                                font.pixelSize: 14
-                                font.weight: link.selectedOption ? Font.DemiBold : Font.Normal
-                                elide: Text.ElideRight
-                            }
-                        }
-                    }
+                    entry: modelData
                 }
             }
             RowLayout {
@@ -339,44 +370,35 @@ Item {
                     onClicked: root.secretFolder.lock()
                 }
             }
-            ShellItemDelegate {
+            Place {
                 objectName: "place-trash"
-                width: parent.width
-                height: ControlMetrics.precise ? 34 : 40
-                horizontalPadding: 12
-                Accessible.name: qsTr("Trash")
+                text: qsTr("Trash")
+                symbol: "trash-2"
                 onClicked: {
                     drawer.close();
                     root.leavePath();
                     recoveryDialogs.showTrash();
                 }
-                contentItem: RowLayout {
-                    spacing: 11
-                    FileIcon { name: "trash"; Layout.preferredWidth: 18; Layout.preferredHeight: 18 }
-                    Label {
-                        Layout.fillWidth: true
-                        text: qsTr("Trash")
-                        color: ShellTheme.onSurface
-                        font.pixelSize: 14
-                    }
-                }
             }
-            Repeater {
-                model: [qsTr("Devices"), qsTr("Network"), qsTr("Online drives")]
-                delegate: ShellItemDelegate {
-                    required property int index
-                    required property string modelData
-                    width: placeList.width
-                    objectName: index === 0 ? "devices" : index === 1 ? "network" : "drives"
-                    text: modelData
-                    height: ControlMetrics.precise ? 33 : 37
-                    onClicked: {
-                        drawer.close();
-                        if (index === 0) storageDialog.showDevices();
-                        else if (index === 1) storageDialog.showNetwork();
-                        else driveDialog.showDrives();
-                    }
-                }
+            PlaceHeading { text: qsTr("Devices") }
+            Location { entry: root.files.places.find(place => place.icon === "drive") ?? ({label: qsTr("File System"), icon: "drive", path: "/"}) }
+            Place {
+                objectName: "network"
+                text: qsTr("Network")
+                symbol: "network"
+                onClicked: { drawer.close(); storageDialog.showNetwork(); }
+            }
+            Place {
+                objectName: "devices"
+                text: qsTr("Storage devices")
+                symbol: "hard-drive"
+                onClicked: { drawer.close(); storageDialog.showDevices(); }
+            }
+            Place {
+                objectName: "drives"
+                text: qsTr("Online drives")
+                symbol: "cloud"
+                onClicked: { drawer.close(); driveDialog.showDrives(); }
             }
             Repeater {
                 model: root.pins?.items ?? []
@@ -417,19 +439,22 @@ Item {
                     }
                 }
             }
+            PlaceHeading { text: qsTr("Library") }
             Repeater {
-                model: [qsTr("Find files"), qsTr("Favorites"), qsTr("Tags"), qsTr("Recent"), qsTr("Saved searches")]
-                delegate: ShellItemDelegate {
-                    required property int index
-                    required property string modelData
-                    width: placeList.width
-                    objectName: "library-" + index
-                    text: modelData
-                    height: ControlMetrics.precise ? 33 : 37
-                    onClicked: {
-                        drawer.close();
-                        collection.show(index);
-                    }
+                model: root.files.places.filter(place => place.icon === "desktop")
+                delegate: Location {
+                    required property var modelData
+                    entry: modelData
+                }
+            }
+            Repeater {
+                model: [[0, "search", qsTr("Find files")], [2, "tags", qsTr("Tags")], [4, "folder-search", qsTr("Saved searches")]]
+                delegate: Place {
+                    required property var modelData
+                    objectName: "library-" + modelData[0]
+                    symbol: modelData[1]
+                    text: modelData[2]
+                    onClicked: { drawer.close(); collection.show(modelData[0]); }
                 }
             }
         }
@@ -449,7 +474,12 @@ Item {
 
     component MenuAction: ShellItemDelegate {
         width: parent.width
+        focusPolicy: Qt.StrongFocus
         height: ControlMetrics.precise ? 33 : 37
+        Keys.onReturnPressed: click()
+        Keys.onEnterPressed: click()
+        Keys.onDownPressed: menu.moveFocus(this, 1)
+        Keys.onUpPressed: menu.moveFocus(this, -1)
         onClicked: menu.close()
     }
 
@@ -552,6 +582,13 @@ Item {
         id: menu
         property bool contextual: false
         objectName: "actionsMenu"
+        function moveFocus(current, direction) {
+            const items = menuItems.children.filter(item => item instanceof ShellItemDelegate && item.visible && item.enabled);
+            const index = items.indexOf(current);
+            if (items.length && menu.visible)
+                items[(index + direction + items.length) % items.length].forceActiveFocus(Qt.TabFocusReason);
+        }
+        onOpened: Qt.callLater(moveFocus, null, 1)
         width: Math.min(root.width - 16, root.opposite ? 310 : 245)
         height: Math.min(root.height - 16, menuItems.implicitHeight + 12)
         padding: 6
@@ -828,16 +865,24 @@ Item {
         }
     }
 
-    Rectangle { anchors.fill: parent; color: root.chrome }
+    Rectangle {
+        visible: !root.compact
+        color: root.chrome
+        height: parent.height
+        width: root.rail + 1
+        Places { anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 11; enabled: root.ready }
+        Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: root.divider }
+    }
     ColumnLayout {
         anchors.fill: parent
+        anchors.leftMargin: root.compact ? 0 : root.rail + 1
         spacing: 0
         enabled: root.ready
 
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: (ControlMetrics.precise ? 50 : 60) + (root.narrow ? 42 : 0)
-            color: root.chrome
+            color: ShellTheme.canvas
             Rectangle {
                 visible: !!root.opposite && root.activePane
                 anchors.bottom: parent.bottom
@@ -851,43 +896,82 @@ Item {
                 anchors.margins: 10
                 height: parent.height - (root.narrow ? 42 : 0)
                 spacing: 2
-                RowLayout {
-                    visible: !root.compact
-                    Layout.leftMargin: 10
-                    Layout.preferredWidth: root.rail - 30
-                    Layout.maximumWidth: root.rail - 30
-                    spacing: 10
-                    FileIcon { name: "folder"; Layout.preferredHeight: 28; Layout.preferredWidth: 28 }
-                    Label {
-                        Layout.fillWidth: true
-                        text: qsTr("Files")
-                        color: ShellTheme.onSurface
-                        font.pixelSize: 19
-                        font.weight: Font.DemiBold
-                    }
+                ShellAction {
+                    objectName: "action-sidebar"
+                    visible: root.compact
+                    glyph: "panel-left"
+                    hint: qsTr("Places")
+                    onClicked: drawer.open()
                 }
-                ActionButton { visible: root.compact; glyph: "sidebar"; label: qsTr("Places"); onClicked: drawer.open() }
-                ActionButton { glyph: "back"; label: qsTr("Back"); enabled: root.files.canBack; onClicked: root.files.back() }
-                ActionButton { glyph: "forward"; label: qsTr("Forward"); enabled: root.files.canForward; onClicked: root.files.forward() }
-                ActionButton { glyph: "up"; label: qsTr("Up"); enabled: root.files.canUp; onClicked: root.files.up() }
+                ShellAction {
+                    objectName: "action-back"
+                    glyph: "chevron-left"
+                    hint: qsTr("Back")
+                    enabled: root.files.canBack
+                    onClicked: root.files.back()
+                }
+                ShellAction {
+                    objectName: "action-forward"
+                    glyph: "chevron-right"
+                    hint: qsTr("Forward")
+                    enabled: root.files.canForward
+                    onClicked: root.files.forward()
+                }
+                ShellAction {
+                    objectName: "action-up"
+                    glyph: "arrow-up"
+                    hint: qsTr("Up")
+                    visible: root.files.breadcrumbs.length > 1
+                    enabled: root.files.canUp
+                    onClicked: root.files.up()
+                }
                 Item { id: widePath; Layout.fillWidth: true; Layout.fillHeight: true }
-                ActionButton {
-                    glyph: "new"
-                    label: qsTr("New folder")
-                    caption: root.width > 946
+                ShellAction {
+                    objectName: "action-new"
+                    visible: !root.externalActions
+                    glyph: "folder-plus"
+                    hint: qsTr("New folder")
                     enabled: root.canEdit
-                    onClicked: dialogs.edit(-1)
+                    onClicked: root.newFolder()
+                }
+                ShellAction {
+                    objectName: "viewOptionsButton"
+                    visible: !root.narrow || root.externalActions
+                    glyph: root.files.descending ? "arrow-up-z-a" : "arrow-down-a-z"
+                    text: root.narrow ? "" : (({name: qsTr("Name"), size: qsTr("Size"), modified: qsTr("Modified")})[root.files.sortKey] ?? "")
+                    hint: qsTr("View options and zoom, %1%").arg(root.zoom)
+                    onClicked: viewOptions.open()
                 }
                 Rectangle {
-                    color: ShellTheme.outlineStrong
+                    color: root.divider
                     Layout.preferredWidth: 1
                     Layout.preferredHeight: 19
                     Layout.leftMargin: 6
                     Layout.rightMargin: 6
                 }
-                ActionButton { glyph: "list"; label: qsTr("List view"); checked: !root.grid && !browser.columns && !browser.gallery; onClicked: root.switchView("list") }
-                ActionButton { glyph: "grid"; label: qsTr("Grid view"); checked: root.grid; onClicked: root.switchView("grid") }
-                ActionButton { glyph: "more"; label: qsTr("More actions"); onClicked: menu.present(this, width - menu.width, height + 4) }
+                ShellAction {
+                    objectName: "action-grid"
+                    glyph: "layout-grid"
+                    hint: qsTr("Grid view")
+                    accent: root.grid ? root.accent : "transparent"
+                    checked: root.grid
+                    onClicked: root.switchView("grid")
+                }
+                ShellAction {
+                    objectName: "action-list"
+                    glyph: "list"
+                    hint: qsTr("List view")
+                    checked: !root.grid && !browser.columns && !browser.gallery
+                    accent: checked ? root.accent : "transparent"
+                    onClicked: root.switchView("list")
+                }
+                ShellAction {
+                    objectName: "action-more"
+                    visible: !root.externalActions
+                    glyph: "ellipsis"
+                    hint: qsTr("More actions")
+                    onClicked: root.more(this)
+                }
             }
             Item {
                 id: narrowPath
@@ -938,13 +1022,11 @@ Item {
                                 id: crumb
                                 required property var modelData
                                 required property int index
-                                FileIcon {
-                                    visible: crumb.index > 0
-                                    name: "forward"
-                                    width: 14
-                                    height: 14
+                                ShellGlyph {
+                                    name: crumb.index === 0 ? (crumb.modelData.path === "/" ? "hard-drive" : "house") : "chevron-right"
+                                    size: 16
                                     anchors.verticalCenter: parent.verticalCenter
-                                    ink: ShellTheme.onSurfaceMuted
+                                    color: crumb.index === 0 ? ShellTheme.onSurface : ShellTheme.onSurfaceMuted
                                 }
                                 ShellToolButton {
                                     id: part
@@ -972,6 +1054,14 @@ Item {
                                         elide: Text.ElideMiddle
                                     }
                                 }
+                                ShellGlyph {
+                                    visible: crumb.modelData.path === root.files.path
+                                    name: "chevron-down"
+                                    size: 14
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    color: ShellTheme.onSurface
+                                    TapHandler { onTapped: root.enterPath() }
+                                }
                             }
                         }
                     }
@@ -985,18 +1075,9 @@ Item {
             Layout.fillHeight: true
             spacing: 0
             Rectangle {
-                visible: !root.compact
-                color: root.chrome
-                Layout.fillHeight: true
-                Layout.preferredWidth: root.rail
-                Places { anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10 }
-            }
-            Rectangle { visible: !root.compact; Layout.fillHeight: true; Layout.preferredWidth: 1; color: root.divider }
-            Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                color: ShellTheme.isLight && !ControlMetrics.highContrast
-                    ? Qt.lighter(ShellTheme.floating, 1.065) : ShellTheme.card
+                color: ShellTheme.canvas
                 ColumnLayout {
                     anchors.fill: parent
                     anchors.margins: 8
@@ -1078,7 +1159,7 @@ Item {
             Layout.fillWidth: true
             Layout.leftMargin: 16
             Layout.rightMargin: 12
-            Layout.preferredHeight: 43
+            Layout.preferredHeight: 36
             Label {
                 objectName: "status"
                 Layout.fillWidth: true
@@ -1098,16 +1179,18 @@ Item {
                     if (root.files.busy)
                         return qsTr("Loading…");
                     const count = root.files.count === 1 ? qsTr("1 item") : qsTr("%1 items").arg(root.files.count);
-                    return root.selection ? count + "  ·  " + root.selection.fileName : count;
+                    return root.selection ? qsTr("%1 selected").arg(root.selection.fileName) : count;
                 }
             }
-            ShellButton {
-                objectName: "viewOptionsButton"
-                visible: root.width >= 590 && (!operations.selected || root.width >= 850)
-                flat: true
-                text: qsTr("%1%").arg(root.zoom)
-                Accessible.name: qsTr("View options and zoom, %1%").arg(root.zoom)
-                onClicked: viewOptions.open()
+            RowLayout {
+                visible: !!root.files.availableSpace && !root.narrow && (!operations.selected || root.grid)
+                spacing: 7
+                Label {
+                    text: qsTr("%1 free").arg(root.files.availableSpace ?? "")
+                    font.pixelSize: 12
+                    color: ShellTheme.onSurfaceMuted
+                }
+                ShellGlyph { name: "hard-drive"; size: 15; color: ShellTheme.onSurfaceMuted }
             }
             ShellButton {
                 objectName: "undoTrash"
@@ -1136,7 +1219,7 @@ Item {
             }
             ShellButton {
                 objectName: "rename"
-                visible: browser.multiple || !!root.selection?.canRename
+                visible: browser.multiple || (!root.grid && !!root.selection?.canRename)
                 enabled: root.canEdit
                 text: qsTr("Rename…")
                 flat: true
@@ -1144,7 +1227,7 @@ Item {
             }
             ShellButton {
                 objectName: "openWith"
-                visible: !!root.selection?.canOpenWith
+                visible: !root.grid && !!root.selection?.canOpenWith
                 enabled: root.canEdit
                 text: qsTr("Open with…")
                 flat: true

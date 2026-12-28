@@ -18,6 +18,10 @@ A failed check leaves the saved message available.
    have. See [filename conflicts](email-attachments.md#save-attachments-to-a-folder) for replacement
    and numbering options.
 
+After you preview an image, a thumbnail stays with the attachment in the open
+message. Click it to reopen the preview. **×** removes the thumbnail and its
+temporary copy.
+
 If a file looks like an executable, script or desktop launcher, Emaild asks
 you to review it before choosing a destination. It also warns about some
 mismatches between a filename and the file header, such as a PDF disguised

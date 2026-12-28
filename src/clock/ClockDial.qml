@@ -12,7 +12,7 @@ Item {
     required property string heading
     required property string value
     required property string caption
-    property color accent: ShellTheme.primary
+    property color accent: ShellTheme.appAccent("Clock")
 
     implicitHeight: 260
     implicitWidth: implicitHeight
@@ -109,7 +109,7 @@ Item {
             horizontalAlignment: Text.AlignHCenter
             text: dial.caption
             textFormat: Text.PlainText
-            color: ShellTheme.accentText
+            color: ShellTheme.appAccent("Clock")
             font.weight: Font.Medium
         }
     }

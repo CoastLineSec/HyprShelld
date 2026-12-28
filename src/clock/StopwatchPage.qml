@@ -155,7 +155,7 @@ ShellScrollView {
                             ? qsTr("Lap %1 · %2").arg(page.laps.length + 1).arg(page.duration(page.lapMs))
                             : qsTr("Ready")
                         progress: page.elapsedMs % 60000 / 60000
-                        accent: page.paused ? ShellTheme.warning : ShellTheme.primary
+                        accent: page.paused ? ShellTheme.warning : ShellTheme.appAccent("Clock")
                     }
 
                     RowLayout {

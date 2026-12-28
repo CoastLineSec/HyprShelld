@@ -7,7 +7,8 @@ import HyprShelld.UI
 Rectangle {
     id: avatar
     required property string name
-    property color accent: ShellTheme.primary
+    property color accent: ShellTheme.appAccent("Emaild")
+    property bool sender: false
     property string colorSlot: ""
     readonly property color tint: {
         switch (colorSlot) {
@@ -20,18 +21,30 @@ Rectangle {
     }
     implicitWidth: 36
     implicitHeight: implicitWidth
-    radius: ControlMetrics.radius(height)
-    color: ControlMetrics.highContrast ? ShellTheme.card : ShellTheme.overlay(tint, 0.24, ShellTheme.card)
+    radius: sender ? height / 2 : ControlMetrics.radius(height)
+    color: ControlMetrics.highContrast ? ShellTheme.card : sender ? tint : ShellTheme.overlay(tint, 0.24, ShellTheme.card)
+    gradient: sender && !ControlMetrics.highContrast ? avatarGradient : null
+    Gradient {
+        id: avatarGradient
+        GradientStop { position: 0; color: Qt.lighter(avatar.tint, 1.24) }
+        GradientStop { position: 1; color: avatar.tint }
+    }
     border.color: ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.overlay(tint, 0.48, ShellTheme.card)
     border.width: ControlMetrics.precise || ControlMetrics.highContrast ? 1 : 0
     Accessible.ignored: true
 
     Label {
         anchors.centerIn: parent
-        text: Array.from(avatar.name.trim() || "?")[0].toLocaleUpperCase()
+        text: {
+            const parts = (avatar.name.trim() || "?").split(/\s+/);
+            const last = avatar.sender && parts.length > 1 ? Array.from(parts[parts.length - 1])[0] : "";
+            return String(Array.from(parts[0])[0] + last).toLocaleUpperCase();
+        }
         textFormat: Text.PlainText
-        color: ShellTheme.onSurface
-        font.pixelSize: Math.round(avatar.height * 0.41)
+        color: !avatar.sender || ControlMetrics.highContrast ? ShellTheme.onSurface
+            : avatar.colorSlot === "primary" ? ShellTheme.primaryForeground
+            : avatar.colorSlot && avatar.tint.hslLightness > 0.5 ? "black" : "white"
+        font.pixelSize: Math.round(avatar.height * 0.37)
         font.weight: Font.DemiBold
     }
 }

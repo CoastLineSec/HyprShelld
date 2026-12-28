@@ -12,6 +12,12 @@ Open **Contactsd** or run `hyprshelld-contacts`. You can keep contacts on this c
 
 Press **Ctrl+F** to search and **Ctrl+E** to edit. Use the star for **Favorites**. In a narrow window, **Esc** returns to the list.
 
+## Reach someone
+
+Select a card and choose **Email**, **Call** or **Message**. The buttons open the default application for the first email address or phone number. Call and Message appear for ordinary phone numbers without extensions. If there is no suitable app, use the copy button beside the address or number.
+
+The menu above the contact list switches between **All Contacts**, **Favorites**, **Trash** and **My Card**. A wide window shows those choices in **Library** instead. The adjacent filter icon opens **Organize contacts**.
+
 ## Recover a deleted contact
 
 Choose **Undo** immediately or open **Trash**, select the local card and choose **Restore**. Local Trash survives restarts. For an online deletion, check the address book’s pending changes before syncing.

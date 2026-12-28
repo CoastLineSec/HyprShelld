@@ -23,7 +23,7 @@ password keeps the shortcut.
 
 ## Safely remove a drive
 
-Choose **Devices** to see volumes and mounts. Select a volume to mount,
+Choose **Storage devices** to see volumes and mounts. Select a volume to mount,
 unlock or open it. Finish active transfers before choosing **Unmount** or
 **Eject**. Available actions depend on the device and installed services.
 If the device is busy, close files using it and try again.

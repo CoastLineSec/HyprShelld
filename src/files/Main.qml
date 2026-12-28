@@ -62,6 +62,30 @@ ApplicationWindow {
     readonly property bool unsavedChanges: view.editing
 
     title: qsTr("Files")
+    flags: Qt.Window | Qt.FramelessWindowHint
+    header: ShellAppHeader {
+        appId: "Files"
+        ShellAction {
+            objectName: "action-new"
+            glyph: "folder-plus"
+            hint: qsTr("New folder")
+            enabled: !!view.pane?.canEdit
+            onClicked: view.pane.newFolder()
+        }
+        ShellAction {
+            glyph: "search"
+            hint: qsTr("Find files")
+            enabled: !!view.pane?.ready
+            onClicked: view.pane.search()
+        }
+        ShellAction {
+            objectName: "action-more"
+            glyph: "ellipsis"
+            hint: qsTr("More actions")
+            enabled: !!view.pane?.ready
+            onClicked: view.pane.more(this)
+        }
+    }
     width: 1080
     height: 700
     minimumWidth: 360

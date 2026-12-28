@@ -26,7 +26,7 @@ with the day you run the search. Custom dates stay fixed.
 **Indexed files** and **Indexed folders** use Searchd's existing index and
 access settings. A local search does not enroll a folder in the index.
 
-Use **Add to Favorites** or **Add tag** to keep a shortcut. Choose **Favorites**
+Use **Add to Favorites** or **Add tag** to keep a shortcut. Choose **Starred**
 or **Tags** in the sidebar to filter your collection. **Remove** forgets the
 shortcut and leaves the original in place. These references use local paths.
 

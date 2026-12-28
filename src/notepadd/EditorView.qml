@@ -21,10 +21,14 @@ FocusScope {
     readonly property bool fastmail: noteAccount?.provider === "fastmail"
     readonly property bool canSaveToNotes: pad ? pad.hasText && !pad.conflict
         : savedNote ? !!note.noteError || tabs.noteSync.collections.length > 1 : !!note.text.length
+    readonly property color accent: ShellTheme.appAccent("Notepadd")
+    property bool readRequested: false
+    readonly property bool reading: readRequested && localNote && !writing && !coding && !markdown && !finding
+    readonly property var metadata: reading ? tabs.library.metadata(note.noteId, note.noteRevision) : ({})
     property bool notesVisible: false
     property bool writing: false
     readonly property bool showingNotes: notesVisible && !writing
-    readonly property bool compactNotes: showingNotes && width < 724
+    readonly property bool compactNotes: showingNotes && width < 724 && !readRequested
     property string saveRevision: ""
     property var saveSource: null
     property string saveWarning: ""
@@ -38,7 +42,7 @@ FocusScope {
         || preferences.visible || confirmPad.visible || padUnsaved.visible || jump.visible || options.visible || noteDialog.visible
         || detachDialog.visible || originalDialog.visible || originalPreview.visible || imageStrip.dialogOpen || sidebar.dialogOpen
         || historyDialog.visible || historyOptions.visible || statistics.dialogOpen || spellingOpen || appearance.visible || printDialog.visible
-        || (preview.item?.dialogOpen ?? false)
+        || (preview.item?.dialogOpen ?? false) || (reader.item?.dialogOpen ?? false) || moreMenu.visible
     readonly property bool ready: enabled && !dialogOpen && !compactNotes
     readonly property string message: saveWarning || tabs.error || note.error || localImages.error || tabs.spelling.error || appearanceError
     readonly property var families: Array.from(Qt.fontFamilies())
@@ -66,6 +70,32 @@ FocusScope {
         focusEditor();
     }
 
+    function viewNote(read: bool) {
+        readRequested = read;
+        if (width < 724)
+            notesVisible = false;
+        Qt.callLater(focusEditor);
+    }
+
+    function formatNote(prefix, suffix = "", line = false) {
+        if (!ready || !localNote || !editor)
+            return;
+        const from = line && editor.selectionStart > 0 ? editor.text.lastIndexOf("\n", editor.selectionStart - 1) + 1 : editor.selectionStart;
+        const to = editor.selectionEnd;
+        const selected = editor.getText(from, to);
+        if (tabs.replaceNoteRange(editor.textDocument, from, to, prefix + selected + suffix)) {
+            viewNote(false);
+            editor.select(from + prefix.length, to + prefix.length);
+        }
+    }
+
+    function more(button) {
+        const point = button.mapToItem(root, button.width - moreMenu.width, button.height + 6);
+        moreMenu.x = Math.max(8, Math.min(width - moreMenu.width - 8, point.x));
+        moreMenu.y = Math.max(8, point.y);
+        moreMenu.open();
+    }
+
     function toggleMarkdown() {
         if (page)
             page.markdown = !page.markdown;
@@ -78,11 +108,14 @@ FocusScope {
     }
 
     function focusEditor() {
-        if (ready && page)
+        if (ready && reading)
+            reader.item?.forceActiveFocus();
+        else if (ready && page)
             page.focusEditor();
     }
 
     function showNotes(search: bool) {
+        readRequested = false;
         writing = false;
         notesVisible = true;
         if (!tabs.library.available)
@@ -305,6 +338,8 @@ FocusScope {
     Connections {
         target: root.tabs
         function onCurrentChanged() {
+            if (!root.localNote)
+                root.readRequested = false;
             Qt.callLater(root.attachSpelling);
             findBar.dismiss(false);
             tabList.positionViewAtIndex(root.tabs.currentIndex, ListView.Contain);
@@ -315,8 +350,10 @@ FocusScope {
     Shortcut {
         sequence: "Ctrl+Shift+L"
         enabled: root.enabled && !root.dialogOpen
-        onActivated: root.showingNotes ? root.hideNotes() : root.showNotes(false)
+        onActivated: sidebar.visible ? root.hideNotes() : root.showNotes(false)
     }
+    Shortcut { sequences: [StandardKey.Undo]; enabled: root.ready && root.reading; onActivated: root.editor.undo() }
+    Shortcut { sequences: [StandardKey.Redo]; enabled: root.ready && root.reading; onActivated: root.editor.redo() }
     Shortcut { sequence: "Ctrl+Shift+F"; enabled: root.enabled && !root.dialogOpen; onActivated: root.showNotes(true) }
     Shortcut { sequence: "Ctrl+Shift+N"; enabled: root.enabled && !root.dialogOpen; onActivated: root.newNote(false) }
     Shortcut { sequence: "Ctrl+Alt+S"; enabled: root.enabled && !root.dialogOpen && root.canSaveToNotes; onActivated: root.newNote(true) }
@@ -846,14 +883,60 @@ FocusScope {
         onClicked: { root.zoomBy(0); root.focusEditor(); }
     }
 
+    component Command: MenuItem {
+        id: command
+        enabled: visible
+        implicitHeight: 36
+        horizontalPadding: 12
+        background: Rectangle {
+            radius: ControlMetrics.fieldRadius
+            color: command.highlighted || command.hovered ? ShellTheme.selection(root.accent) : "transparent"
+            border.width: command.visualFocus ? 2 : 0
+            border.color: ShellTheme.primary
+        }
+        contentItem: Label {
+            text: command.text
+            textFormat: Text.PlainText
+            color: ShellTheme.onSurface
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
+        }
+    }
+
+    Menu {
+        id: moreMenu
+        objectName: "noteActions"
+        popupType: Popup.Item
+        width: Math.min(240, root.width - 16)
+        padding: 6
+        margins: 8
+        modal: true
+        background: ShellSectionBackground { radius: ControlMetrics.menuRadius; border.width: 1 }
+        Command { objectName: "searchNotesAction"; text: qsTr("Search notes"); onTriggered: root.showNotes(true) }
+        Command {
+            visible: root.localNote && !root.coding && !root.markdown && !root.writing && !root.finding
+            height: visible ? implicitHeight : 0
+            text: root.reading ? qsTr("Edit note") : qsTr("Read note")
+            onTriggered: root.viewNote(!root.reading)
+        }
+        Command {
+            text: sidebar.visible ? qsTr("Hide all notes") : qsTr("Show all notes")
+            onTriggered: sidebar.visible ? root.hideNotes() : root.showNotes(false)
+        }
+        Command { text: qsTr("Open file…"); onTriggered: openDialog.open() }
+        Command { text: qsTr("New tab"); onTriggered: root.tabs.newTab() }
+        Command { text: qsTr("Scratch Pad"); onTriggered: Qt.callLater(root.openScratchPad, false) }
+        Command { text: qsTr("Preferences…"); onTriggered: preferences.open() }
+    }
+
     NotesSidebar {
         id: sidebar
         anchors.left: parent.left
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        anchors.margins: ControlMetrics.precise ? 8 : 12
-        width: root.compactNotes ? parent.width - 2 * anchors.margins : implicitWidth
-        visible: root.showingNotes
+        width: root.compactNotes ? parent.width : implicitWidth
+        reading: root.reading
+        visible: root.showingNotes && (root.compactNotes || root.width >= 724)
         library: root.tabs.library
         sync: root.tabs.noteSync
         backup: root.tabs.backup
@@ -888,10 +971,10 @@ FocusScope {
         visible: !root.compactNotes
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        anchors.left: root.showingNotes && !root.compactNotes ? sidebar.right : parent.left
+        anchors.left: sidebar.visible && !root.compactNotes ? sidebar.right : parent.left
         anchors.right: parent.right
-        anchors.margins: ControlMetrics.precise ? 8 : 12
-        spacing: ControlMetrics.panelGap
+        anchors.margins: root.reading ? 0 : ControlMetrics.precise ? 8 : 12
+        spacing: root.reading ? 0 : ControlMetrics.panelGap
 
         RowLayout {
             visible: root.writing
@@ -917,19 +1000,18 @@ FocusScope {
 
         RowLayout {
             Layout.fillWidth: true
-            visible: !root.compactFind && !root.writing
+            visible: !root.compactFind && !root.writing && !root.reading
             spacing: 3
-            Tool { objectName: "open"; text: qsTr("Open"); hint: qsTr("Open file (Ctrl+O)"); onClicked: openDialog.open() }
-            ShellButton {
+            ShellAction { objectName: "open"; glyph: "folder-open"; hint: qsTr("Open file (Ctrl+O)"); onClicked: openDialog.open() }
+            ShellAction {
                 objectName: "save"
                 text: root.pad ? qsTr("Save As…") : qsTr("Save")
-                highlighted: true
-                Layout.preferredWidth: root.pad ? 96 : 76
+                accent: root.accent
                 enabled: !root.pad || root.pad.hasText || root.pad.pending
-                Accessible.name: root.pad ? qsTr("Save Scratch Pad as a file (Ctrl+S)") : qsTr("Save (Ctrl+S)")
+                hint: root.pad ? qsTr("Save Scratch Pad as a file (Ctrl+S)") : qsTr("Save (Ctrl+S)")
                 onClicked: root.save(false)
             }
-            Tool {
+            ShellAction {
                 visible: !root.pad
                 enabled: !root.imageOperationPending
                 objectName: "saveAs"
@@ -952,65 +1034,63 @@ FocusScope {
                     }
                 }
             }
-            Tool {
+            ShellAction {
                 objectName: "printDocument"
-                text: qsTr("Print…")
+                glyph: "printer"
                 hint: qsTr("Print or export PDF (Ctrl+P)")
                 visible: content.width >= 500
                 onClicked: printDialog.open()
             }
             Item { Layout.fillWidth: true }
-            Tool {
-                visible: content.width >= 630
-                text: "↶"
-                font.pixelSize: 22
+            ShellAction {
+                visible: content.width >= 480
+                glyph: "undo-2"
                 hint: qsTr("Undo (Ctrl+Z)")
                 enabled: root.editor?.canUndo ?? false
                 onClicked: { root.editor.undo(); root.focusEditor(); }
             }
-            Tool {
-                visible: content.width >= 630
-                text: "↷"
-                font.pixelSize: 22
+            ShellAction {
+                visible: content.width >= 480
+                glyph: "redo-2"
                 hint: qsTr("Redo (Ctrl+Shift+Z)")
                 enabled: root.editor?.canRedo ?? false
                 onClicked: { root.editor.redo(); root.focusEditor(); }
             }
-            Tool {
+            ShellAction {
                 objectName: "wrap"
-                text: qsTr("Wrap")
+                glyph: "wrap-text"
                 hint: qsTr("Wrap long lines")
                 checked: root.coding ? root.tabs.codeAppearance.wrap : root.wordWrap
                 onClicked: root.toggleWrap()
             }
-            Tool {
+            ShellAction {
                 objectName: "find"
-                text: qsTr("Find")
+                glyph: "search"
                 hint: qsTr("Find (Ctrl+F)")
                 checked: root.finding
                 onClicked: { if (root.finding) findBar.dismiss(true); else root.showFind(); }
             }
-            Tool {
+            ShellAction {
                 objectName: "enterWriting"
-                text: content.width >= 550 ? qsTr("Focus") : "⛶"
+                glyph: "expand"
                 hint: qsTr("Distraction-free writing (F11)")
                 onClicked: root.toggleWriting()
             }
-            Tool {
+            ShellAction {
                 objectName: "preferences"
-                text: "⚙"
-                font.pixelSize: 19
+                glyph: "settings"
                 hint: qsTr("Preferences (Ctrl+,)")
                 onClicked: preferences.open()
             }
         }
 
         RowLayout {
-            visible: !root.writing
+            visible: !root.writing && !root.reading
             spacing: 4
-            Tool {
+            ShellAction {
                 objectName: "toggleNotes"
-                text: qsTr("Notes")
+                glyph: "panel-left"
+                text: content.width >= 600 ? qsTr("Notes") : ""
                 hint: qsTr("Show or hide notes (Ctrl+Shift+L)")
                 checked: root.notesVisible
                 onClicked: root.notesVisible ? root.hideNotes() : root.showNotes(false)
@@ -1078,12 +1158,19 @@ FocusScope {
                     }
                 }
             }
-            Tool {
+            ShellAction {
                 objectName: "compactPrintDocument"
-                text: qsTr("Print…")
+                glyph: "printer"
                 hint: qsTr("Print or export PDF (Ctrl+P)")
                 visible: content.width < 500
                 onClicked: printDialog.open()
+            }
+            ShellAction {
+                objectName: "readNote"
+                glyph: "book-open"
+                hint: qsTr("Read note")
+                visible: root.localNote && !root.coding && !root.markdown && !root.finding
+                onClicked: root.viewNote(true)
             }
             Tool {
                 objectName: "toggleMarkdown"
@@ -1092,23 +1179,80 @@ FocusScope {
                 hint: qsTr("Toggle Markdown preview (F8)")
                 onClicked: root.toggleMarkdown()
             }
-            Tool {
+            ShellAction {
                 objectName: "toggleCode"
-                text: content.width < 580 ? "</>" : qsTr("Code Mode")
+                glyph: "code"
                 checked: root.coding
+                text: content.width >= 740 ? qsTr("Code Mode") : ""
                 hint: qsTr("Toggle Code Mode (F9)")
                 onClicked: root.toggleCode()
             }
-            Tool {
+            ShellAction {
                 objectName: "openScratchPad"
-                text: content.width < 500 ? qsTr("Pad") : qsTr("Scratch Pad")
+                glyph: "square-pen"
                 checked: !!root.pad
+                text: content.width >= 610 ? qsTr("Scratch Pad") : ""
                 hint: qsTr("Open Scratch Pad (Ctrl+Shift+P)")
                 onClicked: root.openScratchPad(false)
             }
-            Tool { objectName: "newTab"; text: "+"; font.pixelSize: 22; hint: qsTr("New tab (Ctrl+N)"); onClicked: root.tabs.newTab() }
+            ShellAction { objectName: "newTab"; glyph: "plus"; hint: qsTr("New tab (Ctrl+N)"); onClicked: root.tabs.newTab() }
         }
 
+        RowLayout {
+            visible: root.reading
+            Layout.fillWidth: true
+            Layout.leftMargin: 16
+            Layout.rightMargin: 16
+            Layout.preferredHeight: 51
+            spacing: 6
+            component Divider: Rectangle {
+                Layout.preferredWidth: 1
+                Layout.preferredHeight: 19
+                Layout.leftMargin: 6
+                Layout.rightMargin: 6
+                color: ShellTheme.divider
+            }
+            ShellAction {
+                glyph: "undo-2"
+                hint: qsTr("Undo (Ctrl+Z)")
+                enabled: root.editor?.canUndo ?? false
+                onClicked: root.editor.undo()
+            }
+            ShellAction {
+                glyph: "redo-2"
+                hint: qsTr("Redo (Ctrl+Shift+Z)")
+                enabled: root.editor?.canRedo ?? false
+                onClicked: root.editor.redo()
+            }
+            Divider {}
+            ShellAction { glyph: "heading"; hint: qsTr("Heading"); onClicked: root.formatNote("## ", "", true) }
+            ShellAction { objectName: "formatBold"; glyph: "bold"; hint: qsTr("Bold"); onClicked: root.formatNote("**", "**") }
+            ShellAction { glyph: "italic"; hint: qsTr("Italic"); onClicked: root.formatNote("*", "*") }
+            Divider {}
+            ShellAction { glyph: "list-checks"; hint: qsTr("Checklist"); onClicked: root.formatNote("- [ ] ", "", true) }
+            ShellAction { glyph: "link"; hint: qsTr("Link"); onClicked: root.formatNote("[", "](https://)") }
+            ShellAction {
+                glyph: "image"
+                hint: qsTr("Add images")
+                enabled: !localImages.busy
+                onClicked: imageStrip.chooseImages()
+            }
+            Item { Layout.fillWidth: true }
+            ShellAction {
+                objectName: "readingPin"
+                glyph: "star"
+                hint: root.metadata.pinned ? qsTr("Unpin") : qsTr("Pin")
+                enabled: root.metadata.pinned !== undefined
+                accent: root.metadata.pinned ? root.accent : "transparent"
+                onClicked: root.tabs.pinNote(root.note.noteId, root.note.noteRevision, !root.metadata.pinned)
+            }
+        }
+        Rectangle {
+            visible: root.reading
+            Layout.fillWidth: true
+            Layout.preferredHeight: 1
+            color: ShellTheme.divider
+        }
         FindBar {
             id: findBar
             Layout.fillWidth: true
@@ -1235,9 +1379,9 @@ FocusScope {
             Layout.fillHeight: true
             Layout.leftMargin: root.writing && !root.coding && !root.markdown ? Math.max(0, (content.width - 780) / 2) : 0
             Layout.rightMargin: Layout.leftMargin
-            color: root.writing ? "transparent" : ShellTheme.card
-            radius: ControlMetrics.fieldRadius
-            border.width: root.writing ? 0 : Math.max(1, ControlMetrics.borderWidth)
+            color: ShellTheme.canvas
+            radius: root.reading ? 0 : ControlMetrics.fieldRadius
+            border.width: root.writing || root.reading ? 0 : Math.max(1, ControlMetrics.borderWidth)
             border.color: ShellTheme.outline
             Loader {
                 id: preview
@@ -1258,7 +1402,23 @@ FocusScope {
                     onZoomRequested: step => root.zoomBy(step)
                 }
             }
+            Loader {
+                id: reader
+                anchors.fill: parent
+                active: root.reading
+                sourceComponent: NoteReading {
+                    tabs: root.tabs
+                    editor: root.editor
+                    metadata: root.metadata
+                    images: localImages
+                    zoom: root.zoom
+                    onEdit: root.viewNote(false)
+                    onEnlarge: key => imageStrip.viewImage(key)
+                    onZoomRequested: step => root.zoomBy(step)
+                }
+            }
             StackLayout {
+                visible: !root.reading
                 anchors.top: parent.top
                 anchors.left: parent.left
                 anchors.right: preview.active && !preview.stacked ? preview.left : parent.right
@@ -1305,15 +1465,43 @@ FocusScope {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.margins: 4
-                visible: !root.writing && localImages.available && !localImages.dragging && (!root.finding || parent.height >= 140)
+                visible: !root.reading && !root.writing && localImages.available && !localImages.dragging && (!root.finding || parent.height >= 140)
                 compact: parent.height < 210
                 images: localImages
                 onReturnToEditor: Qt.callLater(root.focusEditor)
             }
         }
 
+        Rectangle {
+            visible: root.reading
+            Layout.fillWidth: true
+            Layout.preferredHeight: 1
+            color: ShellTheme.divider
+        }
         RowLayout {
-            visible: !root.writing
+            visible: root.reading
+            Layout.leftMargin: 22
+            Layout.rightMargin: 14
+            Layout.preferredHeight: 36
+            ShellGlyph { name: "check-check"; size: 15; color: ShellTheme.onSurfaceMuted }
+            Label {
+                Layout.fillWidth: true
+                text: root.note.modified || root.note.noteError || localImages.busy ? status.text : qsTr("Saved")
+                textFormat: Text.PlainText
+                font.pixelSize: 12
+                color: root.note.noteError ? ShellTheme.error : ShellTheme.onSurfaceMuted
+                elide: Text.ElideRight
+            }
+            Tool {
+                objectName: "editMarkdown"
+                text: qsTr("Markdown")
+                hint: qsTr("Edit Markdown source")
+                font.pixelSize: 12
+                onClicked: root.viewNote(false)
+            }
+        }
+        RowLayout {
+            visible: !root.writing && !root.reading
             Layout.leftMargin: 8
             Layout.rightMargin: 8
             spacing: content.width < 620 ? 6 : 12
@@ -1354,6 +1542,7 @@ FocusScope {
                 onClicked: historyDialog.open()
             }
             Status {
+                id: status
                 objectName: "noteStatus"
                 visible: root.savedNote
                 color: root.note.noteError ? ShellTheme.error : ShellTheme.accentText

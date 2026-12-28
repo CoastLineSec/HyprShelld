@@ -28,10 +28,11 @@ ApplicationWindow {
     }
 
     title: qsTr("Clock")
+    flags: Qt.Window | Qt.FramelessWindowHint
     minimumWidth: 380
     minimumHeight: 390
-    width: Math.max(minimumWidth, Math.min(880, Screen.desktopAvailableWidth - 80))
-    height: Math.max(minimumHeight, Math.min(630, Screen.desktopAvailableHeight - 80))
+    width: Math.max(minimumWidth, Math.min(816, Screen.desktopAvailableWidth - 80))
+    height: Math.max(minimumHeight, Math.min(528, Screen.desktopAvailableHeight - 80))
     visible: true
     color: ShellTheme.canvas
     palette: ShellPalette {}

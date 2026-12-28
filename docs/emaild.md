@@ -14,7 +14,7 @@ Open the account’s **Email** card and choose **Enable in Emaild**.
 
 ## Check your inbox
 
-Choose **All Inboxes → Sync all** to see messages from every enabled account.
+Choose **All Inboxes**, then click the refresh arrow or press **F5** to sync every enabled account. Select a folder first to sync only that folder.
 [Include an alias folder or find older mail](apps/email-inbox.md).
 
 ### Schedule inbox checks

@@ -219,7 +219,7 @@ FocusScope {
                     verticalAlignment: Text.AlignVCenter
                     textFormat: Text.PlainText
                     text: page.problem || (page.result ? (page.conversion.approximate ? "≈ " : "") + page.result : "—")
-                    color: page.problem ? ShellTheme.error : ShellTheme.accentText
+                    color: page.problem ? ShellTheme.error : ShellTheme.appAccent("Calculator")
                     font.pixelSize: page.problem ? 15 : text.length > 24 ? 19 : page.compact ? 32 : 40
                     font.weight: Font.Medium
                     font.features: ({tnum: 1})

@@ -72,6 +72,8 @@ public:
     Q_INVOKABLE QString setSyntax(QObject *source, bool enabled, const QUrl &url, const QString &choice, bool dark);
     Q_INVOKABLE void matchBrackets(QObject *source, int position);
     Q_INVOKABLE QVariantMap markdownPreview(bool dark) const;
+    Q_INVOKABLE QVariantList readingPreview(bool dark) const;
+    Q_INVOKABLE bool replaceNoteRange(QObject *source, int start, int end, const QString &text);
     Q_INVOKABLE int lineCount(QObject *source) const;
     Q_INVOKABLE void setLineSpacing(QObject *source, int percent);
     Q_INVOKABLE int lineStart(QObject *source, int number) const;

@@ -20,9 +20,12 @@ Scratch Pad and recovery drafts stay on this computer unencrypted.
 
 ## Organize local notes
 
-Choose **Notes → On This Computer → New Note**. Give the note a title
-and type. Notes save automatically. Closing a tab leaves the note in
-the sidebar.
+Choose **New note** in the title bar or press **Ctrl+Shift+N**. Give the note
+a title and type. Notes save automatically. Closing a tab leaves the note
+in **All notes**. If you use online collections, choose **On This Computer**
+for local notes.
+
+Open a local note and select the book icon for a [formatted reading view](apps/notepad-markdown.md#read-a-local-note).
 
 - [Organize with folders, tags and pins](apps/notepad-library.md)
 - [Add pictures and captions](apps/notepad-pictures.md)

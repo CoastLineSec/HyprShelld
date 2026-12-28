@@ -93,6 +93,14 @@ struct Builder {
     int textBytes = 0, items = 0, codeLines = 0;
     bool dark = false, inCode = false, linked = false;
 
+    // The full preview remains authoritative for nested lists and complex notes.
+    // Only expose simple top-level tasks with an exact source position.
+    QVariantList *reading = nullptr;
+    QVariantList tasks;
+    QByteArrayView source;
+    qsizetype start = 0, taskStart = 0, decodedBytes = 0, decodedUnits = 0;
+    bool simpleTasks = false;
+
     void tag(QLatin1StringView name, bool open)
     {
         html += open ? u"<" : u"</";
@@ -106,6 +114,13 @@ struct Builder {
         if (depth > maxDepth || (open && ++blocks > maxBlocks))
             return 1;
         textBytes = 0;
+        if (reading && open && depth == 2) {
+            start = html.size();
+            tasks.clear();
+            simpleTasks = type == MD_BLOCK_UL;
+        }
+        if (depth > 3)
+            simpleTasks = false;
         switch (type) {
         case MD_BLOCK_QUOTE: tag("blockquote"_L1, open); break;
         case MD_BLOCK_UL: tag("ul"_L1, open); break;
@@ -118,10 +133,24 @@ struct Builder {
         case MD_BLOCK_LI: {
             if (open && ++items > maxItems)
                 return 1;
-            tag("li"_L1, open);
             const auto *item = static_cast<MD_BLOCK_LI_DETAIL *>(details);
-            if (open && item->is_task)
+            if (simpleTasks && !open) {
+                const qsizetype offset = item->is_task ? qsizetype(item->task_mark_offset) : -1;
+                if (offset < decodedBytes || offset >= source.size() || tasks.size() >= 128) {
+                    simpleTasks = false;
+                } else {
+                    // md4c gives UTF-8 offsets. The editor cursor counts UTF-16 units.
+                    decodedUnits += QString::fromUtf8(source.sliced(decodedBytes, offset - decodedBytes)).size();
+                    decodedBytes = offset;
+                    tasks.append(QVariantMap{{"html", html.mid(taskStart)}, {"task", decodedUnits},
+                                             {"checked", item->task_mark != ' '}});
+                }
+            }
+            tag("li"_L1, open);
+            if (open && item->is_task) {
                 html += item->task_mark == ' ' ? u"☐ " : u"☑ ";
+                taskStart = html.size();
+            }
             break;
         }
         case MD_BLOCK_HR:
@@ -176,6 +205,16 @@ struct Builder {
             }
             break;
         default: break;
+        }
+        if (reading && !open && depth == 1) {
+            if (simpleTasks)
+                reading->append(tasks);
+            else
+                reading->append(QVariantMap{{"html", html.mid(start)}});
+            if (reading->size() > 128) {
+                reading->clear();
+                reading = nullptr;
+            }
         }
         return html.size() > maxOutput;
     }
@@ -240,7 +279,7 @@ struct Builder {
 };
 } // namespace
 
-QString render(const QString &source, bool dark, QString &error)
+QString render(const QString &source, bool dark, QString &error, QVariantList *readingBlocks)
 {
     error.clear();
     const auto bytes = source.size() > maxBytes ? QByteArray() : source.toUtf8();
@@ -249,6 +288,8 @@ QString render(const QString &source, bool dark, QString &error)
         return {};
     }
     Builder builder;
+    builder.reading = readingBlocks;
+    builder.source = bytes;
     builder.dark = dark;
     MD_PARSER parser{};
     parser.flags = MD_FLAG_NOHTML | MD_FLAG_TABLES | MD_FLAG_TASKLISTS | MD_FLAG_STRIKETHROUGH;

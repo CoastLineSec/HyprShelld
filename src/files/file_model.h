@@ -25,6 +25,7 @@ class FileModel final : public QAbstractListModel {
     Q_PROPERTY(QString sortKey READ sortKey NOTIFY sortChanged)
     Q_PROPERTY(QVariantMap viewOptions READ viewOptions NOTIFY viewOptionsChanged)
     Q_PROPERTY(QString filter READ filter WRITE setFilter NOTIFY filterChanged)
+    Q_PROPERTY(QString availableSpace READ availableSpace NOTIFY stateChanged)
     Q_PROPERTY(QString folderIdentity READ folderIdentity NOTIFY stateChanged)
     Q_PROPERTY(bool descending READ descending NOTIFY sortChanged)
 
@@ -51,6 +52,7 @@ public:
     bool descending() const;
     void setEnabled(bool enabled);
     void setShowHidden(bool show);
+    QString availableSpace() const;
     QString folderIdentity() const;
     QString filter() const;
     void setFilter(const QString &text);

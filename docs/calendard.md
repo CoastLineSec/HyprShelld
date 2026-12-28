@@ -20,6 +20,10 @@ If you receive an invitation or reservation in [Emaild](apps/email-calendar.md),
 | Week or Day | Move through the timeline with arrow keys. Press **Enter** to start an event in a slot. |
 | Agenda | See overlapping appointments together. Search the loaded date range by title, location or calendar name. |
 
+In **Month**, select a date to see the day's agenda on the right. In a narrow window the agenda is below the month. Use **Open calendar sidebar** to reach **Calendars** when the sidebar is hidden.
+
+Clear a calendar's checkbox to hide its events in this window. Check it again to show them. This leaves the events, account sharing and bar widget unchanged.
+
 Press **Esc** in search to clear it. Use **Today** to return to the current date. To open a specific day from a terminal, run `hyprshelld-calendard --open-date 2028-02-29`.
 
 ## Connect online calendars

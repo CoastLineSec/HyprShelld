@@ -831,14 +831,15 @@ TestCase {
                 window.update();
                 verify(waitForRendering(window.view));
                 let right = 0;
-                for (const name of ["CompactBack", "NewMessage", "OpenMessage", "Refresh", "PreferencesButton"]) {
-                    if (name === "CompactBack" && !window.view.compact)
-                        continue;
+                const actions = data.layout === "wide"
+                    ? ["OpenMessage", "Refresh", "PreferencesButton", "Find", "NewMessage"]
+                    : ["CompactBack", "NewMessage", "OpenMessage", "Refresh", "PreferencesButton", "Find"];
+                for (const name of actions) {
                     const item = findChild(window, "email" + name);
                     verify(item.visible && item.enabled);
                     const p = item.mapToItem(window.captureRoot, 0, 0);
                     verify(p.x >= right - 0.5 && p.x + item.width <= window.width + 0.5, name);
-                    verify(!item.contentItem.truncated, name);
+                    verify(item.width >= item.implicitWidth - 0.5 && !item.contentItem.truncated, name);
                     right = p.x + item.width;
                 }
                 if (data.state === "compose-account") {

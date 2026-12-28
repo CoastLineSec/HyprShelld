@@ -60,7 +60,8 @@ another file manager hasn’t claimed FileManager1. You can also run
 
 ## Customize the view
 
-Click a list heading to sort, then again to reverse. **Folders first**
+Use the sort button beside the grid and list controls to change the view
+or zoom. In list view, click a heading to sort, then again to reverse. **Folders first**
 starts on. **More actions → View options…** changes columns, sorting and
 layout. **Ctrl++** and **Ctrl+-** zoom from 75% to 200%. **Ctrl+0** resets.
 

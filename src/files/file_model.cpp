@@ -30,6 +30,8 @@
 #include <fcntl.h>
 #include <optional>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <limits>
 #include <unistd.h>
 
 namespace HyprShelld {
@@ -74,6 +76,7 @@ struct Folder {
     dev_t device = 0;
     ino_t inode = 0;
     QList<Item> items;
+    QString availableSpace;
     QString error;
 
     std::shared_ptr<DIR> reopen(const QString &path) const
@@ -205,6 +208,11 @@ void scan(QPromise<Folder> &promise, const QString &path, bool hidden, const Lis
         return fail(errno);
     folder.device = parent.st_dev;
     folder.inode = parent.st_ino;
+    struct statvfs volume{};
+    if (::fstatvfs(fd, &volume) == 0 && volume.f_frsize
+        && volume.f_bavail <= std::numeric_limits<qint64>::max() / volume.f_frsize) {
+        folder.availableSpace = QLocale().formattedDataSize(volume.f_bavail * volume.f_frsize, 0, QLocale::DataSizeSIFormat);
+    }
 
     while (!promise.isCanceled()) {
         errno = 0;
@@ -803,6 +811,11 @@ void FileModel::resetView()
 QString FileModel::folderIdentity() const
 {
     return valid() ? QString("%1:%2").arg(d->folder.device).arg(d->folder.inode) : QString();
+}
+
+QString FileModel::availableSpace() const
+{
+    return valid() ? d->folder.availableSpace : QString();
 }
 
 QString FileModel::filter() const { return d->filter; }

@@ -5,8 +5,12 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
 
-ShellSectionBackground {
+Rectangle {
     id: root
+    readonly property color accent: ShellTheme.appAccent("Emaild")
+    property bool showDetails: false
+    color: ShellTheme.canvas
+    radius: ControlMetrics.menuRadius
     property var message: ({})
     property var reading: ({})
     property bool htmlAvailable: false
@@ -69,6 +73,7 @@ ShellSectionBackground {
 
     clip: true
     onMessageKeyChanged: {
+        showDetails = false;
         const viewport = scroll.contentItem as Flickable;
         if (viewport)
             viewport.contentY = viewport.originY;
@@ -104,14 +109,13 @@ ShellSectionBackground {
                 name: button.symbol
                 color: !button.enabled ? ShellTheme.onSurfaceDisabled
                     : button.symbol === "starred" && !ControlMetrics.highContrast
-                    ? ShellTheme.warning : ShellTheme.accentText
+                    ? ShellTheme.warning : ShellTheme.onSurfaceMuted
             }
             Label {
-                visible: tools.width >= (root.canOrganize ? 730 : 640)
-                    || (!root.showActions && tools.width >= (root.canOrganize ? 455 : 320))
+                visible: tools.width >= 880
                 text: button.text
                 font: button.font
-                color: button.enabled ? ShellTheme.onSurface : ShellTheme.onSurfaceDisabled
+                color: !button.enabled ? ShellTheme.onSurfaceDisabled : button.operation === "reply" ? root.accent : ShellTheme.onSurface
             }
         }
     }
@@ -123,10 +127,17 @@ ShellSectionBackground {
         objectName: "emailRespond-" + operation
         visible: root.showActions
         enabled: root.canRespond
-        flat: true
-        implicitHeight: 38
+        implicitHeight: 34
         implicitWidth: contentItem.implicitWidth + 2 * horizontalPadding
-        horizontalPadding: tools.width < 360 ? 6 : 10
+        horizontalPadding: root.width < 400 ? 8 : 14
+        background: Rectangle {
+            radius: ControlMetrics.structured ? 4 : 9
+            color: button.down ? ShellTheme.surfacePressed
+                : button.hovered ? ShellTheme.surfaceHover : button.operation === "reply"
+                    ? ShellTheme.selection(root.accent) : ShellTheme.soft
+            border.width: button.visualFocus ? ControlMetrics.focusWidth : button.operation === "reply" ? 0 : 1
+            border.color: button.visualFocus ? ControlMetrics.focusColor : ShellTheme.divider
+        }
         Accessible.name: text
         Accessible.description: key
         ToolTip.text: text + " (" + key + ")"
@@ -141,59 +152,24 @@ ShellSectionBackground {
         contentItem: RowLayout {
             spacing: 6
             EmailIcon {
-                visible: tools.width >= (root.canOrganize ? 465 : root.showFlags ? 390 : 340)
+                visible: root.width >= 394
                 name: button.operation
-                color: button.enabled ? ShellTheme.accentText : ShellTheme.onSurfaceDisabled
+                color: !button.enabled ? ShellTheme.onSurfaceDisabled : button.operation === "reply" ? root.accent : ShellTheme.onSurfaceMuted
             }
             Label {
                 text: button.text
                 font: button.font
-                color: button.enabled ? ShellTheme.onSurface : ShellTheme.onSurfaceDisabled
+                color: !button.enabled ? ShellTheme.onSurfaceDisabled : button.operation === "reply" ? root.accent : ShellTheme.onSurface
             }
         }
     }
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: ControlMetrics.precise ? 14 : root.width < 400 ? 16 : 22
-        spacing: ControlMetrics.panelGap
-        RowLayout {
-            id: tools
-            visible: root.showBackButton || root.showActions || root.showFlags
-            Layout.fillWidth: true
-            spacing: 4
-            EmailButton {
-                objectName: "emailReaderBack"
-                visible: root.showBackButton
-                text: qsTr("Back")
-                enabled: !root.lifecycleBlocked
-                onClicked: root.backRequested()
-            }
-            FlagAction {
-                objectName: "emailToggleRead"
-                text: root.message.unread ? qsTr("Mark as read") : qsTr("Mark as unread")
-                operation: root.message.unread ? "read" : "unread"
-                symbol: root.message.unread ? "read" : "mail"
-            }
-            FlagAction {
-                objectName: "emailToggleStar"
-                text: root.message.flagged ? qsTr("Unstar") : qsTr("Star")
-                operation: root.message.flagged ? "unstar" : "star"
-                symbol: root.message.flagged ? "starred" : "star"
-            }
-            FlagAction {
-                objectName: "emailOrganizeMessage"
-                visible: root.showFlags && root.canOrganize
-                text: qsTr("Organize…")
-                operation: "organize"
-                symbol: "folder"
-            }
-            Item { Layout.fillWidth: true }
-            Response { operation: "reply"; text: qsTr("Reply"); key: "Ctrl+R" }
-            Response { operation: "replyAll"; text: qsTr("Reply All"); key: "Ctrl+Shift+R" }
-            Response { operation: "forward"; text: qsTr("Forward"); key: "Ctrl+Shift+F" }
-        }
-
+        anchors.margins: ControlMetrics.precise ? 14 : root.width < 400 ? 16 : 27
+        anchors.topMargin: 12
+        anchors.bottomMargin: 16
+        spacing: 12
         RowLayout {
             Layout.fillWidth: true
             visible: root.showFlags && !!root.flagError
@@ -230,19 +206,54 @@ ShellSectionBackground {
 
             ColumnLayout {
                 width: scroll.availableWidth
-                spacing: ControlMetrics.panelGap + 8
+                spacing: ControlMetrics.precise ? 8 : 10
 
-                Label {
+                RowLayout {
+                    id: tools
+                    visible: root.hasMessage || root.showBackButton
                     Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    text: root.message.subject || qsTr("No subject")
-                    textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
-                    color: ShellTheme.onSurface
-                    font.pixelSize: ControlMetrics.precise || root.width < 400 ? 21 : 25
-                    font.weight: Font.DemiBold
-                    Accessible.role: Accessible.Heading
+                    spacing: 4
+                    EmailButton {
+                        objectName: "emailReaderBack"
+                        visible: root.showBackButton
+                        text: qsTr("Back")
+                        enabled: !root.lifecycleBlocked
+                        onClicked: root.backRequested()
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        text: root.message.subject || qsTr("No subject")
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        color: ShellTheme.onSurface
+                        font.pixelSize: ControlMetrics.precise || root.width < 400 ? 18 : 21
+                        font.weight: Font.DemiBold
+                        Accessible.role: Accessible.Heading
+                    }
+
+                    FlagAction {
+                        objectName: "emailToggleRead"
+                        text: root.message.unread ? qsTr("Mark as read") : qsTr("Mark as unread")
+                        operation: root.message.unread ? "read" : "unread"
+                        symbol: root.message.unread ? "read" : "mail"
+                    }
+                    FlagAction {
+                        objectName: "emailToggleStar"
+                        text: root.message.flagged ? qsTr("Unstar") : qsTr("Star")
+                        operation: root.message.flagged ? "unstar" : "star"
+                        symbol: root.message.flagged ? "starred" : "star"
+                    }
+                    FlagAction {
+                        objectName: "emailOrganizeMessage"
+                        visible: root.showFlags && root.canOrganize
+                        text: qsTr("Organize…")
+                        operation: "organize"
+                        symbol: "folder"
+                    }
                 }
+
+                Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: ShellTheme.divider }
 
                 ColumnLayout {
                     visible: root.message.canSnooze === true
@@ -258,7 +269,7 @@ ShellSectionBackground {
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
                         font.weight: Font.Medium
-                        color: ShellTheme.accentText
+                        color: root.accent
                     }
                     RowLayout {
                         Layout.fillWidth: true
@@ -280,7 +291,7 @@ ShellSectionBackground {
                                 spacing: 6
                                 EmailIcon {
                                     name: "snoozed"
-                                    color: snooze.enabled ? ShellTheme.accentText : ShellTheme.onSurfaceDisabled
+                                    color: snooze.enabled ? root.accent : ShellTheme.onSurfaceDisabled
                                 }
                                 Label {
                                     text: snooze.text
@@ -313,41 +324,72 @@ ShellSectionBackground {
                 }
 
                 RowLayout {
+                    id: senderRow
                     Layout.fillWidth: true
                     spacing: 10
                     EmailAvatar {
+                        id: senderAvatar
                         name: root.sender
+                        sender: true
                         colorSlot: root.message.accountColorSlot || ""
-                        accent: root.message.accountColor || ShellTheme.primary
+                        accent: ShellTheme.standardAccent ? "#9059cd" : ShellTheme.primary
                         implicitWidth: 42
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         spacing: 3
-                        Label {
+                        RowLayout {
                             Layout.fillWidth: true
-                            Layout.minimumWidth: 0
-                            text: root.sender
-                            textFormat: Text.PlainText
-                            wrapMode: Text.Wrap
-                            color: ShellTheme.onSurface
-                            font.pixelSize: 14
-                            font.weight: Font.DemiBold
+                            spacing: 8
+                            Label {
+                                // Bound the name independently of the row it helps size.
+                                Layout.maximumWidth: Math.max(0, scroll.availableWidth - senderAvatar.implicitWidth
+                                    - 2 * senderRow.spacing - Math.min(receivedDetails.implicitWidth, receivedDetails.Layout.maximumWidth)) * 0.61
+                                Layout.minimumWidth: 0
+                                text: root.sender
+                                textFormat: Text.PlainText
+                                wrapMode: Text.Wrap
+                                color: ShellTheme.onSurface
+                                font.pixelSize: 14
+                                font.weight: Font.DemiBold
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                visible: !!text
+                                text: root.message.senderName && root.message.senderName !== root.message.senderAddress
+                                    ? root.message.senderAddress || "" : ""
+                                textFormat: Text.PlainText
+                                wrapMode: Text.Wrap
+                                color: ShellTheme.onSurfaceMuted
+                                font.pixelSize: 12
+                            }
                         }
-                        Label {
+                        RowLayout {
                             Layout.fillWidth: true
-                            Layout.minimumWidth: 0
-                            visible: !!text
-                            text: root.message.senderName && root.message.senderName !== root.message.senderAddress
-                                ? root.message.senderAddress || "" : ""
-                            textFormat: Text.PlainText
-                            wrapMode: Text.Wrap
-                            color: ShellTheme.onSurfaceMuted
-                            font.pixelSize: 12
+                            spacing: 0
+                            Label {
+                                Layout.minimumWidth: 0
+                                text: root.message.recipients ? qsTr("To / Cc  %1").arg(root.message.recipients) : qsTr("Details")
+                                textFormat: Text.PlainText
+                                elide: Text.ElideRight
+                                color: ShellTheme.onSurfaceMuted
+                                font.pixelSize: 12
+                            }
+                            ShellAction {
+                                id: expandHeader
+                                glyph: root.showDetails ? "chevron-down" : "chevron-right"
+                                glyphSize: 13
+                                implicitHeight: 20
+                                hint: root.showDetails ? qsTr("Hide message details") : qsTr("Show message details")
+                                onClicked: root.showDetails = !root.showDetails
+                            }
+                            Item { Layout.fillWidth: true }
                         }
                     }
                     ColumnLayout {
+                        id: receivedDetails
                         Layout.maximumWidth: scroll.availableWidth * 0.32
                         spacing: 3
                         Label {
@@ -380,42 +422,47 @@ ShellSectionBackground {
                     objectName: "emailReaderAccount"
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    visible: !!text
+                    visible: !!text && (root.showDetails || root.headersOnly || !!root.message.accountName || !!root.message.folderName)
                     text: [root.message.accountName || root.sourceAccount,
                         root.message.folderName || root.sourceFolder].filter(Boolean).join(" · ")
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
-                    color: ShellTheme.accentText
+                    color: root.accent
                     font.weight: Font.Medium
                 }
                 RowLayout {
                     id: recipientsRow
+                    // The scroll viewport depends on this row's visibility.
+                    // Measure against the pane, avoiding a resize feedback loop.
                     readonly property bool showJump: attachmentArea.visible
-                        && (formatted.showing ? formatted.implicitHeight : body.implicitHeight) > scroll.availableHeight / 2
+                        && (formatted.showing ? formatted.implicitHeight : body.implicitHeight) > root.height * 0.6
                     Layout.fillWidth: true
-                    visible: !!root.message.recipients || showJump || contactButton.visible
+                    visible: (root.showDetails && !!root.message.recipients) || showJump || showContacts
+                    readonly property bool showContacts: root.contactsAvailable && root.showActions && !!root.reading.contactMailboxes?.length
                     Label {
                         objectName: "emailReaderRecipients"
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
-                        visible: !!text
+                        visible: root.showDetails && !!text
                         text: root.message.recipients ? qsTr("To / Cc  %1").arg(root.message.recipients) : ""
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
                         color: ShellTheme.onSurface
                         font.pixelSize: 13
                     }
-                    EmailButton {
+                    ShellAction {
                         id: contactButton
                         objectName: "emailReaderContacts"
-                        visible: root.contactsAvailable && root.showActions && !!root.reading.contactMailboxes?.length
+                        visible: recipientsRow.showContacts
                         enabled: root.canRespond
-                        text: qsTr("Contacts…")
+                        glyph: "users"
+                        hint: qsTr("Contacts…")
                         Accessible.name: qsTr("View or save the sender or a visible recipient in Contacts")
                         implicitHeight: ControlMetrics.precise ? 30 : 34
                         horizontalPadding: 10
                         onClicked: root.contactsRequested()
                     }
+                    Item { Layout.fillWidth: true; visible: !root.showDetails }
                     EmailButton {
                         objectName: "emailJumpAttachments"
                         visible: recipientsRow.showJump
@@ -437,7 +484,7 @@ ShellSectionBackground {
                     text: root.calendarEligible && !root.suggestion && !root.lifecycleBlocked
                         ? root.reading.calendarStatus || "" : ""
                     visible: !!text
-                    color: ShellTheme.accentText
+                    color: root.accent
                     font.weight: Font.DemiBold
                 }
                 ShellSectionBackground {
@@ -458,14 +505,14 @@ ShellSectionBackground {
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 6
-                            EmailIcon { name: "snoozed"; color: ShellTheme.accentText }
+                            EmailIcon { name: "snoozed"; color: root.accent }
                             EventDetail {
                                 text: root.suggestion?.action === "update" ? qsTr("Schedule change")
                                     : root.suggestion?.action === "cancel" ? qsTr("Cancellation")
                                     : root.suggestion?.added ? qsTr("Added to Calendar") : qsTr("Event detected")
                                 font.weight: Font.DemiBold
                                 font.pixelSize: 13
-                                color: ShellTheme.accentText
+                                color: root.accent
                             }
                             EmailButton {
                                 objectName: "emailCalendarSuggestionDismiss"
@@ -533,11 +580,6 @@ ShellSectionBackground {
                             Accessible.role: Accessible.AlertMessage
                         }
                     }
-                }
-                Rectangle {
-                    Layout.fillWidth: true
-                    implicitHeight: 1
-                    color: ShellTheme.outline
                 }
                 Rectangle {
                     Layout.fillWidth: true
@@ -653,6 +695,16 @@ ShellSectionBackground {
             }
         }
 
+        RowLayout {
+            visible: root.showActions
+            Layout.fillWidth: true
+            spacing: 9
+            Response { operation: "reply"; text: qsTr("Reply"); key: "Ctrl+R" }
+            Response { operation: "replyAll"; text: qsTr("Reply All"); key: "Ctrl+Shift+R" }
+            Response { operation: "forward"; text: qsTr("Forward"); key: "Ctrl+Shift+F" }
+            Item { Layout.fillWidth: true }
+        }
+
         ColumnLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -663,7 +715,7 @@ ShellSectionBackground {
                 Layout.alignment: Qt.AlignHCenter
                 implicitWidth: 46
                 implicitHeight: 46
-                color: ShellTheme.accentText
+                color: root.accent
             }
             Label {
                 Layout.fillWidth: true

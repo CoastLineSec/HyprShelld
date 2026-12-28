@@ -21,11 +21,15 @@ Start the stopwatch and select **Lap** or press **Ctrl+L** to record a split. Th
 
 ## World clocks
 
-Select **World** and search for a city or time zone. You can compare up to 24 locations. **Up** and **Down** change their order. Choose **Analog** to add clock faces. Each card compares the local date and offset with your computer. Locations with coordinates can also show day and night.
+Select **World clock**. In narrow windows, choose **World** from the section menu. The large clock uses your computer’s time zone. Each city shows its time, day and offset from your computer. Locations with coordinates can also show day and night.
+
+Choose **Add city** or press **Ctrl+F** to search by city or time zone. You can compare up to 24 locations. Click a city to manage the list. Use **Up** and **Down** to reorder it, **Remove** to drop a city or **Analog** to add a small clock face to each entry. Select **Done** or press **Esc** to return to the clocks.
 
 **Saved weather** is off by default. When enabled it shows the latest saved conditions for matching catalog cities while [Weather](../weather.md) is running. An **Out of date** label marks an old reading. Clock does not start Weather, request forecasts or use your current location. If no reading is available, the time still works. If saved clocks cannot be read, editing is disabled to preserve your original list. Check the offline city catalog and reopen Clock.
 
 ## Focus
+
+Open **Timer** and select **Focus** in the title bar. In narrow windows, choose **Focus** from the section menu.
 
 Start with four 25-minute rounds separated by five-minute breaks, or set your own plan. Choose 1–180 minutes per round, 1–60 minutes per break and up to 12 rounds. The next interval starts automatically, even with Clock closed. Use **Pause**, **Resume**, **Skip** or **Finish** to adjust the session. **Stop** asks before discarding progress. After a sleep or restart, Clock announces only the latest transition.
 

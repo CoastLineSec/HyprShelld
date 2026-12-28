@@ -2,6 +2,19 @@
 
 [User guide](../index.md) · [Notepadd](../notepadd.md)
 
+## Read a local note
+
+Select a saved local note, then choose the book icon or **More actions →
+Read note**. The editor shows the formatted note and its pictures. Click the
+star to pin the note, or check a task in a simple Markdown checklist.
+**Ctrl+Z** undoes a change.
+
+Choose **Markdown** in the status bar or press **Esc** to edit the source.
+Heading, bold, italic, checklist and link buttons insert Markdown and return
+to editing. The image button adds a [picture](notepad-pictures.md).
+
+## Preview while editing
+
 Choose **Markdown** (**MD** in a small window) or press **F8**. Each tab
 has its own preview. Type on the left and read the formatted result on the
 right. Narrow windows put the preview below the editor. Scrolling either

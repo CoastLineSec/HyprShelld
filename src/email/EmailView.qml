@@ -531,102 +531,124 @@ Item {
     }
     Component.onCompleted: reconcileSelection()
 
-    component ToolbarButton: EmailButton {
-        implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding + 2
-        Binding on horizontalPadding {
-            when: root.width < 620
-            value: 8
+    function showSearch() {
+        if (compact) {
+            clearReader();
+            compactPage = 1;
         }
+        if (showMessages)
+            messageList.focusSearch();
+        else
+            messageList.showFilters();
     }
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: root.compact ? 10 : ControlMetrics.fluid ? 20 : ControlMetrics.precise ? 12 : 16
-        spacing: ControlMetrics.panelGap + 4
+        spacing: 0
 
-        RowLayout {
-            visible: !drafts.editing
-            enabled: !root.localBusy && !root.readerModal
+        ShellAppHeader {
             Layout.fillWidth: true
-            spacing: root.width < 620 ? 4 : ControlMetrics.panelGap
-
-            ToolbarButton {
-                objectName: "emailCompactBack"
-                visible: root.compact && root.compactPage > 0
-                Layout.minimumWidth: 54
-                text: qsTr("Back")
-                enabled: !root.lifecycleBlocked
-                onClicked: {
-                    notification.target = null;
-                    if (root.compactPage === 2 && root.mail.reading?.messageId)
-                        root.mail.selectMessage("");
-                    root.compactPage--;
+            appId: "Emaild"
+            RowLayout {
+                spacing: root.width < 620 ? 3 : 7
+                visible: !drafts.editing
+                enabled: !root.localBusy && !root.readerModal
+                Item {
+                    visible: root.compact
+                    implicitWidth: 30
+                    implicitHeight: 32
+                    ShellAction {
+                        objectName: "emailCompactBack"
+                        visible: root.compact && root.compactPage > 0
+                        glyph: "arrow-left"
+                        hint: qsTr("Back")
+                        enabled: !root.lifecycleBlocked
+                        onClicked: {
+                            notification.target = null;
+                            if (root.compactPage === 2 && root.mail.reading?.messageId)
+                                root.mail.selectMessage("");
+                            root.compactPage--;
+                        }
+                    }
                 }
-            }
-            EmailIcon {
-                visible: !root.compact
-                implicitWidth: 27
-                implicitHeight: 27
-                color: ShellTheme.accentText
-            }
-            Label {
-                Layout.fillWidth: true
-                Layout.minimumWidth: 0
-                text: qsTr("Emaild")
-                elide: Text.ElideRight
-                color: ShellTheme.onBackground
-                font.pixelSize: root.compact || ControlMetrics.precise ? 21 : 25
-                font.weight: ControlMetrics.structured ? Font.Bold : Font.DemiBold
-                Accessible.role: Accessible.Heading
-            }
-            ToolbarButton {
-                id: newButton
-                objectName: "emailNewMessage"
-                visible: !root.showDrafts && root.composeAccounts.length > 0
-                enabled: root.canCompose
-                highlighted: true
-                text: root.width < 620 ? qsTr("New") : qsTr("New message")
-                Accessible.name: qsTr("New message")
-                Accessible.description: qsTr("Start a new draft · Ctrl+N")
-                ToolTip.visible: hovered || visualFocus
-                ToolTip.text: qsTr("New message · Ctrl+N")
-                Keys.onReturnPressed: event => { if (!event.isAutoRepeat) click(); }
-                Keys.onEnterPressed: event => { if (!event.isAutoRepeat) click(); }
-                onClicked: root.newMessage()
-            }
-            ToolbarButton {
-                id: openButton
-                objectName: "emailOpenMessage"
-                text: root.width < 620 ? qsTr("Open…") : qsTr("Open .eml…")
-                Accessible.name: qsTr("Open an .eml message")
-                Accessible.description: qsTr("Ctrl+O or drop a message here")
-                enabled: root.canOpenMessage && !messagePicker.visible
-                onClicked: messagePicker.open()
-            }
-            ToolbarButton {
-                id: refreshButton
-                objectName: "emailRefresh"
-                visible: !messageList.results
-                text: organization.pending ? qsTr("Moving…") : root.changingFlags ? qsTr("Updating…") : root.syncing ? qsTr("Syncing…") : root.mail.busy ? qsTr("Working…")
-                    : root.snoozed ? qsTr("Reload")
-                    : root.syncTarget ? root.selectedProfile.unified ? qsTr("Sync all")
-                    : root.selectedFolderId && root.selectedFolder.role !== "inbox" ? qsTr("Sync folder") : qsTr("Sync inbox")
-                    : root.width < 620 ? qsTr("Reload") : qsTr("Reload status")
-                Accessible.description: root.snoozed ? qsTr("Reload snoozed messages on this device")
-                    : !root.syncTarget ? qsTr("Reload local status")
-                    : root.selectedProfile.unified ? qsTr("Refresh %1 across all enabled accounts").arg(root.selectedProfile.accountName)
-                    : qsTr("Refresh folders and %1 headers for %2").arg(root.selectedFolder.name || qsTr("Inbox")).arg(root.selectedProfile.accountName)
-                ToolTip.visible: hovered || visualFocus
-                ToolTip.text: qsTr("%1 · F5").arg(text)
-                enabled: !root.lifecycleBlocked && !root.mail.busy && !root.syncing && !root.readingPending
-                    && (!root.syncTarget || root.mail.available)
-                onClicked: root.refresh()
-            }
-            ToolbarButton {
-                objectName: "emailPreferencesButton"
-                text: qsTr("Preferences")
-                enabled: !root.lifecycleBlocked && !root.downloading && root.preferences.available && !root.preferences.busy
-                onClicked: preferencesDialog.showPreferences()
+                Item {
+                    id: compactCompose
+                    visible: root.width < 620 && !root.showDrafts && root.composeAccounts.length > 0
+                    implicitWidth: newButton.implicitWidth
+                    implicitHeight: newButton.implicitHeight
+                }
+                ShellAction {
+                    id: openButton
+                    objectName: "emailOpenMessage"
+                    glyph: "folder"
+                    hint: qsTr("Open .eml…")
+                    Accessible.name: qsTr("Open an .eml message")
+                    Accessible.description: qsTr("Ctrl+O or drop a message here")
+                    enabled: root.canOpenMessage && !messagePicker.visible
+                    onClicked: messagePicker.open()
+                }
+                ShellAction {
+                    id: refreshButton
+                    objectName: "emailRefresh"
+                    visible: !messageList.results
+                    text: organization.pending ? qsTr("Moving…") : root.changingFlags ? qsTr("Updating…") : root.syncing ? qsTr("Syncing…") : root.mail.busy ? qsTr("Working…")
+                        : root.snoozed ? qsTr("Reload")
+                        : root.syncTarget ? root.selectedProfile.unified ? qsTr("Sync all")
+                        : root.selectedFolderId && root.selectedFolder.role !== "inbox" ? qsTr("Sync folder") : qsTr("Sync inbox")
+                        : root.width < 620 ? qsTr("Reload") : qsTr("Reload status")
+                    Accessible.description: root.snoozed ? qsTr("Reload snoozed messages on this device")
+                        : !root.syncTarget ? qsTr("Reload local status")
+                        : root.selectedProfile.unified ? qsTr("Refresh %1 across all enabled accounts").arg(root.selectedProfile.accountName)
+                        : qsTr("Refresh folders and %1 headers for %2").arg(root.selectedFolder.name || qsTr("Inbox")).arg(root.selectedProfile.accountName)
+                    glyph: "refresh-cw"
+                    implicitWidth: 30
+                    contentItem: ShellGlyph {
+                        name: "refresh-cw"
+                        color: refreshButton.ink
+                        size: 17
+                    }
+                    hint: qsTr("%1 · F5").arg(text)
+                    enabled: !root.lifecycleBlocked && !root.mail.busy && !root.syncing && !root.readingPending
+                        && (!root.syncTarget || root.mail.available)
+                    onClicked: root.refresh()
+                }
+                ShellAction {
+                    objectName: "emailPreferencesButton"
+                    hint: qsTr("Preferences")
+                    glyph: "settings"
+                    enabled: !root.lifecycleBlocked && !root.downloading && root.preferences.available && !root.preferences.busy
+                    onClicked: preferencesDialog.showPreferences()
+                }
+                ShellAction {
+                    objectName: "emailFind"
+                    visible: root.showMessages || messageList.canSearch
+                    enabled: messageList.searchReady || (!messageList.canSearch && !root.lifecycleBlocked)
+                    glyph: "search"
+                    hint: qsTr("Search mail")
+                    onClicked: root.showSearch()
+                }
+                Item {
+                    id: wideCompose
+                    visible: root.width >= 620 && !root.showDrafts && root.composeAccounts.length > 0
+                    implicitWidth: newButton.implicitWidth
+                    implicitHeight: newButton.implicitHeight
+                    ShellAction {
+                        id: newButton
+                        parent: root.width < 620 ? compactCompose : wideCompose
+                        objectName: "emailNewMessage"
+                        visible: !root.showDrafts && root.composeAccounts.length > 0
+                        enabled: root.canCompose
+                        glyph: "square-pen"
+                        accent: ShellTheme.appAccent("Emaild")
+                        text: root.width < 620 ? "" : qsTr("Compose")
+                        Accessible.name: qsTr("New message")
+                        Accessible.description: qsTr("Start a new draft · Ctrl+N")
+                        hint: qsTr("New message · Ctrl+N")
+                        Keys.onReturnPressed: event => { if (!event.isAutoRepeat) click(); }
+                        Keys.onEnterPressed: event => { if (!event.isAutoRepeat) click(); }
+                        onClicked: root.newMessage()
+                    }
+                }
             }
         }
 
@@ -703,13 +725,13 @@ Item {
         RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            spacing: ControlMetrics.panelGap + 3
+            spacing: 0
 
             EmailSidebar {
                 objectName: root.compact ? "emailCompactSidebar" : "emailWideSidebar"
                 manageAccountsObjectName: root.compact ? "emailCompactManageAccounts" : "emailManageAccounts"
                 visible: !drafts.editing && root.profiles.length > 0 && (!root.compact || root.compactPage === 0)
-                Layout.preferredWidth: root.width < 1060 ? 218 : root.selectedFolderId ? 260 : 288
+                Layout.preferredWidth: Math.max(180, Math.min(280, root.width * 0.168))
                 Layout.fillWidth: root.compact
                 Layout.fillHeight: true
                 profiles: root.profiles
@@ -780,7 +802,8 @@ Item {
                 id: messageList
                 objectName: root.compact ? "emailCompactMessages" : "emailWideMessages"
                 visible: root.showMessages && (!root.compact || root.compactPage === 1)
-                Layout.preferredWidth: Math.min(390, root.width * 0.33)
+                Layout.preferredWidth: Math.min(390, root.width * 0.292)
+                Layout.minimumWidth: 282
                 Layout.fillWidth: root.compact || !reader.visible
                 Layout.fillHeight: true
                 mail: root.mail
@@ -921,16 +944,7 @@ Item {
     Shortcut {
         sequences: [StandardKey.Find]
         enabled: messageList.searchReady && root.canOpenMessage
-        onActivated: {
-            if (root.compact) {
-                root.clearReader();
-                root.compactPage = 1;
-            }
-            if (root.showMessages)
-                messageList.focusSearch();
-            else
-                messageList.showFilters();
-        }
+        onActivated: root.showSearch()
     }
 
     Shortcut {

@@ -76,6 +76,7 @@ public:
     QString error() const { return error_; }
     bool available() const { return db_ != nullptr; }
     Q_INVOKABLE bool open();
+    Q_INVOKABLE QVariantMap metadata(const QString &id, const QString &revision) const;
     Q_INVOKABLE bool refreshDeleted();
     Q_INVOKABLE bool restoreNote(const QString &id, const QString &revision);
     Q_INVOKABLE bool deleteForever(const QString &id, const QString &revision);

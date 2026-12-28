@@ -4834,6 +4834,9 @@ set_tests_properties(clock-launch PROPERTIES TIMEOUT 55)
 add_test(NAME clock-qml-lint COMMAND "$<TARGET_FILE:Qt6::qmllint>" -W 0 --bare
     -I "${QT_QML_OUTPUT_DIRECTORY}" -I "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_QML}"
     "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Clock/ClockDial.qml"
+    "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Clock/CityFace.qml"
+    "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Clock/LocalFace.qml"
+    "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Clock/WorldOverview.qml"
     "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Clock/ClockView.qml"
     "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Clock/TimerPage.qml"
     "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Clock/AlarmPage.qml"

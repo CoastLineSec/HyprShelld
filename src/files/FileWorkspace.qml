@@ -185,6 +185,7 @@ Item {
 
     component Pane: FilesView {
         id: panel
+        externalActions: true
         required property string initial
         files: space.files.createPane(panel, initial)
         preferences: space.preferences

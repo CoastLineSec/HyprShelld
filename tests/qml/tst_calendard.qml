@@ -136,6 +136,18 @@ TestCase {
         compare(chip.color, ShellTheme.overlay(Qt.color("#4cd6f0"), 0.12, ShellTheme.card));
         verify(chip.color.g > 0);
     }
+    function test_visibilityDoesNotMutateCalendar() {
+        const window = openWindow();
+        window.calendar.events = [event()];
+        const source = visualChild(window.view, "calendarSourceIndicator-local");
+        verify(source.checked);
+        compare(window.view.dayEvents.length, 1);
+        source.click();
+        compare(window.view.dayEvents.length, 0);
+        compare(window.calendar.events.length, 1);
+        source.click();
+        compare(window.view.dayEvents.length, 1);
+    }
     function test_leapYearAndOutOfMonthDay() {
         const window = openWindow();
         window.preferences.weekStart = "monday";

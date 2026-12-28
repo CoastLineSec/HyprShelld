@@ -27,6 +27,11 @@ Item {
     readonly property var viewLabels: [qsTr("Month"), qsTr("Week"), qsTr("Day"), qsTr("Agenda")]
     readonly property int viewIndex: modes.indexOf(viewMode)
     readonly property int inset: narrow ? 12 : ControlMetrics.precise ? 16 : ControlMetrics.fluid ? 24 : 20
+    readonly property color accent: ShellTheme.appAccent("Calendard")
+    property bool searching: false
+    property var hiddenCalendars: []
+    readonly property var displayedEvents: hiddenCalendars.length
+        ? calendar.events.filter(event => !hiddenCalendars.includes(event.sourceId)) : calendar.events
     readonly property bool compact: width < 900
     readonly property bool narrow: width < 660
     readonly property bool unsavedChanges: editor.dirty || preferencesDialog.dirty
@@ -213,33 +218,86 @@ Item {
     }
 
     Component {
+        id: agendaContent
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 6
+            Label {
+                visible: root.selectedDate === monthView.dateKey(root.currentDate)
+                text: qsTr("Today")
+                color: root.accent
+                font.weight: Font.DemiBold
+            }
+            Label {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                text: root.dateFromKey(root.selectedDate).toLocaleDateString(root.locale, "dddd, MMMM d")
+                color: ShellTheme.onSurface
+                font.pixelSize: 20
+                font.weight: Font.DemiBold
+                wrapMode: Text.WordWrap
+                Layout.bottomMargin: 7
+            }
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: 76
+                visible: root.dayEvents.length === 0 && root.calendar.ready
+                color: ShellTheme.card
+                radius: ControlMetrics.menuRadius
+                Label {
+                    anchors.fill: parent; anchors.margins: 18
+                    text: qsTr("A little room in your day. Add an event when you’re ready.")
+                    color: ShellTheme.onSurfaceMuted
+                    wrapMode: Text.WordWrap
+                    verticalAlignment: Text.AlignVCenter
+                }
+            }
+            Repeater {
+                model: canvasScroll.visible ? root.dayEvents.slice(0, 100) : []
+                CalendarEventRow {
+                    required property var modelData
+                    event: modelData
+                    inSidebar: !root.compact
+                    currentDate: root.currentDate
+                    objectName: "calendarEvent-" + modelData.key
+                    enabled: !root.lifecycleBlocked && !root.calendar.busy
+                    onClicked: root.openEvent(modelData)
+                }
+            }
+            CalendarButton {
+                Layout.fillWidth: true
+                visible: root.dayEvents.length > 100
+                text: qsTr("View all %1 events in Agenda").arg(root.dayEvents.length)
+                onClicked: root.setView("agenda")
+            }
+        }
+    }
+
+    Component {
         id: sidebarContent
         ColumnLayout {
             LayoutMirroring.enabled: root.LayoutMirroring.enabled
             LayoutMirroring.childrenInherit: true
-            spacing: ControlMetrics.panelGap + 6
-            Label {
-                text: qsTr("Calendard")
+            spacing: 10
+            ShellScrollView {
+                id: agendaScroll
                 Layout.fillWidth: true
-                font.pixelSize: ControlMetrics.precise ? 20 : 24
-                horizontalAlignment: ControlMetrics.fluid ? Text.AlignHCenter : Text.AlignLeft
-                Accessible.role: Accessible.Heading
-                leftPadding: ControlMetrics.structured ? 12 : 0
-                Rectangle {
-                    visible: ControlMetrics.structured
-                    width: 4
-                    height: 22
-                    radius: 2
-                    anchors.left: parent.left
-                    anchors.verticalCenter: parent.verticalCenter
-                    color: ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.primary
+                Layout.fillHeight: true
+                Layout.minimumHeight: 48
+                visible: !root.compact && canvasScroll.visible && !drawer.visible
+                revealFocus: true
+                clip: true
+                contentWidth: availableWidth
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                Loader {
+                    width: agendaScroll.availableWidth
+                    sourceComponent: agendaContent
+                    active: agendaScroll.visible
                 }
-                font.weight: Font.DemiBold
-                color: ShellTheme.onSurface
             }
             Label {
                 Layout.fillWidth: true
-                visible: root.height >= 660
+                visible: !agendaScroll.visible && root.height >= 660
                 text: root.displayedMonth.toLocaleDateString(root.locale, "MMMM yyyy")
                 font.pixelSize: 13
                 color: ShellTheme.onSurfaceMuted
@@ -247,7 +305,7 @@ Item {
             CalendarMonth {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 214
-                visible: root.height >= 660
+                visible: !agendaScroll.visible && root.height >= 660
                 miniature: true
                 singleTabStop: true
                 applicationStyle: true
@@ -257,14 +315,45 @@ Item {
                 firstDayOfWeek: root.firstDayOfWeek
                 onDaySelected: date => { root.selectDay(date); drawer.close(); }
             }
-            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: ShellTheme.outline }
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: 1
+                color: ShellTheme.divider
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 2
+                Label {
+                    text: qsTr("Calendars")
+                    Layout.fillWidth: true
+                    font.pixelSize: 15
+                    font.weight: Font.DemiBold
+                    color: ShellTheme.onSurface
+                    Accessible.role: Accessible.Heading
+                }
+                ShellAction {
+                    objectName: "calendarPreferencesButton"
+                    glyph: "settings"
+                    hint: qsTr("Preferences")
+                    enabled: !root.lifecycleBlocked && !editor.visible
+                    onClicked: { drawer.close(); preferencesDialog.showPreferences(); }
+                }
+                ShellAction {
+                    objectName: "calendarAccountsButton"
+                    glyph: "plus"
+                    hint: qsTr("Online Accounts")
+                    enabled: !root.lifecycleBlocked
+                    onClicked: { drawer.close(); root.preferences.openAccountsSettings(); }
+                }
+            }
             ShellScrollView {
                 id: sourcesScroll
                 stableGutter: true
+                Layout.preferredHeight: Math.min(180, Math.max(92, contentHeight))
                 revealFocus: true
                 objectName: "calendarSourcesScroll"
                 Layout.fillWidth: true
-                Layout.fillHeight: true
+                Layout.fillHeight: !agendaScroll.visible
                 Layout.minimumHeight: 44
                 clip: true
                 contentWidth: availableWidth
@@ -281,6 +370,7 @@ Item {
                             spacing: 10
                             Label {
                                 Layout.fillWidth: true
+                                visible: sourceGroup.modelData.id !== "local" || root.calendarGroups.length > 1
                                 text: sourceGroup.modelData.name
                                 textFormat: Text.PlainText
                                 wrapMode: Text.WrapAnywhere
@@ -296,12 +386,36 @@ Item {
                                     required property var modelData
                                     Layout.fillWidth: true
                                     spacing: 10
-                                    Rectangle {
+                                    CheckBox {
+                                        id: sourceCheck
                                         objectName: "calendarSourceIndicator-" + sourceRow.modelData.sourceId
                                         Layout.alignment: Qt.AlignTop
-                                        Layout.topMargin: 4
-                                        implicitWidth: 10; implicitHeight: 10; radius: 5
-                                        color: sourceRow.modelData.color || ShellTheme.primary
+                                        padding: 1
+                                        implicitWidth: 18
+                                        implicitHeight: 18
+                                        enabled: !root.lifecycleBlocked
+                                        checked: !root.hiddenCalendars.includes(sourceRow.modelData.sourceId)
+                                        Accessible.name: qsTr("Show %1").arg(sourceRow.modelData.name)
+                                        onToggled: {
+                                            const id = sourceRow.modelData.sourceId;
+                                            root.hiddenCalendars = checked ? root.hiddenCalendars.filter(key => key !== id)
+                                                : root.hiddenCalendars.concat([id]);
+                                        }
+                                        indicator: Rectangle {
+                                            implicitWidth: 16
+                                            implicitHeight: 16
+                                            color: sourceCheck.checked ? (sourceRow.modelData.color || root.accent) : "transparent"
+                                            border.width: sourceCheck.visualFocus ? 2 : !sourceCheck.checked || ControlMetrics.highContrast ? 1 : 0
+                                            border.color: sourceCheck.visualFocus ? ControlMetrics.focusColor : ShellTheme.onSurfaceMuted
+                                            radius: 4
+                                            ShellGlyph {
+                                                visible: sourceCheck.checked
+                                                anchors.centerIn: parent
+                                                name: "check"
+                                                size: 13
+                                                color: parent.color.hslLightness > 0.5 ? "black" : "white"
+                                            }
+                                        }
                                     }
                                     ColumnLayout {
                                         Layout.fillWidth: true
@@ -316,6 +430,7 @@ Item {
                                         }
                                         Label {
                                             Layout.fillWidth: true
+                                            visible: sourceRow.modelData.status !== "local"
                                             text: root.sourceStatus(sourceRow.modelData)
                                             wrapMode: Text.WordWrap
                                             color: ShellTheme.onSurfaceMuted
@@ -337,100 +452,125 @@ Item {
                     }
                 }
             }
-            CalendarButton {
-                objectName: "calendarAccountsButton"
-                Layout.fillWidth: true
-                text: qsTr("Online Accounts")
-                implicitHeight: 44
-                enabled: !root.lifecycleBlocked
-                onClicked: { drawer.close(); root.preferences.openAccountsSettings(); }
-            }
-            CalendarButton {
-                objectName: "calendarPreferencesButton"
-                Layout.fillWidth: true
-                text: qsTr("Preferences")
-                implicitHeight: 44
-                enabled: !root.lifecycleBlocked && !editor.visible
-                onClicked: { drawer.close(); preferencesDialog.showPreferences(); }
-            }
         }
     }
 
-    ShellSearchField {
-        id: searchField
-        parent: root.narrow ? compactSearch : wideSearch
-        anchors.fill: parent
-        objectName: "calendarSearch"
-        maximumLength: 256
-        placeholderText: qsTr("Search this range")
-        Accessible.name: qsTr("Search titles, places or calendars in this range")
-        enabled: !root.lifecycleBlocked
-        onTextChanged: {
-            if (!text.trim().length) {
-                searchDelay.stop();
-                root.searchQuery = "";
-            } else {
-                searchDelay.restart();
+    ShellAppHeader {
+        id: titleBar
+        width: parent.width
+        appId: "Calendard"
+        BusyIndicator {
+            running: root.calendar.busy
+            visible: running && !root.narrow
+            implicitWidth: 24
+            implicitHeight: 24
+        }
+        ShellAction {
+            objectName: "calendarSidebarButton"
+            visible: root.compact || root.height >= 660
+            glyph: "panel-left"
+            hint: qsTr("Open calendar sidebar")
+            enabled: !root.lifecycleBlocked
+            onClicked: drawer.open()
+        }
+        ShellAction {
+            objectName: "calendarRefresh"
+            glyph: "refresh-cw"
+            hint: qsTr("Refresh")
+            enabled: root.calendar.ready && !root.calendar.busy && !root.lifecycleBlocked
+            onClicked: root.refresh()
+        }
+        ShellAction {
+            visible: !root.narrow
+            glyph: "search"
+            hint: qsTr("Search this range")
+            enabled: !root.lifecycleBlocked
+            onClicked: {
+                if (searchField.visible) {
+                    searchField.clear();
+                    root.searching = false;
+                } else {
+                    root.searching = true;
+                    searchField.forceActiveFocus(Qt.ShortcutFocusReason);
+                }
             }
         }
+        ShellAction {
+            objectName: "calendarNewEvent"
+            glyph: "plus"
+            text: root.narrow ? "" : hint
+            hint: qsTr("New event")
+            accent: root.accent
+            enabled: root.calendar.ready && root.hasWritableCalendar && !root.calendar.busy && root.preferences.available && !root.lifecycleBlocked
+            onClicked: root.newEvent()
+        }
     }
-    Timer { id: searchDelay; interval: 200; onTriggered: root.searchQuery = searchField.text.trim() }
-
     RowLayout {
         anchors.fill: parent
+        anchors.topMargin: titleBar.height
         spacing: 0
-        Rectangle {
-            visible: !root.compact
-            Layout.preferredWidth: ControlMetrics.precise ? 230 : 248
-            Layout.fillHeight: true
-            color: ControlMetrics.fluid && !ControlMetrics.highContrast
-                ? ShellTheme.overlay(ShellTheme.primary, 0.065, ShellTheme.well) : ShellTheme.well
-            Rectangle {
-                anchors.right: parent.right
-                height: parent.height
-                width: 1
-                visible: ControlMetrics.precise || ControlMetrics.structured || ControlMetrics.highContrast
-                color: ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.outline
-            }
-            Loader { anchors.fill: parent; anchors.margins: root.inset; sourceComponent: sidebarContent }
-        }
         ColumnLayout {
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
             Layout.fillHeight: true
             Layout.margins: root.inset
-            spacing: ControlMetrics.panelGap + 4
+            spacing: 16
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 8
-                CalendarButton {
-                    objectName: "calendarSidebarButton"
-                    visible: root.compact
-                    text: "☰"
-                    implicitWidth: 44
-                    implicitHeight: 44
-                    Accessible.name: qsTr("Open calendar sidebar")
-                    enabled: !root.lifecycleBlocked
-                    onClicked: drawer.open()
-                }
+                spacing: 6
                 Label {
-                    Layout.fillWidth: true
+                    Layout.fillWidth: root.narrow
+                    Layout.minimumWidth: 0
+                    Layout.maximumWidth: Math.max(100, parent.width - (views.visible ? 450 : 300))
+                    Layout.rightMargin: 6
                     text: root.rangeTitle
-                    color: ShellTheme.onBackground
+                    color: ShellTheme.onSurface
                     objectName: "calendarRangeTitle"
-                    font.pixelSize: root.narrow ? 20 : ControlMetrics.precise ? 24 : 28
-                    font.weight: ControlMetrics.simple ? Font.Bold : Font.DemiBold
+                    font.pixelSize: root.narrow ? 20 : ControlMetrics.precise ? 22 : 25
+                    font.weight: Font.DemiBold
                     fontSizeMode: Text.HorizontalFit
                     minimumPixelSize: 16
                     Accessible.role: Accessible.Heading
                     elide: Text.ElideRight
                 }
+                ShellAction {
+                    objectName: "calendarPreviousMonth"
+                    glyph: "chevron-left"
+                    hint: root.viewMode === "month" ? qsTr("Previous month") : qsTr("Previous date range")
+                    enabled: !root.lifecycleBlocked
+                    onClicked: root.moveRange(-1)
+                }
+                ShellAction {
+                    objectName: "calendarToday"
+                    text: qsTr("Today")
+                    enabled: !root.lifecycleBlocked
+                    onClicked: root.today()
+                }
+                ShellAction {
+                    objectName: "calendarNextMonth"
+                    glyph: "chevron-right"
+                    hint: root.viewMode === "month" ? qsTr("Next month") : qsTr("Next date range")
+                    enabled: !root.lifecycleBlocked
+                    onClicked: root.moveRange(1)
+                }
+                Item { Layout.fillWidth: true; visible: !root.narrow }
+                ShellComboBox {
+                    objectName: "calendarViewSelector"
+                    Layout.preferredWidth: root.narrow ? 108 : 130
+                    visible: !views.visible
+                    model: root.viewLabels
+                    currentIndex: root.viewIndex
+                    enabled: !root.lifecycleBlocked
+                    Accessible.name: qsTr("Calendar view")
+                    onActivated: index => root.setView(root.modes[index])
+                }
                 ShellTabBar {
                     id: views
                     objectName: "calendarViewTabs"
-                    visible: root.width >= 1060
+                    visible: root.width >= 945 || (root.width >= 760 && root.compact)
                     enabled: !root.lifecycleBlocked
-                    Layout.preferredWidth: 336
-                    Layout.rightMargin: 8
+                    Layout.preferredWidth: 268
+                    Layout.preferredHeight: 33
                     currentIndex: root.viewIndex
                     Accessible.name: qsTr("Calendar view")
                     // Selection follows both pointer clicks and TabBar's keyboard navigation.
@@ -441,74 +581,35 @@ Item {
                         ShellTabButton {
                             required property string modelData
                             required property int index
+                            implicitHeight: 33
+                            font.pixelSize: 13
                             text: modelData
                             objectName: "calendarMode-" + root.modes[index]
                             onClicked: root.setView(root.modes[index])
                         }
                     }
                 }
-                CalendarButton {
-                    objectName: "calendarNewEvent"
-                    text: qsTr("New event")
-                    implicitHeight: 44
-                    highlighted: true
-                    enabled: root.calendar.ready && root.hasWritableCalendar && !root.calendar.busy && root.preferences.available && !root.lifecycleBlocked
-                    onClicked: root.newEvent()
-                }
             }
-            RowLayout {
+            ShellSearchField {
+                id: searchField
+                visible: root.searching || !!text || root.narrow
                 Layout.fillWidth: true
-                CalendarButton {
-                    objectName: "calendarPreviousMonth"
-                    text: "‹"
-                    implicitWidth: 44; implicitHeight: 44
-                    Accessible.name: root.viewMode === "month" ? qsTr("Previous month") : qsTr("Previous date range")
-                    enabled: !root.lifecycleBlocked
-                    onClicked: root.moveRange(-1)
+                objectName: "calendarSearch"
+                maximumLength: 256
+                placeholderText: qsTr("Search this range")
+                Accessible.name: qsTr("Search titles, places or calendars in this range")
+                enabled: !root.lifecycleBlocked
+                onTextChanged: {
+                    if (!text.trim().length) {
+                        searchDelay.stop();
+                        root.searchQuery = "";
+                    } else {
+                        searchDelay.restart();
+                    }
                 }
-                CalendarButton {
-                    objectName: "calendarToday"
-                    text: qsTr("Today")
-                    implicitHeight: 44
-                    enabled: !root.lifecycleBlocked
-                    onClicked: root.today()
-                }
-                CalendarButton {
-                    objectName: "calendarNextMonth"
-                    text: "›"
-                    implicitWidth: 44; implicitHeight: 44
-                    Accessible.name: root.viewMode === "month" ? qsTr("Next month") : qsTr("Next date range")
-                    enabled: !root.lifecycleBlocked
-                    onClicked: root.moveRange(1)
-                }
-                ShellComboBox {
-                    objectName: "calendarViewSelector"
-                    implicitHeight: 44
-                    Layout.preferredWidth: root.narrow ? 108 : 130
-                    visible: !views.visible
-                    model: root.viewLabels
-                    currentIndex: root.viewIndex
-                    enabled: !root.lifecycleBlocked
-                    Accessible.name: qsTr("Calendar view")
-                    onActivated: index => root.setView(root.modes[index])
-                }
-                Item { visible: root.narrow; Layout.fillWidth: true }
-                BusyIndicator { running: root.calendar.busy; visible: running; implicitWidth: 24; implicitHeight: 24 }
-                CalendarButton {
-                    objectName: "calendarRefresh"
-                    text: qsTr("Refresh")
-                    enabled: root.calendar.ready && !root.calendar.busy && !root.lifecycleBlocked
-                    onClicked: root.refresh()
-                }
-                // On compact screens the field gets a row of its own.
-                Item { id: wideSearch; visible: !root.narrow; Layout.fillWidth: true; Layout.preferredHeight: 44 }
             }
-            Item {
-                id: compactSearch
-                visible: root.narrow
-                Layout.fillWidth: true
-                Layout.preferredHeight: 44
-            }
+            Timer { id: searchDelay; interval: 200; onTriggered: root.searchQuery = searchField.text.trim() }
+
             Rectangle {
                 Layout.fillWidth: true
                 implicitHeight: statusRow.implicitHeight + 20
@@ -543,127 +644,101 @@ Item {
             Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-            ShellScrollView {
-                id: canvasScroll
-                revealFocus: true
-                stableGutter: true
-                objectName: "calendarCanvasScroll"
-                anchors.fill: parent
-                visible: root.viewMode === "month" && !root.searchQuery.length
-                clip: true
-                contentWidth: availableWidth
-                ColumnLayout {
-                    width: canvasScroll.availableWidth
-                    spacing: ControlMetrics.panelGap + 6
-                    CalendarMonth {
-                        id: monthView
-                        applicationStyle: true
-                        singleTabStop: true
-                        objectName: "calendarMonth"
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: Math.max(root.narrow ? 338 : 410, Math.min(580, canvasScroll.availableHeight * 0.64))
-                        month: root.displayedMonth
-                        selectedDate: root.selectedDate
-                        today: dateKey(root.currentDate)
-                        firstDayOfWeek: root.firstDayOfWeek
-                        events: canvasScroll.visible ? root.calendar.events : []
-                        enabled: !root.lifecycleBlocked
-                        onDayActivated: date => { root.selectDay(date); root.setView("day"); }
-                        onDaySelected: date => {
-                            root.selectDay(date);
-                            if (root.narrow)
-                                Qt.callLater(() => {
-                                    const viewport = canvasScroll.contentItem as Flickable;
-                                    if (viewport)
-                                        viewport.contentY = Math.max(0, Math.min(dayAgenda.y,
-                                            viewport.contentHeight - canvasScroll.availableHeight));
-                                });
-                        }
-                    }
+                ShellScrollView {
+                    id: canvasScroll
+                    revealFocus: true
+                    stableGutter: root.compact
+                    objectName: "calendarCanvasScroll"
+                    anchors.fill: parent
+                    visible: root.viewMode === "month" && !root.searchQuery.length
+                    clip: true
+                    contentWidth: availableWidth
                     ColumnLayout {
-                        id: dayAgenda
-                        Layout.fillWidth: true
-                        spacing: ControlMetrics.panelGap
-                        RowLayout {
+                        width: canvasScroll.availableWidth
+                        spacing: ControlMetrics.panelGap + 6
+                        CalendarMonth {
+                            id: monthView
+                            applicationStyle: true
+                            singleTabStop: true
+                            objectName: "calendarMonth"
                             Layout.fillWidth: true
-                            Label {
-                                Layout.fillWidth: true
-                                text: root.dateFromKey(root.selectedDate).toLocaleDateString(root.locale, Locale.LongFormat)
-                                color: ShellTheme.onBackground
-                                font.pixelSize: 18
-                                font.weight: Font.DemiBold
-                                wrapMode: Text.WordWrap
-                            }
-                            Label { text: root.dayEvents.length === 1 ? qsTr("1 event") : qsTr("%1 events").arg(root.dayEvents.length); color: ShellTheme.onSurfaceMuted; font.pixelSize: 12 }
-                        }
-                        Rectangle {
-                            Layout.fillWidth: true
-                            implicitHeight: 76
-                            visible: root.dayEvents.length === 0 && root.calendar.ready
-                            color: ShellTheme.card
-                            radius: ControlMetrics.menuRadius
-                            Label {
-                                anchors.fill: parent; anchors.margins: 18
-                                text: qsTr("A little room in your day. Add an event when you’re ready.")
-                                color: ShellTheme.onSurfaceMuted
-                                wrapMode: Text.WordWrap
-                                verticalAlignment: Text.AlignVCenter
-                            }
-                        }
-                        Repeater {
-                            model: canvasScroll.visible ? root.dayEvents.slice(0, 100) : []
-                            CalendarEventRow {
-                                required property var modelData
-                                event: modelData
-                                objectName: "calendarEvent-" + modelData.key
-                                enabled: !root.lifecycleBlocked && !root.calendar.busy
-                                onClicked: root.openEvent(modelData)
+                            Layout.preferredHeight: root.compact ? Math.max(320, Math.min(580, canvasScroll.availableHeight * 0.64))
+                                : Math.max(314, canvasScroll.availableHeight)
+                            month: root.displayedMonth
+                            selectedDate: root.selectedDate
+                            today: dateKey(root.currentDate)
+                            firstDayOfWeek: root.firstDayOfWeek
+                            events: canvasScroll.visible ? root.displayedEvents : []
+                            enabled: !root.lifecycleBlocked
+                            onDayActivated: date => { root.selectDay(date); root.setView("day"); }
+                            onDaySelected: date => {
+                                root.selectDay(date);
+                                if (root.narrow)
+                                    Qt.callLater(() => {
+                                        const viewport = canvasScroll.contentItem as Flickable;
+                                        if (viewport)
+                                            viewport.contentY = Math.max(0, Math.min(dayAgenda.y,
+                                                viewport.contentHeight - canvasScroll.availableHeight));
+                                    });
                             }
                         }
-                        CalendarButton {
+                        Loader {
+                            id: dayAgenda
+                            active: root.compact
+                            visible: active
                             Layout.fillWidth: true
-                            visible: root.dayEvents.length > 100
-                            text: qsTr("View all %1 events in Agenda").arg(root.dayEvents.length)
-                            onClicked: root.setView("agenda")
+                            sourceComponent: agendaContent
                         }
                     }
                 }
-            }
-            CalendarTimeline {
-                id: timeline
-                objectName: "calendarTimeline"
-                anchors.fill: parent
-                visible: (root.viewMode === "day" || root.viewMode === "week") && !root.searchQuery.length
-                events: visible ? root.calendar.events : []
-                startDate: root.rangeStart
-                dayCount: root.viewMode === "week" ? root.rangeDays : 1
-                selectedDate: root.selectedDate
-                currentDate: root.currentDate
-                interactionEnabled: !root.lifecycleBlocked && !root.calendar.busy
-                canCreate: root.calendar.ready && root.hasWritableCalendar && root.preferences.available
-                onDaySelected: key => root.selectDay(key)
-                onCreateRequested: (key, minute, allDay) => root.newEventAt(key, minute, allDay)
-                onEventSelected: event => root.openEvent(event)
-                onChangeRequested: (event, changes) => root.stageChange(event, changes)
-                onOverflowRequested: {
-                    root.selectDay(CalendarLayout.dateKey(root.rangeStart));
-                    root.setView("agenda");
+                CalendarTimeline {
+                    id: timeline
+                    objectName: "calendarTimeline"
+                    anchors.fill: parent
+                    visible: (root.viewMode === "day" || root.viewMode === "week") && !root.searchQuery.length
+                    events: visible ? root.displayedEvents : []
+                    startDate: root.rangeStart
+                    dayCount: root.viewMode === "week" ? root.rangeDays : 1
+                    selectedDate: root.selectedDate
+                    currentDate: root.currentDate
+                    interactionEnabled: !root.lifecycleBlocked && !root.calendar.busy
+                    canCreate: root.calendar.ready && root.hasWritableCalendar && root.preferences.available
+                    onDaySelected: key => root.selectDay(key)
+                    onCreateRequested: (key, minute, allDay) => root.newEventAt(key, minute, allDay)
+                    onEventSelected: event => root.openEvent(event)
+                    onChangeRequested: (event, changes) => root.stageChange(event, changes)
+                    onOverflowRequested: {
+                        root.selectDay(CalendarLayout.dateKey(root.rangeStart));
+                        root.setView("agenda");
+                    }
+                }
+                CalendarAgenda {
+                    id: agenda
+                    objectName: "calendarAgenda"
+                    anchors.fill: parent
+                    visible: root.viewMode === "agenda" || root.searchQuery.length > 0
+                    events: visible ? root.displayedEvents : []
+                    startDate: root.rangeStart
+                    dayCount: root.rangeDays
+                    query: root.searchQuery
+                    ready: root.calendar.ready
+                    interactionEnabled: !root.lifecycleBlocked && !root.calendar.busy
+                    onEventSelected: event => root.openEvent(event)
+                    onDaySelected: key => root.requestedDate = key
                 }
             }
-            CalendarAgenda {
-                id: agenda
-                objectName: "calendarAgenda"
+        }
+        Rectangle {
+            visible: !root.compact
+            Layout.preferredWidth: Math.min(360, Math.round(root.width * 0.28))
+            Layout.fillHeight: true
+            color: ShellTheme.sidebar
+            Rectangle { width: 1; height: parent.height; color: ShellTheme.divider }
+            Loader {
                 anchors.fill: parent
-                visible: root.viewMode === "agenda" || root.searchQuery.length > 0
-                events: visible ? root.calendar.events : []
-                startDate: root.rangeStart
-                dayCount: root.rangeDays
-                query: root.searchQuery
-                ready: root.calendar.ready
-                interactionEnabled: !root.lifecycleBlocked && !root.calendar.busy
-                onEventSelected: event => root.openEvent(event)
-                onDaySelected: key => root.requestedDate = key
-            }
+                anchors.margins: root.inset
+                sourceComponent: sidebarContent
+                active: parent.visible
             }
         }
     }
@@ -674,7 +749,7 @@ Item {
         height: root.height
         edge: root.LayoutMirroring.enabled ? Qt.RightEdge : Qt.LeftEdge
         background: Rectangle { color: ShellTheme.well }
-        Loader { anchors.fill: parent; anchors.margins: 24; sourceComponent: sidebarContent }
+        Loader { anchors.fill: parent; anchors.margins: 24; sourceComponent: sidebarContent; active: drawer.visible }
     }
     CalendarEventEditor {
         id: editor
@@ -709,7 +784,7 @@ Item {
         onDiscarded: { editor.close(); preferencesDialog.close(); root.closeRequested(); }
     }
     Shortcut { sequences: [StandardKey.New]; enabled: root.visible && !editor.visible && !preferencesDialog.visible; onActivated: root.newEvent() }
-    Shortcut { sequences: [StandardKey.Find]; enabled: root.visible && !editor.visible && !preferencesDialog.visible; onActivated: searchField.forceActiveFocus() }
+    Shortcut { sequences: [StandardKey.Find]; enabled: root.visible && !editor.visible && !preferencesDialog.visible; onActivated: { root.searching = true; searchField.forceActiveFocus(); } }
     Shortcut { sequence: "Alt+Left"; enabled: root.visible && !editor.visible && !preferencesDialog.visible && !timeline.visible; onActivated: root.moveRange(root.LayoutMirroring.enabled ? 1 : -1) }
     Shortcut { sequence: "Alt+Right"; enabled: root.visible && !editor.visible && !preferencesDialog.visible && !timeline.visible; onActivated: root.moveRange(root.LayoutMirroring.enabled ? -1 : 1) }
 }

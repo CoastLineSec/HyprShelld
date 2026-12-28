@@ -11,15 +11,32 @@ FocusScope {
 
     required property var calculator
     property bool scientific: false
+    property bool extraKeys: true
+    readonly property color accent: ShellTheme.appAccent("Calculator")
     property string inputError: ""
     readonly property string problem: inputError || calculator.error
     readonly property bool canCopy: !problem && !!calculator.result
     readonly property bool continuing: calculator.evaluated && !entry.selectedText
         && entry.cursorPosition === entry.length
-    readonly property int gap: Math.min(ControlMetrics.panelGap,
+    readonly property int gap: !extraKeys ? 8 : Math.min(ControlMetrics.panelGap,
         scientific ? (compact ? 4 : 6) : (height < 490 ? 6 : 9))
     readonly property bool compact: width < 380 || height < 490
     focus: true
+
+    // Group only the display. Calculations, editing and copying retain exact decimal strings.
+    function displayResult(value: string): string {
+        const separator = Qt.locale().groupSeparator;
+        if (!separator || separator === calculator.decimalPoint || /e/i.test(value))
+            return value;
+        return value.replace(/^-?\d{4,}/, digits => digits.replace(/\B(?=(\d{3})+(?!\d))/g, separator));
+    }
+
+    // A shortcut can reveal several rows during the same event turn as a pointer press.
+    function positionKeys() {
+        body.ensurePolished();
+        if (scientific)
+            functions.ensurePolished();
+    }
 
     function edit() {
         entry.forceActiveFocus(Qt.OtherFocusReason);
@@ -189,6 +206,7 @@ FocusScope {
     }
 
     ColumnLayout {
+        id: body
         anchors.fill: parent
         spacing: page.gap
 
@@ -197,12 +215,20 @@ FocusScope {
             objectName: "calculatorExpression"
             Layout.fillWidth: true
             Layout.minimumWidth: 0
-            Layout.preferredHeight: page.compact ? 40 : 46
+            Layout.preferredHeight: page.extraKeys ? (page.compact ? 40 : 46) : 36
+            color: ShellTheme.onSurfaceMuted
+            background: Rectangle {
+                color: entry.hovered ? ShellTheme.selection(page.accent) : "transparent"
+                radius: ControlMetrics.fieldRadius
+                border.width: entry.activeFocus && (ControlMetrics.highContrast || entry.focusReason === Qt.TabFocusReason
+                    || entry.focusReason === Qt.BacktabFocusReason) ? ControlMetrics.focusWidth : 0
+                border.color: ControlMetrics.focusColor
+            }
             LayoutMirroring.enabled: false
             horizontalAlignment: TextInput.AlignRight
             leftPadding: 12
             rightPadding: 12
-            font.pixelSize: page.compact ? 17 : 20
+            font.pixelSize: page.extraKeys ? (page.compact ? 17 : 20) : 18
             font.features: ({tnum: 1})
             placeholderText: qsTr("Enter an expression")
             Accessible.name: placeholderText
@@ -241,10 +267,14 @@ FocusScope {
 
         RowLayout {
             Layout.fillWidth: true
-            Layout.preferredHeight: page.compact ? 60 : 78
+            Layout.preferredHeight: page.extraKeys ? (page.compact ? 60 : 78) : 65
+            Layout.rightMargin: page.extraKeys ? 0 : 9
+            Layout.topMargin: page.extraKeys ? 0 : -page.gap
+            HoverHandler { id: resultHover }
             Layout.minimumHeight: 52
             ShellButton {
                 objectName: "calculatorCopy"
+                opacity: page.extraKeys || resultHover.hovered || visualFocus || copied.running || ControlMetrics.highContrast ? 1 : 0
                 Layout.preferredWidth: 74
                 horizontalPadding: 4
                 focusPolicy: Qt.TabFocus
@@ -265,9 +295,10 @@ FocusScope {
                 verticalAlignment: Text.AlignVCenter
                 color: page.problem ? ShellTheme.error : ShellTheme.onBackground
                 text: page.problem || (!page.calculator.result ? (entry.length ? "…" : "0")
-                    : (page.calculator.approximate ? "≈ " : "") + page.calculator.result)
+                    : (page.calculator.approximate ? "≈ " : "") + page.displayResult(page.calculator.result))
                 textFormat: Text.PlainText
-                font.pixelSize: page.problem ? 14 : longNumber ? (page.compact ? 16 : 20) : page.compact ? 36 : 46
+                font.pixelSize: page.problem ? 14 : longNumber ? (page.compact ? 16 : 20)
+                    : !page.extraKeys ? 60 : page.compact ? 36 : 46
                 font.weight: Font.Medium
                 font.features: ({tnum: 1})
                 fontSizeMode: Text.Fit
@@ -280,6 +311,7 @@ FocusScope {
 
         RowLayout {
             Layout.fillWidth: true
+            visible: page.extraKeys
             Layout.preferredHeight: page.compact ? 32 : 36
             spacing: page.gap
             LayoutMirroring.enabled: false
@@ -306,7 +338,7 @@ FocusScope {
                     focusPolicy: Qt.TabFocus
                     flat: true
                     enabled: (recall || modelData.action === "clear") ? !!page.calculator.memory : page.canCopy
-                    palette.buttonText: recall && enabled ? ShellTheme.accentText : ShellTheme.onSurface
+                    palette.buttonText: recall && enabled ? ShellTheme.appAccent("Calculator") : ShellTheme.onSurface
                     Accessible.name: modelData.description
                     Accessible.description: recall ? page.calculator.memory : ""
                     ToolTip.text: modelData.description + (recall && enabled ? " · " + page.calculator.memory : "")
@@ -321,6 +353,7 @@ FocusScope {
         }
 
         GridLayout {
+            id: functions
             visible: page.scientific
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -383,23 +416,18 @@ FocusScope {
         RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
+            visible: page.extraKeys
             Layout.minimumHeight: 32
             Layout.preferredHeight: 40
             spacing: page.gap
             LayoutMirroring.enabled: false
             LayoutMirroring.childrenInherit: true
-            PadKey { name: "Clear"; text: qsTr("AC"); description: qsTr("Clear all"); perform: () => page.clear() }
             PadKey { name: "Left"; text: "("; description: qsTr("Open parenthesis") }
             PadKey { name: "Right"; text: ")"; description: qsTr("Close parenthesis") }
-            PadKey { name: "Percent"; text: "%"; description: qsTr("Percent") }
             PadKey { name: "Power"; text: "xʸ"; description: qsTr("Raise to power"); value: "^" }
-            PadKey {
-                name: "Erase"
-                text: "⌫"
-                description: qsTr("Backspace")
-                autoRepeat: true
-                perform: () => page.erase()
-            }
+            PadKey { name: "Inverse"; text: "1/x"; description: qsTr("Reciprocal"); perform: () => page.applyUnary("inverse") }
+            PadKey { name: "Square"; text: "x²"; description: qsTr("Square"); perform: () => page.applyUnary("square") }
+            PadKey { name: "Root"; text: "√x"; description: qsTr("Square root"); perform: () => page.applyUnary("sqrt") }
         }
 
         GridLayout {
@@ -415,9 +443,19 @@ FocusScope {
             uniformCellWidths: true
             uniformCellHeights: true
 
-            PadKey { name: "Inverse"; text: "1/x"; description: qsTr("Reciprocal"); perform: () => page.applyUnary("inverse") }
-            PadKey { name: "Square"; text: "x²"; description: qsTr("Square"); perform: () => page.applyUnary("square") }
-            PadKey { name: "Root"; text: "√x"; description: qsTr("Square root"); perform: () => page.applyUnary("sqrt") }
+            PadKey { name: "Clear"; text: qsTr("AC"); description: qsTr("Clear all"); perform: () => page.clear() }
+            PadKey {
+                name: "Erase"
+                contentItem: ShellGlyph {
+                    name: "delete"
+                    size: 21
+                    color: ShellTheme.isLight ? ShellTheme.onSurfaceMuted : ShellTheme.onSurface
+                }
+                description: qsTr("Backspace")
+                autoRepeat: true
+                perform: () => page.erase()
+            }
+            PadKey { name: "Percent"; text: "%"; description: qsTr("Percent") }
             PadKey { name: "Divide"; text: "÷"; description: qsTr("Divide"); operatorKey: true }
             PadKey { name: "7"; text: "7"; digit: true }
             PadKey { name: "8"; text: "8"; digit: true }
@@ -459,16 +497,46 @@ FocusScope {
         ToolTip.text: description
         ToolTip.visible: hovered && !digit && description !== text
         ToolTip.delay: 700
-        font.pixelSize: digit || operatorKey || highlighted ? (page.compact ? 23 : 26) : (page.compact ? 16 : 18)
+        font.pixelSize: operatorKey || highlighted ? (page.extraKeys ? 23 : 29) : digit ? 24 : page.extraKeys ? 16 : 19
         font.weight: Font.Medium
-        palette.buttonText: operatorKey ? ShellTheme.accentText : digit ? ShellTheme.onBackground : ShellTheme.onSurface
-        background: ControlSurface {
-            restingColor: button.operatorKey ? ShellTheme.overlay(ShellTheme.primary, 0.13, ShellTheme.card)
-                : button.digit ? ShellTheme.floating : ShellTheme.neutralButton
-            emphasized: button.highlighted
-            pressed: button.down
-            hovered: button.hovered
-            focused: button.visualFocus
+        readonly property bool utility: name === "Clear" || name === "Erase" || name === "Percent"
+        readonly property color keyFace: {
+            if (operatorKey)
+                return ShellTheme.overlay(operatorInk, ShellTheme.isLight ? 0.12 : 0.21, ShellTheme.canvas);
+            if (utility)
+                return ShellTheme.overlay(ShellTheme.onSurface, ShellTheme.isLight ? 0.095 : 0.17, ShellTheme.canvas);
+            return ShellTheme.isLight ? ShellTheme.canvas : ShellTheme.overlay(ShellTheme.onSurface, 0.087, ShellTheme.canvas);
+        }
+        readonly property color operatorInk: Qt.hsla((page.accent.hslHue + 0.96) % 1,
+            page.accent.hslSaturation, ShellTheme.isLight ? 0.55 : 0.8, 1)
+        palette.buttonText: operatorKey ? (ControlMetrics.highContrast ? ShellTheme.onSurface : operatorInk)
+            : utility && ShellTheme.isLight ? ShellTheme.onSurfaceMuted : ShellTheme.onSurface
+        palette.brightText: "#ffffff"
+        background: Rectangle {
+            implicitHeight: 40
+            radius: Math.min(height / 2, ControlMetrics.fieldRadius + 5)
+            border.width: button.visualFocus ? ControlMetrics.focusWidth : 1
+            border.color: button.visualFocus ? ControlMetrics.focusColor
+                : ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.divider
+            gradient: Gradient {
+                GradientStop {
+                    position: 0
+                    color: button.highlighted ? Qt.hsla(page.accent.hslHue, 0.9, 0.67, 1)
+                        : Qt.lighter(button.keyFace, 1.025)
+                }
+                GradientStop {
+                    position: 1
+                    color: button.highlighted ? Qt.hsla((page.accent.hslHue + 0.9) % 1, 0.91, 0.62, 1)
+                        : Qt.darker(button.keyFace, 1.025)
+                }
+            }
+            Rectangle {
+                anchors.fill: parent
+                radius: parent.radius
+                color: ShellTheme.onSurface
+                opacity: button.down ? 0.17 : button.hovered ? 0.085 : 0
+                Behavior on opacity { NumberAnimation { duration: ControlMetrics.feedbackDuration } }
+            }
         }
         onClicked: perform()
     }

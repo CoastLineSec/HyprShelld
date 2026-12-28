@@ -56,58 +56,15 @@ ShellScrollView {
         }
     }
 
+    function focusSearch() {
+        search.forceActiveFocus(Qt.ShortcutFocusReason);
+        search.selectAll();
+    }
+
     Shortcut {
         sequences: [StandardKey.Find]
         enabled: page.visible && page.enabled
-        onActivated: {
-            search.forceActiveFocus(Qt.ShortcutFocusReason);
-            search.selectAll();
-        }
-    }
-
-    component Hand: Rectangle {
-        anchors.bottom: parent.verticalCenter
-        anchors.horizontalCenter: parent.horizontalCenter
-        radius: width / 2
-        transformOrigin: Item.Bottom
-    }
-
-    component Face: Rectangle {
-        id: face
-        required property int minutes
-        required property bool night
-        implicitWidth: 86
-        implicitHeight: implicitWidth
-        color: night ? ShellTheme.well : ShellTheme.primaryContainer
-        border.color: ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.outline
-        readonly property color ink: night ? ShellTheme.onSurface : ShellTheme.primaryContainerForeground
-        radius: width / 2
-        Repeater {
-            model: 12
-            Rectangle {
-                id: tick
-                required property int index
-                x: face.radius - width / 2
-                y: 6
-                width: index % 3 === 0 ? 2 : 1
-                height: index % 3 === 0 ? 7 : 4
-                color: face.ink
-                transform: Rotation {
-                    origin.x: tick.width / 2
-                    origin.y: face.radius - 6
-                    angle: tick.index * 30
-                }
-            }
-        }
-        Hand { color: face.ink; width: 4; height: 19; rotation: (face.minutes % 720) / 2 }
-        Hand { color: face.ink; width: 2; height: 29; rotation: (face.minutes % 60) * 6 }
-        Rectangle {
-            anchors.centerIn: parent
-            width: 6
-            height: width
-            radius: width / 2
-            color: face.ink
-        }
+        onActivated: page.focusSearch()
     }
 
     ColumnLayout {
@@ -229,7 +186,7 @@ ShellScrollView {
                             Layout.fillWidth: true
                             spacing: 12
 
-                            Face {
+                            CityFace {
                                 visible: page.world.analog && card.reading.minutes !== undefined
                                 objectName: "worldFace" + card.index
                                 minutes: card.reading.minutes ?? 0
@@ -268,7 +225,7 @@ ShellScrollView {
                                     fontSizeMode: Text.HorizontalFit
                                     minimumPixelSize: 16
                                     font.features: ({tnum: 1})
-                                    color: ShellTheme.accentText
+                                    color: ShellTheme.appAccent("Clock")
                                     text: card.reading.minutes === undefined ? "—" : ShellTime.formatMinutes(card.reading.minutes)
                                 }
 

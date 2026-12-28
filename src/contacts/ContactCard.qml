@@ -25,7 +25,16 @@ ColumnLayout {
             : parsed.toLocaleDateString(Qt.locale(), Locale.LongFormat);
     }
 
-    signal editRequested()
+    readonly property color accent: ShellTheme.appAccent("Contactsd")
+    readonly property string email: card?.emails?.[0]?.value || ""
+    readonly property string phone: String(card?.phones?.[0]?.value || "").replace(/[ ().-]/g, "")
+    readonly property bool callable: /^\+?[0-9]{3,20}$/.test(phone)
+
+    function launch(scheme, address) {
+        const target = scheme === "mailto:" ? encodeURIComponent(address).replace("%40", "@") : address;
+        handlerError.visible = !Qt.openUrlExternally(scheme + target);
+    }
+
     signal favoriteRequested()
     signal trashRequested()
     signal restoreRequested()
@@ -33,169 +42,134 @@ ColumnLayout {
     spacing: ControlMetrics.panelGap
     onCardChanged: {
         revealPrivate.checked = false;
+        handlerError.visible = false;
         if (scroll.contentItem)
             (scroll.contentItem as Flickable).contentY = 0;
     }
     onVisibleChanged: if (!visible) revealPrivate.checked = false
 
-    component Group: ColumnLayout {
-        id: group
-        required property string heading
-        required property var rows
-        property bool addresses: false
-        property bool email: false
-        property bool preferredFirst: false
-        Layout.fillWidth: true
-        Layout.minimumWidth: 0
-        spacing: 7
-        visible: rows.length > 0
+    component ContactAction: ShellAction {
+        id: action
 
-        Label {
-            Layout.fillWidth: true
-            text: group.heading
-            color: ShellTheme.onSurface
-            font.weight: Font.DemiBold
-            Accessible.role: Accessible.Heading
-        }
-
-        Rectangle {
-            Layout.fillWidth: true
-            implicitHeight: values.implicitHeight + 8
-            radius: ControlMetrics.menuRadius
-            color: ShellTheme.well
-            border.width: ControlMetrics.borderWidth
-            border.color: ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.outline
-            ColumnLayout {
-                id: values
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.margins: 4
-                spacing: 0
-                Repeater {
-                    model: group.rows
-                    ColumnLayout {
-                        id: row
-                        required property var modelData
-                        required property int index
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                        Layout.leftMargin: 10
-                        Layout.rightMargin: 10
-                        spacing: 4
-                        Rectangle {
-                            visible: row.index > 0
-                            Layout.fillWidth: true
-                            implicitHeight: 1
-                            color: ShellTheme.outline
-                        }
-                        Label {
-                            visible: !!text
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 0
-                            Layout.topMargin: 5
-                            readonly property string caption: row.modelData.label || row.modelData.type || ""
-                            text: group.preferredFirst && row.index === 0 && group.rows.length > 1
-                                ? caption ? qsTr("%1 · Preferred").arg(caption) : qsTr("Preferred") : caption
-                            textFormat: Text.PlainText
-                            wrapMode: Text.Wrap
-                            color: ShellTheme.onSurfaceMuted
-                        }
-                        TextEdit {
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 0
-                            Layout.bottomMargin: 7
-                            Layout.topMargin: row.modelData.label || row.modelData.type ? 0 : 6
-                            readOnly: true
-                            selectByMouse: true
-                            activeFocusOnTab: true
-                            text: root.formatValue(row.modelData)
-                            textFormat: TextEdit.PlainText
-                            wrapMode: TextEdit.Wrap
-                            color: ShellTheme.onSurface
-                            selectionColor: ShellTheme.primary
-                            selectedTextColor: ShellTheme.primaryForeground
-                            font.pixelSize: ControlMetrics.precise ? 14 : 15
-                            font.family: ShellTheme.fontFamily
-                            Accessible.name: row.modelData.label || group.heading
-                        }
-                        ShellButton {
-                            visible: group.email && !root.card?.deleted
-                            text: qsTr("Write email…")
-                            Accessible.name: qsTr("Write email to %1").arg(row.modelData.value)
-                            onClicked: {
-                                if (!Qt.openUrlExternally("mailto:" + encodeURIComponent(row.modelData.value).replace("%40", "@")))
-                                    handlerError.visible = true;
-                            }
-                        }
-                        Label {
-                            id: handlerError
-                            visible: false
-                            Layout.fillWidth: true
-                            wrapMode: Text.Wrap
-                            text: qsTr("Check your default email application or copy this address.")
-                            color: ShellTheme.error
-                        }
-                        Loader {
-                            Layout.fillWidth: true
-                            Layout.bottomMargin: 8
-                            active: group.addresses
-                            visible: active
-                            sourceComponent: LocationActions {
-                                objectName: "contactLocation" + row.index
-                                destination: row.modelData.value
-                                localAddress: !root.online
-                            }
-                        }
-                    }
-                }
-            }
+        implicitHeight: 35
+        implicitWidth: contentItem.implicitWidth + (root.width < 380 ? 16 : 32)
+        background: Rectangle {
+            radius: ControlMetrics.structured ? 4 : 9
+            color: action.down ? ShellTheme.surfacePressed : action.hovered ? ShellTheme.surfaceHover
+                : action.highlightedAction ? ShellTheme.selection(action.accent) : ShellTheme.soft
+            border.width: action.visualFocus ? ControlMetrics.focusWidth : action.highlightedAction ? 0 : 1
+            border.color: action.visualFocus ? ControlMetrics.focusColor
+                : ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.divider
         }
     }
 
-    RowLayout {
-        visible: !root.combined
+    component Divider: Rectangle {
         Layout.fillWidth: true
-        spacing: 4
-        Label {
-            Layout.fillWidth: true
-            Layout.minimumWidth: 0
-            text: root.card?.deleted ? qsTr("Trash") : qsTr("On This Device")
-            elide: Text.ElideRight
-            color: ShellTheme.onSurfaceMuted
-        }
-        ShellButton {
-            objectName: "contactsFavorite"
-            visible: !root.card?.deleted
-            implicitWidth: 42
-            text: root.card?.favorite ? "★" : "☆"
-            font.pixelSize: 21
-            Accessible.name: root.card?.favorite ? qsTr("Remove from favorites") : qsTr("Add to favorites")
-            ToolTip.text: Accessible.name
-            ToolTip.visible: hovered
-            ToolTip.delay: 400
-            onClicked: root.favoriteRequested()
-        }
-        ShellButton {
-            objectName: "contactsEdit"
-            text: qsTr("Edit")
-            visible: !root.card?.deleted
-            implicitWidth: Math.max(70, implicitContentWidth + 24)
-            onClicked: root.editRequested()
-        }
-        ShellButton {
-            objectName: "contactsTrash"
-            visible: !root.card?.deleted
-            text: qsTr("Delete")
-            implicitWidth: Math.max(70, implicitContentWidth + 24)
-            onClicked: root.trashRequested()
-        }
-        ShellButton {
-            objectName: "contactsRestore"
-            text: qsTr("Restore")
-            visible: !!root.card?.deleted
-            highlighted: true
-            onClicked: root.restoreRequested()
+        implicitHeight: 1
+        color: ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.divider
+    }
+
+    component Group: ColumnLayout {
+        id: group
+
+        required property string heading
+        required property var rows
+        property string glyph: "list"
+        property bool addresses: false
+        property bool email: false
+        property bool preferredFirst: false
+
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        spacing: 0
+        visible: rows.length > 0
+
+        Repeater {
+            model: group.rows
+            ColumnLayout {
+                id: row
+
+                required property var modelData
+                required property int index
+                property bool expanded: false
+                readonly property string label: modelData.label || modelData.type || group.heading
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                spacing: 0
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.minimumHeight: ControlMetrics.precise ? 46 : 53
+                    spacing: root.width < 390 ? 7 : 14
+                    ShellGlyph {
+                        name: row.modelData.type === "birthday" ? "cake" : group.glyph
+                        color: ShellTheme.onSurfaceMuted
+                        size: 16
+                    }
+                    Label {
+                        Layout.preferredWidth: Math.min(102, root.width * 0.24)
+                        Layout.minimumWidth: 0
+                        text: group.preferredFirst && row.index === 0 && group.rows.length > 1
+                            ? qsTr("%1 · Preferred").arg(row.label) : row.label
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        color: ShellTheme.onSurfaceMuted
+                    }
+                    TextEdit {
+                        id: value
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        Layout.topMargin: 8
+                        Layout.bottomMargin: 8
+                        readOnly: true
+                        selectByMouse: true
+                        activeFocusOnTab: true
+                        text: root.formatValue(row.modelData)
+                        textFormat: TextEdit.PlainText
+                        wrapMode: TextEdit.Wrap
+                        color: ShellTheme.onSurface
+                        selectionColor: ShellTheme.primary
+                        selectedTextColor: ShellTheme.primaryForeground
+                        font.pixelSize: 14
+                        font.family: ShellTheme.fontFamily
+                        Accessible.name: row.label
+                    }
+                    ShellAction {
+                        visible: group.email && group.rows.length > 1 && !root.card?.deleted
+                        glyph: "mail"
+                        hint: qsTr("Write email to %1").arg(row.modelData.value)
+                        onClicked: root.launch("mailto:", row.modelData.value)
+                    }
+                    ShellAction {
+                        glyph: group.addresses ? (row.expanded ? "chevron-down" : "chevron-right")
+                            : copied.running ? "check" : "copy"
+                        hint: group.addresses ? qsTr("Map and directions") : qsTr("Copy %1").arg(row.label)
+                        onClicked: {
+                            if (group.addresses) {
+                                row.expanded = !row.expanded;
+                                return;
+                            }
+                            value.selectAll();
+                            value.copy();
+                            value.deselect();
+                            copied.restart();
+                        }
+                        Timer { id: copied; interval: 1500 }
+                    }
+                }
+                Loader {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.bottomMargin: 8
+                    active: group.addresses && row.expanded
+                    visible: active
+                    sourceComponent: LocationActions {
+                        objectName: "contactLocation" + row.index
+                        destination: row.modelData.value
+                        localAddress: !root.online
+                    }
+                }
+                Divider {}
+            }
         }
     }
 
@@ -211,17 +185,16 @@ ColumnLayout {
 
         ColumnLayout {
             width: scroll.availableWidth
-            spacing: ControlMetrics.panelGap + 6
+            spacing: 0
 
             RowLayout {
                 Layout.fillWidth: true
-                Layout.topMargin: 8
-                Layout.bottomMargin: 8
-                spacing: 15
+                Layout.bottomMargin: 22
+                spacing: 19
                 ContactAvatar {
                     name: root.card?.displayName || ""
                     cardPhoto: root.card?.photo || ""
-                    size: root.width < 430 ? 54 : 74
+                    size: root.width < 430 ? 54 : 80
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -233,7 +206,7 @@ ColumnLayout {
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
                         color: ShellTheme.onSurface
-                        font.pixelSize: ControlMetrics.precise ? 21 : 25
+                        font.pixelSize: ControlMetrics.precise ? 21 : 27
                         font.weight: Font.DemiBold
                         Accessible.role: Accessible.Heading
                     }
@@ -249,10 +222,85 @@ ColumnLayout {
                         color: ShellTheme.onSurfaceMuted
                     }
                 }
+                RowLayout {
+                    visible: !root.combined
+                    Layout.alignment: Qt.AlignTop
+                    spacing: 3
+                    ShellAction {
+                        objectName: "contactsFavorite"
+                        visible: !root.card?.deleted
+                        glyph: "star"
+                        hint: root.card?.favorite ? qsTr("Remove from favorites") : qsTr("Add to favorites")
+                        onClicked: root.favoriteRequested()
+                        contentItem: ShellGlyph {
+                            name: "star"
+                            color: root.card?.favorite ? ShellTheme.warning : ShellTheme.onSurfaceMuted
+                            size: 19
+                        }
+                    }
+                    ShellAction {
+                        objectName: "contactsRestore"
+                        visible: !!root.card?.deleted
+                        text: qsTr("Restore")
+                        glyph: "rotate-ccw"
+                        accent: root.accent
+                        onClicked: root.restoreRequested()
+                    }
+                    ShellAction {
+                        visible: !root.card?.deleted
+                        glyph: "ellipsis"
+                        hint: qsTr("More contact actions")
+                        onClicked: actions.popup()
+                        Menu {
+                            id: actions
+                            MenuItem {
+                                objectName: "contactsTrash"
+                                text: qsTr("Delete contact…")
+                                onTriggered: root.trashRequested()
+                            }
+                        }
+                    }
+                }
             }
-            Group { heading: qsTr("Email"); email: true; preferredFirst: true; rows: root.card?.emails || [] }
-            Group { heading: qsTr("Phone"); preferredFirst: true; rows: root.card?.phones || [] }
-            Group { heading: qsTr("Addresses"); preferredFirst: true; addresses: true; rows: root.card?.addresses || [] }
+            RowLayout {
+                visible: !root.card?.deleted && (!!root.email || root.callable)
+                Layout.fillWidth: true
+                Layout.bottomMargin: 25
+                spacing: 9
+                ContactAction {
+                    visible: !!root.email
+                    text: qsTr("Email")
+                    accent: root.accent
+                    glyph: "mail"
+                    onClicked: root.launch("mailto:", root.email)
+                }
+                ContactAction {
+                    visible: root.callable
+                    text: qsTr("Call")
+                    glyph: "phone"
+                    onClicked: root.launch("tel:", root.phone)
+                }
+                ContactAction {
+                    visible: root.callable
+                    text: qsTr("Message")
+                    glyph: "message-circle"
+                    onClicked: root.launch("sms:", root.phone)
+                }
+                Item { Layout.fillWidth: true }
+            }
+            Label {
+                id: handlerError
+                visible: false
+                Layout.fillWidth: true
+                Layout.bottomMargin: 8
+                wrapMode: Text.Wrap
+                text: qsTr("Check your default application or copy the address or number.")
+                color: ShellTheme.error
+            }
+            Divider {}
+            Group { heading: qsTr("Phone"); glyph: "phone"; preferredFirst: true; rows: root.card?.phones || [] }
+            Group { heading: qsTr("Email"); glyph: "mail"; email: true; preferredFirst: true; rows: root.card?.emails || [] }
+            Group { heading: qsTr("Addresses"); glyph: "map-pin"; preferredFirst: true; addresses: true; rows: root.card?.addresses || [] }
             Group { heading: qsTr("Details"); rows: root.card?.details || [] }
             Group {
                 heading: qsTr("Lists")
@@ -264,6 +312,7 @@ ColumnLayout {
             }
             ShellButton {
                 id: revealPrivate
+                Layout.topMargin: 16
                 objectName: "contactRevealPrivate"
                 visible: !root.combined && !!root.card?.privateNote
                 checkable: true

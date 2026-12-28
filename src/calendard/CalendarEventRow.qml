@@ -10,20 +10,24 @@ ShellItemDelegate {
     id: row
 
     required property var event
+    property bool inSidebar: false
+    property date currentDate
+    readonly property bool inProgress: inSidebar && !event.allDay
+        && new Date(event.start) <= currentDate && currentDate < new Date(event.end)
     readonly property color sourceColor: event.color || ShellTheme.primary
     readonly property var displayLocale: Qt.locale(ShellTime.localeName)
     readonly property string whenText: timeLabel(event)
     readonly property bool stacked: width < 520 || whenText.length > 29
     Layout.fillWidth: true
     implicitHeight: Math.max(44, details.implicitHeight + topPadding + bottomPadding)
-    horizontalPadding: ControlMetrics.precise ? 9 : 12
+    horizontalPadding: inSidebar ? 0 : ControlMetrics.precise ? 9 : 12
     verticalPadding: ControlMetrics.precise ? 7 : ControlMetrics.fluid ? 11 : 9
     Accessible.name: event.title + " · " + whenText + " · " + event.sourceName
         + (event.location ? " · " + event.location : "")
         + (event.editable === false ? " · " + qsTr("Read only") : "")
 
     background: ShellSectionBackground {
-        color: row.hovered ? ShellTheme.surfaceHover : ShellTheme.card
+        color: row.hovered ? ShellTheme.surfaceHover : row.inSidebar ? "transparent" : ShellTheme.card
         emphasis: row.activeFocus ? ControlMetrics.focusColor
             : ControlMetrics.precise && row.hovered ? ShellTheme.primary : "transparent"
         border.width: row.activeFocus ? ControlMetrics.focusWidth : ControlMetrics.simple && !ControlMetrics.highContrast ? 0 : 1
@@ -33,9 +37,9 @@ ShellItemDelegate {
         id: details
         spacing: 12
         Rectangle {
-            Layout.preferredWidth: ControlMetrics.fluid ? 9 : 3
+            Layout.preferredWidth: ControlMetrics.fluid && !row.inSidebar ? 9 : 3
             Layout.preferredHeight: 9
-            Layout.fillHeight: !ControlMetrics.fluid
+            Layout.fillHeight: row.inSidebar || !ControlMetrics.fluid
             radius: ControlMetrics.fluid ? 5 : ControlMetrics.simple ? 2 : 0
             color: row.sourceColor
             border.width: ControlMetrics.highContrast ? 1 : 0
@@ -43,30 +47,65 @@ ShellItemDelegate {
         }
         ColumnLayout {
             Layout.fillWidth: true
-            spacing: 2
+            Layout.minimumWidth: 0
+            spacing: row.inSidebar ? 5 : 2
+            RowLayout {
+                Layout.fillWidth: true
+                visible: row.stacked
+                spacing: 8
+                Label {
+                    Layout.minimumWidth: 0
+                    Layout.maximumWidth: Math.max(0, row.width - 95)
+                    text: row.whenText
+                    wrapMode: Text.Wrap
+                    font.pixelSize: 12
+                    color: ShellTheme.onSurfaceMuted
+                }
+                Label {
+                    visible: row.inProgress
+                    text: qsTr("Now")
+                    leftPadding: 6
+                    rightPadding: 6
+                    topPadding: 2
+                    bottomPadding: 2
+                    font.pixelSize: 11
+                    color: row.sourceColor
+                    background: Rectangle {
+                        color: ShellTheme.selection(row.sourceColor)
+                        radius: 6
+                    }
+                }
+                Item { Layout.fillWidth: true }
+            }
             Label {
                 Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 text: row.event.title
                 textFormat: Text.PlainText
                 color: ShellTheme.onSurface
                 font.weight: Font.DemiBold
+                font.pixelSize: row.inSidebar ? 15 : 14
                 elide: Text.ElideRight
             }
-            Label {
+            RowLayout {
                 Layout.fillWidth: true
-                visible: row.stacked
-                text: row.whenText
-                wrapMode: Text.Wrap
-                font.pixelSize: 12
-                color: ShellTheme.onSurface
-            }
-            Label {
-                Layout.fillWidth: true
-                text: row.event.sourceName + (row.event.location ? " · " + row.event.location : "")
-                textFormat: Text.PlainText
-                color: ShellTheme.onSurfaceMuted
-                elide: Text.ElideRight
-                font.pixelSize: 12
+                visible: !row.inSidebar || !!row.event.location
+                ShellGlyph {
+                    visible: row.inSidebar
+                    name: "map-pin"
+                    color: ShellTheme.onSurfaceMuted
+                    size: 13
+                }
+                Label {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    text: row.inSidebar ? row.event.location || "" :
+                        row.event.sourceName + (row.event.location ? " · " + row.event.location : "")
+                    textFormat: Text.PlainText
+                    color: ShellTheme.onSurfaceMuted
+                    elide: Text.ElideRight
+                    font.pixelSize: 12
+                }
             }
         }
         Label {
@@ -77,6 +116,7 @@ ShellItemDelegate {
             font.weight: Font.Medium
         }
         Label {
+            visible: !row.inSidebar || row.event.editable === false
             text: row.event.editable === false ? qsTr("Read only") : row.mirrored ? "‹" : "›"
             color: ShellTheme.onSurfaceMuted
             font.pixelSize: row.event.editable === false ? 11 : 17
