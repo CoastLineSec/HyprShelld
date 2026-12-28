@@ -31,8 +31,33 @@ TestCase {
         ShellTheme.paletteProvider = null;
         ShellTheme.previewMode = "";
     }
+    Component {
+        id: iconComponent
+        Image { sourceSize: Qt.size(48, 48) }
+    }
+
+    function test_packagedApplicationArtwork() {
+        const icon = createTemporaryObject(iconComponent, test);
+        const prefix = "io.github.CoastLineSec.HyprShelld.";
+        icon.source = ShellTheme.logo;
+        tryCompare(icon, "status", Image.Ready);
+        for (const mode of ["light", "dark"]) {
+            ShellTheme.previewMode = mode;
+            for (const id of ["Files", "Emaild", "Contactsd", "Calendard", "Notepadd",
+                              "Weather", "Clock", "Calculator", "Settings"]) {
+                const desktopId = id === "Emaild" ? "Email" : id === "Contactsd" ? "Contacts" : id;
+                const resource = ShellTheme.desktopIcon(prefix + desktopId + ".desktop");
+                compare(resource, ShellTheme.appIcon(id));
+                verify(resource.endsWith("/" + id + "-" + mode + ".png"));
+                icon.source = resource;
+                tryCompare(icon, "status", Image.Ready);
+            }
+        }
+        compare(ShellTheme.desktopIcon("org.example.Files.desktop"), "");
+    }
+
     function test_defaultsAndLivePaletteReplacement() {
-        compare(ShellTheme.primary, "#91a4ff");
+        compare(ShellTheme.primary, "#40e1d1");
         const preferences = {source: "custom", preset: "hsd",
             custom: {light: "#123456", dark: "#abcdef"},
             wallpaper: {source: "default", connector: "", lightPath: "", darkPath: ""},
@@ -40,7 +65,7 @@ TestCase {
         const result = ColorPalette.resolve(preferences, {});
         verify(result.valid);
         // A draft calculation alone must not publish globally.
-        compare(ShellTheme.primary, "#91a4ff");
+        compare(ShellTheme.primary, "#40e1d1");
         provider.palettes = result.palettes;
         compare(ShellTheme.primary, "#abcdef");
         verify(Math.abs(ShellTheme.companion.a - 0.5) < 0.01);
@@ -49,7 +74,7 @@ TestCase {
         for (const role of ColorPalette.roles)
             verify(ShellTheme.colorFor("light", role.id) !== undefined, role.id);
         ShellTheme.paletteProvider = null;
-        compare(ShellTheme.primary, "#394fb3");
+        compare(ShellTheme.primary, "#007d84");
     }
 
     function test_applicationPaletteSeparatesBackgroundAndSurface() {
@@ -64,7 +89,7 @@ TestCase {
             }}
         }, {});
         verify(result.valid, result.error);
-        compare(window.label.color, "#ececec");
+        compare(window.label.color, "#f4f5f6");
         provider.palettes = result.palettes;
         compare(window.label.color, "#aaddff");
         compare(window.label.linkColor, ShellTheme.accentText);
@@ -110,6 +135,6 @@ TestCase {
             compare(window.disabledLabel.color, Qt.color(colors.onSurfaceDisabled));
         }
         ShellTheme.paletteProvider = null;
-        compare(window.palette.highlight, "#91a4ff");
+        compare(window.palette.highlight, "#40e1d1");
     }
 }

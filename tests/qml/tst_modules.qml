@@ -99,7 +99,7 @@ TestCase {
     function test_clientConstants() {
         compare(ConfigClient.minimumBarHeight, 24);
         compare(ConfigClient.maximumBarHeight, 96);
-        compare(ConfigClient.defaultBarHeight, 40);
+        compare(ConfigClient.defaultBarHeight, 46);
     }
 
     function test_controlInstantiation() {
@@ -108,7 +108,7 @@ TestCase {
         compare(control.value, 40);
         compare(control.minimumValue, 24);
         compare(control.maximumValue, 96);
-        compare(control.defaultValue, 40);
+        compare(control.defaultValue, 46);
         compare(control.busy, false);
         compare(control.errorText, "");
         compare(control.previewValue, 40);
@@ -160,7 +160,7 @@ TestCase {
         compare(background.height, 40);
         compare(background.border.width, 0);
         compare(background.radius, 15);
-        compare(statusIndicator.x, 18);
+        compare(statusIndicator.x, 14);
 
         bar.shellBorderWidth = 20;
         bar.shellBorderRadius = 20;
@@ -174,7 +174,7 @@ TestCase {
         compare(background.height, 40);
         compare(background.border.width, 0);
         compare(background.radius, 20);
-        compare(statusIndicator.x, 18);
+        compare(statusIndicator.x, 14);
         compare(bar.height, 80);
 
         bar.barHeight = 24;
@@ -183,7 +183,7 @@ TestCase {
         compare(borderFrame.radius, 32);
         compare(background.radius, 12);
         compare(background.height, 24);
-        compare(statusIndicator.x, 18);
+        compare(statusIndicator.x, 14);
         compare(bar.height, 64);
 
         bar.shellBorderEnabled = false;
@@ -196,7 +196,7 @@ TestCase {
         compare(bar.renderedCornerRadius, 12);
         compare(bar.renderedOuterCornerRadius, 12);
         compare(background.radius, 12);
-        compare(statusIndicator.x, 18);
+        compare(statusIndicator.x, 14);
         compare(bar.height, 24);
     }
 
@@ -227,7 +227,7 @@ TestCase {
         compare(outer.visible, true);
         bar.connectedFrameEnabled = false;
         compare(outer.visible, false);
-        compare(body.color, ShellTheme.card);
+        compare(body.color, ShellTheme.floating);
         tryCompare(body, "radius", 15);
     }
 
@@ -320,10 +320,10 @@ TestCase {
         verify(healthIndicator !== null);
         verify(failureNotice !== null);
 
-        compare(background.color, ShellTheme.card);
+        compare(background.color, ShellTheme.floating);
         compare(borderFrame.color, ShellTheme.shellBorder);
         compare(background.border.width, 0);
-        compare(configurationIndicator.color, ShellTheme.success);
+        compare(configurationIndicator.color.a, 0);
         compare(healthIndicator.color, ShellTheme.errorContainer);
         compare(healthIndicator.border.color, ShellTheme.errorOutline);
 
@@ -571,7 +571,8 @@ TestCase {
             {tag: "left-frame", edge: "left", thickness: 40, frame: true},
             {tag: "right-standalone", edge: "right", thickness: 40, frame: false},
             {tag: "left-wide", edge: "left", thickness: 64, frame: true},
-            {tag: "right-wide", edge: "right", thickness: 64, frame: false}
+            {tag: "right-wide", edge: "right", thickness: 64, frame: false},
+            {tag: "left-wordmark", edge: "left", thickness: 96, frame: false}
         ];
     }
 
@@ -605,9 +606,15 @@ TestCase {
             fuzzyCompare(right.x - origin.x, 1, 0.001);
             fuzzyCompare(right.y - origin.y, 0, 0.001);
         }
-        verify(brandSlot.width > 0);
+        const fits = brand.implicitWidth <= brandSlot.height - 4;
+        const overview = findChild(bar, "barOverviewButton");
+        verify(overview);
+        compare(brandSlot.width > 0, fits);
+        compare(brand.Accessible.ignored, !fits);
         compare(brand.text, "HyprShelld");
-        verify(brand.width <= data.thickness - 4);
+        compare(brand.lineCount, 1);
+        if (!fits)
+            verify(overview.Accessible.name.includes(brand.text));
         verify(!brand.truncated);
         bar.failureNoticeVisible = true;
         compare(notice.Accessible.name, message);
@@ -621,10 +628,11 @@ TestCase {
         verify(health.x + health.width <= notice.x);
         verify(notice.x + notice.width <= screen.x);
         verify(!start.visible && !center.visible && !end.visible);
-        // Leave slightly less than the measured room for both the alert and brand.
+        // Reserve the full notice on an icon-only rail. When a wordmark
+        // is visible, leave slightly too little room for both.
         const fullNoticeWidth = notice.width;
         const spareSpace = screen.x - (health.x + health.width) - 12 - fullNoticeWidth;
-        bar.height -= Math.ceil(spareSpace) + 2;
+        bar.height -= Math.ceil(spareSpace) + (fits ? 2 : -2);
         verify(screen.visible);
         compare(brandSlot.width, 0);
         compare(notice.width, fullNoticeWidth);
@@ -645,8 +653,8 @@ TestCase {
         verify(screen.visible);
         verify(start.visible && center.visible && end.visible);
         bar.height = 800;
-        verify(brandSlot.width > 0);
-        verify(!brand.Accessible.ignored);
+        compare(brandSlot.width > 0, fits);
+        compare(brand.Accessible.ignored, !fits);
     }
 
     function test_horizontalBrandAndFailureNotice_data() {
@@ -673,7 +681,7 @@ TestCase {
             fuzzyCompare(right.y - origin.y, 0, 0.001);
         }
         compare(brand.text, "HyprShelld");
-        compare(brand.font.pixelSize, 14);
+        compare(brand.font.pixelSize, 16);
         compare(label.text, "!  " + bar.failureNoticeText);
         compare(label.wrapMode, Text.NoWrap);
         compare(notice.width, Math.min(background.width * 0.52, label.implicitWidth + 28));

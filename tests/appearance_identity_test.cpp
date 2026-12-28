@@ -107,6 +107,26 @@ private slots:
         verifyThemeChange(model, HyprShelld::SearchResultModel::IconSourceRole,
             HyprShelld::SearchResultModel::ResultIdRole, QStringLiteral("opaque-result"));
     }
+    void previewDoesNotApplyTypography()
+    {
+        HyprShelld::AppearanceIdentity identity;
+        const auto font = QGuiApplication::font();
+        const auto theme = QIcon::themeName();
+        QSignalSpy changes(&identity, &HyprShelld::AppearanceIdentity::changed);
+        QCOMPARE(identity.previewFont(QString()), font.family());
+        for (const auto &choice : identity.iconChoices()) {
+            const auto name = choice.toMap().value(QStringLiteral("value")).toString();
+            if (name.isEmpty())
+                continue;
+            QCOMPARE(identity.previewTheme(name), name);
+            const auto icon = identity.previewIcon(name, QStringLiteral("folder"));
+            QVERIFY(icon.isEmpty() || icon.isLocalFile());
+            QVERIFY(identity.previewIcon(name, QStringLiteral("../folder")).isEmpty());
+        }
+        QCOMPARE(QGuiApplication::font(), font);
+        QCOMPARE(QIcon::themeName(), theme);
+        QCOMPARE(changes.size(), 0);
+    }
     void identityPublishesThemeEventAndKeepsMissingChoice()
     {
         HyprShelld::AppearanceIdentity identity;

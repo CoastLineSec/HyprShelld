@@ -7,6 +7,11 @@ import QtQuick.Window
 Item {
     id: root
 
+    property string labelFamily: ShellTheme.fontFamily
+    property color labelInk: ShellTheme.onSurface
+    property color mutedInk: ShellTheme.onSurfaceMuted
+    property color dateInk: ShellTheme.primary
+    property color separatorInk: ShellTheme.outline
     property bool showSeconds: ShellTime.showSeconds
     property bool vertical: false
     property bool interactive: true
@@ -95,7 +100,7 @@ Item {
     }
 
     AbstractButton {
-        font.family: ShellTheme.fontFamily
+        font.family: root.labelFamily
         id: button
         objectName: "timeWidgetControl"
         anchors.fill: parent
@@ -139,7 +144,7 @@ Item {
             x: root.vertical ? (root.width - width) / 2 : root.width - width - 10
             y: root.vertical ? root.height - height - 6 : (root.height - height) / 2
             color: ShellTheme.accentText
-            font.family: ShellTheme.fontFamily
+            font.family: root.labelFamily
             font.weight: Font.DemiBold
             font.pixelSize: 12
             font.features: { "tnum": 1 }
@@ -200,7 +205,7 @@ Item {
                     x: root.vertical ? face.rowX(width) : face.first.width + (face.gap - width) / 2
                     y: root.vertical ? face.first.height + (face.gap - height) / 2 : (face.height - height) / 2
                     radius: height / 2
-                    color: ShellTheme.outline
+                    color: root.separatorInk
                 }
                 FaceLabel {
                     id: dateLabel
@@ -234,11 +239,11 @@ Item {
         elide: root.vertical ? Text.ElideNone : Text.ElideRight
         textFormat: Text.PlainText
         wrapMode: root.vertical ? Text.Wrap : Text.NoWrap
-        color: subdued ? ShellTheme.onSurfaceMuted
-            : root.vertical && part === "date" && !emphasized ? ShellTheme.primary : ShellTheme.onSurface
-        font.family: ShellTheme.fontFamily
+        color: subdued ? root.mutedInk
+            : root.vertical && part === "date" && !emphasized ? root.dateInk : root.labelInk
+        font.family: root.labelFamily
         font.pixelSize: emphasized ? 16 : subdued ? 12 : 14
-        font.weight: emphasized ? Font.DemiBold : subdued ? Font.Normal : Font.Medium
+        font.weight: emphasized || (!subdued && !root.vertical) ? Font.DemiBold : subdued ? Font.Normal : Font.Medium
         font.features: { "tnum": 1 }
         horizontalAlignment: face.textAlignment
         verticalAlignment: Text.AlignVCenter

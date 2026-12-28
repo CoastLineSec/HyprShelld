@@ -54,13 +54,16 @@ TestCase {
             }
         }
         // The frame surrounds each mapped dock, with its central controls open.
-        tryVerify(() => shape.contains(midway(data.dock, 72)));
-        verify(!shape.contains(midway(data.dock, 44)), "dock control aperture");
+        const dockDepth = shape.railThickness + shape.dockGeometry.bodySize;
+        const controls = shape.railThickness + shape.dockGeometry.bodySize / 2;
+        tryVerify(() => shape.contains(midway(data.dock, dockDepth - 2)));
+        verify(!shape.contains(midway(data.dock, dockDepth + 2)), "desktop side of the dock");
+        verify(!shape.contains(midway(data.dock, controls)), "dock control aperture");
         verify(!shape.contains(midway(data.bar, 16)), "bar control aperture");
         verify(shape.contains(midway(data.dock, 6)), "dock attaches to rail");
         verify(!shape.contains(Qt.point(width/2, height/2)), "desktop opening");
         shape.hasDock = false;
-        tryVerify(() => !shape.contains(midway(data.dock, 72)));
+        tryVerify(() => !shape.contains(midway(data.dock, dockDepth - 2)));
         verify(shape.contains(midway(data.dock, 6)), "hiding leaves the original rail");
         compare(FrameGeometry.dockLengthInset(16, 40, data.bar, data.dock),
             FrameGeometry.vertical(data.bar) === FrameGeometry.vertical(data.dock) ? 16 : 40);
@@ -268,7 +271,8 @@ TestCase {
 
     function test_contourJoinsAndDockRemoval() {
         frame.hasDock = true;
-        tryVerify(() => frame.contains(Qt.point(150, 128)));
+        const crest = Qt.point(frame.width / 2, frame.height - frame.railThickness - frame.dockGeometry.bodySize + 2);
+        tryVerify(() => frame.contains(crest));
         verify(!frame.contains(Qt.point(150, 20)));  // visible bar controls
         verify(!frame.contains(Qt.point(150, 80)));  // app opening
         verify(!frame.contains(Qt.point(150, 155))); // visible dock controls
@@ -278,7 +282,7 @@ TestCase {
         verify(frame.contains(Qt.point(150, 195)));
 
         frame.hasDock = false;
-        tryVerify(() => !frame.contains(Qt.point(150, 128)));
+        tryVerify(() => !frame.contains(crest));
         verify(!frame.contains(Qt.point(182, 180)));
         verify(frame.contains(Qt.point(150, 195)));  // bottom rail survives
     }
@@ -578,7 +582,7 @@ TestCase {
     function test_innerCornerRadius_data() {
         return [
             {tag: "square", radius: 0, outside: 0, inside: 1},
-            {tag: "default", radius: 23, outside: 5, inside: 9},
+            {tag: "default", radius: 19, outside: 4, inside: 7},
             {tag: "maximum", radius: 100, outside: 27, inside: 32}
         ];
     }
@@ -627,7 +631,7 @@ TestCase {
         const secondEdge = shape.width / 2 + 65;
         verify(!shape.contains(Qt.point(secondEdge, dockTop + 2)));
         shape.dockWidth = FrameGeometry.dockWidth(2);
-        compare(shape.dockWidth, 158);
+        compare(shape.dockWidth, 186);
         tryVerify(() => shape.contains(Qt.point(secondEdge, dockTop + 2)));
         verify(!shape.contains(Qt.point(secondEdge, dockTop - 2)));
         verify(!shape.contains(Qt.point(secondEdge, dockTop + 20)));
@@ -664,8 +668,10 @@ TestCase {
     }
 
     function test_spacingWidensFrameDockWithoutRaisingIt() {
-        const scene = createTemporaryObject(joinedFixture, testCase, {width: 600, height: 330});
+        const scene = createTemporaryObject(joinedFixture, testCase, {height: 330});
         const p = scene.panel, outline = scene.outline, banner = scene.notification;
+        // Leave 120 px between corner panels so only the widest gap forces the panel above the dock.
+        scene.width = 2 * (p.railThickness + p.preferredPanelWidth) + 120;
         const metrics = createTemporaryObject(sizedDock, scene, {iconSize: 42});
         for (const surface of [p, outline, banner]) {
             surface.dockGeometry = metrics;
@@ -690,8 +696,8 @@ TestCase {
     }
 
     function test_dockWidthIncludesRunningAppsAndFitsInsideTheRails() {
-        compare(FrameGeometry.visibleDockWidth(1, 800, 28), 58);
-        compare(FrameGeometry.visibleDockWidth(4, 800, 28), 208);
+        compare(FrameGeometry.visibleDockWidth(1, 800, 28), 64);
+        compare(FrameGeometry.visibleDockWidth(4, 800, 28), 247);
         compare(FrameGeometry.visibleDockWidth(65, 800, 28), 744);
         compare(FrameGeometry.visibleDockWidth(65, 1280, 8), 1264);
         compare(FrameGeometry.visibleDockWidth(4, 0, 28), 0);

@@ -55,6 +55,7 @@ ShellRoot {
     onDesktopVisibleChanged: {
         ComponentRuntimeClient.setDesktopVisible(desktopVisible);
         if (!desktopVisible) {
+            overviewScreen = null;
             clearPopout();
             updateBanner();
         }
@@ -101,6 +102,49 @@ ShellRoot {
 
     IncomingFirewallPrompt { desktopVisible: root.desktopVisible }
 
+    property ShellScreen overviewScreen: null
+
+    function toggleOverview(output: string) {
+        if (!desktopVisible || overviewScreen) {
+            overviewScreen = null;
+            return;
+        }
+        const target = barScreens.find(screen => screen.name === output);
+        if (!target)
+            return;
+        clearPopout();
+        overviewScreen = target;
+    }
+
+    function activateOverviewWindow(target) {
+        const output = overviewScreen;
+        overviewScreen = null;
+        // Let the overview release keyboard focus before activating the chosen window.
+        Qt.callLater(() => {
+            if (root.desktopVisible && !root.overviewScreen && output && root.barScreens.includes(output)
+                    && target && ToplevelManager.toplevels.values.includes(target) && !target.parent
+                    && target.screens.includes(output))
+                target.activate();
+        });
+    }
+
+    GlobalShortcut {
+        appid: "hyprshelld"
+        name: "overview"
+        description: qsTr("Toggle window overview")
+        onPressed: root.toggleOverview(Hyprland.focusedMonitor?.name ?? "")
+    }
+
+    LazyLoader {
+        active: root.desktopVisible && !!root.overviewScreen
+        OverviewSurface {
+            output: root.overviewScreen
+            permitted: root.desktopVisible
+            onDismissed: root.overviewScreen = null
+            onSelected: target => root.activateOverviewWindow(target)
+        }
+    }
+
     // Hardware keys and every output share one selection, even without a media widget.
     MediaSession {
         id: mediaSession
@@ -146,15 +190,16 @@ ShellRoot {
         onPressed: mediaSession.stop()
     }
 
+    readonly property bool controlCenterActive: desktopVisible && popoutOpen && popoutKind === BarWidgetPopout.ControlCenter
     BluetoothClient {
         id: bluetoothStatus
         readonly property string selectedAddress: BluetoothSelection.findAdapter(adapters,
             ConfigClient.preferredBluetoothAdapter)?.address ?? ""
-        readoutAdapter: active && bars.instances.some(output => (output as BarOutput)?.showsBluetoothReadout)
+        readoutAdapter: active && (root.controlCenterActive || bars.instances.some(output => (output as BarOutput)?.showsBluetoothReadout))
             ? selectedAddress : ""
         deviceAdapter: active && root.popoutOpen && root.popoutKind === BarWidgetPopout.Bluetooth
             ? ((root.popoutTrigger as BluetoothButton)?.adapter?.address ?? "") : ""
-        active: root.desktopVisible && bars.instances.some(output => (output as BarOutput)?.showsBluetooth)
+        active: root.desktopVisible && (root.controlCenterActive || bars.instances.some(output => (output as BarOutput)?.showsBluetooth))
     }
 
     KeyboardLayoutSource {
@@ -224,7 +269,7 @@ ShellRoot {
 
     NetworkClient {
         id: networkStatus
-        active: root.desktopVisible && bars.instances.some(output => (output as BarOutput)?.showsNetwork)
+        active: root.desktopVisible && (root.controlCenterActive || bars.instances.some(output => (output as BarOutput)?.showsNetwork))
     }
 
     Binding {
@@ -315,11 +360,12 @@ ShellRoot {
     function togglePopout(source: BarSurface, trigger: Item, placement: string, kind: int) {
         if ((!desktopVisible && kind !== BarWidgetPopout.Sample) || !source.widgetsAvailable || !trigger || trigger.width <= 0)
             return;
+        overviewScreen = null;
         if (kind === BarWidgetPopout.NoPanel) {
             popoutOpen = false;
             return;
         }
-        const sameTrigger = popoutSource === source && popoutTrigger === trigger;
+        const sameTrigger = popoutSource === source && popoutTrigger === trigger && popoutKind === kind;
         if (!sameTrigger || !popoutOpen) {
             const tray = trigger as TrayButton;
             if (kind === BarWidgetPopout.Tray && tray && !tray.overflow && !tray.organizing) {
@@ -337,6 +383,7 @@ ShellRoot {
     }
 
     function openSettings(route, anchor, powerWidget) {
+        overviewScreen = null;
         clearPopout();
         Quickshell.execDetached(SettingsLaunch.command(route, anchor, powerWidget));
     }
@@ -591,6 +638,8 @@ ShellRoot {
     }
 
     onBarScreensChanged: {
+        if (overviewScreen && !barScreens.includes(overviewScreen))
+            overviewScreen = null;
         if (popoutSource && !barScreens.includes(popoutSource.modelData))
             clearPopout();
         reconcileFailureNoticeScreen();
@@ -724,10 +773,14 @@ ShellRoot {
             failureNoticeScreenName: root.failureNoticeScreenName
             failureNoticeText: root.failureNoticeText
 
-            onLauncherRequested: outputName =>
-                launcherRequest.toggle(outputName)
+            onOverviewRequested: root.toggleOverview(barSurface.outputName)
+            onLauncherRequested: outputName => {
+                root.overviewScreen = null;
+                launcherRequest.toggle(outputName);
+            }
             onNetworkSettingsRequested: section => root.openSettings(
                 section ? "settings.network." + section : "settings.network", section)
+            onControlSettingsRequested: (route, section) => root.openSettings(route, section)
             onBarSettingsRequested: root.openSettings("settings.bar")
             onNightLightSettingsRequested: root.openSettings("settings.appearance.night-light", "night-light")
             onInputSettingsRequested: root.openSettings("settings.input")

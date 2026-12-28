@@ -65,7 +65,7 @@ TestCase {
     function test_pluginsLoadFromStagedTree() {
         const control = createTemporaryObject(controlComponent, this);
         verify(control !== null);
-        compare(control.value, 40);
+        compare(control.value, 46);
         compare(control.minimumValue, 24);
         compare(control.maximumValue, 96);
         compare(CoordinatorClient.healthy, true);

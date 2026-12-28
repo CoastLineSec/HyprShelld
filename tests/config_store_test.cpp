@@ -147,7 +147,7 @@ private slots:
     QCOMPARE(migrated.state, original);
     const auto canonical = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
     QCOMPARE(canonical.value(QStringLiteral("formatVersion")).toInt(), currentConfigFormatVersion);
-    QCOMPARE(canonical.value(QStringLiteral("frameInnerRadius")), QJsonValue(23));
+    QCOMPARE(canonical.value(QStringLiteral("frameInnerRadius")), QJsonValue(19));
     QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
   }
 
@@ -541,10 +541,10 @@ private slots:
     QCOMPARE(migrated.state.revision, 9007199254740993ULL);
     QVERIFY(migrated.state.dockEnabled);
     QCOMPARE(migrated.state.dockPinnedDesktopIds, pins);
-    QCOMPARE(migrated.state.dockIconSize, 42U);
+    QCOMPARE(migrated.state.dockIconSize, 48U);
     const auto canonical = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
     QCOMPARE(canonical.value(QStringLiteral("formatVersion")).toInt(), currentConfigFormatVersion);
-    QCOMPARE(canonical.value(QStringLiteral("dockIconSize")), QJsonValue(42));
+    QCOMPARE(canonical.value(QStringLiteral("dockIconSize")), QJsonValue(48));
     QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
   }
 
@@ -566,13 +566,13 @@ private slots:
 
     const auto migrated = store.load();
     QVERIFY2(migrated.success, qPrintable(migrated.error));
-    QCOMPARE(migrated.state.dockItemSpacing, 8U);
+    QCOMPARE(migrated.state.dockItemSpacing, 13U);
     QCOMPARE(migrated.state.dockIconSize, 57U);
     QCOMPARE(migrated.state.dockPinnedDesktopIds, pins);
     QCOMPARE(migrated.state.revision, 9007199254740993ULL);
     const auto canonical = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
     QCOMPARE(canonical.value(QStringLiteral("formatVersion")).toInt(), currentConfigFormatVersion);
-    QCOMPARE(canonical.value(QStringLiteral("dockItemSpacing")), QJsonValue(8));
+    QCOMPARE(canonical.value(QStringLiteral("dockItemSpacing")), QJsonValue(13));
     QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
   }
 
@@ -1131,7 +1131,7 @@ private slots:
     QCOMPARE(migrated.state, original);
     const auto canonical = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
     QCOMPARE(canonical.value(QStringLiteral("formatVersion")).toInt(), currentConfigFormatVersion);
-    QCOMPARE(canonical.value(QStringLiteral("frameRailThickness")), QJsonValue(16));
+    QCOMPARE(canonical.value(QStringLiteral("frameRailThickness")), QJsonValue(8));
     QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
   }
 
@@ -2628,22 +2628,22 @@ private slots:
     QCOMPARE(object.value(QStringLiteral("standaloneDockOutput")), QJsonValue(QString()));
     QCOMPARE(object.value(QStringLiteral("standaloneDockEdge")).toString(), QStringLiteral("bottom"));
     QCOMPARE(object.value(QStringLiteral("connectedFrameOutput")), QJsonValue(QString()));
-    QCOMPARE(object.value(QStringLiteral("dockItemSpacing")), QJsonValue(8));
-    QCOMPARE(object.value(QStringLiteral("dockIconSize")), QJsonValue(42));
+    QCOMPARE(object.value(QStringLiteral("dockItemSpacing")), QJsonValue(13));
+    QCOMPARE(object.value(QStringLiteral("dockIconSize")), QJsonValue(48));
     QCOMPARE(object.value(QStringLiteral("hideLockScreenNotifications")), QJsonValue(true));
     QCOMPARE(object.value(QStringLiteral("dockEnabled")), QJsonValue(false));
     QCOMPARE(object.value(QStringLiteral("connectedFrameEnabled")), QJsonValue(false));
-    QCOMPARE(object.value(QStringLiteral("frameRailThickness")), QJsonValue(16));
-    QCOMPARE(object.value(QStringLiteral("frameInnerRadius")), QJsonValue(23));
+    QCOMPARE(object.value(QStringLiteral("frameRailThickness")), QJsonValue(8));
+    QCOMPARE(object.value(QStringLiteral("frameInnerRadius")), QJsonValue(19));
     QCOMPARE(object.value(QStringLiteral("formatVersion")).toInteger(), currentConfigFormatVersion);
     QCOMPARE(object.value(QStringLiteral("wallpaper")).toObject(),
              HyprShelld::wallpaperConfigToObject(HyprShelld::WallpaperConfig()));
     QCOMPARE(object.value(QStringLiteral("revision")).toString(),
              QStringLiteral("0"));
-    QCOMPARE(object.value(QStringLiteral("barHeight")).toInteger(), 40);
+    QCOMPARE(object.value(QStringLiteral("barHeight")).toInteger(), 46);
     QCOMPARE(object.value(QStringLiteral("shellBorderEnabled")).toBool(), true);
     QCOMPARE(object.value(QStringLiteral("shellBorderWidth")).toInteger(), 1);
-    QCOMPARE(object.value(QStringLiteral("shellBorderRadius")).toInteger(), 15);
+    QCOMPARE(object.value(QStringLiteral("shellBorderRadius")).toInteger(), 19);
     QCOMPARE(object.value(QStringLiteral("syncHyprlandWindowBorders")).toBool(),
              true);
     QCOMPARE(object.value(QStringLiteral("shellInnerSpacing")).toInteger(), 8);

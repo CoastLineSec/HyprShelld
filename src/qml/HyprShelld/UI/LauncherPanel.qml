@@ -471,14 +471,10 @@ FocusScope {
                     border.color: ShellTheme.primary
                 }
 
-                contentItem: Text {
-                    font.family: ShellTheme.fontFamily
-                    text: "×"
+                contentItem: ShellGlyph {
+                    name: "x"
                     color: ShellTheme.onSurface
-                    font.pixelSize: 22
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                    textFormat: Text.PlainText
+                    size: 17
                 }
             }
         }
@@ -585,14 +581,10 @@ FocusScope {
                     border.color: ShellTheme.primary
                 }
 
-                contentItem: Text {
-                    font.family: ShellTheme.fontFamily
-                    text: "×"
+                contentItem: ShellGlyph {
+                    name: "x"
                     color: ShellTheme.onSurfaceMuted
-                    font.pixelSize: 18
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                    textFormat: Text.PlainText
+                    size: 17
                 }
             }
         }

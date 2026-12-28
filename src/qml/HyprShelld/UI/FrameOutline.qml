@@ -6,6 +6,7 @@ import "FrameOutlinePath.js" as Outline
 
 Shape {
     id: root
+    property color surfaceColor: FrameGeometry.surfaceColor
 
     property string barEdge: "top"
     property string dockEdge: "bottom"
@@ -38,7 +39,7 @@ Shape {
         banner?.belowOtherSlot && bannerRect.height > 0 ? bannerRect : null)
 
     ShapePath {
-        fillColor: FrameGeometry.surfaceColor
+        fillColor: root.surfaceColor
         fillRule: ShapePath.OddEvenFill
         strokeWidth: -1
         PathSvg {
@@ -51,7 +52,7 @@ Shape {
     }
 
     ShapePath {
-        fillColor: FrameGeometry.surfaceColor
+        fillColor: root.surfaceColor
         fillRule: ShapePath.OddEvenFill
         strokeWidth: -1
         PathSvg {

@@ -77,8 +77,8 @@ QtObject {
         return [tl, tr, bl, br];
     }
 
-    readonly property int railThickness: 16
-    readonly property int innerRadius: 23
+    readonly property int railThickness: 8
+    readonly property int innerRadius: 19
 
     readonly property int widgetPanelWidth: 224
     readonly property int widgetPanelHeight: 88
@@ -96,7 +96,7 @@ QtObject {
     readonly property int notificationCenterWidth: 352
     readonly property int notificationCenterHeight: 360
 
-    readonly property DockGeometry defaultDock: DockGeometry { iconSize: 42 }
+    readonly property DockGeometry defaultDock: DockGeometry { iconSize: 48; itemSpacing: 13 }
     readonly property int dockIconSize: defaultDock.iconSize
     readonly property int dockPadding: defaultDock.padding
     readonly property int dockShoulderRadius: 23
@@ -114,6 +114,6 @@ QtObject {
     readonly property int dockCutoutSize: defaultDock.cutoutSize
 
     readonly property color surfaceColor: Qt.rgba(
-        ShellTheme.card.r, ShellTheme.card.g, ShellTheme.card.b, 1
+        ShellTheme.floating.r, ShellTheme.floating.g, ShellTheme.floating.b, 1
     )
 }

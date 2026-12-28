@@ -139,7 +139,10 @@ TestCase {
         const marker = findChild(switcher, "workspaceCircle-1");
         const label = findChild(switcher, "workspaceIdentifier-1");
         const ring = findChild(switcher, "workspaceFocusRing-1");
-        compare(marker.radius, 12);
+        compare(marker.radius, 7);
+        compare(marker.height, 24);
+        compare(marker.width, 32);
+        verify(marker.gradient !== null);
         appearance.controlStyle = "fluid";
         compare(marker.color, ShellTheme.primary);
         compare(label.color, ShellTheme.primaryForeground);

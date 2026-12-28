@@ -8,7 +8,7 @@ namespace HyprShelld::ConfigValues {
 
 inline constexpr unsigned int minimumBarHeight = 24U;
 inline constexpr unsigned int maximumBarHeight = 96U;
-inline constexpr unsigned int defaultBarHeight = 40U;
+inline constexpr unsigned int defaultBarHeight = 46U;
 
 inline const QString defaultStandaloneDockEdge = QStringLiteral("bottom");
 
@@ -31,7 +31,7 @@ inline const QString defaultPanelVisibilityMode = QStringLiteral("always");
 
 inline constexpr unsigned int minimumDockIconSize = 24U;
 inline constexpr unsigned int maximumDockIconSize = 96U;
-inline constexpr unsigned int defaultDockIconSize = 42U;
+inline constexpr unsigned int defaultDockIconSize = 48U;
 
 [[nodiscard]] inline constexpr bool isValidDockIconSize(qint64 size) {
   return size >= minimumDockIconSize && size <= maximumDockIconSize;
@@ -39,7 +39,7 @@ inline constexpr unsigned int defaultDockIconSize = 42U;
 
 inline constexpr unsigned int minimumDockItemSpacing = 0U;
 inline constexpr unsigned int maximumDockItemSpacing = 32U;
-inline constexpr unsigned int defaultDockItemSpacing = 8U;
+inline constexpr unsigned int defaultDockItemSpacing = 13U;
 
 [[nodiscard]] inline constexpr bool isValidDockItemSpacing(qint64 spacing) {
   return spacing >= minimumDockItemSpacing && spacing <= maximumDockItemSpacing;
@@ -91,7 +91,7 @@ inline constexpr qsizetype maximumTrayIds = 256;
 
 inline constexpr unsigned int minimumFrameRailThickness = 2U;
 inline constexpr unsigned int maximumFrameRailThickness = 100U;
-inline constexpr unsigned int defaultFrameRailThickness = 16U;
+inline constexpr unsigned int defaultFrameRailThickness = 8U;
 
 [[nodiscard]] inline constexpr bool isValidFrameRailThickness(qint64 thickness) {
   return thickness >= minimumFrameRailThickness && thickness <= maximumFrameRailThickness;
@@ -99,7 +99,7 @@ inline constexpr unsigned int defaultFrameRailThickness = 16U;
 
 inline constexpr unsigned int minimumFrameInnerRadius = 0U;
 inline constexpr unsigned int maximumFrameInnerRadius = 100U;
-inline constexpr unsigned int defaultFrameInnerRadius = 23U;
+inline constexpr unsigned int defaultFrameInnerRadius = 19U;
 
 [[nodiscard]] inline constexpr bool isValidFrameInnerRadius(qint64 radius) {
   return radius >= minimumFrameInnerRadius && radius <= maximumFrameInnerRadius;
@@ -118,7 +118,7 @@ inline constexpr unsigned int maximumShellBorderWidth = 20U;
 inline constexpr unsigned int defaultShellBorderWidth = 1U;
 inline constexpr unsigned int minimumShellBorderRadius = 0U;
 inline constexpr unsigned int maximumShellBorderRadius = 20U;
-inline constexpr unsigned int defaultShellBorderRadius = 15U;
+inline constexpr unsigned int defaultShellBorderRadius = 19U;
 inline constexpr bool defaultSyncHyprlandWindowBorders = true;
 
 inline constexpr unsigned int minimumShellSpacing = 0U;

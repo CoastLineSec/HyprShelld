@@ -122,7 +122,7 @@ ShellRoot {
         return left >= -1 && right <= flickable.width + 1;
     }
 
-    function circleMatches(indicator, expectedSize) {
+    function markerMatches(indicator, expectedWidth, expectedHeight) {
         if (!indicator)
             return false;
 
@@ -131,8 +131,8 @@ ShellRoot {
             "workspaceCircle-" + indicator["workspaceId"]
         );
         return circle
-            && root.nearlyEqual(circle.width, expectedSize, 0.05)
-            && root.nearlyEqual(circle.height, expectedSize, 0.05);
+            && root.nearlyEqual(circle.width, expectedWidth, 0.05)
+            && root.nearlyEqual(circle.height, expectedHeight, 0.05);
     }
 
     function schedule(milliseconds) {
@@ -172,11 +172,13 @@ ShellRoot {
                 root.firstBefore,
                 "workspaceCircle-1"
             );
-            if (!root.check(root.circleMatches(
+            if (!root.check(root.markerMatches(
                     root.firstBefore,
+                    switcher["inactiveCircleSize"],
                     switcher["inactiveCircleSize"]
-                ) && root.circleMatches(
+                ) && root.markerMatches(
                     root.secondBefore,
+                    switcher["workspaceHitCellWidth"],
                     switcher["activeCircleSize"]
                 ), "initial circle geometry was incorrect")) {
                 return;
@@ -214,9 +216,9 @@ ShellRoot {
             const secondCircle = root.findNamed(second, "workspaceCircle-2");
             if (!root.check(first.width === switcher["workspaceHitCellWidth"]
                     && firstCircle.width > root.firstCircleWidth
-                    && firstCircle.width < switcher["activeCircleSize"]
+                    && firstCircle.width < switcher["workspaceHitCellWidth"]
                     && secondCircle.width > switcher["inactiveCircleSize"]
-                    && secondCircle.width < switcher["activeCircleSize"],
+                    && secondCircle.width < switcher["workspaceHitCellWidth"],
                     "circle state transition did not animate in fixed cells")) {
                 return;
             }
@@ -236,11 +238,13 @@ ShellRoot {
             const second = root.findNamed(switcher, "workspaceIndicator-2");
             const firstCircle = root.findNamed(first, "workspaceCircle-1");
             const secondCircle = root.findNamed(second, "workspaceCircle-2");
-            if (!root.check(root.circleMatches(
+            if (!root.check(root.markerMatches(
                     first,
+                    switcher["workspaceHitCellWidth"],
                     switcher["activeCircleSize"]
-                ) && root.circleMatches(
+                ) && root.markerMatches(
                     second,
+                    switcher["inactiveCircleSize"],
                     switcher["inactiveCircleSize"]
                 ) && first.width === switcher["workspaceHitCellWidth"],
                     "circle state transition did not settle: first="
@@ -320,8 +324,9 @@ ShellRoot {
                     "reorder left active workspace outside bounded viewport")) {
                 return;
             }
-            if (!root.check(root.circleMatches(
+            if (!root.check(root.markerMatches(
                     first,
+                    switcher["workspaceHitCellWidth"],
                     switcher["activeCircleSize"]
                 ), "active circle diverged after reorder")) {
                 return;
@@ -362,8 +367,9 @@ ShellRoot {
                 "workspaceIndicator-1"
             );
             if (!root.check(persistent
-                    && root.circleMatches(
+                    && root.markerMatches(
                         persistent,
+                        switcher["inactiveCircleSize"],
                         switcher["inactiveCircleSize"]
                     ) && bounded && revealed,
                     "real empty workspace update broke active reveal: real="

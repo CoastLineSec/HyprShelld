@@ -112,13 +112,13 @@ void ColorCoreTest::defaultsPreserveExistingRoles()
 {
     const auto pair = defaults();
     const QMap<QString, QStringList> expected {
-        {"well", {"#d0d0d0", "#141414"}}, {"canvas", {"#d0d0d0", "#141414"}},
-        {"card", {"#e0e0e0", "#242424"}}, {"floating", {"#f0f0f0", "#343434"}},
-        {"track", {"#b0b0b0", "#444444"}}, {"onSurface", {"#1a1a1a", "#ececec"}},
-        {"onSurfaceMuted", {"#5a5a5a", "#a8a8a8"}}, {"onSurfaceDisabled", {"#777777", "#777777"}},
-        {"outline", {"#767676", "#5d5d5d"}}, {"outlineStrong", {"#535353", "#8a8a8a"}},
-        {"primary", {"#394fb3", "#91a4ff"}}, {"onPrimary", {"#f7f8ff", "#11162d"}},
-        {"primaryContainer", {"#cbd3ff", "#29396f"}}, {"onPrimaryContainer", {"#182765", "#dbe1ff"}},
+        {"well", {"#eef2f6", "#1a1b1d"}}, {"canvas", {"#fcfdfe", "#222324"}},
+        {"card", {"#f3f6f9", "#2c2d2f"}}, {"floating", {"#f4f7fa", "#191a1b"}},
+        {"track", {"#cbd0d6", "#494b4e"}}, {"onSurface", {"#172129", "#f4f5f6"}},
+        {"onSurfaceMuted", {"#4f5b67", "#bec1c5"}}, {"onSurfaceDisabled", {"#697682", "#a2a7ad"}},
+        {"outline", {"#76838c", "#65676b"}}, {"outlineStrong", {"#535e65", "#90949a"}},
+        {"primary", {"#007d84", "#40e1d1"}}, {"onPrimary", {"#ffffff", "#092725"}},
+        {"primaryContainer", {"#cce9eb", "#19413f"}}, {"onPrimaryContainer", {"#0d4848", "#bbf6f2"}},
         {"success", {"#23643b", "#68d391"}}, {"successContainer", {"#c4e8cf", "#193224"}},
         {"onSuccessContainer", {"#163e27", "#a9e6bc"}}, {"successOutline", {"#397a50", "#568f69"}},
         {"warning", {"#7a4600", "#f6ad55"}}, {"warningContainer", {"#f0d3a8", "#33251a"}},
@@ -218,7 +218,10 @@ void ColorCoreTest::overridesReanchorAndRemainIndependent()
     QVERIFY(after->value("primaryContainer") != before["primaryContainer"]);
     QVERIFY(after->value("companion") != before["companion"]);
     QVERIFY(after->value("successContainer") != before["successContainer"]);
-    QCOMPARE(after->value("card"), before["card"]);
+    QVERIFY(after->value("card") != before["card"]);
+    auto explicitSurface = edits;
+    explicitSurface["card"] = before["card"];
+    QCOMPARE(generate(Mode::Dark, "hsd", {}, {}, explicitSurface)->value("card"), before["card"]);
     QCOMPARE(after->value("onSurface"), before["onSurface"]);
     const auto box = generate(Mode::Dark, "hsd", {}, {}, {{"primaryContainer", color("#ffffff")}});
     QCOMPARE(hex(box->value("onPrimaryContainer")), QString("#000000"));
@@ -348,7 +351,7 @@ void ColorCoreTest::serializationAndExports()
     QCOMPARE(app.size(), 54);
     QCOMPARE(app["onPrimary"].toString(), QString("#123456"));
     QCOMPARE(app["tint"].toString(), QString("#aabbcc"));
-    QCOMPARE(app["line"].toString(), QString("#921212"));
+    QCOMPARE(app["line"].toString(), QString("#98181c"));
     for (auto it = app.constBegin(); it != app.constEnd(); ++it)
         QVERIFY(parseHex(it.value().toString()));
     const auto ansi = ansiColors(pair.dark, Mode::Dark);

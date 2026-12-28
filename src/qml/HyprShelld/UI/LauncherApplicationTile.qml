@@ -105,19 +105,19 @@ AbstractButton {
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.top: parent.top
             anchors.topMargin: 8
-            color: root.selected
-                ? ShellTheme.floating : ShellTheme.well
-            border.width: 1
+            readonly property string artwork: ShellTheme.desktopIcon(root.desktopId)
+            color: artwork ? "transparent" : root.selected ? ShellTheme.floating : ShellTheme.well
+            border.width: artwork ? 0 : 1
             border.color: ShellTheme.outline
 
             Image {
                 id: applicationIcon
 
                 anchors.fill: parent
-                anchors.margins: 7
-                source: root.iconSource
-                sourceSize.width: 38
-                sourceSize.height: 38
+                anchors.margins: iconWell.artwork ? 0 : 7
+                source: iconWell.artwork || root.iconSource
+                sourceSize: Qt.size(104, 104)
+                mipmap: true
                 fillMode: Image.PreserveAspectFit
                 asynchronous: true
                 visible: status === Image.Ready

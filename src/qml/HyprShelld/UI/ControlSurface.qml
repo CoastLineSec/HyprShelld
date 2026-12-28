@@ -3,6 +3,7 @@ import QtQuick
 Rectangle {
     id: surface
 
+    property color accent: ShellTheme.primary
     property bool emphasized: false
     property bool focused: false
     property bool pressed: false
@@ -19,8 +20,8 @@ Rectangle {
         if (!enabled)
             return ShellTheme.track;
         if (emphasized)
-            return pressed ? ShellTheme.overlay(ShellTheme.primaryForeground, 0.14, ShellTheme.primary)
-                           : ShellTheme.primary;
+            return pressed ? ShellTheme.overlay(ShellTheme.primaryForeground, 0.14, accent)
+                           : accent;
         if (pressed)
             return ShellTheme.surfacePressed;
         if (hovered && !field)
@@ -31,8 +32,8 @@ Rectangle {
         : field || ControlMetrics.fluid ? 1 : ControlMetrics.borderWidth
     border.color: focused ? (emphasized ? ShellTheme.primaryForeground : ControlMetrics.focusColor)
         : ControlMetrics.highContrast ? ShellTheme.onSurface
-        : ControlMetrics.precise && hovered ? ShellTheme.primary
-        : ControlMetrics.precise ? ShellTheme.outlineStrong : ShellTheme.outline
+        : ControlMetrics.precise && hovered ? accent
+        : ControlMetrics.precise ? ShellTheme.outlineStrong : ControlMetrics.simple ? ShellTheme.divider : ShellTheme.outline
 
     // Keep highlights in the control itself, independent of the window material.
     Rectangle {

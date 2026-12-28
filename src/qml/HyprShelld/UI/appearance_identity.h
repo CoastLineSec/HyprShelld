@@ -33,6 +33,9 @@ public:
     bool iconsAvailable() const;
     void setFontFamily(const QString &value);
     void setIconTheme(const QString &value);
+    Q_INVOKABLE QString previewFont(const QString &family) const;
+    Q_INVOKABLE QString previewTheme(const QString &theme) const;
+    Q_INVOKABLE QUrl previewIcon(const QString &theme, const QString &name) const;
     Q_INVOKABLE QUrl avatarSource(const QColor &foreground, const QColor &background) const;
     Q_INVOKABLE QUrl neutralAvatarSource(const QColor &foreground, const QColor &background) const;
 signals:

@@ -8,6 +8,7 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QIcon>
+#include <QSettings>
 #include <QVariantMap>
 #include <fontconfig/fontconfig.h>
 
@@ -121,6 +122,61 @@ bool AppearanceIdentity::iconsAvailable() const
 {
     return iconTheme_.isEmpty() || systemIcons_.contains(iconTheme_);
 }
+QString AppearanceIdentity::previewFont(const QString &family) const
+{
+    return systemFonts_.contains(family) ? family : defaultFont_.family();
+}
+
+QString AppearanceIdentity::previewTheme(const QString &theme) const
+{
+    return systemIcons_.contains(theme) ? theme : defaultIconTheme_;
+}
+
+// QIcon::setThemeName affects every window. Look up preview artwork in the
+// selected system theme without changing the process theme or its icon cache.
+QUrl AppearanceIdentity::previewIcon(const QString &theme, const QString &name) const
+{
+    if (!systemIcons_.contains(theme) || name.isEmpty() || name.size() > 256
+        || name.contains(QLatin1Char('/')) || name.contains(QChar::Null))
+        return {};
+
+    for (const auto &base : {QStringLiteral("/usr/share/icons/"), QStringLiteral("/usr/local/share/icons/")}) {
+        const QString root = base + theme + QLatin1Char('/');
+        const QString index = root + QStringLiteral("index.theme");
+        if (!QFileInfo::exists(index))
+            continue;
+
+        QSettings metadata(index, QSettings::IniFormat);
+        metadata.beginGroup(QStringLiteral("Icon Theme"));
+        auto directories = metadata.value(QStringLiteral("Directories")).toStringList();
+        directories.append(metadata.value(QStringLiteral("ScaledDirectories")).toStringList());
+        metadata.endGroup();
+        QString best;
+        int score = 10000;
+        for (const auto &directory : directories) {
+            const auto group = directory + QLatin1Char('/');
+            const int size = metadata.value(group + QStringLiteral("Size")).toInt();
+            const int delta = metadata.value(group + QStringLiteral("Type")).toString() == QStringLiteral("Scalable")
+                ? 0 : qAbs(qBound(0, size, 8192) - 48);
+            if (delta >= score || directory.contains(QStringLiteral("..")))
+                continue;
+            for (const auto &ext : {QStringLiteral(".svg"), QStringLiteral(".png")}) {
+                const QFileInfo file(root + group + name + ext);
+                if (!file.isFile() || !file.canonicalFilePath().startsWith(base))
+                    continue;
+                score = delta;
+                best = file.absoluteFilePath();
+                break;
+            }
+            if (!score)
+                break;
+        }
+        if (!best.isEmpty())
+            return QUrl::fromLocalFile(best);
+    }
+    return {};
+}
+
 void AppearanceIdentity::setFontFamily(const QString &value)
 {
     if (fontFamily_ == value) return;

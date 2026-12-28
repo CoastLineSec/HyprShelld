@@ -412,10 +412,10 @@ private slots:
     QVERIFY2(startService(directory.path()), qPrintable(processError_));
     HyprShelld::ConfigClient client(bus_, nullptr);
     QTRY_VERIFY(client.frameInnerRadiusSupported());
-    QCOMPARE(client.frameInnerRadius(), 23U);
+    QCOMPARE(client.frameInnerRadius(), 19U);
     QCOMPARE(client.minimumFrameInnerRadius(), 0U);
     QCOMPARE(client.maximumFrameInnerRadius(), 100U);
-    QCOMPARE(client.defaultFrameInnerRadius(), 23U);
+    QCOMPARE(client.defaultFrameInnerRadius(), 19U);
     client.setFrameRailThickness(66);
     QTRY_VERIFY(!client.busy());
     QTRY_COMPARE(client.frameRailThickness(), 66U);
@@ -442,7 +442,7 @@ private slots:
     QCOMPARE(client.frameInnerRadius(), 0U);
     client.resetFrameInnerRadius();
     QTRY_VERIFY(!client.busy());
-    QTRY_COMPARE(client.frameInnerRadius(), 23U);
+    QTRY_COMPARE(client.frameInnerRadius(), 19U);
     client.resetFrameInnerRadius();
     QTRY_VERIFY(!client.busy());
     QCOMPARE(client.revision(), 4ULL);
@@ -471,7 +471,7 @@ private slots:
     QVERIFY(client.frameRailThicknessSupported());
     QCOMPARE(client.frameRailThickness(), 66U);
     QVERIFY(!client.frameInnerRadiusSupported());
-    QCOMPARE(client.frameInnerRadius(), 23U);
+    QCOMPARE(client.frameInnerRadius(), 19U);
     client.setFrameInnerRadius(0);
     client.resetFrameInnerRadius();
     QVERIFY(!client.busy());
@@ -485,8 +485,8 @@ private slots:
     HyprShelld::ConfigClient client(bus_, nullptr);
     HyprShelld::ConfigClient peer(bus_, nullptr);
     QTRY_VERIFY(client.dockIconSizeSupported() && peer.dockIconSizeSupported());
-    QCOMPARE(client.dockIconSize(), 42U);
-    QCOMPARE(client.defaultDockIconSize(), 42U);
+    QCOMPARE(client.dockIconSize(), 48U);
+    QCOMPARE(client.defaultDockIconSize(), 48U);
     QCOMPARE(client.minimumDockIconSize(), 24U);
     QCOMPARE(client.maximumDockIconSize(), 96U);
     QSignalSpy changes(&peer, &HyprShelld::ConfigClient::dockIconSizeChanged);
@@ -513,7 +513,7 @@ private slots:
     QVERIFY(!client.dockEnabled());
     client.resetDockIconSize();
     QTRY_VERIFY(!client.busy());
-    QTRY_COMPARE(peer.dockIconSize(), 42U);
+    QTRY_COMPARE(peer.dockIconSize(), 48U);
     client.resetDockIconSize();
     QTRY_VERIFY(!client.busy());
     QCOMPARE(client.revision(), 3ULL);
@@ -526,10 +526,10 @@ private slots:
     HyprShelld::ConfigClient client(bus_, nullptr);
     HyprShelld::ConfigClient peer(bus_, nullptr);
     QTRY_VERIFY(client.dockItemSpacingSupported() && peer.dockItemSpacingSupported());
-    QCOMPARE(client.dockItemSpacing(), 8U);
+    QCOMPARE(client.dockItemSpacing(), 13U);
     QCOMPARE(client.minimumDockItemSpacing(), 0U);
     QCOMPARE(client.maximumDockItemSpacing(), 32U);
-    QCOMPARE(client.defaultDockItemSpacing(), 8U);
+    QCOMPARE(client.defaultDockItemSpacing(), 13U);
     client.setDockIconSize(71);
     QTRY_VERIFY(!client.busy());
     QSignalSpy changes(&peer, &HyprShelld::ConfigClient::dockItemSpacingChanged);
@@ -553,7 +553,7 @@ private slots:
     QCOMPARE(client.dockItemSpacing(), 0U);
     client.resetDockItemSpacing();
     QTRY_VERIFY(!client.busy());
-    QTRY_COMPARE(peer.dockItemSpacing(), 8U);
+    QTRY_COMPARE(peer.dockItemSpacing(), 13U);
     client.resetDockItemSpacing();
     QTRY_VERIFY(!client.busy());
     QCOMPARE(client.revision(), 4ULL);
@@ -682,7 +682,7 @@ private slots:
     QTRY_VERIFY(client.dockIconSizeSupported());
     QCOMPARE(client.dockIconSize(), 89U);
     QVERIFY(!client.dockItemSpacingSupported());
-    QCOMPARE(client.dockItemSpacing(), 8U);
+    QCOMPARE(client.dockItemSpacing(), 13U);
     client.setDockItemSpacing(14);
     client.resetDockItemSpacing();
     QVERIFY(!client.busy());
@@ -706,7 +706,7 @@ private slots:
     HyprShelld::ConfigClient client(bus_, nullptr);
     QTRY_VERIFY(client.dockPinDropSupported());
     QVERIFY(!client.dockIconSizeSupported());
-    QCOMPARE(client.dockIconSize(), 42U);
+    QCOMPARE(client.dockIconSize(), 48U);
     client.setDockIconSize(54);
     client.resetDockIconSize();
     QVERIFY(!client.busy());
@@ -720,10 +720,10 @@ private slots:
     QVERIFY2(startService(directory.path()), qPrintable(processError_));
     HyprShelld::ConfigClient client(bus_, nullptr);
     QTRY_VERIFY(client.frameRailThicknessSupported());
-    QCOMPARE(client.frameRailThickness(), 16U);
+    QCOMPARE(client.frameRailThickness(), 8U);
     QCOMPARE(client.minimumFrameRailThickness(), 2U);
     QCOMPARE(client.maximumFrameRailThickness(), 100U);
-    QCOMPARE(client.defaultFrameRailThickness(), 16U);
+    QCOMPARE(client.defaultFrameRailThickness(), 8U);
     QSignalSpy changes(&client, &HyprShelld::ConfigClient::frameRailThicknessChanged);
     client.setFrameRailThickness(2);
     QTRY_VERIFY(!client.busy());
@@ -750,7 +750,7 @@ private slots:
     QCOMPARE(client.frameRailThickness(), 100U);
     client.resetFrameRailThickness();
     QTRY_VERIFY(!client.busy());
-    QTRY_COMPARE(client.frameRailThickness(), 16U);
+    QTRY_COMPARE(client.frameRailThickness(), 8U);
     client.resetFrameRailThickness();
     QTRY_VERIFY(!client.busy());
     QCOMPARE(client.revision(), 3ULL);
@@ -776,7 +776,7 @@ private slots:
     QTRY_VERIFY(client.connectedFrameSupported());
     QVERIFY(client.connectedFrameEnabled());
     QVERIFY(!client.frameRailThicknessSupported());
-    QCOMPARE(client.frameRailThickness(), 16U);
+    QCOMPARE(client.frameRailThickness(), 8U);
     client.setFrameRailThickness(24);
     client.resetFrameRailThickness();
     QVERIFY(!client.busy());
@@ -1929,16 +1929,16 @@ private slots:
     QCOMPARE(client.controlStyle(), QStringLiteral("simple"));
     QCOMPARE(client.mapProvider(), QStringLiteral("ask"));
     QVERIFY(!client.timeShowSeconds());
-    QCOMPARE(client.dockIconSize(), 42U);
+    QCOMPARE(client.dockIconSize(), 48U);
     QCOMPARE(client.standaloneDockEdge(), QStringLiteral("bottom"));
     QCOMPARE(client.lockLoginSettings(), layout);
     QCOMPARE(client.trayPreferences(), tray);
     QVERIFY(client.standaloneDockOutput().isEmpty());
-    QCOMPARE(client.dockItemSpacing(), 8U);
+    QCOMPARE(client.dockItemSpacing(), 13U);
     QVERIFY(client.connectedFrameOutput().isEmpty());
     QVERIFY(client.standaloneBarOutput().isEmpty());
-    QCOMPARE(client.frameRailThickness(), 16U);
-    QCOMPARE(client.frameInnerRadius(), 23U);
+    QCOMPARE(client.frameRailThickness(), 8U);
+    QCOMPARE(client.frameInnerRadius(), 19U);
     QVERIFY(!client.connectedFrameEnabled());
     QCOMPARE(client.revision(), 0ULL);
     QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
@@ -2482,13 +2482,13 @@ private slots:
     HyprShelld::ConfigClient client(bus_, nullptr);
     QCOMPARE(client.available(), false);
     QCOMPARE(client.busy(), false);
-    QCOMPARE(client.barHeight(), 40U);
+    QCOMPARE(client.barHeight(), 46U);
     QCOMPARE(client.minimumBarHeight(), 24U);
     QCOMPARE(client.maximumBarHeight(), 96U);
-    QCOMPARE(client.defaultBarHeight(), 40U);
+    QCOMPARE(client.defaultBarHeight(), 46U);
     QCOMPARE(client.shellBorderEnabled(), true);
     QCOMPARE(client.shellBorderWidth(), 1U);
-    QCOMPARE(client.shellBorderRadius(), 15U);
+    QCOMPARE(client.shellBorderRadius(), 19U);
     QCOMPARE(client.syncHyprlandWindowBorders(), true);
     QCOMPARE(client.defaultShellBorderEnabled(), true);
     QCOMPARE(client.minimumShellBorderWidth(), 0U);
@@ -2496,7 +2496,7 @@ private slots:
     QCOMPARE(client.defaultShellBorderWidth(), 1U);
     QCOMPARE(client.minimumShellBorderRadius(), 0U);
     QCOMPARE(client.maximumShellBorderRadius(), 20U);
-    QCOMPARE(client.defaultShellBorderRadius(), 15U);
+    QCOMPARE(client.defaultShellBorderRadius(), 19U);
     QCOMPARE(client.defaultSyncHyprlandWindowBorders(), true);
     QCOMPARE(client.shellInnerSpacing(), 8U);
     QCOMPARE(client.shellOuterSpacing(), 12U);
@@ -2565,7 +2565,7 @@ private slots:
 
     QVERIFY2(startService(directory.path()), qPrintable(processError_));
     QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
-    QCOMPARE(client.barHeight(), 40U);
+    QCOMPARE(client.barHeight(), 46U);
     QCOMPARE(client.revision(), 0ULL);
     QCOMPARE(client.recoveryState(), QStringLiteral("normal"));
     QCOMPARE(client.appearanceMode(), QStringLiteral("dark"));
@@ -2602,7 +2602,7 @@ private slots:
 
     client.resetBarHeight();
     QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
-    QTRY_COMPARE_WITH_TIMEOUT(client.barHeight(), 40U, 3000);
+    QTRY_COMPARE_WITH_TIMEOUT(client.barHeight(), 46U, 3000);
     QCOMPARE(client.revision(), 2ULL);
 
     QSignalSpy sharedBorderChanged(
@@ -2656,7 +2656,7 @@ private slots:
 
     stopService();
     QTRY_VERIFY_WITH_TIMEOUT(!client.available(), 3000);
-    QCOMPARE(client.barHeight(), 40U);
+    QCOMPARE(client.barHeight(), 46U);
     QCOMPARE(client.shellBorderEnabled(), false);
     QCOMPARE(client.shellBorderWidth(), 7U);
     QCOMPARE(client.shellBorderRadius(), 12U);
@@ -2672,7 +2672,7 @@ private slots:
 
     QVERIFY2(startService(directory.path()), qPrintable(processError_));
     QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
-    QCOMPARE(client.barHeight(), 40U);
+    QCOMPARE(client.barHeight(), 46U);
     QCOMPARE(client.shellBorderEnabled(), false);
     QCOMPARE(client.shellBorderWidth(), 7U);
     QCOMPARE(client.shellBorderRadius(), 12U);
@@ -2699,7 +2699,7 @@ private slots:
     QTRY_COMPARE_WITH_TIMEOUT(sharedBorderChanged.count(), 2, 3000);
     QCOMPARE(client.shellBorderEnabled(), true);
     QCOMPARE(client.shellBorderWidth(), 1U);
-    QCOMPARE(client.shellBorderRadius(), 15U);
+    QCOMPARE(client.shellBorderRadius(), 19U);
     QCOMPARE(client.syncHyprlandWindowBorders(), true);
     QCOMPARE(client.revision(), 6ULL);
 
@@ -2731,7 +2731,7 @@ private slots:
     QCOMPARE(client.available(), false);
     QCOMPARE(client.shellBorderEnabled(), true);
     QCOMPARE(client.shellBorderWidth(), 1U);
-    QCOMPARE(client.shellBorderRadius(), 15U);
+    QCOMPARE(client.shellBorderRadius(), 19U);
     QCOMPARE(client.syncHyprlandWindowBorders(), true);
     QCOMPARE(client.revision(), 7ULL);
     QCOMPARE(sharedBorderChanged.count(), 2);
@@ -2767,7 +2767,7 @@ private slots:
     QCOMPARE(client.available(), false);
     QCOMPARE(client.shellBorderEnabled(), true);
     QCOMPARE(client.shellBorderWidth(), 1U);
-    QCOMPARE(client.shellBorderRadius(), 15U);
+    QCOMPARE(client.shellBorderRadius(), 19U);
     QCOMPARE(client.syncHyprlandWindowBorders(), true);
     QCOMPARE(client.revision(), 7ULL);
     QCOMPARE(sharedBorderChanged.count(), 2);

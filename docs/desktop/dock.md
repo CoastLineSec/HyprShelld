@@ -11,7 +11,7 @@ Open **Settings → Desktop & panels**. Try the layout before you commit to it.
 
 ## Show the dock
 
-Turn on **Dock → Show dock**. New profiles start with the dock off. The Settings icon stays first, followed by pinned and running apps. Click a running icon to focus its window and click again to cycle through its windows.
+Turn on **Dock → Show dock**. New profiles start with the dock off. The Settings icon follows pinned and running apps when the dock fits. In a scrolling dock it moves to the start. Click a running icon to focus its window and click again to cycle through its windows.
 
 | Dock visibility | When you see it |
 | --- | --- |
@@ -19,7 +19,7 @@ Turn on **Dock → Show dock**. New profiles start with the dock off. The Settin
 | Auto-hide | Move to its edge to reveal it. |
 | Hide on overlap | A window covering its edge hides it. Move there to bring it back. |
 
-Use **Icon size** to choose 24–96 logical pixels, initially 42. **Spacing between dock items** ranges from 0 to 32, initially 8. Release a slider to apply the preview.
+Use **Icon size** to choose 24–96 logical pixels, initially 48. **Spacing between dock items** ranges from 0 to 32, initially 13. Release a slider to apply the preview.
 
 ## Pin a running application
 
@@ -37,8 +37,8 @@ Each monitor can have one component per edge. A disabled choice explains which c
 
 Enable **Frame → Connected frame**, then choose **Connected frame display**. A frame includes the dock when **Show dock** is on. Other displays keep their standalone assignments. Disable the frame to restore those assignments everywhere.
 
-- **Rail thickness** sets the width in logical pixels from 2 to 100. Reset restores 16.
-- **Inner corner radius** ranges from 0 for square corners to 100. Reset restores 23.
+- **Rail thickness** sets the width in logical pixels from 2 to 100. Reset restores 8.
+- **Inner corner radius** ranges from 0 for square corners to 100. Reset restores 19.
 
 ## Maximized or fullscreen?
 

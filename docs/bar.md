@@ -4,6 +4,18 @@
 
 Start with **Settings → Desktop & panels → Bar**. The bar starts at the top of every display. Try the **Maximized** switch in the pinned preview to see how a window affects the layout. The preview uses sample apps. You can customize the bar while managing your own Hyprland configuration.
 
+## Switch windows
+
+Click the HyprShelld logo on the bar to see windows on that display. Choose a window with the mouse or use the arrow keys and **Enter**. Press **Esc** or click the background to close the overview. You can also bind the Hyprland global shortcut `hyprshelld:overview`.
+
+The overview requests individual window previews while open. If a preview is unavailable, use the app icon and window title to identify the window.
+
+## Open Control Center
+
+Click the sliders at the end of the bar. Drag a slider to change brightness or output volume, or click the speaker to mute. The Wi-Fi or Network, Bluetooth, Night Light and Layout tiles open their pages in Settings. Unavailable devices leave the corresponding sliders disabled.
+
+Switch **Dark mode** or **Connected frame** here. If appearance follows a schedule, choose **Automatic** to manage it in Settings. If the notification area is available, click it for the full list. The power icon opens session controls. Press **Esc** to close the panel.
+
 ## Build your bar
 
 1. Open **Apps & accounts → Components → Bar Widgets**. Enable a widget or choose **Add to Bar**.

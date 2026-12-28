@@ -99,7 +99,7 @@ TestCase {
         editor.select(1, 4);
         const accent = ShellTheme.primary;
         for (const [key, radius, rail] of [["fluid", 20, 45], ["precise", 4, 36],
-                                          ["structured", 5, 40], ["simple", 9, 41]]) {
+                                          ["structured", 5, 40], ["simple", 9, 37]]) {
             preferences.controlStyle = key;
             compare(ShellTheme.controlStyle, key);
             compare(findChild(w, "toggle").indicator.width, rail);

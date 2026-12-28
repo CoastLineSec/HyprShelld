@@ -7,11 +7,11 @@ Rectangle {
     property bool hovered: false
 
     radius: ControlMetrics.menuRadius
-    color: hovered ? ShellTheme.surfaceHover : ShellTheme.card
-    border.width: focused ? ControlMetrics.focusWidth : ControlMetrics.simple && !ControlMetrics.highContrast ? 0 : 1
+    color: hovered ? ShellTheme.surfaceHover : ShellTheme.isLight ? ShellTheme.canvas : ShellTheme.card
+    border.width: focused ? ControlMetrics.focusWidth : 1
     border.color: focused ? ControlMetrics.focusColor : ControlMetrics.highContrast ? ShellTheme.onSurface
         : ControlMetrics.precise ? (hovered ? ShellTheme.primary : ShellTheme.outline)
-        : Qt.alpha(ShellTheme.onSurface, 0.13)
+        : ShellTheme.divider
     gradient: ControlMetrics.fluid && !ControlMetrics.highContrast ? tint : null
 
     Gradient {

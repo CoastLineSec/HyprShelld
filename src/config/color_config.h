@@ -13,8 +13,8 @@ namespace HyprShelld {
 
 struct ColorConfig final {
   struct Custom final {
-    QString light = QStringLiteral("#394fb3");
-    QString dark = QStringLiteral("#91a4ff");
+    QString light = QStringLiteral("#007d84");
+    QString dark = QStringLiteral("#40e1d1");
     friend bool operator==(const Custom &, const Custom &) = default;
   };
   struct Wallpaper final {

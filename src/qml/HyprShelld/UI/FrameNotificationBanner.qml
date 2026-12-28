@@ -111,13 +111,25 @@ Item {
             inverse: true
         }
 
+        Image {
+            id: appMark
+            parent: upright.planeItem
+            source: ShellTheme.notificationIcon(root.appName)
+            visible: status === Image.Ready && parent.width >= 240
+            opacity: details.opacity
+            x: 12
+            y: details.y
+            width: 34
+            height: width
+            mipmap: true
+        }
         Column {
             parent: upright.planeItem
             readonly property int textHeight: parent.height - (root.showActions ? 40 : 0)
             y: Math.max(0, Math.round((textHeight - height) / 2))
             id: details
-            x: 12
-            width: Math.max(0, parent.width - 24)
+            x: appMark.visible ? 56 : 12
+            width: Math.max(0, parent.width - 12 - x)
             spacing: 2
             opacity: Math.max(0, (motion.progress - 0.45) / 0.55)
 

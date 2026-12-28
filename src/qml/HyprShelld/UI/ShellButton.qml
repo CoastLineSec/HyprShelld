@@ -8,8 +8,9 @@ Basic.Button {
     palette.brightText: enabled ? ShellTheme.primaryForeground : ShellTheme.onSurfaceDisabled
     palette.buttonText: enabled ? ShellTheme.onSurface : ShellTheme.onSurfaceDisabled
     palette.windowText: enabled ? ShellTheme.onSurface : ShellTheme.onSurfaceDisabled
-    palette.highlight: ShellTheme.primary
+    palette.highlight: ShellTheme.applicationAccent
     background: ControlSurface {
+        accent: ShellTheme.applicationAccent
         implicitWidth: 100
         flat: control.flat
         emphasized: control.highlighted || control.checked

@@ -3,6 +3,8 @@ install(
         shell.qml
         SettingsLaunch.js
         BarSurface.qml
+        OverviewGrid.qml
+        OverviewSurface.qml
         BarRevealInput.qml
         BarRevealSurface.qml
         BarRevealLease.qml

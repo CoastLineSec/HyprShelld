@@ -28,7 +28,7 @@ Fullscreen leaves the whole display to the window, including the edge targets.
 
 ## Change the bar height
 
-Use **Size → Bar height**. The range is 24–96 logical pixels, initially 40. Borders wrap the content body. A 40-pixel bar with a 5-pixel border uses 50 pixels in total.
+Use **Size → Bar height**. The range is 24–96 logical pixels, initially 46. Borders wrap the content body. A 40-pixel bar with a 5-pixel border uses 50 pixels in total.
 
 ## Customize shared spacing
 
@@ -42,7 +42,7 @@ Open **Bar → Shared shell border**.
 
 - Toggle **Show border** to hide the line without losing its size.
 - Set **Border width** from 0 to 20 logical pixels, initially 1. This also applies to both launcher modes.
-- Set **Corner radius** from 0 to 20, initially 15. The launcher keeps its own shape.
+- Set **Corner radius** from 0 to 20, initially 19. The launcher keeps its own shape.
 - **Sync Hyprland window borders** shares the width and radius. Hiding the line also sets synchronized window border width to zero. Reset enables the border and synchronization and restores the default dimensions.
 
 Both synchronization options need [managed Hyprland settings](../getting-started.md#before-managing-hyprland) to change windows. Without management, the shell still uses your choices. If a window control is dimmed, check its sync switch first.

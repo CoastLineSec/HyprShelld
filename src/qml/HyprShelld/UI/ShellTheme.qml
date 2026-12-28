@@ -1,7 +1,6 @@
 pragma Singleton
 
 import QtQuick
-import QtQuick.Controls
 
 QtObject {
     id: root
@@ -30,6 +29,8 @@ QtObject {
     // Non-persistent fixture/preview hook. Production surfaces leave this
     // empty and always resolve from the Config1 preference.
     property string previewMode: ""
+    property string applicationId: ""
+    readonly property color applicationAccent: applicationId ? appAccent(applicationId) : primary
     readonly property string systemMode:
         Application.styleHints.colorScheme === Qt.Light ? "light" : "dark"
     readonly property string automaticSource:
@@ -55,8 +56,62 @@ QtObject {
 
     readonly property int transitionDuration: 180
 
-    // Legacy HGS' elevation ladder. A surface chooses one rung instead of
-    // inventing a page-local gray.
+    readonly property color sidebar: well
+    readonly property color header: colorFor(effectiveMode, "surfaceContainerHighest")
+    readonly property color soft: colorFor(effectiveMode, "surfaceContainerHigh")
+    readonly property color divider: Qt.alpha(onSurface, isLight ? 0.098 : 0.106)
+    readonly property url logo: "qrc:/hyprshelld/hyprshelld-logo.png"
+    readonly property var appColors: ({
+        "Files": ["#007653", "#39e6af"],
+        "Emaild": ["#066ac4", "#53bbff"],
+        "Contactsd": ["#7c36cb", "#c493ff"],
+        "Calendard": ["#c91d49", "#ff7790"],
+        "Notepadd": ["#995900", "#ffca54"],
+        "Weather": ["#146cb9", "#66beff"],
+        "Clock": ["#b83c0f", "#ff8c5a"],
+        "Calculator": ["#6035cf", "#b490ff"],
+        "Settings": ["#007882", "#3dddcf"]
+    })
+
+    readonly property bool standardAccent: Qt.colorEqual(primary, ColorPalette.defaultPalettes[effectiveMode].primary)
+    readonly property color activeStart: standardAccent ? "#16edcb" : primary
+    readonly property color activeEnd: standardAccent && Qt.colorEqual(companion, ColorPalette.defaultPalettes[effectiveMode].companion)
+        ? "#0ac7e8" : companion
+    readonly property color windowFocus: standardAccent ? "#03e3cb" : primary
+
+    function notificationIcon(name) {
+        if (typeof name !== "string")
+            return "";
+        const id = name.replace(/^HyprShelld /, "");
+        return appIcon(id) || desktopIcon(name);
+    }
+
+    function selection(accent) {
+        return Qt.alpha(accent, 0.125);
+    }
+
+    function appAccent(id) {
+        const pair = appColors[id];
+        const defaults = ColorPalette.defaultPalettes[effectiveMode];
+        return pair && Qt.colorEqual(primary, defaults.primary)
+            ? Qt.color(pair[isLight ? 0 : 1]) : primary;
+    }
+
+    function appIcon(id, mode = effectiveMode) {
+        if (!Object.prototype.hasOwnProperty.call(appColors, id))
+            return "";
+        const variant = normalizedMode(mode);
+        return "qrc:/hyprshelld/icons/" + variant + "/" + id + "-" + variant + ".png";
+    }
+
+    function desktopIcon(desktopId, mode = effectiveMode) {
+        const prefix = "io.github.CoastLineSec.HyprShelld.";
+        if (!desktopId || !desktopId.startsWith(prefix))
+            return "";
+        const id = desktopId.slice(prefix.length).replace(/\.desktop$/, "");
+        return appIcon(id === "Contacts" ? "Contactsd" : id === "Email" ? "Emaild" : id, mode);
+    }
+
     readonly property color well: root.colorFor(root.effectiveMode, "well")
     readonly property color canvas: root.colorFor(root.effectiveMode, "canvas")
     readonly property color card: root.colorFor(root.effectiveMode, "card")
@@ -76,7 +131,7 @@ QtObject {
         root.colorFor(root.effectiveMode, "outline")
     readonly property color outlineStrong:
         root.colorFor(root.effectiveMode, "outlineStrong")
-    readonly property color shellBorder: root.outline
+    readonly property color shellBorder: ControlMetrics.highContrast ? onSurface : divider
     readonly property color shadow:
         root.colorFor(root.effectiveMode, "shadow")
 

@@ -219,9 +219,19 @@ FocusScope {
             anchors.fill: parent
             focused: list.activeFocus && list.currentIndex === row.index
         }
+        Image {
+            id: appMark
+            source: ShellTheme.notificationIcon(row.entryAppName)
+            visible: status === Image.Ready && row.width >= 240
+            width: 32
+            height: width
+            mipmap: true
+            x: 10
+            y: 8
+        }
         Column {
             id: details
-            anchors { left: parent.left; leftMargin: 10; top: parent.top; topMargin: 6 }
+            anchors { left: parent.left; leftMargin: appMark.visible ? 51 : 10; top: parent.top; topMargin: 6 }
             width: Math.max(0, (dismiss.visible ? dismiss.x - 4 : row.width - 10) - x)
             clip: true
             spacing: 2

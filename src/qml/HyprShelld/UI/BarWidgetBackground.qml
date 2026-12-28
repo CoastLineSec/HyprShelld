@@ -23,7 +23,7 @@ Rectangle {
         if (pressed)
             return ShellTheme.surfacePressed;
         if (selected)
-            return ShellTheme.overlay(accent, ControlMetrics.fluid ? 0.17 : 0.11, ShellTheme.card);
+            return ShellTheme.overlay(accent, ControlMetrics.fluid ? 0.17 : 0.125, ShellTheme.floating);
         if (highlighted)
             return ShellTheme.surfaceHover;
         return filled ? ShellTheme.track : Qt.alpha(ShellTheme.surfaceHover, 0);

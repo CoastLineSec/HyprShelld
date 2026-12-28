@@ -70,7 +70,7 @@ Item {
         return {
             key: key || "application",
             label: label,
-            iconSource: root.resolveIconSource(entry ? entry.icon : ""),
+            iconSource: ShellTheme.desktopIcon(entry?.id || normalizedId) || root.resolveIconSource(entry ? entry.icon : ""),
             fallbackInitial: label.length > 0
                 ? label.charAt(0).toUpperCase()
                 : "?"

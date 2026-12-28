@@ -5,6 +5,7 @@
 #include <QEvent>
 #include <QGuiApplication>
 #include <QIcon>
+#include <QFile>
 #include <QImage>
 #include <QPixmap>
 
@@ -18,6 +19,16 @@ namespace {
   if (iconName.isEmpty())
     return {};
 
+  // Keep the theme choice in QML so an open search follows appearance changes.
+  constexpr auto prefix = u"io.github.CoastLineSec.HyprShelld.";
+  if (iconName.startsWith(prefix)) {
+    auto app = iconName.mid(QStringView(prefix).size());
+    if (app == u"Email" || app == u"Contacts")
+      app += QLatin1Char('d');
+    const auto resource = QStringLiteral(":/hyprshelld/icons/light/%1-light.png").arg(app);
+    if (!app.contains(QLatin1Char('/')) && QFile::exists(resource))
+      return QStringLiteral("qrc") + resource;
+  }
   const auto cached = cache.constFind(iconName);
   if (cached != cache.cend())
     return *cached;

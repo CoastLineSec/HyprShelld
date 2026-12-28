@@ -22,7 +22,8 @@ ActiveWindowWidget {
 
     active: !!current
     appName: entry?.name || current?.applicationId || current?.initialApplicationId || ""
-    iconSource: entry?.icon ? Quickshell.iconPath(entry.icon, true) : ""
+    iconSource: ShellTheme.desktopIcon(entry?.id || current?.applicationId)
+        || (entry?.icon ? Quickshell.iconPath(entry.icon, true) : "")
     windowTitle: current?.title ?? ""
 
     property var entry: resolveEntry()

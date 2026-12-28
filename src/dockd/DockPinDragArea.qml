@@ -42,6 +42,18 @@ MouseArea {
     readonly property real scrollOffset: vertical ? viewport.contentY : viewport.contentX
     readonly property real viewportLength: vertical ? height : width
 
+    // Settings remains model index zero. Put it at the end only when it
+    // stays visible without scrolling, keeping all pin offsets stable.
+    readonly property bool settingsAtEnd: itemCount > 1 && dockGeometry.contentLength(itemCount) <= viewportLength
+
+    function modelIndex(slot: int): int {
+        return settingsAtEnd ? (slot + 1) % itemCount : slot;
+    }
+
+    function displayOrder(items) {
+        return settingsAtEnd && items.length > 1 ? items.slice(1).concat(items[0]) : items;
+    }
+
     function positionAlongDock(x: real, y: real): real {
         return vertical ? y : x;
     }
@@ -53,9 +65,8 @@ MouseArea {
             viewport.contentX = offset;
     }
 
-    // Index zero is Settings. The first icon starts at the fixed outer padding.
     function slotAt(x: real, y: real): int {
-        if (x < 0 || x >= width || y < 0 || y >= height)
+        if (!itemCount || x < 0 || x >= width || y < 0 || y >= height)
             return -1;
         const radius = Math.min(cornerRadius, width / 2, height / 2);
         const dx = Math.max(0, radius - Math.min(x, width - x));
@@ -64,8 +75,9 @@ MouseArea {
             || (joinedEdge === "left" && x < width / 2) || (joinedEdge === "right" && x >= width / 2);
         if (!squareCorner && dx * dx + dy * dy > radius * radius)
             return -1;
-        return Math.max(0, Math.min(itemCount - 1, Math.floor((positionAlongDock(x, y) + scrollOffset
+        const slot = Math.max(0, Math.min(itemCount - 1, Math.floor((positionAlongDock(x, y) + scrollOffset
             - root.dockGeometry.edgeAdjustment) / root.dockGeometry.itemStep)));
+        return modelIndex(slot);
     }
 
     function pinAt(x: real, y: real): int {
@@ -142,6 +154,7 @@ MouseArea {
         function onItemSpacingChanged() { root.cancel(); }
     }
     onPinsChanged: { if (sourceIndex >= 1) cancel(); }
+    onSettingsAtEndChanged: { if (sourceIndex >= 1) cancel(); }
     onVerticalChanged: { if (sourceIndex >= 1) cancel(); }
     onReadyChanged: { if (!ready) cancel(); }
 

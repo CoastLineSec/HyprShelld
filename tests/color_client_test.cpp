@@ -319,7 +319,7 @@ private slots:
             QCOMPARE(primary(client.previewResult().value("palettes").toMap()), QString("#ffa855f7"));
         }
         QVERIFY(!client.previewBusy());
-        QCOMPARE(primary(client.palettes()), QString("#ff91a4ff"));
+        QCOMPARE(primary(client.palettes()), QString("#ff40e1d1"));
         QVERIFY(server_.send(service_.heldSnapshot));
         QTest::qWait(50);
         QCOMPARE(service_.requested.size(), 1);
@@ -342,7 +342,7 @@ private slots:
         QVERIFY(service_.signalPreview(server_, service_.heldPreviewOwner, service_.heldPreviewId, service_.preview));
         QTest::qWait(50);
         QVERIFY(client.previewResult().isEmpty());
-        QCOMPARE(primary(client.palettes()), QString("#ff91a4ff"));
+        QCOMPARE(primary(client.palettes()), QString("#ff40e1d1"));
     }
 
     void newestPreviewWinsAndOldResultCannotReplaceIt()
@@ -365,7 +365,7 @@ private slots:
         QVERIFY(service_.signalPreview(server_, oldOwner, oldId, snapshot("purple")));
         QTRY_VERIFY(service_.canceled.contains(oldId));
         QCOMPARE(primary(client.previewResult().value("palettes").toMap()), QString("#fff97316"));
-        QCOMPARE(primary(client.palettes()), QString("#ff91a4ff"));
+        QCOMPARE(primary(client.palettes()), QString("#ff40e1d1"));
     }
 
     void ownerLossCancelsPreviewAndDoesNotReplacePalette()
@@ -380,7 +380,7 @@ private slots:
         QTRY_VERIFY(!client.available());
         QVERIFY(!client.previewBusy());
         QVERIFY(client.previewResult().isEmpty());
-        QCOMPARE(primary(client.palettes()), QString("#ff91a4ff"));
+        QCOMPARE(primary(client.palettes()), QString("#ff40e1d1"));
     }
 
     void invalidAndRejectedPreviewRemainRepairable()
@@ -404,7 +404,7 @@ private slots:
         QVERIFY(client.previewResult().value("valid").toBool());
         client.retry();
         QTRY_COMPARE(service_.retryCount, 1);
-        QCOMPARE(primary(client.palettes()), QString("#ff91a4ff"));
+        QCOMPARE(primary(client.palettes()), QString("#ff40e1d1"));
     }
 
 private:

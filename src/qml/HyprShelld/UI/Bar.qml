@@ -1,8 +1,19 @@
 import QtQuick
+import QtQuick.Controls
 
 Item {
     id: root
 
+    // Settings can render two modes side by side without changing the active theme.
+    property color barFill: ShellTheme.floating
+    property color frameFill: FrameGeometry.surfaceColor
+    property color barBorder: ShellTheme.shellBorder
+    property color barDivider: ShellTheme.divider
+    property color labelInk: ShellTheme.onSurface
+    property color mutedInk: ShellTheme.onSurfaceMuted
+    property string labelFamily: ShellTheme.fontFamily
+
+    signal overviewRequested()
     property string edge: "top"
     readonly property bool vertical: FrameGeometry.vertical(edge)
     readonly property Item layoutItem: layout
@@ -28,8 +39,8 @@ Item {
         const center = (centerComponentLoader.item as BarWidgetRegion)?.preferredPreviewLength ?? 0;
         const end = (endComponentLoader.item as BarWidgetRegion)?.preferredPreviewLength ?? 0;
         const sample = auxiliaryLoader.active ? auxiliaryLoader.implicitWidth + 10 : 0;
-        const brand = vertical ? brandLabel.implicitHeight : brandLabel.implicitWidth;
-        const left = 18 + 9 + 10 + brand + 20 + start + (background.sampleLeft ? sample : 0);
+        const brand = vertical ? (brandSlot.fitsRail ? brandLabel.implicitHeight : 0) : brandLabel.implicitWidth;
+        const left = 14 + 27 + 10 + brand + 20 + start + (background.sampleLeft ? sample : 0);
         const right = 18 + screenSlot.naturalLength + 20 + end
             + (background.sampleCenter ? center + 10 : background.sampleLeft ? 0 : sample);
         return 2 * (renderedBorderWidth + Math.max(left, right))
@@ -90,7 +101,7 @@ Item {
         objectName: "barBorderFrame"
         anchors.fill: parent
         visible: root.connectedFrameEnabled || root.renderedBorderWidth > 0
-        color: root.connectedFrameEnabled ? FrameGeometry.surfaceColor : ShellTheme.shellBorder
+        color: root.connectedFrameEnabled ? root.frameFill : root.barBorder
         radius: root.renderedOuterCornerRadius
         topLeftRadius: root.renderedOuterTopLeftCornerRadius
         topRightRadius: root.renderedOuterTopRightCornerRadius
@@ -121,7 +132,7 @@ Item {
             fill: parent
             margins: root.renderedBorderWidth
         }
-        color: root.connectedFrameEnabled ? "transparent" : ShellTheme.card
+        color: root.connectedFrameEnabled ? "transparent" : root.barFill
         radius: root.renderedCornerRadius
         topLeftRadius: root.renderedTopLeftCornerRadius
         topRightRadius: root.renderedTopRightCornerRadius
@@ -145,17 +156,39 @@ Item {
 
             anchors {
                 left: parent.left
-                leftMargin: screenSlot.shortFailureRail ? 4 : 18
+                leftMargin: screenSlot.shortFailureRail ? 4 : 14
                 verticalCenter: parent.verticalCenter
             }
 
             visible: !screenSlot.shortFailureRail
-            width: screenSlot.shortFailureRail ? 0 : 9
-            height: 9
-            radius: width / 2
-            color: root.configurationAvailable
-                ? ShellTheme.success
-                : ShellTheme.warning
+            width: screenSlot.shortFailureRail ? 0 : Math.max(0, Math.min(27, parent.height - 2))
+            height: width
+            radius: 8
+            color: root.configurationAvailable ? "transparent" : ShellTheme.warning
+            Image {
+                anchors.fill: parent
+                anchors.margins: root.configurationAvailable ? 0 : 2
+                source: ShellTheme.logo
+                mipmap: true
+                rotation: root.vertical ? -90 : 0
+            }
+            AbstractButton {
+                id: overview
+                objectName: "barOverviewButton"
+                anchors.fill: parent
+                Accessible.name: brandSlot.width > 0 ? qsTr("Window overview")
+                    : qsTr("%1, window overview").arg(brandLabel.text)
+                onClicked: root.overviewRequested()
+                background: Rectangle {
+                    radius: 8
+                    color: overview.down ? Qt.alpha(ShellTheme.onSurface, 0.18) : "transparent"
+                    border.width: overview.visualFocus ? 2 : 0
+                    border.color: ShellTheme.primary
+                }
+                ToolTip.text: qsTr("Window overview") + (root.screenName ? " · " + root.screenName : "")
+                ToolTip.visible: hovered
+                ToolTip.delay: 550
+            }
 
             Behavior on color {
                 enabled: root.animationsEnabled
@@ -255,28 +288,38 @@ Item {
             readonly property real sideSpace: Math.max(0, screenSlot.x - x
                 - (root.shellDegraded ? healthIndicator.width + 8 : 0)
                 - (root.failureNoticeVisible ? failureNotice.preferredSideLength + 12 : 6))
-            width: !root.vertical ? brandLabel.implicitWidth
-                : sideSpace >= brandLabel.implicitHeight ? brandLabel.implicitHeight : 0
+            // The counter-rotated wordmark must fit across the rail in a single line.
+            readonly property bool fitsRail: brandLabel.implicitWidth <= height - 4
+            width: !root.vertical ? (background.width < 510 ? 0 : brandLabel.implicitWidth + 16)
+                : fitsRail && sideSpace >= brandLabel.implicitHeight ? brandLabel.implicitHeight : 0
             height: parent.height
+            visible: width > 0
             clip: root.vertical
 
+            Rectangle {
+                visible: !root.vertical
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                width: 1
+                height: Math.min(18, parent.height)
+                color: root.barDivider
+            }
             Text {
                 id: brandLabel
+                anchors.horizontalCenterOffset: root.vertical ? 0 : -8
                 objectName: "barBrandLabel"
                 anchors.centerIn: parent
-                width: root.vertical ? Math.max(0, brandSlot.height - 4) : implicitWidth
-                height: implicitHeight
                 rotation: root.vertical ? -90 : 0
                 text: "HyprShelld"
-                wrapMode: root.vertical ? Text.WrapAnywhere : Text.NoWrap
+                wrapMode: Text.NoWrap
                 horizontalAlignment: Text.AlignHCenter
-                font.family: ShellTheme.fontFamily
-                color: ShellTheme.onSurface
-                font.pixelSize: root.vertical ? 12 : 14
+                font.family: root.labelFamily
+                color: root.labelInk
+                font.pixelSize: root.vertical ? 12 : 16
                 font.weight: Font.DemiBold
                 Accessible.role: Accessible.StaticText
                 Accessible.name: text
-                Accessible.ignored: root.vertical && brandSlot.width <= 0
+                Accessible.ignored: brandSlot.width <= 0
 
                 Behavior on color {
                     enabled: root.animationsEnabled
@@ -332,7 +375,7 @@ Item {
             Accessible.ignored: !visible
 
             Text {
-                font.family: ShellTheme.fontFamily
+                font.family: root.labelFamily
                 objectName: "shellHealthIndicatorGlyph"
                 anchors.centerIn: parent
                 text: "!"
@@ -435,7 +478,7 @@ Item {
                 wrapMode: root.vertical ? Text.Wrap : Text.NoWrap
                 maximumLineCount: root.vertical ? Math.max(1, Math.floor(height / noticeMetrics.lineSpacing)) : 1
                 color: ShellTheme.errorContainerForeground
-                font.family: ShellTheme.fontFamily
+                font.family: root.labelFamily
                 font.pixelSize: root.vertical && root.barHeight <= 28 ? 10 : 12
                 font.weight: Font.Medium
                 horizontalAlignment: Text.AlignHCenter
@@ -467,7 +510,7 @@ Item {
             // On a very short rail, reserve room for the alert and health marker.
             // The monitor label returns as soon as the transient notice clears.
             readonly property bool shortFailureRail: root.vertical && root.failureNoticeVisible
-                && parent.width < 18 + 9 + 10
+                && parent.width < 14 + 27 + 10
                     + (root.shellDegraded ? healthIndicator.width + 8 : 0)
                     + 18 + naturalLength + 50
             width: root.screenName.length === 0 || shortFailureRail ? 0 : naturalLength
@@ -515,8 +558,8 @@ Item {
                 maximumLineCount: root.vertical ? 3 : 1
                 elide: Text.ElideRight
                 horizontalAlignment: Text.AlignHCenter
-                font.family: ShellTheme.fontFamily
-                color: ShellTheme.onSurfaceMuted
+                font.family: root.labelFamily
+                color: root.mutedInk
                 font.pixelSize: 12
                 Accessible.role: Accessible.StaticText
                 Accessible.name: root.screenName

@@ -13,9 +13,11 @@ PanelWindow { // qmllint disable uncreatable-type
     id: root
 
     signal launcherRequested(string outputName)
+    signal overviewRequested()
     signal timeSettingsRequested()
     signal lockPrivacyRequested()
     signal inputSettingsRequested()
+    signal controlSettingsRequested(string route, string section)
     signal barSettingsRequested()
     signal nightLightSettingsRequested()
     signal bluetoothSettingsRequested()
@@ -34,6 +36,7 @@ PanelWindow { // qmllint disable uncreatable-type
     readonly property bool pluginPanel: popoutKind === BarWidgetPopout.ApproximateLocation
         || popoutKind === BarWidgetPopout.UnitConverter
     readonly property bool panelTakesKeyboard: popoutKind === BarWidgetPopout.Notifications
+        || popoutKind === BarWidgetPopout.ControlCenter
         || popoutKind === BarWidgetPopout.ScratchPad
         || popoutKind === BarWidgetPopout.Weather
         || popoutKind === BarWidgetPopout.PrivacyIndicator
@@ -77,6 +80,7 @@ PanelWindow { // qmllint disable uncreatable-type
     readonly property Component panelContent: popoutKind === BarWidgetPopout.Calendar ? calendarContent
         : popoutKind === BarWidgetPopout.ActiveWindow ? windowContent
         : popoutKind === BarWidgetPopout.Media ? mediaContent
+        : popoutKind === BarWidgetPopout.ControlCenter ? controlCenterContent
         : popoutKind === BarWidgetPopout.Notifications ? notificationsCenter
         : microphonePanel ? microphoneContent
         : popoutKind === BarWidgetPopout.Bluetooth ? bluetoothContent
@@ -103,6 +107,7 @@ PanelWindow { // qmllint disable uncreatable-type
         : pluginPanel ? 352
         : devicePanel ? FrameGeometry.audioPanelWidth
         : popoutKind === BarWidgetPopout.Tray && trayTrigger ? trayTrigger.panelWidth
+        : popoutKind === BarWidgetPopout.ControlCenter ? 406
         : popoutKind === BarWidgetPopout.Notifications ? FrameGeometry.notificationCenterWidth : FrameGeometry.widgetPanelWidth
     property int bluetoothPanelHeight: 240
     property int mediaPanelHeight: 266
@@ -131,6 +136,7 @@ PanelWindow { // qmllint disable uncreatable-type
         : popoutKind === BarWidgetPopout.Audio ? (mixerExpanded ? FrameGeometry.playbackPanelHeight
             : FrameGeometry.audioPanelHeight(AudioClient.devices.length, AudioClient.deviceError.length > 0))
         : popoutKind === BarWidgetPopout.Tray && trayTrigger ? trayTrigger.panelHeight
+        : popoutKind === BarWidgetPopout.ControlCenter ? 568
         : popoutKind === BarWidgetPopout.Notifications ? FrameGeometry.notificationCenterHeight : FrameGeometry.widgetPanelHeight
 
     Component {
@@ -453,6 +459,33 @@ PanelWindow { // qmllint disable uncreatable-type
     }
 
     Component {
+        id: controlCenterContent
+        ControlCenter {
+            id: center
+            foreground: root.popoutOpen && root.widgetsAvailable && SessionLockState.desktopVisible
+            preferences: ConfigClient
+            network: root.network
+            bluetooth: root.bluetooth
+            audio: AudioClient
+            backlight: Backlight { active: center.foreground }
+            notifications: NotificationBannerClient
+            windowLayout: CompositorClient.windowsValues["hyprland.general.layout"] ?? ""
+            onSettingsRequested: (route, section) => {
+                if (center.foreground)
+                    root.controlSettingsRequested(route, section);
+            }
+            onPowerRequested: {
+                if (center.foreground)
+                    root.popoutRequested(root.popoutTrigger, root.popoutPlacement, BarWidgetPopout.Power);
+            }
+            onNotificationsRequested: {
+                if (center.foreground && NotificationBannerClient.available)
+                    root.popoutRequested(root.popoutTrigger, root.popoutPlacement, BarWidgetPopout.Notifications);
+            }
+        }
+    }
+
+    Component {
         id: notificationsCenter
         NotificationCenter {
             entries: NotificationBannerClient
@@ -686,6 +719,7 @@ PanelWindow { // qmllint disable uncreatable-type
 
     Bar {
         id: bar
+        onOverviewRequested: root.overviewRequested()
         animationsEnabled: ControlMetrics.motionEnabled
         visible: !root.fullscreen
         edge: root.edge
@@ -706,8 +740,8 @@ PanelWindow { // qmllint disable uncreatable-type
         shellBorderRadius: ConfigClient.shellBorderRadius
         screenName: root.modelData ? root.modelData.name : ""
         configurationAvailable: ConfigClient.available
-        auxiliaryPlacement: root.samplePlacement
-        auxiliaryEndComponent: root.sampleEnabled ? sampleButton : null
+        auxiliaryPlacement: root.sampleEnabled ? root.samplePlacement : "right"
+        auxiliaryEndComponent: root.sampleEnabled ? sampleButton : root.widgetsAvailable ? controlTrigger : null
         startComponent: Component {
             Components.BarComponentHost {
                 verticalBar: bar.vertical
@@ -789,6 +823,27 @@ PanelWindow { // qmllint disable uncreatable-type
             && root.modelData
             && root.modelData.name === root.failureNoticeScreenName
         failureNoticeText: root.failureNoticeText
+    }
+
+    Component {
+        id: controlTrigger
+
+        ShellAction {
+            id: trigger
+            objectName: "barControlCenter"
+            implicitWidth: 34
+            glyph: "sliders-horizontal"
+            glyphSize: 19
+            Binding {
+                target: trigger.contentItem
+                property: "rotation"
+                value: root.vertical ? -90 : 0
+            }
+            hint: qsTr("Control Center")
+            enabled: root.widgetsAvailable && SessionLockState.desktopVisible
+            checked: root.popoutOpen && root.popoutTrigger === trigger
+            onClicked: root.popoutRequested(trigger, "right", BarWidgetPopout.ControlCenter)
+        }
     }
 
     Component {

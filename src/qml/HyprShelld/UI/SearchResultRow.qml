@@ -166,23 +166,27 @@ AbstractButton {
         spacing: 11
 
         Rectangle {
+            id: iconWell
+            readonly property string prefix: "qrc:/hyprshelld/icons/light/"
+            readonly property string artwork: root.iconSource.toString().startsWith(prefix)
+                ? ShellTheme.appIcon(root.iconSource.toString().slice(prefix.length, -10)) : ""
             width: 44
             height: 44
             anchors.verticalCenter: parent.verticalCenter
             radius: ControlMetrics.menuRadius
-            color: root.selected || root.activeFocus
+            color: artwork ? "transparent" : root.selected || root.activeFocus
                 ? ShellTheme.floating : ShellTheme.well
-            border.width: 1
+            border.width: artwork ? 0 : 1
             border.color: ShellTheme.outline
 
             Image {
                 id: resultIcon
 
                 anchors.fill: parent
-                anchors.margins: 7
-                source: root.iconSource
-                sourceSize.width: 30
-                sourceSize.height: 30
+                anchors.margins: iconWell.artwork ? 0 : 7
+                source: iconWell.artwork || root.iconSource
+                sourceSize: Qt.size(88, 88)
+                mipmap: true
                 asynchronous: true
                 fillMode: Image.PreserveAspectFit
                 visible: status === Image.Ready

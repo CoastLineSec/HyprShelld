@@ -49,6 +49,7 @@ qt_add_qml_module(
         time_clock.h
     QML_FILES
         ControlMetrics.qml
+        ControlCenter.qml
         SettingsMetrics.qml
         ShellPopupEnter.qml
         ShellScrollBar.qml
@@ -58,6 +59,9 @@ qt_add_qml_module(
         ControlSurface.qml
         ChoiceIndicator.qml
         ShellSwitchIndicator.qml
+        ShellGlyph.qml
+        ShellAction.qml
+        ShellAppHeader.qml
         ShellButton.qml
         ShellSwitch.qml
         ShellSwitchDelegate.qml
@@ -79,6 +83,7 @@ qt_add_qml_module(
         ShellPalette.qml
         ShellTheme.qml
         ShellTime.qml
+        DockItem.qml
         DockGeometry.qml
         FrameGeometry.qml
         EdgePlane.qml
@@ -304,3 +309,11 @@ if(module_qml_file_count GREATER 0)
         )
     endforeach()
 endif()
+
+set(identity_dir "${PROJECT_SOURCE_DIR}/data/branding")
+file(GLOB identity_assets CONFIGURE_DEPENDS
+    "${identity_dir}/icons/*/*.png" "${identity_dir}/glyphs/*.svg")
+qt_add_resources(hyprshelld-ui "hyprshelld_identity"
+    PREFIX "/hyprshelld"
+    BASE "${identity_dir}"
+    FILES ${identity_assets} "${identity_dir}/hyprshelld-logo.png")

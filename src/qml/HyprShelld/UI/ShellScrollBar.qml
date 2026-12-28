@@ -8,7 +8,7 @@ Basic.ScrollBar {
     readonly property real extent: horizontal ? availableWidth : availableHeight
     property real thickness: ControlMetrics.precise ? 8
         : ControlMetrics.fluid ? (engaged ? 8 : 4)
-        : ControlMetrics.structured ? (engaged ? 7 : 3) : (engaged ? 8 : 6)
+        : ControlMetrics.structured ? (engaged ? 7 : 3) : (engaged ? 8 : 4)
 
     padding: 1
     hoverEnabled: true
@@ -29,7 +29,7 @@ Basic.ScrollBar {
             color: bar.pressed ? ShellTheme.primary
                 : ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.onSurfaceMuted
             opacity: bar.engaged || ControlMetrics.highContrast ? 1
-                : bar.active || ControlMetrics.precise ? 0.85 : ControlMetrics.fluid ? 0.45 : 0.6
+                : bar.active || ControlMetrics.precise ? 0.85 : ControlMetrics.fluid ? 0.45 : 0.16
             border.width: ControlMetrics.precise ? 1 : 0
             border.color: ShellTheme.outlineStrong
             Behavior on opacity {

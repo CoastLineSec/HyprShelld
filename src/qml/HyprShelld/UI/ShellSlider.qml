@@ -15,8 +15,8 @@ Basic.Slider {
     handle: Rectangle {
         id: knob
         readonly property real length: slider.glass ? 30 : slider.marked ? 14
-            : ControlMetrics.fluid ? 25 : ControlMetrics.precise ? 16 : 20
-        readonly property real breadth: slider.styled ? 20 : length
+            : ControlMetrics.fluid ? 25 : ControlMetrics.precise ? 16 : ControlMetrics.simple ? 15 : 20
+        readonly property real breadth: slider.styled && !ControlMetrics.simple ? 20 : length
         implicitWidth: slider.horizontal ? length : breadth
         implicitHeight: slider.horizontal ? breadth : length
         x: slider.leftPadding + (slider.availableWidth - width) * (slider.horizontal ? slider.visualPosition : 0.5)
@@ -30,9 +30,10 @@ Basic.Slider {
         }
         color: !slider.enabled ? ShellTheme.onSurfaceDisabled
             : slider.strongContrast ? ShellTheme.card
-            : slider.marked ? ShellTheme.card : slider.styled && ControlMetrics.simple ? ShellTheme.onSurface
+            : slider.marked ? ShellTheme.card : ControlMetrics.simple ? "white"
             : ControlMetrics.fluid ? "white" : ControlMetrics.structured ? ShellTheme.floating : ShellTheme.primary
         border.color: slider.strongContrast ? ShellTheme.onSurface
+            : ControlMetrics.simple ? Qt.alpha(ShellTheme.onSurface, 0.18)
             : slider.marked ? (slider.enabled ? ShellTheme.primary : ShellTheme.onSurfaceDisabled)
             : ControlMetrics.precise ? ShellTheme.primaryForeground : ShellTheme.outlineStrong
         border.width: slider.marked || slider.strongContrast ? 2 : 1
@@ -75,7 +76,7 @@ Basic.Slider {
         x: slider.leftPadding + (slider.availableWidth - width) / 2
         y: slider.topPadding + (slider.availableHeight - height) / 2
         radius: thickness / 2
-        color: slider.strongContrast ? ShellTheme.card : slider.styled ? ShellTheme.track : ShellTheme.outline
+        color: slider.strongContrast ? ShellTheme.card : ShellTheme.track
         border.width: slider.strongContrast ? 1 : 0
         border.color: ShellTheme.onSurface
         Rectangle {

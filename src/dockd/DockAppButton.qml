@@ -52,32 +52,17 @@ Item {
                 : root.hovered ? ShellTheme.surfaceHover : "transparent"
         }
         contentItem: Item {
-            Item {
+            DockItem {
                 x: root.vertical ? (parent.width - width) / 2 : root.leadingInset
                 y: root.vertical ? root.leadingInset : (parent.height - height) / 2
-                width: root.dockGeometry.iconSize
-                height: width
-                Image {
-                    id: icon
-                    anchors.fill: parent
-                    sourceSize.width: width
-                    sourceSize.height: height
-                    source: root.app.iconName && !/[/:\\]/.test(root.app.iconName)
-                        ? Quickshell.iconPath(root.app.iconName, true) : ""
-                    opacity: button.enabled ? 1 : 0.5
-                    fillMode: Image.PreserveAspectFit
-                }
-                Text {
-                    anchors.fill: parent
-                    visible: icon.status !== Image.Ready
-                    text: root.app.fixed ? "⚙" : root.app.label.charAt(0).toUpperCase()
-                    textFormat: Text.PlainText
-                    clip: true
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                    font.pixelSize: root.dockGeometry.iconSize
-                    color: button.enabled ? ShellTheme.onSurface : ShellTheme.onSurfaceDisabled
-                }
+                iconSize: root.dockGeometry.iconSize
+                desktopId: root.app.desktopId || ""
+                label: root.app.label
+                fallbackIcon: root.app.iconName && !/[/:\\]/.test(root.app.iconName)
+                    ? Quickshell.iconPath(root.app.iconName, true) : ""
+                running: root.app.windows.length > 0
+                active: root.app.windows.some(win => win?.activated)
+                edge: root.edge
             }
         }
     }
@@ -88,18 +73,8 @@ Item {
         visible: root.startsRunningGroup
         width: root.vertical ? root.dockGeometry.iconSize * 0.55 : 1
         height: root.vertical ? 1 : root.dockGeometry.iconSize * 0.55
-        color: ShellTheme.outline
+        color: ShellTheme.divider
     }
-    Rectangle {
-        x: root.vertical ? (root.edge === "left" ? 3 : parent.width - width - 3) : root.iconCenter - width / 2
-        y: root.vertical ? root.iconCenter - height / 2 : (root.edge === "top" ? 3 : parent.height - height - 3)
-        visible: root.app.windows.length > 0
-        width: 4
-        height: 4
-        radius: 2
-        color: root.app.windows.some(win => win?.activated) ? ShellTheme.primary : ShellTheme.onSurface
-    }
-
     TapHandler {
         enabled: !root.app.fixed
         acceptedButtons: Qt.RightButton

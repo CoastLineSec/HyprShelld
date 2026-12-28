@@ -416,6 +416,8 @@ set(required_files
     "${data_root}/hyprshelld/bard/SettingsLaunch.js"
     "${data_root}/hyprshelld/bard/components/ActiveWindowComponent.qml"
     "${data_root}/hyprshelld/bard/ConnectedFrame.qml"
+    "${data_root}/hyprshelld/bard/OverviewGrid.qml"
+    "${data_root}/hyprshelld/bard/OverviewSurface.qml"
     "${data_root}/hyprshelld/bard/BarPopoutFocus.qml"
     "${data_root}/hyprshelld/bard/BarPopoutSurface.qml"
     "${data_root}/hyprshelld/bard/BarRevealInput.qml"

@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Shapes
 
 Item {
     id: root
@@ -30,6 +31,7 @@ Item {
         1,
         Math.min(5, maximumApplications)
     )
+    readonly property bool compactSelection: ControlMetrics.simple && !ControlMetrics.highContrast
     readonly property bool solidSelection: ControlMetrics.active && ControlMetrics.fluid && !ControlMetrics.highContrast
     readonly property color activeFillColor: solidSelection ? ShellTheme.primary : ShellTheme.primaryContainer
     readonly property color activeEdgeColor: ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.primary
@@ -452,16 +454,51 @@ Item {
                         x: ((root.vertical ? parent.width : root.workspaceHitCellWidth) - width) / 2
                         y: ((root.vertical ? root.workspaceHitCellWidth : parent.height) - height) / 2
                         width: workspaceIndicator.workspaceActive
-                            ? root.activeCircleSize
+                            ? root.compactSelection && !root.vertical ? root.workspaceHitCellWidth : root.activeCircleSize
                             : root.inactiveCircleSize
-                        height: width
-                        radius: !ControlMetrics.active || ControlMetrics.simple
-                            ? width / 2 : ControlMetrics.radius(width)
+                        height: root.compactSelection && workspaceIndicator.workspaceActive
+                            ? Math.min(width, 24) : width
+                        radius: root.compactSelection ? 7 : ControlMetrics.radius(width)
+                        Shape {
+                            id: tint
+                            visible: root.compactSelection && workspaceIndicator.workspaceActive
+                            anchors.fill: parent
+                            anchors.margins: workspaceCircle.border.width
+                            // 120 degrees clockwise from vertical, projected across the rounded tile.
+                            readonly property real span: width * Math.sqrt(3) / 2 + height / 2
+                            ShapePath {
+                                strokeWidth: -1
+                                fillGradient: LinearGradient {
+                                    x1: tint.width / 2 - tint.span * Math.sqrt(3) / 4
+                                    y1: tint.height / 2 - tint.span / 4
+                                    x2: tint.width - x1
+                                    y2: tint.height - y1
+                                    GradientStop { position: 0; color: ShellTheme.activeStart }
+                                    GradientStop { position: 1; color: ShellTheme.activeEnd }
+                                }
+                                PathRectangle {
+                                    width: tint.width
+                                    height: tint.height
+                                    radius: workspaceCircle.radius - workspaceCircle.border.width
+                                }
+                            }
+                        }
+                        Rectangle {
+                            visible: root.compactSelection && workspaceIndicator.workspaceOccupied
+                                && !workspaceIndicator.workspaceActive
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            anchors.top: parent.bottom
+                            anchors.topMargin: 2
+                            width: 3
+                            height: 3
+                            radius: 1.5
+                            color: ShellTheme.onSurfaceDisabled
+                        }
                         color: workspaceIndicator.workspaceActive
                             ? root.activeFillColor
                             : "transparent"
                         border.width: workspaceIndicator.workspaceUrgent
-                            ? 2
+                            ? 2 : root.compactSelection && workspaceIndicator.circleIdentifier ? 0
                             : (workspaceIndicator.workspaceActive
                                 ? 1
                                 : (workspaceIndicator.workspaceOccupied
@@ -538,14 +575,15 @@ Item {
                                 .length > 0
                             text: workspaceIndicator.circleIdentifier
                             color: workspaceIndicator.workspaceActive
-                                ? (root.solidSelection ? ShellTheme.primaryForeground : root.strongTextColor)
+                                ? (root.compactSelection ? (ShellTheme.standardAccent ? "#11232a" : ShellTheme.primaryForeground)
+                                    : root.solidSelection ? ShellTheme.primaryForeground : root.strongTextColor)
                                 : (workspaceIndicator.workspaceUrgent
                                     ? root.urgentColor
                                     : (workspaceIndicator.workspaceOccupied
                                         ? root.occupiedTextColor
                                         : root.emptyTextColor))
                             font.pixelSize:
-                                workspaceIndicator.workspaceActive ? 10 : 9
+                                root.compactSelection ? 13 : workspaceIndicator.workspaceActive ? 10 : 9
                             font.weight:
                                 workspaceIndicator.workspaceActive
                                     ? Font.DemiBold

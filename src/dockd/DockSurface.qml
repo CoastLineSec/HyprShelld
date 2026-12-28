@@ -226,26 +226,26 @@ PanelWindow { // qmllint disable uncreatable-type
                 id: buttons
                 columns: root.vertical ? 1 : Math.max(1, root.applications.items.length)
                 Repeater {
-                    model: root.applications.items
+                    model: dragArea.displayOrder(root.applications.items)
                     DockAppButton {
                         id: slot
                         required property int index
                         required property var modelData
+                        readonly property int modelIndex: dragArea.modelIndex(index)
                         dockGeometry: root.dockGeometry
                         vertical: root.vertical
                         edge: root.edge
                         app: modelData
                         first: index === 0
                         last: index === root.applications.items.length - 1
-                        startsRunningGroup: !app.fixed && !app.pinned && index > 0
-                            && (root.applications.items[index - 1]?.pinned || index === 1)
+                        startsRunningGroup: index > 0 && (app.fixed || (!app.pinned && modelIndex === dragArea.pins.length + 1))
                         canActivate: root.canActivate(app)
-                        hovered: !dragArea.dragging && dragArea.hoveredIndex === index
-                        held: dragArea.sourceIndex === index && (!dragArea.moved || dragArea.dragging)
-                        z: dragArea.dragging && dragArea.sourceIndex === index ? 1 : 0
+                        hovered: !dragArea.dragging && dragArea.hoveredIndex === modelIndex
+                        held: dragArea.sourceIndex === modelIndex && (!dragArea.moved || dragArea.dragging)
+                        z: dragArea.dragging && dragArea.sourceIndex === modelIndex ? 1 : 0
                         transform: Translate {
-                            x: root.vertical ? 0 : dragArea.shiftFor(slot.index)
-                            y: root.vertical ? dragArea.shiftFor(slot.index) : 0
+                            x: root.vertical ? 0 : dragArea.shiftFor(slot.modelIndex)
+                            y: root.vertical ? dragArea.shiftFor(slot.modelIndex) : 0
                         }
                         showHints: !root.pinMenu.visible && !dragArea.pressed
                         hint: root.hintFor(app)
@@ -273,6 +273,10 @@ PanelWindow { // qmllint disable uncreatable-type
                 cornerRadius: dock.radius
                 joinedEdge: root.connectedFrameEnabled ? root.edge : ""
                 ready: ConfigClient.dockPinDropSupported && !ConfigClient.busy && !root.pinMenu.visible
+                onSettingsAtEndChanged: {
+                    if (root.pinMenu?.sourceDock === root)
+                        root.pinMenu.dismiss();
+                }
                 onPinClicked: desktopId => {
                     const app = root.applications.items.find(row => row.desktopId === desktopId);
                     if (app && root.canActivate(app))

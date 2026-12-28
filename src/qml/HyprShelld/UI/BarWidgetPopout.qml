@@ -6,7 +6,7 @@ import "FrameOutlinePath.js" as Outline
 FocusScope {
     id: root
 
-    enum Kind { NoPanel, Sample, Notifications, Calendar, Tray, Audio, Microphone, ApproximateLocation, UnitConverter, Network, Power, Bluetooth, Media, ActiveWindow, SystemMonitor, KeyboardLayout, NightLight, KeepAwake, ScratchPad, Weather, PrivacyIndicator }
+    enum Kind { NoPanel, Sample, Notifications, Calendar, Tray, Audio, Microphone, ApproximateLocation, UnitConverter, Network, Power, Bluetooth, Media, ActiveWindow, SystemMonitor, KeyboardLayout, NightLight, KeepAwake, ScratchPad, Weather, PrivacyIndicator, ControlCenter }
 
     property string barEdge: "top"
     property string dockEdge: "bottom"
@@ -201,7 +201,7 @@ FocusScope {
         width: root.cornerAttached ? motion.fullWidth : Math.round(motion.startWidth + (motion.fullWidth - motion.startWidth) * motion.growth)
         height: Math.round(motion.fullHeight * motion.growth)
         visible: root.progress > 0 && width > 0 && height > 0
-        color: root.connectedFrame ? "transparent" : ShellTheme.card
+        color: root.connectedFrame ? "transparent" : ShellTheme.floating
         gradient: !root.connectedFrame && ControlMetrics.active && ControlMetrics.fluid
             && !ControlMetrics.highContrast ? wash : null
         Gradient {
@@ -211,7 +211,7 @@ FocusScope {
         }
         border.color: ControlMetrics.active && ControlMetrics.highContrast ? ShellTheme.onSurface
             : ControlMetrics.active && ControlMetrics.precise
-                ? ShellTheme.overlay(ShellTheme.onSurface, 0.35, ShellTheme.card) : ShellTheme.outline
+                ? ShellTheme.overlay(ShellTheme.onSurface, 0.35, ShellTheme.card) : ShellTheme.divider
         border.width: root.connectedFrame ? 0 : 1
         topLeftRadius: root.topRadius
         topRightRadius: root.topRadius

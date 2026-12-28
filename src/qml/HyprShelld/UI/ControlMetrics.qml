@@ -41,7 +41,7 @@ QtObject {
     readonly property int menuRadius: fluid ? 18 : structured ? 8 : precise ? 5 : 12
     readonly property int fieldRadius: fluid ? 15 : structured ? 5 : precise ? 4 : 9
     readonly property int borderWidth: highContrast || precise || structured ? 1 : 0
-    readonly property int railHeight: fluid ? 7 : precise ? 4 : structured ? 5 : 6
+    readonly property int railHeight: fluid ? 7 : precise ? 4 : 5
 
     function radius(height: real): real {
         return fluid ? height / 2 : Math.min(height / 2, fieldRadius);

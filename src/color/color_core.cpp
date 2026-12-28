@@ -160,24 +160,24 @@ Palette makeDefault(Mode mode)
     const auto set = [&p, light](const char* name, const char* lightHex, const char* darkHex) {
         p.insert(QString::fromLatin1(name), rgb(light ? lightHex : darkHex));
     };
-    set("well", "#d0d0d0", "#141414");
-    set("canvas", "#d0d0d0", "#141414");
-    set("card", "#e0e0e0", "#242424");
-    set("floating", "#f0f0f0", "#343434");
-    set("track", "#b0b0b0", "#444444");
-    set("surfaceContainerHigh", "#e0e0e0", "#242424");
-    set("surfaceContainerHighest", "#c0c0c0", "#343434");
-    set("onSurface", "#1a1a1a", "#ececec");
-    set("onBackground", "#1a1a1a", "#ececec");
-    set("onSurfaceMuted", "#5a5a5a", "#a8a8a8");
-    set("onSurfaceDisabled", "#777777", "#777777");
-    set("outline", "#767676", "#5d5d5d");
-    set("outlineStrong", "#535353", "#8a8a8a");
+    set("well", "#eef2f6", "#1a1b1d");
+    set("canvas", "#fcfdfe", "#222324");
+    set("card", "#f3f6f9", "#2c2d2f");
+    set("floating", "#f4f7fa", "#191a1b");
+    set("track", "#cbd0d6", "#494b4e");
+    set("surfaceContainerHigh", "#edf1f5", "#303133");
+    set("surfaceContainerHighest", "#f4f7fa", "#1e1f20");
+    set("onSurface", "#172129", "#f4f5f6");
+    set("onBackground", "#172129", "#f4f5f6");
+    set("onSurfaceMuted", "#4f5b67", "#bec1c5");
+    set("onSurfaceDisabled", "#697682", "#a2a7ad");
+    set("outline", "#76838c", "#65676b");
+    set("outlineStrong", "#535e65", "#90949a");
     p["shadow"] = {0, 0, 0, (light ? 80 : 160) / 255.0};
-    set("primary", "#394fb3", "#91a4ff");
-    set("onPrimary", "#f7f8ff", "#11162d");
-    set("primaryContainer", "#cbd3ff", "#29396f");
-    set("onPrimaryContainer", "#182765", "#dbe1ff");
+    set("primary", "#007d84", "#40e1d1");
+    set("onPrimary", "#ffffff", "#092725");
+    set("primaryContainer", "#cce9eb", "#19413f");
+    set("onPrimaryContainer", "#0d4848", "#bbf6f2");
     set("success", "#23643b", "#68d391");
     set("successContainer", "#c4e8cf", "#193224");
     set("onSuccessContainer", "#163e27", "#a9e6bc");
@@ -469,7 +469,7 @@ const QVector<Role>& roles()
 const QVector<Preset>& presets()
 {
     static const QVector<Preset> result {
-        {"hsd", "HyprShelld", rgb("#394fb3"), rgb("#91a4ff")},
+        {"hsd", "HyprShelld", rgb("#007d84"), rgb("#40e1d1")},
         {"blue", "Blue", rgb("#1d6fe8"), rgb("#3b82f6")},
         {"purple", "Purple", rgb("#7c3aed"), rgb("#a855f7")},
         {"pink", "Pink", rgb("#db2777"), rgb("#ec4899")},
@@ -553,6 +553,12 @@ std::optional<Palette> generate(Mode mode, const QString& preset,
             ? adjustedAccent(toHsl(accents[2]), mode, monochrome) : companion(primary, mode, monochrome);
         p["companion"] = companion(primary, mode, monochrome);
         p["surfaceTint"] = primary;
+    }
+    if (rebuild || overrides.contains("companion")) {
+        const auto tint = mix(p["primary"], overrides.value("companion", p["companion"]), 0.28);
+        for (const auto& surface : {"canvas", "well", "card", "floating", "surfaceContainerHigh",
+                                    "surfaceContainerHighest", "track", "outline"})
+            p[surface] = mix(p[surface], tint, QStringLiteral("canvas") == surface ? 0.018 : 0.045);
     }
     // Override roots and containers before foreground derivation, then apply
     // every explicit override last. A changed container reanchors its text.

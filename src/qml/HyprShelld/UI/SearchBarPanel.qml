@@ -268,16 +268,14 @@ FocusScope {
                     }
                 }
 
-                Text {
-                    font.family: ShellTheme.fontFamily
+                ShellGlyph {
                     anchors.left: parent.left
                     anchors.leftMargin: 17
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "⌕"
+                    name: "search"
                     color: queryInput.activeFocus
                         ? ShellTheme.primary : ShellTheme.onSurfaceMuted
-                    font.pixelSize: 24
-                    textFormat: Text.PlainText
+                    size: 20
                     Accessible.ignored: true
                 }
 
@@ -315,14 +313,10 @@ FocusScope {
                         border.color: ShellTheme.primary
                     }
 
-                    contentItem: Text {
-                        font.family: ShellTheme.fontFamily
-                        text: "×"
+                    contentItem: ShellGlyph {
+                        name: "x"
                         color: ShellTheme.onSurfaceMuted
-                        font.pixelSize: 18
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                        textFormat: Text.PlainText
+                        size: 17
                     }
                 }
             }
@@ -578,13 +572,11 @@ FocusScope {
                         border.width: 1
                         border.color: ShellTheme.outline
 
-                        Text {
-                            font.family: ShellTheme.fontFamily
+                        ShellGlyph {
                             anchors.centerIn: parent
-                            text: "⌕"
+                            name: "search"
                             color: ShellTheme.onSurfaceMuted
-                            font.pixelSize: 25
-                            textFormat: Text.PlainText
+                            size: 20
                             Accessible.ignored: true
                         }
                     }

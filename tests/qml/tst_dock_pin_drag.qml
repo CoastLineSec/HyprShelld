@@ -16,7 +16,7 @@ TestCase {
     Flickable {
         id: strip
         property bool vertical: false
-        property real span: 258
+        property real span: 257
         x: 10
         y: 48
         width: vertical ? geometry.bodySize : span
@@ -48,7 +48,7 @@ TestCase {
         area.ready = true;
         area.pins = ["editor.desktop", "meter.desktop", "clock.desktop"];
         strip.vertical = false;
-        strip.span = 258;
+        strip.span = 257;  // One pixel short of showing all five icons.
         strip.contentX = 0;
         strip.contentY = 0;
         clicks.clear();
@@ -86,6 +86,52 @@ TestCase {
     function slotAt(along, across) {
         const point = localPoint(along, across);
         return area.slotAt(point.x, point.y);
+    }
+
+    function test_fittedDock_data() {
+        return ["bottom", "left", "right", "top"].map(edge => ({tag: edge, edge: edge}));
+    }
+
+    function test_fittedDock(data) {
+        strip.vertical = data.edge === "left" || data.edge === "right";
+        area.joinedEdge = data.edge;
+        const model = ["settings", ...area.pins, "running"];
+        compare(area.displayOrder(model), model);
+        compare(slotAt(29, 29), 0);
+        strip.span = geometry.contentLength(area.itemCount);
+        compare(area.displayOrder(model), [...area.pins, "running", "settings"]);
+        for (let i = 0; i < area.itemCount; i++)
+            compare(model[slotAt(29 + 50 * i, 29)], area.displayOrder(model)[i]);
+        for (const x of [179, 229]) {
+            const point = localPoint(x, 29);
+            compare(area.pinAt(point.x, point.y), -1);
+        }
+        const first = localPoint(29, 29);
+        const last = localPoint(129, 29);
+        mouseClick(area, first.x, first.y);
+        compare(clicks.signalArguments[0][0], "editor.desktop");
+        mousePress(area, last.x, last.y);
+        tryCompare(area, "armed", true, 1000);
+        mouseMove(area, first.x, first.y);
+        tryCompare(area, "targetIndex", 1);
+        compare(area.shiftFor(2), 50);
+        compare(area.shiftFor(0), 0);
+        compare(area.shiftFor(4), 0);
+        mouseRelease(area, first.x, first.y);
+        compare(drops.count, 1);
+        compare(drops.signalArguments[0][0], "clock.desktop");
+        compare(drops.signalArguments[0][1], "editor.desktop");
+        compare(drops.signalArguments[0][2], area.pins);
+        compare(model[0], "settings");
+    }
+
+    function test_fittingDuringDragCancels() {
+        beginDrag();
+        strip.span = geometry.contentLength(area.itemCount);
+        mouseRelease(area, 129, 29);
+        compare(area.dragging, false);
+        compare(drops.count, 0);
+        compare(clicks.count, 0);
     }
 
     function test_oneReleaseMovesAcrossSeveralPins() {
@@ -218,8 +264,8 @@ TestCase {
         geometry.iconSize = 24;
         tryCompare(strip, "span", 168);
         tryCompare(area, "scrollOffset", 0, 1000);
-        compare(slotAt(20, 20), 0);
-        compare(slotAt(148, 20), 4);
+        compare(slotAt(20, 20), 1);
+        compare(slotAt(148, 20), 0);
     }
 
     function test_changingEdgeCancelsHeldDrag() {

@@ -691,12 +691,12 @@ TestCase {
         compare(firstCircle.width, switcher.inactiveCircleSize);
         compare(firstCircle.height, switcher.inactiveCircleSize);
         compare(firstCircle.color, "#00000000");
-        compare(firstCircle.border.width, 1);
+        compare(firstCircle.border.width, 0);
         compare(firstCircle.border.color, switcher.emptyRingColor);
-        compare(currentCircle.width, switcher.activeCircleSize);
+        compare(currentCircle.width, switcher.workspaceHitCellWidth);
         compare(currentCircle.height, switcher.activeCircleSize);
         compare(currentCircle.color, switcher.activeFillColor);
-        compare(currentCircle.border.width, 1);
+        compare(currentCircle.border.width, 0);
         compare(currentCircle.border.color, switcher.activeEdgeColor);
         compare(urgentCircle.width, switcher.inactiveCircleSize);
         compare(urgentCircle.color, "#00000000");
@@ -704,7 +704,7 @@ TestCase {
         compare(urgentCircle.border.color, switcher.urgentColor);
         compare(occupiedCircle.width, switcher.inactiveCircleSize);
         compare(occupiedCircle.color, "#00000000");
-        compare(occupiedCircle.border.width, 1.5);
+        compare(occupiedCircle.border.width, 0);
         compare(occupiedCircle.border.color, switcher.occupiedRingColor);
         compare(firstIdentifier.text, "1");
         compare(currentIdentifier.text, "2");
@@ -734,7 +734,7 @@ TestCase {
         compare(currentIndicator.applicationOverflow, 0);
         compare(currentIndicator.width, switcher.workspaceHitCellWidth);
         compare(firstIndicator.width, switcher.workspaceHitCellWidth);
-        compare(currentCircle.width, switcher.activeCircleSize);
+        compare(currentCircle.width, switcher.workspaceHitCellWidth);
 
         const firstIndicatorBefore = firstIndicator;
         const currentIndicatorBefore = currentIndicator;
@@ -747,7 +747,7 @@ TestCase {
         compare(namedIdentifier.visible, false);
         compare(currentIndicator.nameLabel, "");
         compare(firstCircle.width, switcher.inactiveCircleSize);
-        compare(currentCircle.width, switcher.activeCircleSize);
+        compare(currentCircle.width, switcher.workspaceHitCellWidth);
         compare(firstCircle.color, "#00000000");
         compare(currentCircle.color, switcher.activeFillColor);
         compare(firstCircle.x, firstCircleX);
@@ -893,7 +893,7 @@ TestCase {
             verify(current.width >= 32);
             compare(firstCircle.width, 18);
             compare(firstCircle.height, 18);
-            compare(currentCircle.width, 24);
+            compare(currentCircle.width, 32);
             compare(currentCircle.height, 24);
             verify(currentApplication.width >= 24);
             verify(currentApplication.height >= 24);

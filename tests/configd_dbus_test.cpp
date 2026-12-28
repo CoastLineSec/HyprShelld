@@ -531,7 +531,7 @@ private slots:
     QVERIFY2(!reset.isError(), qPrintable(reset.error().message()));
     QCOMPARE(reset.value(), 2ULL);
     QCOMPARE(restarted.wallpaperJson(), initial);
-    QCOMPARE(restarted.barHeight(), 40U);
+    QCOMPARE(restarted.barHeight(), 46U);
     QCOMPARE(restarted.searchDefaultSurfaceMode(), QStringLiteral("full-launcher"));
     const auto names = bus_.interface()->registeredServiceNames();
     QVERIFY(names.isValid());
@@ -727,10 +727,10 @@ private slots:
 
     OrgHyprshelldConfig1Interface proxy(busName, objectPath, bus_);
     QVERIFY(proxy.isValid());
-    QCOMPARE(proxy.barHeight(), 40U);
+    QCOMPARE(proxy.barHeight(), 46U);
     QCOMPARE(proxy.shellBorderEnabled(), true);
     QCOMPARE(proxy.shellBorderWidth(), 1U);
-    QCOMPARE(proxy.shellBorderRadius(), 15U);
+    QCOMPARE(proxy.shellBorderRadius(), 19U);
     QCOMPARE(proxy.syncHyprlandWindowBorders(), true);
     QCOMPARE(proxy.shellInnerSpacing(), 8U);
     QCOMPARE(proxy.shellOuterSpacing(), 12U);
@@ -823,7 +823,7 @@ private slots:
     }
     QTest::qWait(50);
     QCOMPARE(signalCount_, 0);
-    QCOMPARE(proxy.barHeight(), 40U);
+    QCOMPARE(proxy.barHeight(), 46U);
     QCOMPARE(proxy.revision(), 0ULL);
     QCOMPARE(readFile(activeFile_), originalBytes);
 
@@ -849,8 +849,8 @@ private slots:
     QCOMPARE(persisted.value(QStringLiteral("standaloneDockOutput")), QJsonValue(QString()));
     QCOMPARE(persisted.value(QStringLiteral("standaloneDockEdge")).toString(), QStringLiteral("bottom"));
     QCOMPARE(persisted.value(QStringLiteral("connectedFrameOutput")), QJsonValue(QString()));
-    QCOMPARE(persisted.value(QStringLiteral("dockItemSpacing")), QJsonValue(8));
-    QCOMPARE(persisted.value(QStringLiteral("dockIconSize")), QJsonValue(42));
+    QCOMPARE(persisted.value(QStringLiteral("dockItemSpacing")), QJsonValue(13));
+    QCOMPARE(persisted.value(QStringLiteral("dockIconSize")), QJsonValue(48));
     QCOMPARE(persisted.value(QStringLiteral("dockPinnedDesktopIds")), QJsonValue(QJsonArray{}));
     QCOMPARE(persisted.value(QStringLiteral("standaloneBarOutput")), QJsonValue(QString()));
     QCOMPARE(persisted.value(QStringLiteral("dockEnabled")), QJsonValue(false));
@@ -858,8 +858,8 @@ private slots:
     QCOMPARE(persisted.value(QStringLiteral("batteryWarningsEnabled")), QJsonValue(true));
     QCOMPARE(persisted.value(QStringLiteral("hideLockScreenNotifications")), QJsonValue(true));
     QCOMPARE(persisted.value(QStringLiteral("connectedFrameEnabled")), QJsonValue(false));
-    QCOMPARE(persisted.value(QStringLiteral("frameRailThickness")), QJsonValue(16));
-    QCOMPARE(persisted.value(QStringLiteral("frameInnerRadius")), QJsonValue(23));
+    QCOMPARE(persisted.value(QStringLiteral("frameRailThickness")), QJsonValue(8));
+    QCOMPARE(persisted.value(QStringLiteral("frameInnerRadius")), QJsonValue(19));
     QCOMPARE(persisted.value(QStringLiteral("formatVersion")).toInteger(), expectedSnapshotVersion);
     QCOMPARE(persisted.value(QStringLiteral("barHeight")).toInteger(), 60);
     QCOMPARE(persisted.value(QStringLiteral("shellBorderEnabled")).toBool(),
@@ -867,7 +867,7 @@ private slots:
     QCOMPARE(persisted.value(QStringLiteral("shellBorderWidth")).toInteger(),
              1);
     QCOMPARE(persisted.value(QStringLiteral("shellBorderRadius")).toInteger(),
-             15);
+             19);
     QCOMPARE(
         persisted.value(QStringLiteral("syncHyprlandWindowBorders")).toBool(),
         true);
@@ -921,7 +921,7 @@ private slots:
     QVERIFY2(!reset.isError(), qPrintable(reset.error().message()));
     QCOMPARE(reset.value(), 2ULL);
     QTRY_COMPARE_WITH_TIMEOUT(signalCount_, 2, 1000);
-    QCOMPARE(proxy.barHeight(), 40U);
+    QCOMPARE(proxy.barHeight(), 46U);
     QCOMPARE(proxy.revision(), 2ULL);
 
     const auto resetBytes = readFile(activeFile_);
@@ -1031,7 +1031,7 @@ private slots:
     QTRY_COMPARE_WITH_TIMEOUT(signalCount_, 2, 1000);
     QCOMPARE(proxy.shellBorderEnabled(), true);
     QCOMPARE(proxy.shellBorderWidth(), 1U);
-    QCOMPARE(proxy.shellBorderRadius(), 15U);
+    QCOMPARE(proxy.shellBorderRadius(), 19U);
     QCOMPARE(proxy.syncHyprlandWindowBorders(), true);
     QCOMPARE(proxy.revision(), 2ULL);
 
@@ -1829,10 +1829,10 @@ private slots:
              QStringLiteral("org.hyprshelld.Config1.Error.PersistenceFailed"));
     QTest::qWait(50);
     QCOMPARE(signalCount_, 0);
-    QCOMPARE(proxy.barHeight(), 40U);
+    QCOMPARE(proxy.barHeight(), 46U);
     QCOMPARE(proxy.shellBorderEnabled(), true);
     QCOMPARE(proxy.shellBorderWidth(), 1U);
-    QCOMPARE(proxy.shellBorderRadius(), 15U);
+    QCOMPARE(proxy.shellBorderRadius(), 19U);
     QCOMPARE(proxy.syncHyprlandWindowBorders(), true);
     QCOMPARE(proxy.shellInnerSpacing(), 8U);
     QCOMPARE(proxy.shellOuterSpacing(), 12U);
@@ -2737,7 +2737,7 @@ private slots:
 
     OrgHyprshelldConfig1Interface defaulted(busName, objectPath, bus_);
     QCOMPARE(defaulted.recoveryState(), QStringLiteral("defaulted"));
-    QCOMPARE(defaulted.barHeight(), 40U);
+    QCOMPARE(defaulted.barHeight(), 46U);
     QCOMPARE(defaulted.revision(), 0ULL);
   }
 
