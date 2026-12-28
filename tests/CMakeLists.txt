@@ -4802,6 +4802,8 @@ set_tests_properties(weather-launch PROPERTIES TIMEOUT 55)
 add_test(NAME weather-qml-lint COMMAND "$<TARGET_FILE:Qt6::qmllint>" -W 0 --bare
     -I "${QT_QML_OUTPUT_DIRECTORY}" -I "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_QML}"
     "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Weather/Conditions.qml"
+    "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Weather/WeatherSky.qml"
+    "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Weather/WeatherWeek.qml"
     "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Weather/Forecast.qml"
     "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Weather/ForecastGraph.qml"
     "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/Weather/HourlyStrip.qml"

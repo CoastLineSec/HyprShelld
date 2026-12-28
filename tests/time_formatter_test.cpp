@@ -216,6 +216,28 @@ private slots:
         QCOMPARE(QLocale(), before);
     }
 
+    void zoneNamesFollowLocaleAndInstant()
+    {
+        TimeFormatter formatter;
+        const QString id = QStringLiteral("America/Los_Angeles");
+        const QTimeZone zone(id.toUtf8());
+        QVERIFY(zone.isValid());
+        for (const QString &language : {QStringLiteral("en_US"), QStringLiteral("fr_FR")}) {
+            formatter.setLocaleName(language);
+            const QLocale locale(language);
+            QCOMPARE(formatter.formatTimeZone(id),
+                     zone.displayName(QTimeZone::GenericTime, QTimeZone::LongName, locale));
+            for (const int month : {1, 7}) {
+                const QDateTime instant(QDate(2026, month, 1), QTime(12, 0), QTimeZone::UTC);
+                const auto expected = zone.displayName(instant, QTimeZone::LongName, locale);
+                QVERIFY(!expected.isEmpty());
+                QCOMPARE(formatter.formatTimeZone(id, instant), expected);
+            }
+        }
+        QVERIFY(formatter.formatTimeZone(QStringLiteral("Unknown/Place")).isEmpty());
+        QVERIFY(formatter.formatTimeZone(QString()).isEmpty());
+    }
+
     void localeChoicesUseTheValidatedCatalog()
     {
         TimeFormatter formatter;

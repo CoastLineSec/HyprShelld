@@ -134,7 +134,7 @@ ColumnLayout {
                     Rectangle {
                         width: Number.isFinite(slot.modelData.mm) ? parent.width * slot.modelData.mm / outlook.peak : 0
                         height: parent.height
-                        color: ShellTheme.accentText
+                        color: ShellTheme.appAccent("Weather")
                         radius: height / 2
                     }
                 }

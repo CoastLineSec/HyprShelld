@@ -19,8 +19,9 @@ ApplicationWindow {
     function requestClose(): bool { return true; }
 
     title: qsTr("Weather")
-    width: 920
-    height: Math.max(minimumHeight, Math.min(800, Screen.desktopAvailableHeight - 80))
+    flags: Qt.Window | Qt.FramelessWindowHint
+    width: Math.max(minimumWidth, Math.min(944, Screen.desktopAvailableWidth - 80))
+    height: Math.max(minimumHeight, Math.min(622, Screen.desktopAvailableHeight - 80))
     minimumWidth: 380
     minimumHeight: 390
     visible: true

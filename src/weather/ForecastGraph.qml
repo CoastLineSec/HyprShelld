@@ -39,7 +39,7 @@ ShellSectionBackground {
     readonly property real low: bars || !values.length ? 0 : Math.min(...values)
     readonly property real high: values.length ? Math.max(...values) : 0
     readonly property bool rtl: LayoutMirroring.enabled
-    readonly property color ink: ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.accentText
+    readonly property color ink: ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.appAccent("Weather")
     readonly property string interval: sample.interval === 1 ? qsTr("1 hour")
         : sample.interval > 1 ? qsTr("%1 hours").arg(sample.interval) : ""
     readonly property string caption: {

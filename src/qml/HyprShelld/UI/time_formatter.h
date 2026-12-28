@@ -48,6 +48,7 @@ public:
                                    const QString &customFormat = {}) const;
     Q_INVOKABLE QString stackedDate(const QDateTime &value) const;
     Q_INVOKABLE QString formatMinutes(int minuteOfDay) const;
+    Q_INVOKABLE QString formatTimeZone(const QString &id, const QDateTime &instant = {}) const;
     Q_INVOKABLE QString formatDateTime(const QDateTime &value,
                                       bool showSeconds = true,
                                       bool includeZone = false) const;

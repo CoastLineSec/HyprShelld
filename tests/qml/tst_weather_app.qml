@@ -122,26 +122,176 @@ TestCase {
 
     function test_liveAndSelectedHour() {
         const win = open({height: 800});
+        const sky = item(win, "Sky");
+        compare(sky.condition, "partly-cloudy");
+        compare(sky.phase, "day");
         compare(item(win, "Temperature").text, WeatherFormat.temperature(29, "metric", true));
         compare(item(win, "Hours").count, 23);
         compare(item(win, "Precipitation").value, WeatherFormat.percent(0));
         mouseClick(item(win, "Hour3"));
         compare(win.app.selected, 3);
+        compare(sky.condition, "rain");
         compare(item(win, "Condition").text, "Showers");
         compare(item(win, "Precipitation").value, WeatherFormat.percent(76));
         keyClick(Qt.Key_Right);
         compare(win.app.selected, 4);
         keyClick(Qt.Key_End);
         compare(win.app.selected, 22);
+        compare(sky.condition, "partly-cloudy");
+        compare(sky.sunrise, -1);
         verify(item(win, "Range").text.includes(WeatherFormat.temperature(24, "metric")));
         keyClick(Qt.Key_Escape);
         compare(win.app.requestedHour, 0);
         win.app.requestedHour = win.service.state.hourly[3].time;
         tryCompare(win.app, "selected", 3);
+        waitForRendering(win.app);
         mouseClick(item(win, "Now"));
         compare(win.app.selected, -1);
+        compare(sky.condition, "partly-cloudy");
         mouseClick(item(win, "Source"));
         compare(win.service.credits, 1);
+    }
+
+    function test_stableForecastTargets() {
+        const win = open({width: 944, height: 622});
+        const now = item(win, "Now");
+        const sky = item(win, "Sky");
+        const hour = item(win, "Hour3");
+        const day = item(win, "WeekDay0");
+        function positions() {
+            return [sky.mapToItem(win.app, 0, sky.height).y,
+                hour.mapToItem(win.app, 0, 0).y, day.mapToItem(win.app, 0, 0).y];
+        }
+        verify(!now.enabled);
+        const current = positions();
+        mouseClick(hour);
+        waitForRendering(win.app);
+        verify(now.enabled);
+        compare(positions(), current);
+        const zone = ShellTime.formatter.formatTimeZone(city.zone, new Date(win.app.reading.time * 1000));
+        verify(zone.length > 0);
+        const caption = item(win, "SelectedTime").text;
+        verify(caption.includes(zone));
+        verify(!caption.includes(city.zone));
+        mouseClick(now);
+        waitForRendering(win.app);
+        verify(!now.enabled);
+        compare(positions(), current);
+    }
+
+    function test_contrastForecastInsets() {
+        ControlMetrics.active = true;
+        ControlMetrics.contrastPreference = Qt.HighContrast;
+        try {
+            const win = open({width: 944, height: 622});
+            const state = forecast();
+            state.place = Object.assign({}, city, {name: "Orlando, Orange County, Florida, United States"});
+            state.units = "imperial";
+            state.daily[0].low = -32;
+            state.daily[0].high = 42;
+            win.font.pixelSize = 19;
+            win.service.state = state;
+            const day = item(win, "WeekDay0");
+            const name = item(win, "WeekName0");
+            const low = item(win, "WeekLow0");
+            const high = item(win, "WeekHigh0");
+            day.forceActiveFocus(Qt.TabFocusReason);
+            tryCompare(day, "visualFocus", true);
+            compare(low.text, WeatherFormat.temperature(-32, "imperial"));
+            compare(high.text, WeatherFormat.temperature(42, "imperial"));
+            for (const width of [944, 380]) {
+                win.width = width;
+                waitForRendering(win.app);
+                verify(name.mapToItem(day, 0, 0).x >= 10);
+                verify(day.width - high.mapToItem(day, high.width, 0).x >= 10);
+                for (const label of [name, low, high, item(win, "PlaceName")]) {
+                    verify(label.paintedWidth <= label.width + 1, label.text);
+                    verify(!label.truncated);
+                }
+                verify(name.font.pixelSize >= 19);
+            }
+        } finally {
+            ControlMetrics.contrastPreference = Qt.binding(() => ControlMetrics.systemContrast);
+        }
+    }
+
+    function test_skyTime_data() {
+        return [
+            {tag: "local sunrise", reading: {minutes: 377, isDay: true}, phase: "sunrise"},
+            {tag: "local sunset", reading: {timeLabel: "20:00", isDay: false}, phase: "sunset"},
+            {tag: "no provider flag", reading: {minutes: 45}, phase: "night"},
+            {tag: "provider day", reading: {isDay: true}, phase: "day"},
+            {tag: "provider night", reading: {isDay: false}, phase: "night"},
+            {tag: "no clock", reading: {timeLabel: "25:72"}, phase: "unknown"},
+            {tag: "polar night", reading: {minutes: 720}, polarNight: true, phase: "night"},
+            {tag: "polar day", reading: {minutes: 0}, polarDay: true, phase: "day"}
+        ];
+    }
+    function test_skyTime(data) {
+        const win = open();
+        const sky = item(win, "Sky");
+        const state = forecast();
+        state.current = Object.assign({date: state.daily[0].date, temp: 10, icon: "rain"}, data.reading);
+        state.daily[0].polarDay = !!data.polarDay;
+        state.daily[0].polarNight = !!data.polarNight;
+        state.offline = true;
+        state.stale = true;
+        win.service.state = state;
+        tryCompare(sky, "phase", data.phase);
+        compare(sky.neutral, data.phase === "unknown");
+        verify(sky.rain);
+        verify(item(win, "Notice").text.includes("Offline"));
+        compare(win.service.requests.length, 0);
+        compare(win.service.refreshes, 0);
+    }
+
+    function test_skyFollowsForecastIndependentlyOfTheme() {
+        const win = open();
+        const sky = item(win, "Sky");
+        const state = forecast();
+        ControlMetrics.active = true;
+        try {
+            for (const mode of ["light", "dark"]) {
+                ShellTheme.previewMode = mode;
+                ControlMetrics.contrastPreference = 0;
+                for (const [icon, property] of [["clear", "fair"], ["partly-cloudy", "fair"],
+                     ["cloudy", "cloudy"], ["rain", "rain"], ["storm", "storm"],
+                     ["snow", "snow"], ["sleet", "snow"], ["fog", "fog"], ["mist", "fog"]]) {
+                    win.service.state = Object.assign({}, state, {current: {icon, temp: 0, isDay: false}});
+                    compare(sky.phase, "night");
+                    verify(sky[property], icon);
+                    verify(!sky.neutral);
+                }
+                ControlMetrics.contrastPreference = Qt.HighContrast;
+                compare(sky.color, ShellTheme.canvas);
+                compare(sky.ink, ShellTheme.onSurface);
+            }
+        } finally {
+            ShellTheme.previewMode = "";
+            ControlMetrics.contrastPreference = Qt.binding(() => ControlMetrics.systemContrast);
+        }
+    }
+
+    function test_menuOpensAlternateViews() {
+        const win = open({width: 380, height: 390});
+        mouseClick(item(win, "Menu"));
+        const menu = item(win, "Views");
+        tryCompare(menu, "opened", true);
+        compare(menu.count, 6);
+        mouseClick(menu.itemAt(5));
+        tryCompare(win.app, "page", 5);
+        verify(item(win, "Explore").visible);
+    }
+
+    function test_weekOpensDetailedForecast() {
+        const win = open({width: 944, height: 622});
+        mouseClick(item(win, "WeekDay1"));
+        tryCompare(win.app, "page", 1);
+        compare(win.app.reading.date, win.service.state.daily[1].date);
+        item(win, "Pages").select(0);
+        verify(item(win, "Now").visible);
+        mouseClick(item(win, "Now"));
+        compare(win.app.requestedHour, 0);
     }
 
     function test_exploreOnDemand() {
@@ -383,6 +533,58 @@ TestCase {
         compare(win.app.requestedHour, state.hourly[1].time);
     }
 
+    function test_missingForecastRecovery() {
+        const win = open();
+        const retry = item(win, "Retry");
+        const updated = item(win, "Updated");
+        const state = Object.assign({}, forecast(), {current: {}, hourly: [], daily: []});
+        win.service.state = state;
+        verify(item(win, "Notice").text.includes("No forecast available"));
+        compare(updated.text, "");
+        verify(!updated.visible);
+        verify(item(win, "Source").visible);
+        verify(retry.visible);
+        waitForRendering(win.app);
+        mouseClick(retry);
+        compare(win.service.refreshes, 1);
+        win.service.busy = true;
+        verify(!retry.visible);
+        win.service.busy = false;
+        for (const flag of ["paused", "offline"]) {
+            win.service.state = Object.assign({}, state, {[flag]: true});
+            verify(!retry.visible);
+        }
+        win.service.state = Object.assign({}, state, {current: {temp: 0}});
+        verify(!retry.visible);
+        verify(item(win, "Sky").neutral);
+        compare(item(win, "Temperature").text, WeatherFormat.temperature(0, "metric", true));
+        verify(updated.visible);
+        verify(updated.text.includes(WeatherFormat.hour({timeLabel: state.updatedLabel})));
+    }
+
+    function test_savedForecastNotice() {
+        const win = open();
+        const notice = item(win, "Notice");
+        const state = Object.assign({}, forecast(), {offline: true, stale: true});
+        win.service.state = state;
+        const time = WeatherFormat.hour({timeLabel: state.updatedLabel});
+        verify(notice.text.includes("Offline"));
+        compare(notice.text.split("Older forecast").length, 2);
+        compare(notice.text.split(time).length, 2);
+        verify(!item(win, "Updated").visible);
+        win.service.state = Object.assign({}, state, {offline: false, paused: true,
+            updatedDate: "2026-07-12", updatedTime: "13:59"});
+        verify(notice.text.includes("Updates paused"));
+        verify(notice.text.includes(WeatherFormat.date({date: "2026-07-12"})));
+        verify(notice.text.includes(WeatherFormat.hour({timeLabel: "13:59"})));
+        win.service.state = Object.assign({}, state, {updated: 0});
+        verify(!notice.text.includes(time));
+        verify(!notice.text.includes(WeatherFormat.unknown));
+        win.service.state = Object.assign({}, state, {stale: false, updatedLabel: ""});
+        verify(notice.text.includes("Saved forecast"));
+        verify(!notice.text.includes(time));
+    }
+
     function test_unavailableAndStale() {
         const win = open();
         mouseClick(item(win, "Refresh"));
@@ -394,6 +596,7 @@ TestCase {
         verify(item(win, "Notice").text.includes("Offline"));
         win.service.error = "<b>Connection failed</b>";
         win.service.state = Object.assign({}, win.service.state, {stale: true, current: {temp: 0}});
+        verify(item(win, "Sky").neutral);
         verify(item(win, "Notice").text.includes(win.service.error));
         compare(item(win, "Notice").textFormat, Text.PlainText);
         compare(item(win, "Humidity").value, WeatherFormat.unknown);

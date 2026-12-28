@@ -37,25 +37,51 @@ Item {
     readonly property var warnings: alerts.enabled ? alerts.items ?? [] : []
     readonly property bool hasForecast: Number.isFinite(reading.temp)
     readonly property string provider: WeatherFormat.source(snapshot.provider)
+    readonly property bool canRefresh: weather.available && snapshot.configured === true
+        && !weather.busy && !snapshot.paused && !switching
+    readonly property string zoneName: {
+        const revision = ShellTime.formatter.revision;
+        const id = snapshot.place?.zone ?? "";
+        const zone = Number.isFinite(reading.time)
+            ? ShellTime.formatter.formatTimeZone(id, new Date(reading.time * 1000))
+            : ShellTime.formatter.formatTimeZone(id);
+        return zone || reading.abbreviation || id.split("/").pop().replace(/_/g, " ");
+    }
+    // A provider timestamp alone does not mean that a usable reading survived.
+    readonly property string updateTime: {
+        if (!hasForecast || snapshot.updated === 0)
+            return "";
+        if (snapshot.updatedDate && snapshot.updatedTime)
+            return WeatherFormat.date({date: snapshot.updatedDate}) + "  "
+                + WeatherFormat.hour({timeLabel: snapshot.updatedTime});
+        const label = snapshot.updatedTime || snapshot.updatedLabel;
+        return label ? WeatherFormat.hour({timeLabel: label}) : "";
+    }
+    readonly property bool saved: hasForecast && (!weather.available || !!snapshot.paused
+        || !!snapshot.offline || !!snapshot.stale || !!snapshot.expired)
     readonly property string notice: {
         const messages = [];
         if (!weather.available)
-            messages.push(qsTr("Weather service unavailable."));
+            messages.push(qsTr("Weather service unavailable"));
         if (snapshot.offline)
-            messages.push(page < 2 && hasForecast ? qsTr("Offline. Showing a saved forecast.") : qsTr("Offline."));
+            messages.push(qsTr("Offline"));
         if (snapshot.paused)
-            messages.push(qsTr("Updates paused."));
-        if (page < 2 && snapshot.stale && hasForecast)
-            messages.push(qsTr("Showing an older forecast."));
+            messages.push(qsTr("Updates paused"));
+        if (page < 2 && saved) {
+            if (snapshot.expired || snapshot.stale)
+                messages.push(updateTime ? qsTr("Older forecast from %1").arg(updateTime) : qsTr("Older forecast"));
+            else
+                messages.push(updateTime ? qsTr("Saved forecast from %1").arg(updateTime) : qsTr("Saved forecast"));
+        } else if (page < 2 && !hasForecast && weather.available) {
+            messages.push(weather.busy ? qsTr("Getting the forecast…") : qsTr("No forecast available"));
+        }
         if (weather.error)
             messages.push(weather.error);
-        else if (page < 2 && !hasForecast && !snapshot.paused && weather.available)
-            messages.push(weather.busy ? qsTr("Getting the forecast…") : qsTr("No forecast available."));
-        return messages.join(" ");
+        return messages.join(qsTr("  ·  "));
     }
 
     function refresh() {
-        if (!weather.busy && !snapshot.paused)
+        if (canRefresh)
             weather.refresh();
     }
     onPageChanged: {
@@ -92,8 +118,56 @@ Item {
         }
     }
 
+    ShellAppHeader {
+        id: header
+        appId: "Weather"
+        width: parent.width
+        ShellAction {
+            objectName: "weatherRefresh"
+            glyph: "refresh-cw"
+            hint: view.weather.busy ? qsTr("Updating…") : qsTr("Refresh")
+            visible: !view.setup && !mapView.active
+            enabled: view.canRefresh
+            onClicked: view.refresh()
+        }
+        ShellAction {
+            objectName: "weatherSettings"
+            glyph: "search"
+            hint: qsTr("Search places and settings")
+            visible: !view.setup && !mapView.active
+            enabled: !view.switching
+            onClicked: view.settingsOpen = true
+        }
+        ShellAction {
+            id: menuButton
+            objectName: "weatherMenu"
+            glyph: "ellipsis"
+            hint: qsTr("Weather views")
+            visible: !view.setup && !mapView.active && view.snapshot.configured === true
+            onClicked: menu.open()
+            Menu {
+                id: menu
+                objectName: "weatherViews"
+                x: menuButton.width - width
+                y: menuButton.height + 4
+                width: 190
+                Repeater {
+                    model: pages.model
+                    delegate: MenuItem {
+                        required property int index
+                        required property string modelData
+                        text: modelData
+                        checked: index === view.page
+                        onTriggered: pages.select(index)
+                    }
+                }
+            }
+        }
+    }
+
     Loader {
         anchors.fill: parent
+        anchors.topMargin: header.height
         active: view.setup
         focus: active
         sourceComponent: WeatherPreferences {
@@ -110,6 +184,7 @@ Item {
         id: mapView
         anchors.fill: parent
         anchors.margins: view.width < 500 ? 12 : 20
+        anchors.topMargin: header.height + anchors.margins
         active: !view.setup && view.page === 3 && !!view.mapEngine && view.snapshot.configured === true
         focus: active
         sourceComponent: WeatherMap {
@@ -122,12 +197,16 @@ Item {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: view.width < 500 ? 12 : 20
+        anchors.margins: view.page === 0 ? 0 : view.width < 500 ? 12 : 20
+        anchors.topMargin: header.height + anchors.margins
         visible: !view.setup && !mapView.active
         spacing: 10
 
         RowLayout {
+            visible: view.page !== 0 || !view.hasForecast || view.places.length > 1
             Layout.fillWidth: true
+            Layout.leftMargin: view.page === 0 ? 16 : 0
+            Layout.rightMargin: Layout.leftMargin
             spacing: 6
             ColumnLayout {
                 Layout.fillWidth: true
@@ -169,7 +248,8 @@ Item {
                     }
                 }
                 Label {
-                    text: view.snapshot.place?.zone ?? ""
+                    text: view.zoneName
+                    Accessible.description: view.snapshot.place?.zone ?? ""
                     textFormat: Text.PlainText
                     color: ShellTheme.onSurfaceMuted
                     font.pixelSize: 12
@@ -178,23 +258,12 @@ Item {
                     elide: Text.ElideRight
                 }
             }
-            ShellToolButton {
-                objectName: "weatherRefresh"
-                text: view.weather.busy ? qsTr("Updating…") : qsTr("Refresh")
-                enabled: !view.weather.busy && !view.snapshot.paused
-                onClicked: view.refresh()
-            }
-            ShellToolButton {
-                objectName: "weatherSettings"
-                text: qsTr("Settings")
-                enabled: !view.switching
-                onClicked: view.settingsOpen = true
-            }
         }
 
         ShellChoice {
+            id: pages
             objectName: "weatherPages"
-            visible: view.snapshot.configured === true
+            visible: view.page !== 0 && view.snapshot.configured === true
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             model: [qsTr("Overview"), qsTr("Forecast"),
@@ -214,7 +283,10 @@ Item {
             Layout.fillHeight: true
             Layout.fillWidth: true
             Layout.minimumHeight: 0
-            stableGutter: true
+            stableGutter: view.page !== 0
+            HoverHandler { id: scrollHover }
+            ScrollBar.vertical.opacity: view.page !== 0 || scrollHover.hovered || scroll.activeFocus
+                || scroll.ScrollBar.vertical.active || ControlMetrics.highContrast ? 1 : 0
             clip: true
             revealFocus: true
             contentWidth: availableWidth
@@ -224,6 +296,8 @@ Item {
                 spacing: 12
                 Label {
                     objectName: "weatherNotice"
+                    Layout.leftMargin: view.page === 0 ? 16 : 0
+                    Layout.rightMargin: Layout.leftMargin
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     visible: text.length > 0
@@ -231,6 +305,13 @@ Item {
                     textFormat: Text.PlainText
                     color: view.weather.error ? ShellTheme.error : ShellTheme.onSurface
                     wrapMode: Text.Wrap
+                }
+                ShellButton {
+                    objectName: "weatherRetry"
+                    visible: view.page < 2 && !view.hasForecast && view.canRefresh && !view.snapshot.offline
+                    Layout.leftMargin: view.page === 0 ? 16 : 0
+                    text: qsTr("Try again")
+                    onClicked: view.refresh()
                 }
                 ShellItemDelegate {
                     id: banner
@@ -265,16 +346,19 @@ Item {
                     day: view.day
                     units: view.units
                     inspecting: !!view.picked
-                    onShowCurrent: view.requestedHour = 0
-                }
-                HourlyStrip {
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    visible: view.page === 0 && view.hours.length > 0
-                    rows: view.hours
-                    units: view.units
+                    zoneName: view.zoneName
+                    place: view.snapshot.place ?? ({})
+                    days: view.days
+                    hours: view.hours
                     selected: view.selected
+                    current: view.snapshot.current ?? ({})
+                    onShowCurrent: view.requestedHour = 0
                     onPicked: index => view.requestedHour = view.hours[index].time
+                    onChooseDay: date => {
+                        const first = view.periods.find(row => row.date === date);
+                        view.requestedHour = first?.time ?? 0;
+                        pages.select(1);
+                    }
                 }
                 Loader {
                     active: view.detailed
@@ -317,17 +401,18 @@ Item {
                 }
                 RowLayout {
                     Layout.fillWidth: true
+                    Layout.leftMargin: view.page === 0 ? 20 : 0
+                    Layout.rightMargin: Layout.leftMargin
                     visible: view.page < 2 && view.snapshot.configured === true
+                    Item { Layout.fillWidth: true; visible: !updated.visible }
                     Label {
+                        id: updated
                         objectName: "weatherUpdated"
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
-                        readonly property string stamp: view.snapshot.updatedDate && view.snapshot.updatedTime
-                            ? WeatherFormat.date({date: view.snapshot.updatedDate}) + "  "
-                                + WeatherFormat.hour({timeLabel: view.snapshot.updatedTime})
-                            : view.snapshot.updatedLabel || ""
-                        text: stamp
-                            ? qsTr("Forecast updated %1").arg(stamp)
+                        visible: text.length > 0
+                        text: !view.hasForecast || view.saved ? ""
+                            : view.updateTime ? qsTr("Forecast updated %1").arg(view.updateTime)
                             : qsTr("Model forecast")
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap

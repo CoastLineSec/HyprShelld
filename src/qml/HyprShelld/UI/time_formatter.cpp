@@ -4,6 +4,7 @@
 
 #include <QCoreApplication>
 #include <QEvent>
+#include <QTimeZone>
 #include <QVariantMap>
 
 #include <algorithm>
@@ -342,6 +343,15 @@ QString TimeFormatter::formatMinutes(int minuteOfDay) const
     if (minuteOfDay < 0 || minuteOfDay >= 24 * 60)
         return {};
     return timeText(QTime(minuteOfDay / 60, minuteOfDay % 60), false, showPeriod_);
+}
+
+QString TimeFormatter::formatTimeZone(const QString &id, const QDateTime &instant) const
+{
+    if (id.isEmpty() || id.size() > 128 || !QTimeZone::isTimeZoneIdAvailable(id.toUtf8()))
+        return {};
+    const QTimeZone zone(id.toUtf8());
+    return instant.isValid() ? zone.displayName(instant, QTimeZone::LongName, locale())
+                             : zone.displayName(QTimeZone::GenericTime, QTimeZone::LongName, locale());
 }
 
 QString TimeFormatter::formatDateTime(const QDateTime &value, bool showSeconds,

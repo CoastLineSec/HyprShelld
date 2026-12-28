@@ -3,7 +3,11 @@ target_compile_definitions(hyprshelld-weather PRIVATE WEATHER_LAUNCHER_PATH="${C
 qt_add_qml_module(hyprshelld-weather
     URI HyprShelld.Weather
     SOURCES maps.cpp maps.h
-    QML_FILES WeatherMap.qml MapLand.js Main.qml WeatherView.qml WeatherPreferences.qml HourlyStrip.qml Conditions.qml Forecast.qml ForecastGraph.qml WeatherAlerts.qml WeatherDetails.qml WeatherOutlook.qml WeatherExplore.qml)
+    QML_FILES WeatherMap.qml MapLand.js Main.qml WeatherView.qml WeatherPreferences.qml HourlyStrip.qml Conditions.qml WeatherSky.qml WeatherWeek.qml Forecast.qml ForecastGraph.qml WeatherAlerts.qml WeatherDetails.qml WeatherOutlook.qml WeatherExplore.qml
+    RESOURCES
+        sky/halo.png sky/stars.png sky/cumulus.png sky/sunlight.png sky/stratus.png
+        sky/ridge0.png sky/ridge1.png sky/ridge2.png sky/mist.png
+        sky/rain.png sky/snow.png sky/lightning.png)
 target_include_directories(hyprshelld-weather PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(hyprshelld-weather PRIVATE
     Qt6::Network Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2
