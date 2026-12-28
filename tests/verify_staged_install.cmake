@@ -963,6 +963,23 @@ foreach(invalid_message IN ITEMS "https://example.org/untrusted.eml" "file://hos
     endif()
 endforeach()
 
+foreach(name IN ITEMS Files Email Contacts Calendard Notepadd Weather Clock Calculator Settings)
+    set(id "io.github.CoastLineSec.HyprShelld.${name}")
+    file(STRINGS "${data_root}/applications/${id}.desktop" icon_line REGEX "^Icon=")
+    if(NOT icon_line STREQUAL "Icon=${id}")
+        message(FATAL_ERROR "Wrong desktop icon for ${id}")
+    endif()
+    set(art "${name}")
+    if(name STREQUAL "Email" OR name STREQUAL "Contacts")
+        string(APPEND art "d")
+    endif()
+    file(SHA256 "${PROJECT_SOURCE_DIRECTORY}/data/branding/icons/light/${art}-light.png" source_digest)
+    file(SHA256 "${data_root}/icons/hicolor/256x256/apps/${id}.png" installed_digest)
+    if(NOT source_digest STREQUAL installed_digest)
+        message(FATAL_ERROR "Installed icon differs from ${art} artwork")
+    endif()
+endforeach()
+
 file(READ "${settings_desktop_file}" settings_desktop_contents)
 set(settings_desktop_contents "\n${settings_desktop_contents}")
 
@@ -972,7 +989,7 @@ foreach(required_line IN ITEMS
     "Name=HyprShelld Settings"
     "Exec=hyprshelld-settings"
     "TryExec=hyprshelld-settings"
-    "Icon=preferences-system"
+    "Icon=${SETTINGS_DESKTOP_ID}"
     "Terminal=false"
     "Categories=Settings;DesktopSettings;Qt;"
     "StartupNotify=true"

@@ -458,3 +458,16 @@ install(
     FILES "${PROJECT_SOURCE_DIR}/interfaces/hyprland/057/config.schema.json"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/schemas/hyprland/057"
 )
+
+# Desktop launchers outside the shell expect a single hicolor fallback.
+foreach(app IN ITEMS Files Emaild Contactsd Calendard Notepadd Weather Clock Calculator Settings)
+    set(desktop_name "${app}")
+    if(app STREQUAL "Contactsd" OR app STREQUAL "Emaild")
+        string(REGEX REPLACE "d$" "" desktop_name "${app}")
+    endif()
+    install(FILES "branding/icons/light/${app}-light.png"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps"
+        RENAME "io.github.CoastLineSec.HyprShelld.${desktop_name}.png")
+endforeach()
+install(FILES branding/Lucide-LICENSE.txt branding/Lucide-static-LICENSE.txt
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/hyprshelld")
