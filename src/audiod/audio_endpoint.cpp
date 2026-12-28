@@ -546,7 +546,7 @@ void AudioEndpoint::applyNext()
                 complete(false);
                 continue;
             }
-            if (selectionAcknowledged_) {
+            if (request.acknowledged) {
                 if (current_.token != request.token)
                     return;
                 // Another mixer can change mute independently during routing.
@@ -572,6 +572,11 @@ void AudioEndpoint::applyNext()
         }
         if (request.token != current_.token) {
             complete(false);
+            continue;
+        }
+        if (request.acknowledged) {
+            // finishScan has published the post-write state for this device.
+            complete(true);
             continue;
         }
 
@@ -625,12 +630,12 @@ void AudioEndpoint::writeFinished(pa_context *context, int success, void *data)
     if (context != self.context_)
         return;
     self.deadline_.stop();
-    // PipeWire-Pulse can acknowledge selection before its policy manager
-    // changes the route. Keep later writes queued until a scan confirms it.
-    if (success && self.pending_.head().change == Change::Select)
-        self.selectionAcknowledged_ = true;
+    // A caller may read GetState as soon as its write returns. Wait for
+    // the next stable scan before replying, without replaying the write.
+    if (success)
+        self.pending_.head().acknowledged = true;
     else
-        self.complete(success != 0);
+        self.complete(false);
     self.refresh();
 }
 
@@ -638,7 +643,6 @@ void AudioEndpoint::complete(bool success)
 {
     selectionDeadline_.stop();
     protectionRequested_ = false;
-    selectionAcknowledged_ = false;
     const auto request = pending_.dequeue().message;
     bus_.send(success ? request.createReply()
                       : request.createErrorReply(QDBusError::Failed, QStringLiteral("Audio device is unavailable.")));

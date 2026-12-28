@@ -82,6 +82,7 @@ private:
         Change change;
         int value;
         bool preserveMute;
+        bool acknowledged = false;
     };
 
     void connectBackend();
@@ -132,7 +133,6 @@ private:
     unsigned routeRecoveryAttempts_ = 0;
     bool dirty_ = false;
     bool protectionRequested_ = false;
-    bool selectionAcknowledged_ = false;
 };
 
 } // namespace HyprShelld
