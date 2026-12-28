@@ -149,7 +149,7 @@ TestCase {
         slider.forceActiveFocus(Qt.TabFocusReason);
         keyClick(Qt.Key_Right);
         compare(slider.value, 55);
-        const widths = [20, ControlMetrics.highContrast ? 25 : 30, 20, 14];
+        const widths = [15, ControlMetrics.highContrast ? 25 : 30, 20, 14];
         for (const style of ["simple", "fluid", "structured", "precise"]) {
             preferences.controlStyle = style;
             compare(slider.handle.width, widths.shift());

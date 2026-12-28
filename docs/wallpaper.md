@@ -13,6 +13,12 @@ Open **Settings → Appearance → Wallpaper**. Management starts off. Preview a
 
 Keep the originals in place. The shell reads them from their saved paths.
 
+Desktop previews in Settings show the assignment for the display containing
+Settings. A valid draft appears there before you save it. Discarding it brings
+back the saved assignment. When management is off or the image is unavailable,
+the preview uses the theme background. For folder rotation, the preview uses
+the current image reported by the running shell for that folder.
+
 ## Switch images with light and dark appearance
 
 Choose **Follow appearance**, pick a light and a dark image, select a shared fit and save. Try the [Quiet Peaks pair](desktop/wallpaper-displays.md#use-the-built-in-quiet-peaks-pair) to start.

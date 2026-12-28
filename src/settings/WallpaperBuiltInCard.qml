@@ -55,6 +55,10 @@ Frame {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 165
                         imageSource: root.editor.previewSource(variant.path)
+                        imageSize: root.editor.previewSize(variant.path)
+                        fit: root.editor.selectedAssignment.fit
+                        displayWidth: root.editor.selectedDisplay.width
+                        displayHeight: root.editor.selectedDisplay.height
                         displayName: variant.modelData === "light" ? qsTr("Quiet Peaks day") : qsTr("Quiet Peaks night")
                         checking: root.editor.validationPurpose === "preview" && !variant.record && variant.path.length > 0
                     }

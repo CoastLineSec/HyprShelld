@@ -77,6 +77,7 @@ WallpaperMediaProbe::WallpaperMediaProbe(QObject *parent, const QString &helperE
                 return;
             }
             previewPath_ = path_;
+            previewSize_ = QSize(width, height);
             preview_ = QUrl(QStringLiteral("data:image/png;base64,") + QString::fromLatin1(encoded));
         }
         finish(valid, readable ? object.value("message").toString() : QStringLiteral("Image validation failed."));
@@ -92,7 +93,7 @@ uint WallpaperMediaProbe::validateLibraryEntry(const QString &path, const QStrin
 }
 uint WallpaperMediaProbe::startValidation(const QString &path, const QStringList &arguments) {
     cancel();
-    previewPath_.clear(); preview_ = QUrl{};
+    discardPreview();
     if (++token_ == 0) ++token_;
     path_ = path;
     pending_ = true;
@@ -111,7 +112,7 @@ uint WallpaperMediaProbe::startValidation(const QString &path, const QStringList
 QUrl WallpaperMediaProbe::previewUrl(const QString &path) const {
     return path == previewPath_ ? preview_ : QUrl{};
 }
-void WallpaperMediaProbe::discardPreview() { previewPath_.clear(); preview_ = QUrl{}; }
+void WallpaperMediaProbe::discardPreview() { previewPath_.clear(); preview_ = QUrl{}; previewSize_ = {}; }
 void WallpaperMediaProbe::cancel() {
     pending_ = false;
     timer_.stop();

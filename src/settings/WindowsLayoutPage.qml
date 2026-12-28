@@ -7,6 +7,7 @@ import HyprShelld.UI
 
 Page {
     id: root
+    property var desktop: null
 
     property bool serviceAvailable: false
     property bool writable: false
@@ -1666,13 +1667,17 @@ Page {
                     }
 
                     AppearancePreview {
+                        desktop: root.desktop
                         objectName: "windowsLayoutPreview"
                         Layout.fillWidth: true
                         compact: root.compactPreview
-                        borderSize: 1
-                        rounding: 10
-                        blurEnabled: true
-                        shadowEnabled: true
+                        borderSize: desktop?.borderWidth ?? 1
+                        rounding: desktop?.radius ?? 10
+                        blurEnabled: desktop?.blur ?? true
+                        shadowEnabled: desktop?.shadow ?? true
+                        shadowRange: desktop?.shadowRange ?? 4
+                        activeOpacity: desktop?.opacityActive ?? 1
+                        inactiveOpacity: desktop?.opacityInactive ?? 1
                         animationsEnabled: root.previewAnimationsEnabled
                         layoutMode: String(
                             root.draftValue(root.layoutId) || "dwindle"
@@ -1690,8 +1695,8 @@ Page {
                         objectName: "windowsLayoutPreviewDisclaimer"
                         Layout.fillWidth: true
                         text: root.compactPreview
-                            ? qsTr("Illustrative only. Engine details, spacing, fullscreen, focus, grouping, group bars, and swallowing are not simulated.")
-                            : qsTr("Illustrative layout-family preview. Engine details, spacing, fullscreen, focus, grouping, group-bar appearance or interaction, and swallowing are saved to Hyprland but are not simulated here.")
+                            ? qsTr("Illustrative only. Engine details, fullscreen, focus, grouping, group bars and swallowing are not simulated.")
+                            : qsTr("Illustrative layout-family preview. Gaps are scaled to fit. Engine details, fullscreen, focus, grouping, group bars and swallowing are not simulated.")
                         color: root.palette.placeholderText
                         font.pixelSize: 11
                         wrapMode: Text.Wrap

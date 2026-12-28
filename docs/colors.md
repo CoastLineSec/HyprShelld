@@ -16,6 +16,8 @@ Under **Generate colors from**, choose one of the following.
 
 ## Preview, override and save
 
+**Preview only until saved** appears on each palette with pending changes. Changing the source affects both palettes. Editing only the light primary leaves the dark palette unchanged. **Save colors** keeps the changes and **Discard changes** restores the saved values.
+
 Under **Color roles**, pick a palette and click a swatch. Try **Background text** for window text or **Surface text** for labels on cards. Choose **Use color**, review the contrast warning if one appears and choose **Save colors**.
 
 <a id="palette-data"></a>

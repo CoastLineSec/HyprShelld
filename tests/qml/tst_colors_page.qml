@@ -35,7 +35,7 @@ TestCase {
                 property string lastErrorOperation: ""
                 property var recentColors: []
                 property var wallpaperSettings: ({default: {path: "/missing/a.png"}, outputs: {}})
-                property var colorsSettings: ({source: "preset", preset: "hsd", custom: {light: "#394fb3", dark: "#91a4ff"}, wallpaper: {source: "default", connector: "", lightPath: "", darkPath: ""}, overrides: {light: {}, dark: {}}})
+                property var colorsSettings: ({source: "preset", preset: "hsd", custom: {light: "#007d84", dark: "#40e1d1"}, wallpaper: {source: "default", connector: "", lightPath: "", darkPath: ""}, overrides: {light: {}, dark: {}}})
                 property int saves: 0
                 property int resets: 0
                 property int recentWrites: 0
@@ -153,6 +153,59 @@ TestCase {
         compare(host.page.draftDirty, false);
         compare(host.config.requestedRevision, "9");
     }
+    function checkCaptions(host, lightPending, darkPending) {
+        for (const [mode, pending] of [["light", lightPending], ["dark", darkPending]]) {
+            const caption = findControl(host, "colorsPreviewCaption-" + mode);
+            verify(caption !== null);
+            compare(caption.text, pending ? "Preview only until saved" : "", mode);
+            compare(caption.Accessible.ignored, !pending);
+            if (pending)
+                verify(caption.visible);
+        }
+    }
+    function test_paletteCaptionsFollowConfirmedColors() {
+        const host = createHost();
+        const page = host.page;
+        const lightCard = findControl(host, "colorsPreviewCard-light");
+        const darkCard = findControl(host, "colorsPreviewCard-dark");
+        host.width = 656;
+        checkCaptions(host, false, false);
+        const custom = page.copy(page.draft);
+        custom.source = "custom";
+        custom.custom.light = "#1457bb";
+        page.edit(custom);
+        compare(host.config.revisionToken, "9");
+        checkCaptions(host, true, true);
+        compare(host.config.saves, 0);
+        page.save();
+        tryCompare(page, "saving", false);
+        checkCaptions(host, false, false);
+        verify(page.saveNotice.length > 0);
+        compare(host.config.colorsSettings.custom.light, "#1457bb");
+        compare(host.config.revisionToken, "10");
+
+        const updated = page.copy(page.draft);
+        updated.custom.light = "#932354";
+        page.edit(updated);
+        compare(page.saveNotice, "");
+        checkCaptions(host, true, false);
+        tryVerify(() => lightCard.width > 0 && darkCard.x > lightCard.x);
+        verify(Math.abs(lightCard.width - darkCard.width) <= 1);
+        compare(lightCard.y, darkCard.y);
+        compare(lightCard.height, darkCard.height);
+        page.discard();
+        checkCaptions(host, false, false);
+        compare(page.draft.custom.light, "#1457bb");
+        compare(host.config.saves, 1);
+        compare(host.config.revisionToken, "10");
+
+        const override = page.copy(page.draft);
+        override.overrides.dark.companion = {rgb: "#abcdef", opacity: 1};
+        page.edit(override);
+        checkCaptions(host, false, true);
+        page.clearOverride("companion");
+        checkCaptions(host, false, false);
+    }
     function test_recentsAndUnrelatedRevisionRebaseOnlyUnchangedColors() {
         const host = createHost();
         host.page.selectPreset("purple");
@@ -187,6 +240,11 @@ TestCase {
         host.runtime.available = false;
         host.page.save();
         tryCompare(host.page, "saving", false);
+        checkCaptions(host, false, false);
+        host.page.choosePath("dark", "/missing/other.jpg");
+        checkCaptions(host, false, true);
+        host.page.discard();
+        checkCaptions(host, false, false);
         compare(host.config.colorsSettings.wallpaper.darkPath, "/missing/night.jpg");
         compare(host.config.colorsSettings.preset, "pink");
         host.page.selectSource("custom");
@@ -201,6 +259,8 @@ TestCase {
         compare(host.page.draft.preset, "purple");
         compare(host.page.draftDirty, true);
         verify(host.page.localError.length > 0);
+        compare(host.page.saveNotice, "");
+        checkCaptions(host, true, true);
         host.config.available = false;
         compare(host.page.saveEnabled, false);
         compare(host.page.draft.preset, "purple");
@@ -309,6 +369,7 @@ TestCase {
         picker.applySample("#80112233");
         picker.accept();
         compare(host.page.draftDirty, true);
+        checkCaptions(host, false, true);
         compare(host.page.draft.overrides.dark.outline.rgb, "#112233");
         verify(Math.abs(host.page.draft.overrides.dark.outline.opacity - 128 / 255) < 0.001);
         compare(host.config.recentWrites, 1);

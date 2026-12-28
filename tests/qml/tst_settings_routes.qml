@@ -198,6 +198,65 @@ TestCase {
         verifyRoute(application, data);
     }
 
+    function test_desktopShortcutsReturnToTheirOriginalPane() {
+        const app = createTemporaryObject(mainComponent, this, { visible: true, width: 1032, height: 736 });
+        verify(app);
+        app.requestActivate();
+        tryCompare(app, "active", true);
+        const status = findChild(app, "shellHealthWarning");
+        status.fallbackAvailable = false;
+        status.coordinatorFailedUnits = [];
+        status.coordinatorAvailable = true;
+        status.coordinatorHealthy = true;
+        compare(status.warningVisible, false);
+        const quick = findChild(app, "quickServiceStatus");
+        const advanced = findChild(app, "desktopStatusButton");
+        compare(quick.text, "Desktop ready");
+        compare(advanced.text, quick.text);
+        compare(advanced.statusColor, quick.statusColor);
+        for (const route of [["quickSecondary", "colors"], ["quickAdvanced", "appearance"], ["quickFrame", "frame"]]) {
+            const placement = route[1] === "frame";
+            app.placement = placement;
+            const button = findChild(app, route[0]);
+            verify(button.visible);
+            button.click();
+            tryCompare(app, "currentPage", route[1]);
+            compare(app.landing, false);
+            tryCompare(findChild(app, "settingsSidebar"), "width", app.sidebarWidth);
+            if (route[1] === "appearance") {
+                status.coordinatorAvailable = false;
+                tryCompare(status, "warningVisible", true);
+                tryCompare(quick, "text", "Status unavailable");
+                compare(advanced.text, quick.text);
+                compare(advanced.statusColor, quick.statusColor);
+                const notice = findChild(app, "appearancePreviewFallback");
+                tryCompare(notice, "visible", true);
+                verify(findChild(app, "appearanceStickyPreview").height < 80);
+            }
+            if (route[1] === "colors")
+                findChild(app, "colorsBackButton").click();
+            else
+                keyClick(Qt.Key_Left, Qt.AltModifier);
+            tryCompare(app, "landing", true);
+            compare(app.placement, placement);
+        }
+
+        app.settingsSearch = {query: text => [
+            {title: "Frame", subtitle: "Bar & dock", destination: "frame", anchor: ""}
+        ]};
+        keyClick(Qt.Key_F, Qt.ControlModifier);
+        tryCompare(findChild(app, "settingsFinder"), "activeFocus", true);
+        keyClick(Qt.Key_F);
+        tryCompare(findChild(app, "settingsResults"), "count", 1);
+        keyClick(Qt.Key_Return);
+        tryCompare(app, "currentPage", "frame");
+        app.goBack();
+        compare(app.currentPage, "home");
+        verify(app.detailed);
+        app.goBack();
+        verify(app.landing && app.placement);
+    }
+
     function test_keyboardSearchAndFreshOptionFilters() {
         const application = createTemporaryObject(mainComponent, this, {
             visible: true,
@@ -288,6 +347,8 @@ TestCase {
         });
         verify(app);
         compare(app.currentPage, "home");
+        verify(app.landing);
+        findChild(app, "settingsCatalog").click();
         const preview = findChild(app, "homeDesktopPreview");
         tryVerify(() => preview.visible && preview.width > 0 && preview.height > 0);
         const menu = findChild(app, "settingsSidebar");
@@ -386,6 +447,9 @@ TestCase {
         const sidebar = application.sidebarNavigationFlickable;
         const item = findChild(application, "lockLoginNavigationItem");
         verify(item !== null);
+        verify(application.landing);
+        findChild(application, "settingsCatalog").click();
+        tryCompare(application, "landing", false);
         findChild(application, "navigationMenu").click();
         tryVerify(() => sidebar.height > 0 && sidebar.contentHeight > sidebar.height);
         tryCompare(findChild(application, "settingsSidebar"), "visible", true);

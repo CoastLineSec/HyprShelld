@@ -37,8 +37,10 @@ authentication messages and, in the login draft, session selection. Smaller
 outputs use a compact layout. Very small outputs can omit the decorative user
 icon and clock to retain room for authentication and controls. Increasing the
 shared border can also require compacting an older layout. Review the editor's
-placement warning after such a change. The preview shows the default wallpaper assignment
-and an approximation of native blur. Per-output images are selected at lock time.
+placement warning after such a change. The lock and login draft previews use
+the wallpaper for the display containing Settings, including valid wallpaper
+drafts. Blur is approximate and requires graphics support. The published login
+preview uses the separate public copy of your appearance.
 The screen uses a neutral user icon from the selected system theme.
 If that theme has no suitable user icon, a built-in neutral symbol is used.
 

@@ -6,6 +6,11 @@ import HyprShelld.UI
 Item {
     id: root
 
+    property var desktop: null
+    property string mode: ShellTheme.effectiveMode
+    readonly property color surface: desktop ? desktop.colorFor(mode, "floating") : ShellTheme.floating
+    readonly property color frameSurface: Qt.alpha(surface, 1)
+    readonly property color ink: desktop ? desktop.colorFor(mode, "onSurface") : ShellTheme.onSurface
     required property bool connectedFrame
     property string dockEdge: "bottom"
     property string barEdge: "top"
@@ -38,7 +43,11 @@ Item {
         ? (connectedFrame ? Math.max(sideInset, barReservation) : barReservation) : 0
     readonly property real availableLength: Math.max(0, (verticalDock ? height : width) - alongBar)
     readonly property real startInset: barEdge === "top" || barEdge === "left" ? alongBar : 0
-    readonly property int dockLength: dockGeometry.visibleLength(dockPins.length + 1,
+    // Settings is open while previewing. A pinned instance already owns its slot.
+    readonly property bool settingsPinned: dockPins.some(pin =>
+        pin.desktopId === "io.github.CoastLineSec.HyprShelld.Settings.desktop")
+    readonly property int iconCount: dockPins.length + (settingsPinned ? 0 : 1)
+    readonly property int dockLength: dockGeometry.visibleLength(iconCount,
         desktopScale > 0 ? availableLength / desktopScale : 0,
         connectedFrame ? FrameGeometry.dockLengthInset(railThickness, renderedBarHeight, barEdge, dockEdge) : dockGeometry.standaloneMargin)
     readonly property real sideInset: connectedFrame ? railThickness * desktopScale : 0
@@ -58,6 +67,7 @@ Item {
 
     FrameOutline {
         objectName: "layoutPreviewFrame"
+        surfaceColor: root.frameSurface
         visible: root.connectedFrame
         width: root.desktopScale > 0 ? root.width / root.desktopScale : 0
         height: root.desktopScale > 0 ? root.height / root.desktopScale : 0
@@ -89,37 +99,39 @@ Item {
         width: root.verticalDock ? root.dockGeometry.bodySize * root.desktopScale : along
         height: root.verticalDock ? along : root.dockGeometry.bodySize * root.desktopScale
         radius: root.connectedFrame || root.maximized ? 0 : Math.min(root.dockGeometry.bodySize / 2, root.cornerRadius) * root.desktopScale
-        color: root.connectedFrame ? (root.maximized ? FrameGeometry.surfaceColor : "transparent") : ShellTheme.floating
+        color: root.connectedFrame ? (root.maximized ? root.frameSurface : "transparent") : root.surface
         border.width: root.connectedFrame ? 0 : root.borderWidth * root.desktopScale
-        border.color: ShellTheme.shellBorder
+        border.color: root.desktop ? root.desktop.colorFor(root.mode, "outline") : ShellTheme.shellBorder
         Rectangle {
             visible: root.connectedFrame && !root.maximized
             anchors.centerIn: parent
             readonly property real trim: (root.dockGeometry.bodySize - root.dockGeometry.cutoutSize - 4) * root.desktopScale
             width: parent.width - trim
             height: parent.height - trim
-            color: FrameGeometry.surfaceColor
+            color: root.frameSurface
             radius: 2 * root.desktopScale
         }
         Grid {
-            columns: root.verticalDock ? 1 : root.dockPins.length + 1
+            id: icons
+            readonly property bool settingsAtEnd: root.dockPins.length > 0
+                && root.dockGeometry.contentLength(root.iconCount) * root.desktopScale <= dock.along
+            columns: root.verticalDock ? 1 : root.iconCount
             x: root.maximized && !root.verticalDock ? Math.max(root.dockGeometry.padding * root.desktopScale, (dock.width - width) / 2)
                 : root.dockGeometry.padding * root.desktopScale
             y: root.maximized && root.verticalDock ? Math.max(root.dockGeometry.padding * root.desktopScale, (dock.height - height) / 2)
                 : root.dockGeometry.padding * root.desktopScale
             spacing: root.dockGeometry.itemSpacing * root.desktopScale
 
-            Text {
+            component SettingsIcon: Image {
+                objectName: visible ? "dockPreviewSettings" : ""
                 width: root.dockIconSize * root.desktopScale
                 height: width
-                horizontalAlignment: Text.AlignHCenter
-                verticalAlignment: Text.AlignVCenter
-                text: "⚙"
-                color: ShellTheme.onSurface
-                font.pixelSize: Math.max(1, height)
+                source: ShellTheme.appIcon("Settings", root.mode)
+                fillMode: Image.PreserveAspectFit
                 Accessible.ignored: true
             }
 
+            SettingsIcon { visible: !root.settingsPinned && !icons.settingsAtEnd }
             Repeater {
                 model: root.dockPins
                 Item {
@@ -135,7 +147,10 @@ Item {
                         anchors.fill: parent
                         sourceSize.width: width
                         sourceSize.height: height
-                        source: pin.modelData.iconSource || ""
+                        source: ShellTheme.desktopIcon(pin.modelData.desktopId, root.mode)
+                            || root.desktop?.themedIcon(pin.modelData.iconName
+                                || (pin.modelData.desktopId ?? "").replace(/\.desktop$/, ""), pin.modelData.iconSource || "")
+                            || pin.modelData.iconSource || ""
                         fillMode: Image.PreserveAspectFit
                     }
 
@@ -144,11 +159,13 @@ Item {
                         visible: pinIcon.status !== Image.Ready
                         text: (pin.modelData.name || "").charAt(0).toUpperCase()
                         textFormat: Text.PlainText
-                        color: ShellTheme.onSurface
+                        color: root.ink
+                        font.family: root.desktop?.fontFamily ?? ShellTheme.fontFamily
                         font.pixelSize: Math.max(1, parent.height * 0.75)
                     }
                 }
             }
+            SettingsIcon { visible: !root.settingsPinned && icons.settingsAtEnd }
         }
     }
     Item {

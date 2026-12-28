@@ -58,47 +58,13 @@ SettingsScrollView {
                 wrapMode: Text.Wrap
             }
 
-            BarPreview {
+            DesktopMiniature {
                 objectName: "homeDesktopPreview"
+                desktop: home.bar.desktop
+                layoutPreview: true
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(implicitHeight, Math.max(176, Math.round(home.height * 0.32)))
+                Layout.preferredHeight: Math.min(345, Math.max(176, Math.round(home.height * 0.49)))
                 Layout.minimumHeight: Layout.preferredHeight
-                barHeight: home.bar.barHeight
-                shellBorderEnabled: home.bar.shellBorderEnabled
-                shellBorderWidth: home.bar.shellBorderWidth
-                shellBorderRadius: home.bar.shellBorderRadius
-                shellInnerSpacing: home.bar.shellInnerSpacing
-                shellOuterSpacing: home.bar.shellOuterSpacing
-                attachmentMode: home.bar.barAttachmentMode
-                connectedFrameEnabled: FrameGeometry.appliesToOutput(home.bar.connectedFrameEnabled,
-                    home.bar.connectedFrameOutput, home.bar.previewOutputName)
-                barVisible: connectedFrameEnabled || !home.bar.standaloneBarOutput
-                    || home.bar.standaloneBarOutput === home.bar.previewOutputName
-                standaloneBarVisibilityMode: home.bar.standaloneBarVisibilityMode
-                maximizedWindow: false
-                widgetOrder: home.bar.widgetOrder
-                trayPreferences: home.bar.trayPreferences
-                railThickness: home.bar.railThickness
-                innerRadius: home.bar.innerRadius
-                dockPins: home.bar.dockPins
-                dockIconSize: home.bar.dockIconSize
-                dockItemSpacing: home.bar.dockItemSpacing
-                barEdge: connectedFrameEnabled ? home.bar.connectedFrameBarEdge : home.bar.standaloneBarEdge
-                dockEdge: connectedFrameEnabled ? home.bar.connectedFrameDockEdge : home.bar.standaloneDockEdge
-                dockVisible: home.bar.dockEnabled && home.bar.dockVisible
-                    && (connectedFrameEnabled || home.bar.standaloneDockOnPreview)
-                visibilityMode: home.bar.dockVisibilityMode
-                configurationAvailable: home.bar.coreServiceAvailable
-                timeComponentEnabled: home.bar.fallbackClockVisible
-                timeShowSeconds: home.bar.timeShowSeconds
-                workspaceShowIdentifiers: home.bar.workspaceShowIdentifiers
-                workspaceShowNames: home.bar.workspaceShowNames
-                workspaceShowApplications: home.bar.workspaceShowApplications
-                workspaceMaximumApplications: home.bar.workspaceMaximumApplications
-                workspaceOccupiedOnly: home.bar.workspaceOccupiedOnly
-                workspaceScrollMode: home.bar.workspaceScrollMode
-                workspaceComponentEnabled: home.bar.workspacePreviewEnabled
-                animationsEnabled: home.visible && home.bar.previewAnimationsEnabled
             }
         }
 

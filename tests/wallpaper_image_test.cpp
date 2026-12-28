@@ -44,6 +44,25 @@ class WallpaperImageTest final : public QObject {
         return path;
     }
 private slots:
+    void thumbnailRetainsOriginalDimensionsUntilDiscarded() {
+        QTemporaryDir directory;
+        const auto path = directory.filePath("large.png");
+        QImage source(1400, 1050, QImage::Format_RGB32);
+        source.fill(Qt::darkCyan);
+        QVERIFY(source.save(path));
+        HyprShelld::WallpaperMediaProbe probe(nullptr, QStringLiteral(WALLPAPER_IMAGE_HELPER));
+        QSignalSpy finished(&probe, &HyprShelld::WallpaperMediaProbe::finished);
+        probe.validate(path);
+        QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 6000);
+        QVERIFY(finished.constFirst().at(2).toBool());
+        QVERIFY(!probe.previewUrl(path).isEmpty());
+        QCOMPARE(probe.previewImageSize(path), source.size());
+        QVERIFY(!probe.previewImageSize(directory.filePath("other.png")).isValid());
+        probe.discardPreview();
+        QVERIFY(probe.previewUrl(path).isEmpty());
+        QVERIFY(!probe.previewImageSize(path).isValid());
+    }
+
     void transitionEncodingIsFastLosslessAndMetadataFree() {
         QTemporaryDir directory;
         const auto path = directory.filePath("source.png");

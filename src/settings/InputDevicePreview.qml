@@ -3,10 +3,12 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import HyprShelld.UI
 
 Frame {
     id: root
 
+    property var desktop: null
     property string kind: "other"
     property string selector: ""
     property bool deviceEnabled: true
@@ -25,6 +27,20 @@ Frame {
     readonly property string overrideSummary: root.overrideCount === 1
         ? qsTr("1 override") : qsTr("%1 overrides").arg(root.overrideCount)
     property bool compact: width < 560
+
+    font.family: root.desktop?.fontFamily || ShellTheme.fontFamily
+    readonly property color ink: tone("onSurface")
+    readonly property color mutedInk: ControlMetrics.highContrast ? ink : tone("onSurfaceMuted")
+    readonly property color detailInk: ControlMetrics.highContrast ? ink : tone("accentText")
+    readonly property color accent: ControlMetrics.highContrast ? ink : tone("primary")
+    readonly property color highlight: ControlMetrics.highContrast ? ink : tone("companion")
+    readonly property color edge: ControlMetrics.highContrast ? ink : tone("outlineStrong")
+    readonly property color chassis: tone("primaryContainer")
+    readonly property color inset: tone("surfaceContainerHigh")
+
+    function tone(role: string): color {
+        return desktop?.colorFor(ShellTheme.effectiveMode, role) ?? ShellTheme.colorFor(ShellTheme.effectiveMode, role);
+    }
 
     function kindLabel() {
         const labels = {
@@ -48,9 +64,9 @@ Frame {
         .arg(root.deviceEnabled ? qsTr("Enabled") : qsTr("Disabled")).arg(root.overrideSummary)
 
     background: Rectangle {
-        color: "#201f2c"
+        color: root.tone("card")
         radius: 18
-        border.color: root.deviceEnabled ? "#8068ad" : "#5b5866"
+        border.color: root.deviceEnabled ? root.accent : root.edge
     }
 
     RowLayout {
@@ -66,8 +82,8 @@ Frame {
             Rectangle {
                 anchors.fill: parent
                 radius: 16
-                color: "#171621"
-                border.color: "#484259"
+                color: root.tone("well")
+                border.color: root.edge
             }
 
             Item {
@@ -76,7 +92,7 @@ Frame {
                 anchors.centerIn: parent
                 width: stage.width - 34
                 height: stage.height - 34
-                opacity: root.deviceEnabled ? 1 : 0.45
+                opacity: root.deviceEnabled || ControlMetrics.highContrast ? 1 : 0.45
 
                 Rectangle {
                     id: keyboardBody
@@ -86,8 +102,8 @@ Frame {
                     width: glyph.width
                     height: Math.min(glyph.height, width * 0.54)
                     radius: 10
-                    color: "#302b42"
-                    border.color: "#a48bd0"
+                    color: root.chassis
+                    border.color: root.accent
 
                     Grid {
                         anchors.fill: parent
@@ -104,8 +120,8 @@ Frame {
                                 width: (keyboardBody.width - 40) / 5
                                 height: (keyboardBody.height - 30) / 3
                                 radius: 3
-                                color: index === 12 ? "#8f72c1" : "#504665"
-                                border.color: "#74658d"
+                                color: index === 12 ? root.accent : root.inset
+                                border.color: root.edge
                             }
                         }
                     }
@@ -119,8 +135,8 @@ Frame {
                     width: Math.min(78, glyph.width * 0.48)
                     height: Math.min(112, glyph.height)
                     radius: width / 2
-                    color: "#302b42"
-                    border.color: "#a48bd0"
+                    color: root.chassis
+                    border.color: root.accent
 
                     Rectangle {
                         anchors.horizontalCenter: parent.horizontalCenter
@@ -128,7 +144,7 @@ Frame {
                         width: 4
                         height: 24
                         radius: 2
-                        color: "#a98ada"
+                        color: root.highlight
                     }
 
                     Rectangle {
@@ -136,7 +152,7 @@ Frame {
                         y: 0
                         width: 2
                         height: parent.height * 0.44
-                        color: "#5e526f"
+                        color: root.edge
                     }
 
                     Rectangle {
@@ -144,7 +160,7 @@ Frame {
                         y: parent.height * 0.44
                         width: parent.width - 10
                         height: 2
-                        color: "#5e526f"
+                        color: root.edge
                     }
                 }
 
@@ -156,8 +172,8 @@ Frame {
                     width: glyph.width * 0.9
                     height: glyph.height * 0.72
                     radius: 12
-                    color: "#302b42"
-                    border.color: "#a48bd0"
+                    color: root.chassis
+                    border.color: root.accent
 
                     Rectangle {
                         anchors.left: parent.left
@@ -166,14 +182,14 @@ Frame {
                         anchors.margins: 7
                         height: 22
                         radius: 6
-                        color: "#463d58"
-                        border.color: "#665879"
+                        color: root.inset
+                        border.color: root.edge
 
                         Rectangle {
                             anchors.horizontalCenter: parent.horizontalCenter
                             width: 1
                             height: parent.height
-                            color: "#6e607f"
+                            color: root.edge
                         }
                     }
 
@@ -183,7 +199,7 @@ Frame {
                         width: 13
                         height: 13
                         radius: 7
-                        color: "#aa8bda"
+                        color: root.highlight
                     }
                 }
 
@@ -195,16 +211,16 @@ Frame {
                     width: glyph.width * 0.9
                     height: glyph.height * 0.78
                     radius: 9
-                    color: "#292538"
+                    color: root.chassis
                     border.width: 2
-                    border.color: "#a48bd0"
+                    border.color: root.accent
 
                     Rectangle {
                         anchors.fill: parent
                         anchors.margins: 11
                         radius: 5
-                        color: "#171621"
-                        border.color: "#4e4560"
+                        color: root.tone("well")
+                        border.color: root.edge
 
                         Rectangle {
                             x: parent.width * 0.18
@@ -213,7 +229,7 @@ Frame {
                             height: 4
                             rotation: -24
                             radius: 2
-                            color: "#8f72c1"
+                            color: root.accent
                         }
 
                         Rectangle {
@@ -222,7 +238,7 @@ Frame {
                             width: 15
                             height: 15
                             radius: 8
-                            color: "#d0b5ff"
+                            color: root.highlight
                         }
                     }
                 }
@@ -235,16 +251,16 @@ Frame {
                     width: Math.min(glyph.width * 0.78, 124)
                     height: Math.min(glyph.height * 0.78, 104)
                     radius: 14
-                    color: "#302b42"
-                    border.color: "#a48bd0"
+                    color: root.chassis
+                    border.color: root.accent
 
                     Rectangle {
                         anchors.centerIn: parent
                         width: parent.width * 0.48
                         height: parent.height * 0.48
                         radius: 10
-                        color: "#514568"
-                        border.color: "#c0a2eb"
+                        color: root.inset
+                        border.color: root.accent
                     }
 
                     Repeater {
@@ -258,7 +274,7 @@ Frame {
                             width: 8
                             height: 8
                             radius: 4
-                            color: "#a98ada"
+                            color: root.highlight
                         }
                     }
                 }
@@ -269,8 +285,8 @@ Frame {
                     width: 18
                     height: 18
                     radius: 9
-                    color: root.deviceEnabled ? "#79d39a" : "#8c8994"
-                    border.color: "#d9f5e3"
+                    color: root.deviceEnabled ? root.tone("success") : root.tone("onSurfaceDisabled")
+                    border.color: root.tone("card")
                 }
             }
         }
@@ -282,8 +298,8 @@ Frame {
 
             Label {
                 Layout.fillWidth: true
-                text: root.kindLabel()
-                color: "#f2edf7"
+                text: qsTr("%1 preview").arg(root.kindLabel())
+                color: root.ink
                 font.pixelSize: root.compact ? 18 : 22
                 font.weight: Font.DemiBold
                 wrapMode: Text.Wrap
@@ -295,8 +311,7 @@ Frame {
             Label {
                 Layout.fillWidth: true
                 text: root.selector.length > 0 ? root.selector : qsTr("No Hyprland selector yet")
-                color: "#c9b7e8"
-                font.family: "monospace"
+                color: root.detailInk
                 font.pixelSize: 12
                 wrapMode: Text.WrapAnywhere
                 textFormat: Text.PlainText
@@ -304,8 +319,10 @@ Frame {
 
             Label {
                 Layout.fillWidth: true
-                text: root.deviceEnabled ? qsTr("The record is emitted into the managed Lua device list.") : qsTr("The record remains ordered and saved, but Hyprland receives enabled = false.")
-                color: "#b8b2c4"
+                text: root.deviceEnabled
+                    ? qsTr("Applying these settings enables this device in the managed Lua configuration.")
+                    : qsTr("Applying these settings keeps this device in the list with enabled = false.")
+                color: root.mutedInk
                 font.pixelSize: 12
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
@@ -315,7 +332,7 @@ Frame {
                 Layout.fillWidth: true
                 visible: root.mappingSummary.length > 0
                 text: root.mappingSummary
-                color: "#c9b7e8"
+                color: root.detailInk
                 font.pixelSize: 12
                 wrapMode: Text.WrapAnywhere
                 textFormat: Text.PlainText
@@ -327,7 +344,7 @@ Frame {
 
                 Label {
                     text: root.deviceEnabled ? qsTr("ENABLED") : qsTr("DISABLED")
-                    color: root.deviceEnabled ? "#9ce4b5" : "#c3c0ca"
+                    color: root.deviceEnabled ? root.ink : root.mutedInk
                     font.pixelSize: 11
                     font.weight: Font.Bold
                     textFormat: Text.PlainText
@@ -337,12 +354,12 @@ Frame {
                     Layout.preferredWidth: 4
                     Layout.preferredHeight: 4
                     radius: 2
-                    color: "#8f899a"
+                    color: root.edge
                 }
 
                 Label {
                     text: root.overrideSummary
-                    color: "#b8b2c4"
+                    color: root.mutedInk
                     font.pixelSize: 11
                     font.weight: Font.DemiBold
                     textFormat: Text.PlainText

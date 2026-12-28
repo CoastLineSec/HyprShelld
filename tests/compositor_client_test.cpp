@@ -5658,7 +5658,11 @@ private slots:
         HyprShelld::CompositorClient client(bus_, nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
         QTRY_VERIFY_WITH_TIMEOUT(client.catalogAvailable(), 3000);
-        QTRY_VERIFY_WITH_TIMEOUT(!client.advancedErrorName().isEmpty(), 3000);
+        // The projection error can arrive before the shared authority error.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !client.advancedErrorName().isEmpty() && !client.appearanceErrorName().isEmpty(),
+            3000
+        );
         QCOMPARE(client.advancedAvailable(), false);
         QCOMPARE(client.appearanceAvailable(), false);
         QCOMPARE(client.inputAvailable(), false);
@@ -10112,7 +10116,10 @@ private slots:
 
         HyprShelld::CompositorClient client(bus_, nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
-        QTRY_COMPARE_WITH_TIMEOUT(service_.pendingCallCount(), 1, 3000);
+        // The service counts the call before its reply reaches the client.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            service_.pendingCallCount() == 1 && client.displayConfirmationOwned(), 3000
+        );
         QCOMPARE(
             client.displayConfirmationState(),
             QStringLiteral("awaiting-confirmation")

@@ -5,6 +5,28 @@
 #include <QtQml/qqmlregistration.h>
 
 namespace HyprShelld {
+// Thumbnail requests must never cancel the Wallpaper editor's save validation.
+class WallpaperThumbnail : public QObject {
+    Q_OBJECT
+    QML_ELEMENT
+    Q_PROPERTY(QString path READ path WRITE setPath NOTIFY pathChanged)
+    Q_PROPERTY(QUrl source READ source NOTIFY changed)
+    Q_PROPERTY(QSize imageSize READ imageSize NOTIFY changed)
+public:
+    explicit WallpaperThumbnail(QObject *parent = nullptr);
+    QString path() const { return path_; }
+    void setPath(const QString &path);
+    QUrl source() const { return probe_.previewUrl(path_); }
+    QSize imageSize() const { return probe_.previewImageSize(path_); }
+signals:
+    void pathChanged();
+    void changed();
+private:
+    WallpaperMediaProbe probe_;
+    QTimer load_;
+    QString path_;
+};
+
 class WallpaperClient final : public QObject {
     Q_OBJECT
     QML_ELEMENT
@@ -44,6 +66,7 @@ public:
     Q_INVOKABLE uint validateImage(const QString &path);
     Q_INVOKABLE QUrl fileUrl(const QString &path) const;
     Q_INVOKABLE QUrl previewUrl(const QString &path) const;
+    Q_INVOKABLE QSize previewImageSize(const QString &path) const { return media_.previewImageSize(path); }
     Q_INVOKABLE QString localFilePath(const QUrl &url) const;
 signals:
     void changed();

@@ -237,14 +237,16 @@ BarWidgetSettingsDialog {
             objectName: root.keepAwake ? "barKeepAwakePreviewCaption"
                 : root.scratchPad ? "barScratchPadPreviewCaption"
                 : root.weather ? "barWeatherPreviewCaption"
-                : root.nightLight ? "barNightLightPreviewCaption" : "barKeyboardPreviewCaption"
+                : root.nightLight ? "barNightLightPreviewCaption"
+                : root.keyboardLayout ? "barKeyboardPreviewCaption" : "barDevicePreviewCaption"
             Layout.alignment: Qt.AlignHCenter
             Layout.maximumWidth: root.availableWidth
-            visible: root.keyboardLayout || root.nightLight || root.keepAwake || root.scratchPad || root.weather
             text: root.keepAwake ? qsTr("Example with Keep Awake on")
                 : root.scratchPad ? qsTr("Example with a note in the Scratch Pad")
                 : root.weather ? qsTr("Sample forecast · Change units in Weather")
-                : root.nightLight ? qsTr("Example at 4000 K") : qsTr("Example using the US layout")
+                : root.nightLight ? qsTr("Example at 4000 K")
+                : root.keyboardLayout ? qsTr("Example using the US layout")
+                : qsTr("Preview with sample activity")
             wrapMode: Text.Wrap
             font.pixelSize: 12
             color: root.palette.placeholderText

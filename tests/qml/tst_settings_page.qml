@@ -3851,7 +3851,7 @@ TestCase {
         compare(radiusControl.to, 20);
         compare(radiusControl.value, 15);
         compare(syncControl.checked, true);
-        compare(reset.enabled, false);
+        compare(reset.enabled, true);
         compare(
             enabledControl.Accessible.name,
             "Show shared border on the Bar, Launcher, and synchronized windows"
@@ -3917,7 +3917,7 @@ TestCase {
         compare(requestCount, 4);
         compare(previewBar.shellBorderEnabled, true);
         compare(previewBar.shellBorderWidth, 1);
-        compare(previewBar.shellBorderRadius, 15);
+        compare(previewBar.shellBorderRadius, 19);
         compare(syncControl.checked, true);
         compare(reset.enabled, false);
     }
@@ -4320,7 +4320,10 @@ TestCase {
         compare(dock.width, 64);
         keyClick(Qt.Key_End);
         compare(dock.width, 80);
-        tryVerify(() => pin.mapToItem(dock, 0, 0).x === 48);
+        tryVerify(() => pin.mapToItem(dock, 0, 0).x === 4);
+        const settingsIcon = findChild(page, "dockPreviewSettings");
+        verify(settingsIcon);
+        tryVerify(() => settingsIcon.mapToItem(dock, 0, 0).x === 48);
         compare(dock.height, 36);
         compare(sizeSlider.value, 56);
         reset.click();
@@ -6753,6 +6756,43 @@ TestCase {
         verify(page.widgetSnapshot.instances.first !== undefined);
         verify(page.widgetSnapshot.instances.second === undefined);
         tryCompare(dialog, "visible", false);
+    }
+
+    Component {
+        id: previewStateComponent
+        Settings.DesktopPreviewState {
+            connector: "DP-1"
+            displayWidth: 1600
+            displayHeight: 900
+            wallpaper: null
+        }
+    }
+
+    function test_currentBarProjectsWidgetDraftUntilDiscard() {
+        failOnWarning(/.*/);
+        verify(createTemporaryObject(previewClockPreferences, this));
+        const window = createTemporaryObject(widgetOrderWindow, this);
+        const page = createTemporaryObject(pageComponent, window.contentItem);
+        clockPlacementFixture(page, false);
+        page.widgetCatalog = [Object.assign({}, page.widgetCatalog[0], {settingsDefinitions: clockEditorDefinitions()})];
+        page.desktop = createTemporaryObject(previewStateComponent, window, {bar: page});
+        let saves = 0;
+        page.widgetOrderSaveRequested.connect(() => ++saves);
+        const sample = () => findChild(page, "barPreviewWidget-clock")?.widget;
+        tryVerify(() => sample()?.showsDate && sample().showsTime && sample().clockRunning);
+        findChild(page, "barConfigureTime-clock").click();
+        const dialog = findChild(page, "barTimeWidgetDialog");
+        tryCompare(dialog, "opened", true);
+        findChild(dialog.contentItem, "componentSettingEnum-displayMode").activated(1);
+        tryVerify(() => sample()?.showsTime && !sample().showsDate);
+        compare(page.previewWidgetOrder.center[0].settings.displayMode, "time");
+        compare(page.widgetOrder.center[0].settings.displayMode, "date-time");
+        compare(page.widgetSnapshot.instances.clock.settings.displayMode, "date-time");
+        findChild(dialog.footer, "barCancelWidgetSettings").click();
+        tryCompare(dialog, "visible", false);
+        tryVerify(() => sample()?.showsDate && sample().showsTime);
+        compare(page.previewWidgetOrder, page.widgetOrder);
+        compare(saves, 0);
     }
 
     function test_dateTimeWidgetEditorPreservesOtherInstancesAndRetries() {
@@ -14344,6 +14384,45 @@ TestCase {
         compare(toggle.text, "Pause motion");
         verify(preview.motionPhase !== "off");
         verify(String(summary.text).includes("Motion playing"));
+    }
+
+    function test_appearanceMotionUsesCurrentDesktopAndWorkspaceGaps() {
+        failOnWarning(/.*/);
+        const window = createTemporaryObject(appearancePreviewComponent, this);
+        const preview = window.preview;
+        const desktop = createTemporaryObject(previewStateComponent, window, {
+            bar: {spacingDraftInner: 8, spacingDraftOuter: 16}
+        });
+        preview.desktop = desktop;
+        preview.motionPaused = true;
+        preview.layoutMode = "master";
+        preview.motionProgress = 1;
+        const stage = findChild(preview, "appearancePreviewStage");
+        const backdrop = findChild(preview, "appearancePreviewBackdrop");
+        const active = findChild(preview, "appearancePreviewActiveWindow");
+        const secondary = findChild(preview, "appearancePreviewSecondaryWindow");
+        const spawned = findChild(preview, "appearancePreviewSpawnedWindow");
+        tryVerify(() => backdrop.height > 0 && stage.windowGap > 0);
+        compare(backdrop.displayWidth, desktop.displayWidth);
+        compare(backdrop.fallback, ShellUI.ShellTheme.well);
+        compare(preview.font.family, desktop.fontFamily);
+        const mode = ShellUI.ShellTheme.effectiveMode;
+        desktop.colors = {draftDirty: true,
+            previewPalettes: {[mode]: {primary: "#bc28a8", companion: "#399ad0", well: "#112131"}}};
+        compare(backdrop.fallback, "#112131");
+        compare(active.border.color, "#bc28a8");
+        compare(spawned.border.color, "#399ad0");
+        preview.gapsIn = [1, 7, 2, 5];
+        preview.gapsOut = [0, 0, 0, 0];
+        compare(active.x, 0);
+        fuzzyCompare(secondary.x - active.x - active.width, 12 * stage.detailScale, 0.01);
+        fuzzyCompare(spawned.y - secondary.y - secondary.height, 3 * stage.detailScale, 0.01);
+        preview.gapsOut = [-9007199254740991, 1, 0, 9007199254740991];
+        verify(active.width > 0 && active.height > 0 && active.x < stage.width);
+        desktop.colors = null;
+        compare(active.border.color, ShellUI.ShellTheme.primary);
+        compare(spawned.border.color, ShellUI.ShellTheme.companion);
+        verify(preview.motionPaused);
     }
 
     function test_appearanceMotionStoriesUseDistinctGeometry() {
@@ -24954,6 +25033,9 @@ TestCase {
     function test_mainScalarNavigationAndCrossPageDraftBadges() {
         const application = createTemporaryObject(mainComponent, this, {visible: true});
         verify(application !== null);
+        verify(application.landing);
+        findChild(application, "settingsCatalog").click();
+        verify(application.detailed);
         const appearance = findChild(application, "appearancePage");
         const input = findChild(application, "inputPage");
         const displays = findChild(application, "displaysPage");

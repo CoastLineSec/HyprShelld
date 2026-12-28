@@ -222,6 +222,7 @@ Page {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 150
                 imageSource: root.previewSource(imageCard.selectedPath)
+                imageSize: root.previewSize(imageCard.selectedPath)
                 fit: root.selectedAssignment.fit
                 displayName: imageCard.appearance === "light" ? qsTr("Light image") : qsTr("Dark image")
                 displayWidth: root.selectedDisplay.width || 1920
@@ -378,12 +379,14 @@ Page {
         return true;
     }
     function buildDisplayChoices() {
+        const screens = Array.from(Application.screens);
+        const current = screens.find(screen => screen.name && screen.name === root.Screen.name);
         const choices = [
             {
                 name: "",
                 label: qsTr("All displays · default"),
-                width: 1920,
-                height: 1080,
+                width: current?.width || 1920,
+                height: current?.height || 1080,
                 connected: true
             }
         ];
@@ -392,12 +395,13 @@ Page {
             if (!display.name || names.includes(display.name))
                 continue;
             names.push(display.name);
+            const screen = screens.find(item => item.name === display.name);
             choices.push({
                 name: display.name,
                 label: display.name,
                 description: display.description || "",
-                width: display.width,
-                height: display.height,
+                width: screen?.width || display.width,
+                height: screen?.height || display.height,
                 connected: true
             });
         }
@@ -553,6 +557,10 @@ Page {
     function previewSource(path) {
         return previewRecords[path] ? previewRecords[path].source : "";
     }
+    function previewSize(path) {
+        const record = previewRecords[path];
+        return Qt.size(record?.width ?? 0, record?.height ?? 0);
+    }
     function validateNextPreview() {
         if (validationIndex >= validationPaths.length) {
             cancelValidation();
@@ -566,8 +574,11 @@ Page {
     }
     function finishPreview(path, valid, message) {
         const records = copy(previewRecords);
+        const size = valid && runtime.previewImageSize ? runtime.previewImageSize(path) : null;
         records[path] = {
             valid: valid,
+            width: size?.width ?? 0,
+            height: size?.height ?? 0,
             source: valid ? runtime.previewUrl(path).toString() : "",
             error: valid ? "" : message
         };
@@ -882,6 +893,9 @@ Page {
     SettingsScrollView {
         id: scroll
         objectName: "wallpaperScrollView"
+        // Leave space for both wallpaper targets at the minimum pane width.
+        readonly property int pageInset: root.width < 560 ? Math.min(24, SettingsMetrics.pageInset)
+            : SettingsMetrics.pageInset
         anchors.fill: parent
         contentWidth: availableWidth
         clip: true
@@ -893,8 +907,8 @@ Page {
 
             ColumnLayout {
                 Layout.fillWidth: true
-                Layout.leftMargin: SettingsMetrics.pageInset
-                Layout.rightMargin: SettingsMetrics.pageInset
+                Layout.leftMargin: scroll.pageInset
+                Layout.rightMargin: scroll.pageInset
                 Layout.topMargin: root.contentTopMargin
                 spacing: 6
                 Label {
@@ -914,8 +928,8 @@ Page {
 
             ColumnLayout {
                 Layout.fillWidth: true
-                Layout.leftMargin: SettingsMetrics.pageInset
-                Layout.rightMargin: SettingsMetrics.pageInset
+                Layout.leftMargin: scroll.pageInset
+                Layout.rightMargin: scroll.pageInset
                 spacing: SettingsMetrics.sectionGap
 
                 Card {
@@ -947,6 +961,7 @@ Page {
                     visible: !root.selectedPaired
                     Layout.preferredHeight: root.width < 560 ? 190 : 265
                     imageSource: root.validatedPreviewSource
+                    imageSize: root.previewSize(root.selectedPreviewPath)
                     fit: root.selectedAssignment.fit
                     checking: root.validationPurpose === "preview"
                     displayName: root.selectedDisplay.label
@@ -956,7 +971,7 @@ Page {
                 Label {
                     Layout.fillWidth: true
                     visible: !root.selectedPaired
-                    text: root.previewError || (root.selectedRotating ? qsTr("Reported rotation image · The saved schedule and Previous/Next can change your desktop. Draft edits take effect only after saving.") : root.selectedAssignment.fit === "tile" ? qsTr("Draft preview · Tile pattern is illustrative; actual tile size follows the image pixels.") : qsTr("Draft preview · Your desktop changes only after saving."))
+                    text: root.previewError || (root.selectedRotating ? qsTr("Reported rotation image · The saved schedule and Previous/Next can change your desktop. Draft edits take effect only after saving.") : root.selectedAssignment.fit === "tile" ? qsTr("Draft preview · Tile repeats the image at its original size.") : qsTr("Draft preview · Your desktop changes only after saving."))
                     color: root.previewError ? ShellTheme.warning : ShellTheme.onSurfaceMuted
                     font.pixelSize: 12
                     horizontalAlignment: Text.AlignHCenter

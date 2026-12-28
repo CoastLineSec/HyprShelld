@@ -18,12 +18,13 @@
 
 ![Wallpaper transitions card showing the landscape preview, Crossfade effect, 500-millisecond duration, and reset controls.](../assets/guides/wallpaper-transitions.png)
 
-*The actual Settings card with sample choices. Play preview uses illustrative
-landscapes inside Settings and does not change the desktop.*
+*The Settings card showing a sample transition.*
 
 One effect applies to all displays, including saved image changes, appearance
-switches, and rotation. The preview uses built-in landscapes.
-It does not save or change wallpaper. **Reset transitions** restores the default
+switches, and rotation. **Play preview** uses your selected light and dark
+images when both are available and different. Otherwise, it uses sample
+landscapes. Playing the preview leaves the desktop and saved settings unchanged.
+**Reset transitions** restores the default
 effect, timing, and direction in the draft. Save to keep them. Unused timing and
 direction choices are retained, and a transition-only save does not reapply an
 unchanged wallpaper. Disabling animations in Appearance suppresses wallpaper

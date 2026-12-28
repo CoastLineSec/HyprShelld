@@ -7,6 +7,8 @@ import HyprShelld.UI
 
 Page {
     id: root
+    property var desktop: null
+    readonly property var previewOutputs: displayPreview.layout.entries
     readonly property alias navigationViewport: displayScroll.contentItem
 
     property var backlight: null
@@ -687,7 +689,9 @@ Page {
                 }
 
                 DisplayTopologyPreview {
+                    id: displayPreview
                     objectName: "displayTopologyPreview"
+                    desktop: root.desktop
                     Layout.fillWidth: true
                     Layout.preferredHeight: 310
                     outputs: root.draftOutputs

@@ -30,8 +30,59 @@ ApplicationWindow {
     Binding { target: LoginClient; property: "active"; value: root.visible && root.currentPage === "lock-login" }
     Binding { target: AccountsClient; property: "active"; value: root.visible && root.currentPage === "online-accounts" }
 
-    width: 1080
-    height: 720
+    width: 974
+    height: 638
+    flags: Qt.Window | Qt.FramelessWindowHint
+    property bool detailed: false
+    readonly property bool landing: currentPage === "home" && !detailed
+    property alias placement: desktopPreferences.placement
+    header: ShellAppHeader {
+        appId: "Settings"
+        title: root.landing || !root.currentTitle ? qsTr("Settings") : qsTr("Settings  ›  %1").arg(root.currentTitle)
+        ShellAction {
+            objectName: "navigationMenu"
+            visible: !root.landing && root.compactNavigation
+            glyph: "menu"
+            hint: root.menuOpen ? qsTr("Hide menu") : qsTr("Menu")
+            onClicked: {
+                root.menuOpen = !root.menuOpen;
+                if (root.menuOpen) Qt.callLater(root.revealCurrentPage);
+            }
+        }
+        ShellAction {
+            objectName: "navigationBack"
+            visible: !root.landing && (root.detailed || root.currentPage !== "home" || root.backStack.length > 0)
+            glyph: "arrow-left"
+            hint: qsTr("Back")
+            onClicked: root.goBack()
+            Accessible.description: qsTr("Return to the previous setting (Alt+Left)")
+        }
+        ShellAction {
+            glyph: root.landing ? "search" : "house"
+            hint: root.landing ? qsTr("Search settings") : qsTr("Desktop settings")
+            onClicked: {
+                if (root.landing) root.focusSearch();
+                else {
+                    root.currentPage = "home";
+                    root.detailed = false;
+                    root.menuOpen = false;
+                }
+            }
+        }
+        ShellAction {
+            objectName: "settingsCatalog"
+            glyph: root.landing ? "layout-grid" : "search"
+            hint: root.landing ? qsTr("All settings") : qsTr("Search settings")
+            onClicked: {
+                if (root.landing) {
+                    root.rememberLocation();
+                    root.detailed = true;
+                    root.rememberLocation();
+                }
+                else root.focusSearch();
+            }
+        }
+    }
     minimumWidth: 620
     minimumHeight: 480
     visible: true
@@ -40,7 +91,7 @@ ApplicationWindow {
     palette: ShellPalette {}
     font.family: ShellTheme.fontFamily
 
-    readonly property real sidebarWidth: Math.min(274, Math.max(248, width * 0.24))
+    readonly property real sidebarWidth: SettingsMetrics.sidebarWidth
     property string expandedGroup: ""
     property string activeLink: ""
     readonly property var sectionNames: ({
@@ -93,7 +144,11 @@ ApplicationWindow {
     readonly property string currentTitle: {
         const item = root.navigationItem(root.currentPage);
         if (!item)
-            return qsTr("Settings");
+            return "";
+        if (currentPage === "appearance")
+            return qsTr("Appearance");
+        if (currentPage === "frame")
+            return qsTr("Bar & dock  ›  Frame");
         const group = sectionNames[item.sectionKey];
         const title = item.Accessible.name;
         return group ? group + "  ›  " + title : title;
@@ -164,8 +219,8 @@ ApplicationWindow {
             if (shellRuntimeStatus.targetState === "activating")
                 return qsTr("Starting desktop services…");
         }
-        if (CoordinatorClient.available) {
-            if (CoordinatorClient.healthy) {
+        if (shellHealthWarning.coordinatorAvailable) {
+            if (shellHealthWarning.coordinatorHealthy) {
                 const services = shellHealthWarning.serviceDetails;
                 if (services.some(row => row.state === "activating" || row.state === "deactivating"))
                     return qsTr("Updating desktop services…");
@@ -175,6 +230,8 @@ ApplicationWindow {
                         : qsTr("%1 desktop services stopped").arg(stopped);
                 return qsTr("Desktop ready");
             }
+            if (!failedComponentCount)
+                return qsTr("Check desktop services");
             return failedComponentCount === 1 ? qsTr("1 component failed") : qsTr("%1 components failed").arg(failedComponentCount);
         }
         if (shellRuntimeStatus.busy && !shellRuntimeStatus.available)
@@ -195,7 +252,7 @@ ApplicationWindow {
             return ShellTheme.error;
         if (shellHealthWarning.stoppedServiceCount > 0)
             return root.palette.placeholderText;
-        if (CoordinatorClient.available && CoordinatorClient.healthy)
+        if (shellHealthWarning.coordinatorAvailable && shellHealthWarning.coordinatorHealthy)
             return ShellTheme.success;
         return ShellTheme.warning;
     }
@@ -612,6 +669,9 @@ ApplicationWindow {
     }
 
     function focusSearch() {
+        rememberLocation();
+        root.detailed = true;
+        rememberLocation();
         if (root.compactNavigation)
             root.menuOpen = true;
         settingsFinder.forceActiveFocus(Qt.ShortcutFocusReason);
@@ -742,7 +802,8 @@ ApplicationWindow {
             : currentPage === "workspaces" ? workspacesPage.workspacesTabIndex
             : currentPage === "rules" ? rulesPage.rulesTabIndex
             : section === "bindings" ? bindingsPage.currentTab : -1;
-        return {tab: tab, page: currentPage, link: activeLink, section: section, category: catalog ? hyprlandCategory : "",
+        return {tab: tab, page: currentPage, detailed: detailed, placement: placement,
+            link: activeLink, section: section, category: catalog ? hyprlandCategory : "",
             module: catalog ? hyprlandCatalogPage.selectedModule : "",
             query: catalog ? hyprlandCatalogPage.searchText : "",
             tier: catalog ? hyprlandCatalogPage.tierFilter : "",
@@ -774,6 +835,7 @@ ApplicationWindow {
         const previous = lastLocation;
         const here = locationSnapshot();
         if (previous && !restoringLocation && (previous.page !== here.page
+                || (here.page === "home" && previous.detailed !== here.detailed)
                 || previous.section !== here.section || previous.category !== here.category
                 || previous.module !== here.module || previous.link !== here.link)) {
             backStack = backStack.slice(-31).concat([previous]);
@@ -802,6 +864,7 @@ ApplicationWindow {
         rememberLocation();
         const previous = backStack[backStack.length - 1];
         if (!previous) {
+            detailed = false;
             currentPage = "home";
             return;
         }
@@ -818,6 +881,10 @@ ApplicationWindow {
                 hyprlandCatalogPage.searchText = previous.query;
                 Qt.callLater(hyprlandCatalogPage.restorePosition, previous.scroll);
             }
+        }
+        if (previous.page === "home") {
+            detailed = previous.detailed;
+            placement = previous.placement;
         }
         currentPage = previous.page;
         switch (previous.page) {
@@ -841,7 +908,7 @@ ApplicationWindow {
 
     Shortcut {
         sequence: "Alt+Left"
-        enabled: root.currentPage !== "home" || root.backStack.length > 0 || root.menuOpen
+        enabled: !root.landing || root.menuOpen
         onActivated: root.goBack()
     }
 
@@ -1154,7 +1221,11 @@ ApplicationWindow {
         onControlRequested: (unitName, action) => CoordinatorClient.controlComponent(unitName, action)
     }
 
-    component LayoutLink: SettingsNavigationItem {
+    component SidebarItem: SettingsNavigationItem {
+        selectionAccent: desktopPreferences.accent
+    }
+
+    component LayoutLink: SidebarItem {
         id: layoutItem
         required property string modelData
         visible: root.expandedGroup === sectionKey
@@ -1172,116 +1243,24 @@ ApplicationWindow {
         onClicked: root.openSettingsRoute(modelData, "")
         contentItem: RowLayout {
             spacing: 11
-            Item {
-                Layout.preferredWidth: 22
-                Layout.preferredHeight: 22
-                // The software renderer can paint shape paths past
-                // the scroll clip and over the sidebar heading.
-                layer.enabled: GraphicsInfo.api === GraphicsInfo.Software
-                    && ["audio", "power", "network", "bluetooth"].includes(layoutItem.modelData)
-                SpeakerIcon {
-                    anchors.centerIn: parent
-                    visible: layoutItem.modelData === "audio"
-                    volume: 80
-                    muted: false
-                    ink: layoutItem.ink
-                }
-                PowerIcon {
-                    color: layoutItem.ink
-                    anchors.centerIn: parent
-                    visible: layoutItem.modelData === "power"
-                }
-                NetworkIcon {
-                    ink: layoutItem.ink
-                    anchors.centerIn: parent
-                    visible: layoutItem.modelData === "network"
-                    kind: "wifi"
-                    strength: 100
-                }
-                BluetoothIcon {
-                    color: layoutItem.ink
-                    anchors.centerIn: parent
-                    visible: layoutItem.modelData === "bluetooth"
-                }
-                Item {
-                    visible: layoutItem.modelData === "authentication"
-                    anchors.centerIn: parent
-                    width: 20
-                    height: 10
-                    Rectangle {
-                        width: 10
-                        height: 10
-                        radius: 5
-                        color: "transparent"
-                        border.width: 2
-                        border.color: layoutItem.ink
-                    }
-                    Rectangle {
-                        x: 10
-                        y: 4
-                        width: 10
-                        height: 2
-                        color: layoutItem.ink
-                        Rectangle {
-                            anchors.right: parent.right
-                            width: 2
-                            height: 5
-                            color: layoutItem.ink
-                        }
-                    }
-                }
-                Rectangle {
-                    visible: !["audio", "network", "bluetooth", "authentication", "power"].includes(layoutItem.modelData)
-                    anchors.centerIn: parent
-                    width: 22
-                    height: 16
-                    radius: 3
-                    color: "transparent"
-                    border.color: layoutItem.ink
-                    border.width: layoutItem.modelData === "frame" ? 2 : 1
-                    Label {
-                        visible: layoutItem.modelData === "screen-sharing"
-                        anchors.centerIn: parent
-                        text: "↑"
-                        color: layoutItem.ink
-                        font.pixelSize: 14
-                        font.weight: Font.DemiBold
-                        Accessible.ignored: true
-                    }
-                    Rectangle {
-                        visible: layoutItem.modelData === "notifications"
-                        anchors.top: parent.top
-                        anchors.right: parent.right
-                        anchors.margins: -2
-                        width: 7
-                        height: 7
-                        radius: 4
-                        color: layoutItem.accent
-                    }
-                    Rectangle {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        anchors.bottom: parent.bottom
-                        anchors.bottomMargin: 3
-                        visible: layoutItem.modelData === "dock"
-                        width: 10
-                        height: 3
-                        radius: 1
-                        color: layoutItem.ink
-                    }
-                }
+            ShellGlyph {
+                name: ({"power": "power", "network": "wifi", "bluetooth": "bluetooth",
+                    "screen-sharing": "screen-share", "authentication": "shield-check", "audio": "volume-2",
+                    "notifications": "bell", "frame": "square", "dock": "panel-bottom"})[layoutItem.modelData]
+                color: layoutItem.checked ? layoutItem.ink : layoutItem.detail
             }
             Label {
                 Layout.fillWidth: true
                 text: layoutItem.pageTitle
                 color: layoutItem.ink
                 font.pixelSize: 14
-                font.weight: layoutItem.checked ? Font.DemiBold : Font.Normal
+                font.weight: layoutItem.checked ? Font.DemiBold : Font.Medium
                 elide: Text.ElideRight
             }
         }
     }
 
-    component SectionButton: SettingsNavigationItem {
+    component SectionButton: SidebarItem {
         id: groupButton
 
         required property string key
@@ -1307,21 +1286,21 @@ ApplicationWindow {
             Label {
                 Layout.fillWidth: true
                 text: groupButton.heading
-                font.pixelSize: 14
+                font.pixelSize: 12
                 font.weight: Font.DemiBold
-                color: groupButton.expanded ? ShellTheme.accentText : groupButton.ink
+                color: groupButton.expanded && !ControlMetrics.highContrast ? groupButton.selectionAccent : groupButton.detail
                 elide: Text.ElideRight
             }
-            Label {
-                text: groupButton.expanded ? "⌄" : "›"
-                font.pixelSize: 17
+            ShellGlyph {
+                name: groupButton.expanded ? "chevron-down" : groupButton.mirrored ? "chevron-left" : "chevron-right"
+                size: 15
                 color: groupButton.detail
                 Accessible.ignored: true
             }
         }
     }
 
-    component SectionLink: SettingsNavigationItem {
+    component SectionLink: SidebarItem {
         id: link
 
         required property string label
@@ -1340,17 +1319,75 @@ ApplicationWindow {
                 root.openSettingsRoute(destination, anchor);
             }
         }
-        contentItem: Label {
-            leftPadding: 33
-            text: link.label
-            font.pixelSize: 14
-            verticalAlignment: Text.AlignVCenter
-            color: link.ink
-            elide: Text.ElideRight
+        contentItem: RowLayout {
+            spacing: 11
+            ShellGlyph {
+                name: ({"colors": "paintbrush", "typography": "file-text", "animations": "play",
+                    "shared": "square", "widgets": "layout-grid", "tray": "ellipsis", "brightness": "sun",
+                    "night-light": "moon", "layouts": "keyboard", "profiles": "laptop", "files": "folder",
+                    "maps": "map-pin", "weather": "cloud-sun", "vpn": "lock-keyhole", "traffic": "signal",
+                    "hotspot": "wifi", "firewall": "shield-check", "credentials": "lock",
+                    "permissions": "shield-check", "environment": "code", "services": "settings"})[link.anchor || link.destination]
+                    ?? "sliders-horizontal"
+                color: link.checked ? link.ink : link.detail
+            }
+            Label {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                text: link.label
+                font.pixelSize: 14
+                font.weight: link.checked ? Font.DemiBold : Font.Medium
+                color: link.ink
+                elide: Text.ElideRight
+            }
+        }
+    }
+
+    DesktopWallpaper {
+        id: wallpaperPreview
+        configuration: ConfigClient
+        runtime: WallpaperClient
+        connector: barPage.previewOutputName
+        draft: wallpaperPage.draftDirty && wallpaperPage.draftValid ? wallpaperPage.draft : null
+        active: root.visible && (["home", "appearance", "colors", "windows", "workspaces",
+            "bar", "dock", "frame", "displays"].includes(root.currentPage)
+            || (root.currentPage === "lock-login" && !lockLoginPage.publishedPreview))
+    }
+    DesktopPreviewState {
+        id: previewState
+        objectName: "desktopPreviewState"
+        bar: barPage
+        layout: edgesPage
+        windows: windowsLayoutPage
+        preferences: desktopPreferences
+        wallpaper: wallpaperPreview
+        connector: barPage.previewOutputName
+        readonly property var output: displaysPage.draftDirty
+            ? displaysPage.previewOutputs?.find(entry => entry.enabled && entry.selector === connector) : null
+        displayWidth: output?.width || root.screen?.width || root.width
+        displayHeight: output?.height || root.screen?.height || root.height
+        appearance: appearancePage
+        colors: colorsPage
+    }
+
+    DesktopPreferences {
+        id: desktopPreferences
+        serviceText: root.desktopStatusText
+        serviceColor: root.desktopStatusColor
+        modeError: root.shellAppearanceRequestError
+        modePending: root.shellAppearanceRequestPending
+        desktop: previewState
+        anchors.fill: parent
+        visible: root.landing
+        onChangeMode: mode => root.requestShellAppearanceMode(mode)
+        onOpenPage: page => {
+            if (page === "colors") root.openSettingsRoute("appearance", "colors");
+            else root.openSettingsRoute(page, "");
         }
     }
 
     RowLayout {
+        visible: !root.landing
         anchors.fill: parent
         spacing: 0
 
@@ -1360,60 +1397,17 @@ ApplicationWindow {
             visible: !root.compactNavigation || root.menuOpen
             objectName: "settingsSidebar"
 
-            readonly property int inset: ControlMetrics.fluid ? 9 : 0
-            readonly property int gutter: ControlMetrics.precise ? 0 : ControlMetrics.fluid ? 8 : 10
+            readonly property int gutter: SettingsMetrics.sidebarGutter
             Layout.fillHeight: true
-            Layout.margins: inset
-            Layout.preferredWidth: root.sidebarWidth - 2 * inset
-            radius: ControlMetrics.fluid ? 16 : 0
-            color: ControlMetrics.structured ? ShellTheme.canvas
-                : ControlMetrics.fluid && !ControlMetrics.highContrast
-                    ? ShellTheme.overlay(ShellTheme.primary, 0.07, ShellTheme.card) : ShellTheme.card
-            border.width: ControlMetrics.fluid ? 1 : 0
-            border.color: ControlMetrics.highContrast ? ShellTheme.onSurface : Qt.alpha(ShellTheme.onSurface, 0.14)
+            Layout.preferredWidth: root.sidebarWidth
+            color: ShellTheme.sidebar
 
             ColumnLayout {
                 anchors.fill: parent
                 anchors.leftMargin: sidebar.gutter
                 anchors.rightMargin: sidebar.gutter
-                anchors.topMargin: ControlMetrics.fluid ? 10 : 14
-                anchors.bottomMargin: anchors.topMargin
-                spacing: ControlMetrics.precise ? 6 : 10
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    Layout.leftMargin: ControlMetrics.precise ? 18 : 10
-                    Layout.rightMargin: 6
-                    Layout.topMargin: 4
-                    spacing: 10
-
-                    Rectangle {
-                        Layout.preferredWidth: 34
-                        Layout.preferredHeight: 34
-                        radius: 11
-                        color: root.palette.highlight
-
-                        Label {
-                            anchors.centerIn: parent
-                            text: "H"
-                            color: root.palette.highlightedText
-                            font.pixelSize: 17
-                            font.weight: Font.DemiBold
-                            Accessible.ignored: true
-                        }
-                    }
-
-                    Label {
-                        Layout.fillWidth: true
-                        text: qsTr("Settings")
-                        color: ControlMetrics.structured ? ShellTheme.onBackground : ShellTheme.onSurface
-                        font.pixelSize: ControlMetrics.precise ? 16 : 18
-                        font.weight: Font.DemiBold
-                        elide: Text.ElideRight
-                        Accessible.role: Accessible.Heading
-                        Accessible.name: text
-                    }
-                }
+                anchors.topMargin: sidebar.gutter
+                spacing: 8
 
                 SettingsSearchField {
                     id: settingsFinder
@@ -1451,7 +1445,7 @@ ApplicationWindow {
                     ScrollBar.vertical: ScrollBar {}
                     Keys.onEscapePressed: settingsFinder.clearQuery()
                     Keys.onReturnPressed: root.chooseResult(currentIndex)
-                    delegate: SettingsNavigationItem {
+                    delegate: SidebarItem {
                         id: resultEntry
 
                         required property var modelData
@@ -1512,9 +1506,9 @@ ApplicationWindow {
 
                     ColumnLayout {
                         width: sidebarNavigationScroll.availableWidth
-                        spacing: ControlMetrics.precise ? 0 : ControlMetrics.fluid ? 5 : 3
+                        spacing: 2
 
-                        SettingsNavigationItem {
+                        SidebarItem {
                             id: homeNavigationItem
 
                             objectName: "homeNavigationItem"
@@ -1533,7 +1527,7 @@ ApplicationWindow {
 
                         SectionButton { key: "desktop"; heading: qsTr("Desktop & panels") }
 
-                        SettingsNavigationItem {
+                        SidebarItem {
                             id: barNavigationItem
                             sectionKey: "desktop"
                             visible: root.expandedGroup === sectionKey
@@ -1546,43 +1540,16 @@ ApplicationWindow {
 
                             contentItem: RowLayout {
                                 spacing: 11
-
-                                Item {
-                                    Layout.preferredWidth: 22
-                                    Layout.preferredHeight: 22
-
-                                    Rectangle {
-                                        anchors {
-                                            left: parent.left
-                                            right: parent.right
-                                            top: parent.top
-                                            topMargin: 3
-                                        }
-
-                                        height: 7
-                                        radius: 3
-                                        color: barNavigationItem.ink
-                                    }
-
-                                    Rectangle {
-                                        anchors {
-                                            left: parent.left
-                                            right: parent.right
-                                            bottom: parent.bottom
-                                        }
-
-                                        height: 8
-                                        radius: 3
-                                        color: barNavigationItem.detail
-                                    }
+                                ShellGlyph {
+                                    name: "panel-top"
+                                    color: barNavigationItem.checked ? barNavigationItem.ink : barNavigationItem.detail
                                 }
-
                                 Label {
                                     Layout.fillWidth: true
                                     text: qsTr("Bar")
                                     color: barNavigationItem.ink
                                     font.pixelSize: 14
-                                    font.weight: barNavigationItem.checked ? Font.DemiBold : Font.Normal
+                                    font.weight: barNavigationItem.checked ? Font.DemiBold : Font.Medium
                                     elide: Text.ElideRight
                                 }
                             }
@@ -1612,7 +1579,7 @@ ApplicationWindow {
 
                         LayoutLink { id: notificationsNavigationItem; sectionKey: "desktop"; modelData: "notifications" }
 
-                        SettingsNavigationItem {
+                        SidebarItem {
                             id: launcherNavigationItem
                             sectionKey: "desktop"
                             visible: root.expandedGroup === sectionKey || root.launcherDraftNavigationState !== "clean"
@@ -1625,39 +1592,11 @@ ApplicationWindow {
                             onClicked: root.openSettingsRoute("searchd", "")
 
                             contentItem: RowLayout {
-                                spacing: 11
-
-                                Item {
-                                    Layout.preferredWidth: 22
-                                    Layout.preferredHeight: 22
-
-                                    Rectangle {
-                                        anchors.fill: parent
-                                        radius: 7
-                                        color: launcherNavigationItem.checked ? Qt.alpha(launcherNavigationItem.accent, 0.18) : "transparent"
-                                        border.width: 1
-                                        border.color: launcherNavigationItem.checked ? launcherNavigationItem.accent : launcherNavigationItem.ink
-
-                                        Grid {
-                                            anchors.centerIn: parent
-                                            columns: 2
-                                            spacing: 3
-
-                                            Repeater {
-                                                model: 4
-
-                                                Rectangle {
-                                                    required property int index
-                                                    width: 5
-                                                    height: 5
-                                                    radius: 2
-                                                    color: index === 0 && launcherNavigationItem.checked ? launcherNavigationItem.accent : launcherNavigationItem.ink
-                                                }
-                                            }
-                                        }
-                                    }
+                                spacing: 6
+                                ShellGlyph {
+                                    name: "search"
+                                    color: launcherNavigationItem.checked ? launcherNavigationItem.ink : launcherNavigationItem.detail
                                 }
-
                                 Label {
                                     Layout.fillWidth: true
                                     Layout.minimumWidth: 0
@@ -1665,7 +1604,7 @@ ApplicationWindow {
                                     text: qsTr("Search & launcher")
                                     color: launcherNavigationItem.ink
                                     font.pixelSize: 14
-                                    font.weight: launcherNavigationItem.checked ? Font.DemiBold : Font.Normal
+                                    font.weight: launcherNavigationItem.checked ? Font.DemiBold : Font.Medium
                                     elide: Text.ElideRight
                                 }
 
@@ -1692,7 +1631,7 @@ ApplicationWindow {
 
                         SectionButton { key: "appearance"; heading: qsTr("Appearance") }
 
-                        SettingsNavigationItem {
+                        SidebarItem {
                             id: appearanceNavigationItem
                             sectionKey: "appearance"
                             visible: root.expandedGroup === sectionKey || root.appearanceDraftNavigationState !== "clean"
@@ -1705,38 +1644,18 @@ ApplicationWindow {
                             onClicked: root.openSettingsRoute("appearance", "")
 
                             contentItem: RowLayout {
-                                spacing: 11
-
-                                Item {
-                                    Layout.preferredWidth: 22
-                                    Layout.preferredHeight: 22
-
-                                    Rectangle {
-                                        anchors.centerIn: parent
-                                        width: 20
-                                        height: 16
-                                        radius: 5
-                                        color: "transparent"
-                                        border.width: 2
-                                        border.color: appearanceNavigationItem.ink
-
-                                        Rectangle {
-                                            anchors.centerIn: parent
-                                            width: 7
-                                            height: 7
-                                            radius: 3
-                                            color: appearanceNavigationItem.checked ? appearanceNavigationItem.accent : appearanceNavigationItem.detail
-                                        }
-                                    }
+                                spacing: 6
+                                ShellGlyph {
+                                    name: "palette"
+                                    color: appearanceNavigationItem.checked ? appearanceNavigationItem.ink : appearanceNavigationItem.detail
                                 }
-
                                 Label {
                                     Layout.fillWidth: true
                                     Layout.minimumWidth: 0
                                     text: qsTr("Appearance")
                                     color: appearanceNavigationItem.ink
                                     font.pixelSize: 14
-                                    font.weight: appearanceNavigationItem.checked ? Font.DemiBold : Font.Normal
+                                    font.weight: appearanceNavigationItem.checked ? Font.DemiBold : Font.Medium
                                     elide: Text.ElideRight
                                 }
 
@@ -1770,7 +1689,7 @@ ApplicationWindow {
                             anchor: "colors"
                         }
 
-                        SettingsNavigationItem {
+                        SidebarItem {
                             id: wallpaperNavigationItem
                             sectionKey: "appearance"
                             visible: root.expandedGroup === sectionKey || root.wallpaperDraftNavigationState !== "clean"
@@ -1784,37 +1703,16 @@ ApplicationWindow {
                             onClicked: root.openSettingsRoute("wallpaper", "")
                             contentItem: RowLayout {
                                 spacing: 11
-                                Rectangle {
-                                    Layout.preferredWidth: 22
-                                    Layout.preferredHeight: 18
-                                    radius: 4
-                                    color: "transparent"
-                                    border.color: wallpaperNavigationItem.checked ? wallpaperNavigationItem.accent : wallpaperNavigationItem.ink
-                                    border.width: 2
-                                    Accessible.ignored: true
-                                    Rectangle {
-                                        x: 5
-                                        y: 4
-                                        width: 4
-                                        height: 4
-                                        radius: 2
-                                        color: parent.border.color
-                                    }
-                                    Rectangle {
-                                        x: 5
-                                        y: 11
-                                        width: 12
-                                        height: 2
-                                        rotation: -16
-                                        color: parent.border.color
-                                    }
+                                ShellGlyph {
+                                    name: "image"
+                                    color: wallpaperNavigationItem.checked ? wallpaperNavigationItem.ink : wallpaperNavigationItem.detail
                                 }
                                 Label {
                                     Layout.fillWidth: true
                                     text: qsTr("Wallpaper")
                                     color: wallpaperNavigationItem.ink
                                     font.pixelSize: 14
-                                    font.weight: wallpaperNavigationItem.checked ? Font.DemiBold : Font.Normal
+                                    font.weight: wallpaperNavigationItem.checked ? Font.DemiBold : Font.Medium
                                     elide: Text.ElideRight
                                 }
                                 Label {
@@ -1859,7 +1757,7 @@ ApplicationWindow {
 
                         SectionButton { key: "display"; heading: qsTr("Displays & sound") }
 
-                        SettingsNavigationItem {
+                        SidebarItem {
                             id: displaysNavigationItem
                             sectionKey: "display"
                             visible: root.expandedGroup === sectionKey
@@ -1872,49 +1770,16 @@ ApplicationWindow {
 
                             contentItem: RowLayout {
                                 spacing: 11
-
-                                Item {
-                                    Layout.preferredWidth: 22
-                                    Layout.preferredHeight: 22
-
-                                    Rectangle {
-                                        anchors {
-                                            left: parent.left
-                                            right: parent.right
-                                            top: parent.top
-                                        }
-                                        height: 14
-                                        radius: 3
-                                        color: displaysNavigationItem.ink
-                                        border.color: displaysNavigationItem.checked ? displaysNavigationItem.accent : displaysNavigationItem.detail
-
-                                        Rectangle {
-                                            anchors.centerIn: parent
-                                            width: parent.width - 5
-                                            height: parent.height - 5
-                                            radius: 1
-                                            color: root.palette.base
-                                        }
-                                    }
-
-                                    Rectangle {
-                                        anchors {
-                                            horizontalCenter: parent.horizontalCenter
-                                            bottom: parent.bottom
-                                        }
-                                        width: 11
-                                        height: 3
-                                        radius: 2
-                                        color: displaysNavigationItem.detail
-                                    }
+                                ShellGlyph {
+                                    name: "monitor"
+                                    color: displaysNavigationItem.checked ? displaysNavigationItem.ink : displaysNavigationItem.detail
                                 }
-
                                 Label {
                                     Layout.fillWidth: true
                                     text: qsTr("Displays")
                                     color: displaysNavigationItem.ink
                                     font.pixelSize: 14
-                                    font.weight: displaysNavigationItem.checked ? Font.DemiBold : Font.Normal
+                                    font.weight: displaysNavigationItem.checked ? Font.DemiBold : Font.Medium
                                     elide: Text.ElideRight
                                 }
                             }
@@ -1942,7 +1807,7 @@ ApplicationWindow {
 
                         SectionButton { key: "devices"; heading: qsTr("Input & devices") }
 
-                        SettingsNavigationItem {
+                        SidebarItem {
                             id: inputNavigationItem
                             sectionKey: "devices"
                             visible: root.expandedGroup === sectionKey || root.inputDraftNavigationState !== "clean"
@@ -1955,63 +1820,18 @@ ApplicationWindow {
                             onClicked: root.openSettingsRoute("input", "")
 
                             contentItem: RowLayout {
-                                spacing: 11
-
-                                Item {
-                                    Layout.preferredWidth: 22
-                                    Layout.preferredHeight: 22
-
-                                    Rectangle {
-                                        anchors.centerIn: parent
-                                        width: 21
-                                        height: 15
-                                        radius: 3
-                                        color: "transparent"
-                                        border.width: 2
-                                        border.color: inputNavigationItem.ink
-
-                                        Row {
-                                            anchors {
-                                                horizontalCenter: parent.horizontalCenter
-                                                top: parent.top
-                                                topMargin: 4
-                                            }
-                                            spacing: 2
-
-                                            Repeater {
-                                                model: 4
-
-                                                Rectangle {
-                                                    required property int index
-                                                    width: 2
-                                                    height: 2
-                                                    radius: 1
-                                                    color: index === 0 && inputNavigationItem.checked ? inputNavigationItem.accent : inputNavigationItem.detail
-                                                }
-                                            }
-                                        }
-
-                                        Rectangle {
-                                            anchors {
-                                                horizontalCenter: parent.horizontalCenter
-                                                bottom: parent.bottom
-                                                bottomMargin: 3
-                                            }
-                                            width: 11
-                                            height: 2
-                                            radius: 1
-                                            color: inputNavigationItem.detail
-                                        }
-                                    }
+                                spacing: 6
+                                ShellGlyph {
+                                    name: "keyboard"
+                                    color: inputNavigationItem.checked ? inputNavigationItem.ink : inputNavigationItem.detail
                                 }
-
                                 Label {
                                     Layout.fillWidth: true
                                     Layout.minimumWidth: 0
                                     text: qsTr("Input")
                                     color: inputNavigationItem.ink
                                     font.pixelSize: 14
-                                    font.weight: inputNavigationItem.checked ? Font.DemiBold : Font.Normal
+                                    font.weight: inputNavigationItem.checked ? Font.DemiBold : Font.Medium
                                     elide: Text.ElideRight
                                 }
 
@@ -2054,7 +1874,7 @@ ApplicationWindow {
                             anchor: ""
                         }
 
-                        SettingsNavigationItem {
+                        SidebarItem {
                             id: keyboardShortcutsNavigationItem
                             sectionKey: "devices"
                             visible: root.expandedGroup === sectionKey
@@ -2068,46 +1888,17 @@ ApplicationWindow {
 
                             contentItem: RowLayout {
                                 spacing: 11
-
-                                Item {
-                                    Layout.preferredWidth: 22
-                                    Layout.preferredHeight: 22
-
-                                    Rectangle {
-                                        anchors.centerIn: parent
-                                        width: 22
-                                        height: 15
-                                        radius: 3
-                                        color: "transparent"
-                                        border.width: 2
-                                        border.color: keyboardShortcutsNavigationItem.checked ? keyboardShortcutsNavigationItem.accent : keyboardShortcutsNavigationItem.ink
-
-                                        Row {
-                                            anchors.centerIn: parent
-                                            spacing: 2
-
-                                            Repeater {
-                                                model: 4
-
-                                                Rectangle {
-                                                    required property int index
-                                                    width: index === 3 ? 5 : 3
-                                                    height: 3
-                                                    radius: 1
-                                                    color: keyboardShortcutsNavigationItem.detail
-                                                }
-                                            }
-                                        }
-                                    }
+                                ShellGlyph {
+                                    name: "settings-2"
+                                    color: keyboardShortcutsNavigationItem.checked ? keyboardShortcutsNavigationItem.ink : keyboardShortcutsNavigationItem.detail
                                 }
-
                                 Label {
                                     Layout.fillWidth: true
                                     Layout.minimumWidth: 0
                                     text: qsTr("Shortcuts & Submaps")
                                     color: keyboardShortcutsNavigationItem.ink
                                     font.pixelSize: 14
-                                    font.weight: keyboardShortcutsNavigationItem.checked ? Font.DemiBold : Font.Normal
+                                    font.weight: keyboardShortcutsNavigationItem.checked ? Font.DemiBold : Font.Medium
                                     elide: Text.ElideRight
                                 }
                             }
@@ -2117,7 +1908,7 @@ ApplicationWindow {
 
                         SectionButton { key: "windows"; heading: qsTr("Windows & workspaces") }
 
-                        SettingsNavigationItem {
+                        SidebarItem {
                             id: windowsNavigationItem
                             sectionKey: "windows"
                             visible: root.expandedGroup === sectionKey || root.windowsDraftNavigationState !== "clean"
@@ -2130,53 +1921,18 @@ ApplicationWindow {
                             onClicked: root.openSettingsRoute("windows", "")
 
                             contentItem: RowLayout {
-                                spacing: 11
-
-                                Item {
-                                    Layout.preferredWidth: 22
-                                    Layout.preferredHeight: 22
-
-                                    Rectangle {
-                                        anchors {
-                                            left: parent.left
-                                            top: parent.top
-                                        }
-                                        width: 13
-                                        height: 22
-                                        radius: 3
-                                        color: windowsNavigationItem.checked ? windowsNavigationItem.accent : windowsNavigationItem.ink
-                                    }
-
-                                    Rectangle {
-                                        anchors {
-                                            right: parent.right
-                                            top: parent.top
-                                        }
-                                        width: 7
-                                        height: 10
-                                        radius: 2
-                                        color: windowsNavigationItem.ink
-                                    }
-
-                                    Rectangle {
-                                        anchors {
-                                            right: parent.right
-                                            bottom: parent.bottom
-                                        }
-                                        width: 7
-                                        height: 10
-                                        radius: 2
-                                        color: windowsNavigationItem.detail
-                                    }
+                                spacing: 6
+                                ShellGlyph {
+                                    name: "panel-left"
+                                    color: windowsNavigationItem.checked ? windowsNavigationItem.ink : windowsNavigationItem.detail
                                 }
-
                                 Label {
                                     Layout.fillWidth: true
                                     Layout.minimumWidth: 0
                                     text: qsTr("Windows & Layout")
                                     color: windowsNavigationItem.ink
                                     font.pixelSize: 14
-                                    font.weight: windowsNavigationItem.checked ? Font.DemiBold : Font.Normal
+                                    font.weight: windowsNavigationItem.checked ? Font.DemiBold : Font.Medium
                                     elide: Text.ElideRight
                                 }
 
@@ -2201,7 +1957,7 @@ ApplicationWindow {
                             }
                         }
 
-                        SettingsNavigationItem {
+                        SidebarItem {
                             id: workspacesNavigationItem
                             sectionKey: "windows"
                             visible: root.expandedGroup === sectionKey || root.workspacesDraftNavigationState !== "clean"
@@ -2214,35 +1970,18 @@ ApplicationWindow {
                             onClicked: root.openSettingsRoute("workspaces", "")
 
                             contentItem: RowLayout {
-                                spacing: 11
-
-                                Grid {
-                                    Layout.preferredWidth: 22
-                                    Layout.preferredHeight: 22
-                                    rows: 2
-                                    columns: 2
-                                    spacing: 3
-
-                                    Repeater {
-                                        model: 4
-
-                                        Rectangle {
-                                            required property int index
-                                            width: 9
-                                            height: 9
-                                            radius: 3
-                                            color: index === 0 && workspacesNavigationItem.checked ? workspacesNavigationItem.accent : index === 0 ? workspacesNavigationItem.ink : workspacesNavigationItem.detail
-                                        }
-                                    }
+                                spacing: 6
+                                ShellGlyph {
+                                    name: "layout-grid"
+                                    color: workspacesNavigationItem.checked ? workspacesNavigationItem.ink : workspacesNavigationItem.detail
                                 }
-
                                 Label {
                                     Layout.fillWidth: true
                                     Layout.minimumWidth: 0
                                     text: qsTr("Workspaces")
                                     color: workspacesNavigationItem.ink
                                     font.pixelSize: 14
-                                    font.weight: workspacesNavigationItem.checked ? Font.DemiBold : Font.Normal
+                                    font.weight: workspacesNavigationItem.checked ? Font.DemiBold : Font.Medium
                                     elide: Text.ElideRight
                                 }
 
@@ -2267,7 +2006,7 @@ ApplicationWindow {
                             }
                         }
 
-                        SettingsNavigationItem {
+                        SidebarItem {
                             id: rulesNavigationItem
                             sectionKey: "windows"
                             visible: root.expandedGroup === sectionKey || root.rulesDraftNavigationState !== "clean"
@@ -2280,50 +2019,18 @@ ApplicationWindow {
                             onClicked: root.openSettingsRoute("rules", "")
 
                             contentItem: RowLayout {
-                                spacing: 11
-
-                                Item {
-                                    Layout.preferredWidth: 22
-                                    Layout.preferredHeight: 22
-
-                                    Column {
-                                        anchors.centerIn: parent
-                                        spacing: 4
-
-                                        Repeater {
-                                            model: 3
-
-                                            Row {
-                                                id: rulesIconRow
-
-                                                required property int index
-                                                spacing: 3
-
-                                                Rectangle {
-                                                    width: 4
-                                                    height: 4
-                                                    radius: 2
-                                                    color: rulesIconRow.index === 0 && rulesNavigationItem.checked ? rulesNavigationItem.accent : rulesNavigationItem.ink
-                                                }
-
-                                                Rectangle {
-                                                    width: 14
-                                                    height: 3
-                                                    radius: 2
-                                                    color: rulesNavigationItem.detail
-                                                }
-                                            }
-                                        }
-                                    }
+                                spacing: 6
+                                ShellGlyph {
+                                    name: "list-checks"
+                                    color: rulesNavigationItem.checked ? rulesNavigationItem.ink : rulesNavigationItem.detail
                                 }
-
                                 Label {
                                     Layout.fillWidth: true
                                     Layout.minimumWidth: 0
                                     text: qsTr("Rules")
                                     color: rulesNavigationItem.ink
                                     font.pixelSize: 14
-                                    font.weight: rulesNavigationItem.checked ? Font.DemiBold : Font.Normal
+                                    font.weight: rulesNavigationItem.checked ? Font.DemiBold : Font.Medium
                                     elide: Text.ElideRight
                                 }
 
@@ -2383,7 +2090,7 @@ ApplicationWindow {
 
                         SectionButton { key: "apps"; heading: qsTr("Apps & accounts") }
 
-                        SettingsNavigationItem {
+                        SidebarItem {
                             id: onlineAccountsNavigationItem
                             sectionKey: "apps"
                             visible: root.expandedGroup === sectionKey
@@ -2393,17 +2100,16 @@ ApplicationWindow {
                             onClicked: root.openSettingsRoute("online-accounts", "")
                             contentItem: RowLayout {
                                 spacing: 11
-                                Item {
-                                    Layout.preferredWidth: 22; Layout.preferredHeight: 22
-                                    Rectangle { x: 7; y: 1; width: 8; height: 8; radius: 4; color: onlineAccountsNavigationItem.ink }
-                                    Rectangle { x: 2; y: 12; width: 18; height: 10; radius: 5; color: onlineAccountsNavigationItem.ink }
+                                ShellGlyph {
+                                    name: "users"
+                                    color: onlineAccountsNavigationItem.checked ? onlineAccountsNavigationItem.ink : onlineAccountsNavigationItem.detail
                                 }
                                 Label {
                                     Layout.fillWidth: true
                                     text: qsTr("Online Accounts")
                                     color: onlineAccountsNavigationItem.ink
                                     font.pixelSize: 14
-                                    font.weight: onlineAccountsNavigationItem.checked ? Font.DemiBold : Font.Normal
+                                    font.weight: onlineAccountsNavigationItem.checked ? Font.DemiBold : Font.Medium
                                     elide: Text.ElideRight
                                 }
                             }
@@ -2436,7 +2142,7 @@ ApplicationWindow {
                             anchor: "weather"
                         }
 
-                        SettingsNavigationItem {
+                        SidebarItem {
                             id: componentsNavigationItem
                             sectionKey: "apps"
                             visible: root.expandedGroup === sectionKey
@@ -2449,33 +2155,16 @@ ApplicationWindow {
 
                             contentItem: RowLayout {
                                 spacing: 11
-
-                                Item {
-                                    Layout.preferredWidth: 22
-                                    Layout.preferredHeight: 22
-
-                                    Repeater {
-                                        model: 4
-
-                                        Rectangle {
-                                            required property int index
-
-                                            width: 8
-                                            height: 8
-                                            x: (index % 2) * 12
-                                            y: Math.floor(index / 2) * 12
-                                            radius: 2
-                                            color: index === 0 ? componentsNavigationItem.accent : componentsNavigationItem.ink
-                                        }
-                                    }
+                                ShellGlyph {
+                                    name: "boxes"
+                                    color: componentsNavigationItem.checked ? componentsNavigationItem.ink : componentsNavigationItem.detail
                                 }
-
                                 Label {
                                     Layout.fillWidth: true
                                     text: qsTr("Components")
                                     color: componentsNavigationItem.ink
                                     font.pixelSize: 14
-                                    font.weight: componentsNavigationItem.checked ? Font.DemiBold : Font.Normal
+                                    font.weight: componentsNavigationItem.checked ? Font.DemiBold : Font.Medium
                                     elide: Text.ElideRight
                                 }
                             }
@@ -2483,7 +2172,7 @@ ApplicationWindow {
 
                         SectionButton { key: "privacy"; heading: qsTr("Privacy & security") }
 
-                        SettingsNavigationItem {
+                        SidebarItem {
                             id: lockLoginNavigationItem
                             sectionKey: "privacy"
                             visible: root.expandedGroup === sectionKey || root.lockLoginDraftNavigationState !== "clean"
@@ -2496,18 +2185,15 @@ ApplicationWindow {
                             onClicked: root.openSettingsRoute("lock-login", "")
                             contentItem: RowLayout {
                                 spacing: 11
-                                Item {
-                                    Layout.preferredWidth: 22
-                                    Layout.preferredHeight: 22
-                                    Rectangle { x: 6; y: 0; width: 10; height: 15; radius: 5; color: "transparent"; border.width: 2; border.color: lockLoginNavigationItem.ink }
-                                    Rectangle { x: 2; y: 9; width: 18; height: 13; radius: 3; color: lockLoginNavigationItem.ink }
-                                    Rectangle { x: 10; y: 13; width: 2; height: 5; radius: 1; color: lockLoginNavigationItem.filled ? ShellTheme.primary : ShellTheme.card }
+                                ShellGlyph {
+                                    name: "lock-keyhole"
+                                    color: lockLoginNavigationItem.checked ? lockLoginNavigationItem.ink : lockLoginNavigationItem.detail
                                 }
                                 Label {
                                     Layout.fillWidth: true
                                     text: qsTr("Lock & Login")
                                     font.pixelSize: 14
-                                    font.weight: lockLoginNavigationItem.checked ? Font.DemiBold : Font.Normal
+                                    font.weight: lockLoginNavigationItem.checked ? Font.DemiBold : Font.Medium
                                     color: lockLoginNavigationItem.ink
                                     elide: Text.ElideRight
                                 }
@@ -2552,7 +2238,7 @@ ApplicationWindow {
 
                         LayoutLink { id: powerNavigationItem; sectionKey: "system"; modelData: "power" }
 
-                        SettingsNavigationItem {
+                        SidebarItem {
                             id: timeNavigationItem
                             sectionKey: "system"
                             visible: root.expandedGroup === sectionKey
@@ -2562,22 +2248,16 @@ ApplicationWindow {
                             onClicked: root.openSettingsRoute("time", "")
                             contentItem: RowLayout {
                                 spacing: 11
-                                Rectangle {
-                                    Layout.preferredWidth: 22
-                                    Layout.preferredHeight: 22
-                                    color: "transparent"
-                                    radius: 11
-                                    border.width: 2
-                                    border.color: timeNavigationItem.ink
-                                    Rectangle { x: 10; y: 4; width: 2; height: 8; radius: 1; color: timeNavigationItem.ink }
-                                    Rectangle { x: 10; y: 10; width: 6; height: 2; radius: 1; color: timeNavigationItem.ink }
+                                ShellGlyph {
+                                    name: "clock"
+                                    color: timeNavigationItem.checked ? timeNavigationItem.ink : timeNavigationItem.detail
                                 }
                                 Label {
                                     Layout.fillWidth: true
                                     text: qsTr("Time")
                                     color: timeNavigationItem.ink
                                     font.pixelSize: 14
-                                    font.weight: timeNavigationItem.checked ? Font.DemiBold : Font.Normal
+                                    font.weight: timeNavigationItem.checked ? Font.DemiBold : Font.Medium
                                     elide: Text.ElideRight
                                 }
                             }
@@ -2601,7 +2281,7 @@ ApplicationWindow {
                             anchor: ""
                         }
 
-                        SettingsNavigationItem {
+                        SidebarItem {
                             id: advancedNavigationItem
                             sectionKey: "system"
                             visible: root.expandedGroup === sectionKey || root.advancedDraftNavigationState !== "clean"
@@ -2614,74 +2294,18 @@ ApplicationWindow {
                             onClicked: root.openSettingsRoute("advanced", "")
 
                             contentItem: RowLayout {
-                                spacing: 11
-
-                                Item {
-                                    Layout.preferredWidth: 22
-                                    Layout.preferredHeight: 22
-
-                                    Rectangle {
-                                        x: 1
-                                        y: 4
-                                        width: 20
-                                        height: 2
-                                        radius: 1
-                                        color: advancedNavigationItem.detail
-                                    }
-
-                                    Rectangle {
-                                        x: 1
-                                        y: 10
-                                        width: 20
-                                        height: 2
-                                        radius: 1
-                                        color: advancedNavigationItem.detail
-                                    }
-
-                                    Rectangle {
-                                        x: 1
-                                        y: 16
-                                        width: 20
-                                        height: 2
-                                        radius: 1
-                                        color: advancedNavigationItem.detail
-                                    }
-
-                                    Rectangle {
-                                        x: 5
-                                        y: 1
-                                        width: 8
-                                        height: 8
-                                        radius: 4
-                                        color: advancedNavigationItem.checked ? advancedNavigationItem.accent : advancedNavigationItem.ink
-                                    }
-
-                                    Rectangle {
-                                        x: 12
-                                        y: 7
-                                        width: 8
-                                        height: 8
-                                        radius: 4
-                                        color: advancedNavigationItem.checked ? advancedNavigationItem.accent : advancedNavigationItem.ink
-                                    }
-
-                                    Rectangle {
-                                        x: 3
-                                        y: 13
-                                        width: 8
-                                        height: 8
-                                        radius: 4
-                                        color: advancedNavigationItem.checked ? advancedNavigationItem.accent : advancedNavigationItem.ink
-                                    }
+                                spacing: 6
+                                ShellGlyph {
+                                    name: "sliders-horizontal"
+                                    color: advancedNavigationItem.checked ? advancedNavigationItem.ink : advancedNavigationItem.detail
                                 }
-
                                 Label {
                                     Layout.fillWidth: true
                                     Layout.minimumWidth: 0
                                     text: qsTr("Advanced")
                                     color: advancedNavigationItem.ink
                                     font.pixelSize: 14
-                                    font.weight: advancedNavigationItem.checked ? Font.DemiBold : Font.Normal
+                                    font.weight: advancedNavigationItem.checked ? Font.DemiBold : Font.Medium
                                     elide: Text.ElideRight
                                 }
 
@@ -2706,7 +2330,7 @@ ApplicationWindow {
                             }
                         }
 
-                        SettingsNavigationItem {
+                        SidebarItem {
                             id: hyprlandNavigationItem
 
                             objectName: "hyprlandNavigationItem"
@@ -2718,35 +2342,16 @@ ApplicationWindow {
 
                             contentItem: RowLayout {
                                 spacing: 11
-
-                                Item {
-                                    Layout.preferredWidth: 22
-                                    Layout.preferredHeight: 22
-
-                                    Rectangle {
-                                        anchors.fill: parent
-                                        radius: 7
-                                        color: Qt.alpha(hyprlandNavigationItem.accent, 0.18)
-                                        border.width: 1
-                                        border.color: hyprlandNavigationItem.accent
-
-                                        Label {
-                                            anchors.centerIn: parent
-                                            text: "H"
-                                            color: hyprlandNavigationItem.accent
-                                            font.pixelSize: 12
-                                            font.weight: Font.Bold
-                                            Accessible.ignored: true
-                                        }
-                                    }
+                                ShellGlyph {
+                                    name: "panels-top-left"
+                                    color: hyprlandNavigationItem.checked ? hyprlandNavigationItem.ink : hyprlandNavigationItem.detail
                                 }
-
                                 Label {
                                     Layout.fillWidth: true
                                     text: qsTr("All Hyprland options")
                                     color: hyprlandNavigationItem.ink
                                     font.pixelSize: 14
-                                    font.weight: hyprlandNavigationItem.checked ? Font.DemiBold : Font.Normal
+                                    font.weight: hyprlandNavigationItem.checked ? Font.DemiBold : Font.Medium
                                     elide: Text.ElideRight
                                 }
                             }
@@ -2754,53 +2359,15 @@ ApplicationWindow {
                     }
                 }
 
-                ShellButton {
-                    id: desktopStatusButton
-
+                ServiceStatusButton {
                     objectName: "desktopStatusButton"
                     Layout.fillWidth: true
                     Layout.preferredHeight: 48
                     Layout.leftMargin: ControlMetrics.precise ? 10 : 0
                     Layout.rightMargin: Layout.leftMargin
-                    leftPadding: 14
-                    rightPadding: 14
-                    hoverEnabled: true
-                    Accessible.name: qsTr("Desktop services")
-                    Accessible.description: root.desktopStatusText
+                    text: root.desktopStatusText
+                    statusColor: root.desktopStatusColor
                     onClicked: desktopServicesDialog.open()
-
-                    background: Rectangle {
-                        radius: ControlMetrics.fieldRadius
-                        color: desktopStatusButton.hovered ? ShellTheme.surfaceHover
-                            : Qt.rgba(root.palette.text.r, root.palette.text.g, root.palette.text.b, 0.04)
-                        border.width: desktopStatusButton.visualFocus ? ControlMetrics.focusWidth : 1
-                        border.color: SettingsMetrics.optionOutline(desktopStatusButton.visualFocus, false, desktopStatusButton.hovered)
-                    }
-
-                    contentItem: RowLayout {
-                        spacing: 9
-
-                        Rectangle {
-                            Layout.preferredWidth: 9
-                            Layout.preferredHeight: 9
-                            radius: width / 2
-                            color: root.desktopStatusColor
-                        }
-
-                        Label {
-                            Layout.fillWidth: true
-                            text: root.desktopStatusText
-                            color: root.palette.placeholderText
-                            font.pixelSize: 12
-                            elide: Text.ElideRight
-                        }
-
-                        Label {
-                            text: "›"
-                            color: root.palette.placeholderText
-                            Accessible.ignored: true
-                        }
-                    }
                 }
             }
         }
@@ -2808,8 +2375,8 @@ ApplicationWindow {
         Rectangle {
             Layout.fillHeight: true
             Layout.preferredWidth: 1
-            visible: sidebar.visible && (ControlMetrics.simple || ControlMetrics.precise)
-            color: ControlMetrics.highContrast ? ShellTheme.onSurface : Qt.alpha(ShellTheme.onSurface, 0.16)
+            visible: sidebar.visible
+            color: ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.divider
         }
 
         ColumnLayout {
@@ -2818,44 +2385,9 @@ ApplicationWindow {
             Layout.fillHeight: true
             spacing: 0
 
-            RowLayout {
-                visible: root.compactNavigation || root.currentPage !== "home"
-                Layout.fillWidth: true
-                Layout.minimumWidth: 0
-                Layout.leftMargin: SettingsMetrics.pageInset
-                Layout.rightMargin: SettingsMetrics.pageInset
-                Layout.topMargin: 4
-                spacing: 8
-
-                ShellButton {
-                    objectName: "navigationMenu"
-                    visible: root.compactNavigation
-                    text: root.menuOpen ? qsTr("Hide menu") : qsTr("Menu")
-                    onClicked: {
-                        root.menuOpen = !root.menuOpen;
-                        if (root.menuOpen) Qt.callLater(root.revealCurrentPage);
-                    }
-                }
-                ShellButton {
-                    objectName: "navigationBack"
-                    visible: root.currentPage !== "home" || root.backStack.length > 0
-                    text: qsTr("Back")
-                    onClicked: root.goBack()
-                    Accessible.description: qsTr("Return to the previous setting (Alt+Left)")
-                }
-                Label {
-                    objectName: "settingsBreadcrumb"
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    color: ShellTheme.onSurfaceMuted
-                    text: root.currentTitle
-                    elide: Text.ElideRight
-                }
-            }
-
             Item {
                 Layout.fillWidth: true
-                Layout.preferredHeight: shellHealthWarning.warningVisible ? shellHealthWarning.implicitHeight + SettingsMetrics.pageTop + SettingsMetrics.sectionGap : 0
+                Layout.preferredHeight: shellHealthWarning.warningVisible ? shellHealthWarning.implicitHeight + 24 : 0
                 visible: shellHealthWarning.warningVisible
 
                 ShellHealthWarning {
@@ -2863,7 +2395,7 @@ ApplicationWindow {
 
                     anchors {
                         top: parent.top
-                        topMargin: SettingsMetrics.pageTop
+                        topMargin: 12
                         horizontalCenter: parent.horizontalCenter
                     }
                     width: Math.max(0, Math.min(parent.width - 2 * SettingsMetrics.pageInset, 980))
@@ -2908,6 +2440,7 @@ ApplicationWindow {
 
                 BarSettingsPage {
                     id: barPage
+                    desktop: previewState
 
                     widgetSnapshot: ComponentConfigClient.snapshot
                     widgetCatalog: ComponentManagerClient.components
@@ -3012,6 +2545,7 @@ ApplicationWindow {
 
                 LauncherSettingsPage {
                     id: launcherPage
+                    desktop: previewState
 
                     objectName: "launcherPage"
                     favoriteDesktopIds: ConfigClient.launcherFavoriteDesktopIds
@@ -3188,6 +2722,7 @@ ApplicationWindow {
 
                 AppearancePage {
                     id: appearancePage
+                    desktop: previewState
 
                     onShortcutsRequested: root.openSettingsRoute("bindings", "shortcuts")
                     onAnimationsRequested: root.openSettingsRoute("appearance", "animations")
@@ -3447,6 +2982,7 @@ ApplicationWindow {
 
                 DisplaysPage {
                     id: displaysPage
+                    desktop: previewState
                     backlight: Backlight { active: root.visible && root.currentPage === "displays" }
 
                     objectName: "displaysPage"
@@ -3488,6 +3024,7 @@ ApplicationWindow {
 
                 WindowsLayoutPage {
                     id: windowsLayoutPage
+                    desktop: previewState
 
                     objectName: "windowsLayoutPage"
                     serviceAvailable: CompositorClient.available
@@ -3528,6 +3065,7 @@ ApplicationWindow {
 
                 WorkspacesPage {
                     id: workspacesPage
+                    desktop: previewState
 
                     objectName: "workspacesPage"
                     serviceAvailable: CompositorClient.available
@@ -3812,6 +3350,7 @@ ApplicationWindow {
                     InputDevicesPage {
                         supportsHyprland057: root.supportsHyprland057
                         id: inputDevicesPage
+                        desktop: previewState
 
                         objectName: "inputDevicesPage"
                         serviceAvailable: CompositorClient.available
@@ -3950,14 +3489,22 @@ ApplicationWindow {
 
                 ColorsPage {
                     id: colorsPage
+                    desktop: previewState
                     configuration: ConfigClient
                     runtime: ColorClient
                     screenPicker: ScreenColorPicker {}
                     active: root.currentPage === "colors"
-                    onBackRequested: root.currentPage = "appearance"
+                    onBackRequested: {
+                        const previous = root.backStack[root.backStack.length - 1];
+                        if (previous?.page === "appearance" || (previous?.page === "home" && !previous.detailed && !previous.placement))
+                            root.goBack();
+                        else
+                            root.openSettingsRoute("appearance", "");
+                    }
                 }
 
                 TimePage {
+                    desktop: previewState
                     hourCycle: ConfigClient.timeHourCycle
                     localeName: ConfigClient.timeLocale
                     leadingZero: ConfigClient.timeLeadingZero
@@ -3977,11 +3524,12 @@ ApplicationWindow {
 
                 LockLoginPage {
                     id: lockLoginPage
+                    desktop: previewState
                     configuration: ConfigClient
                     runtime: LockClient
                     idleRuntime: IdleLockClient
                     loginRuntime: LoginClient
-                    wallpaperRuntime: WallpaperClient
+                    wallpaper: wallpaperPreview
                     active: root.currentPage === "lock-login"
                     onPageRequested: page => root.currentPage = page
                 }
@@ -4072,6 +3620,8 @@ ApplicationWindow {
                 }
 
                 DesktopLayoutSettingsPage {
+                    id: edgesPage
+                    desktop: previewState
                     onBarPlacementRequested: {
                         root.openSettingsRoute("bar", "");
                         Qt.callLater(barPage.revealPlacement);

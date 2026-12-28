@@ -7,6 +7,8 @@ import HyprShelld.UI
 Control {
     id: root
 
+    property var desktop: null
+    property bool currentLayout: !!desktop
     required property int barHeight
     required property bool shellBorderEnabled
     required property int shellBorderWidth
@@ -130,8 +132,16 @@ Control {
 
     component PreviewClock: TimeWidget {
         vertical: root.verticalBar
-        currentTime: new Date(1991, 8, 17, 15, 42, 8)
-        clockRunning: false
+        labelFamily: previewBar.labelFamily
+        labelInk: previewBar.labelInk
+        mutedInk: previewBar.mutedInk
+        dateInk: previewBar.accent
+        separatorInk: previewBar.tone("outline")
+        clockRunning: root.currentLayout
+        Binding on currentTime {
+            when: !root.currentLayout
+            value: new Date(1991, 8, 17, 15, 42, 8)
+        }
         showSeconds: root.timeShowSeconds
         interactive: false
         keyboardNavigationEnabled: false
@@ -462,61 +472,15 @@ Control {
 
         clip: true
 
-        Rectangle {
+        Item {
             anchors.fill: parent
-            radius: 12
-            border.color: Qt.rgba(
-                root.palette.highlight.r,
-                root.palette.highlight.g,
-                root.palette.highlight.b,
-                0.28
-            )
-
-            gradient: Gradient {
-                GradientStop {
-                    position: 0
-                    color: Qt.rgba(
-                        root.palette.highlight.r,
-                        root.palette.highlight.g,
-                        root.palette.highlight.b,
-                        0.24
-                    )
-                }
-
-                GradientStop {
-                    position: 0.56
-                    color: root.palette.window
-                }
-
-                GradientStop {
-                    position: 1
-                    color: Qt.rgba(
-                        root.palette.mid.r,
-                        root.palette.mid.g,
-                        root.palette.mid.b,
-                        0.7
-                    )
-                }
-            }
-
-            Rectangle {
-                width: Math.max(160, parent.width * 0.48)
-                height: width
-                x: parent.width - width * 0.68
-                y: -height * 0.56
-                radius: width / 2
-                color: root.palette.highlight
-                opacity: 0.1
-            }
-
-            Rectangle {
-                width: Math.max(110, parent.width * 0.28)
-                height: width
-                x: -width * 0.45
-                y: parent.height - height * 0.52
-                radius: width / 2
-                color: root.palette.highlight
-                opacity: 0.07
+            DesktopBackdrop {
+                anchors.fill: parent
+                wallpaper: root.desktop?.wallpaper ?? null
+                mode: ShellTheme.effectiveMode
+                displayWidth: root.desktop?.displayWidth ?? width
+                displayHeight: root.desktop?.displayHeight ?? height
+                fallback: root.desktop?.colorFor(mode, "well") ?? ShellTheme.well
             }
 
             Item {
@@ -547,14 +511,10 @@ Control {
                     height: root.maximizedWindow
                         ? Math.max(0, parent.height - y - edgePreview.bottomInset)
                         : Math.max(54, parent.height - edgePreview.topInset - 48 - edgePreview.bottomInset)
-                    radius: root.maximizedWindow ? 0 : 10
-                    color: Qt.rgba(
-                        root.palette.base.r,
-                        root.palette.base.g,
-                        root.palette.base.b,
-                        0.88
-                    )
-                    border.color: root.palette.mid
+                    radius: root.maximizedWindow ? 0 : (root.desktop?.radius ?? root.shellBorderRadius) * barFrame.scale
+                    color: Qt.alpha(previewBar.tone("canvas"), root.desktop?.opacityActive ?? 1)
+                    border.width: (root.desktop?.borderWidth ?? root.shellBorderWidth) * barFrame.scale
+                    border.color: previewBar.accent
 
                     Rectangle {
                         anchors {
@@ -564,13 +524,8 @@ Control {
                         }
 
                         height: 25
-                        radius: 10
-                        color: Qt.rgba(
-                            root.palette.text.r,
-                            root.palette.text.g,
-                            root.palette.text.b,
-                            0.06
-                        )
+                        radius: primaryWindow.radius
+                        color: Qt.alpha(previewBar.labelInk, 0.06)
 
                         Rectangle {
                             anchors {
@@ -582,7 +537,7 @@ Control {
                             width: 48
                             height: 5
                             radius: 3
-                            color: root.palette.placeholderText
+                            color: previewBar.mutedInk
                             opacity: 0.45
                         }
                     }
@@ -594,14 +549,10 @@ Control {
                     y: primaryWindow.y + 16
                     width: Math.max(70, parent.width - x - 34)
                     height: Math.max(42, primaryWindow.height - 32)
-                    radius: 10
-                    color: Qt.rgba(
-                        root.palette.base.r,
-                        root.palette.base.g,
-                        root.palette.base.b,
-                        0.72
-                    )
-                    border.color: root.palette.mid
+                    radius: primaryWindow.radius
+                    color: Qt.alpha(previewBar.tone("canvas"), root.desktop?.opacityInactive ?? 1)
+                    border.width: primaryWindow.border.width
+                    border.color: previewBar.tone("outline")
 
                     Column {
                         id: previewTextLines
@@ -623,7 +574,7 @@ Control {
                                 width: previewTextLines.width * (0.9 - index * 0.12)
                                 height: 5
                                 radius: 3
-                                color: root.palette.placeholderText
+                                color: previewBar.mutedInk
                                 opacity: 0.36
                             }
                         }
@@ -653,8 +604,11 @@ Control {
                 scale: Math.min(1, availableLength / length)
                 transformOrigin: Item.TopLeft
 
-                Bar {
+                DesktopBarContent {
                     id: previewBar
+                    desktop: root.desktop
+                    enabled: true
+                    Accessible.ignored: false
 
                     objectName: "previewBarVisual"
                     anchors.fill: parent
@@ -669,7 +623,7 @@ Control {
                     auxiliaryEndComponent: root.sampleAvailable ? sampleButtonComponent : null
                     centerComponent: root.widgetOrder ? previewCenter : root.timeComponentEnabled ? defaultTime : null
                     endComponent: root.widgetOrder ? previewEnd : null
-                    screenName: qsTr("Preview")
+                    screenName: root.desktop?.bar?.previewOutputName || qsTr("Preview")
                     configurationAvailable: root.configurationAvailable
                     startComponent: root.widgetOrder ? previewStart : root.workspaceComponentEnabled
                         ? defaultWorkspaces : null
@@ -725,6 +679,7 @@ Control {
 
             DesktopEdgesPreview {
                 id: edgePreview
+                desktop: root.desktop
                 objectName: "barPreviewEdges"
                 popout: root.connectedFrameEnabled ? samplePopout : null
                 banner: root.connectedFrameEnabled ? previewBanner : null

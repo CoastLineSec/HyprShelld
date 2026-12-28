@@ -9,6 +9,7 @@ import HyprShelld.UI
 
 Page {
     id: root
+    property var desktop: null
     property string hourCycle: "12h"
     property string localeName: ""
     property bool leadingZero: false
@@ -177,7 +178,8 @@ Page {
                         Layout.fillWidth: true
                         horizontalAlignment: Text.AlignHCenter
                         text: { const preferences = formatter.revision; return formatter.formatTime(clock.now, root.showSeconds); }
-                        color: ShellTheme.primary
+                        color: root.desktop?.primary ?? ShellTheme.primary
+                        font.family: root.desktop?.fontFamily ?? ShellTheme.fontFamily
                         font.pixelSize: root.width < 450 ? 32 : 44
                         font.weight: Font.DemiBold
                         topPadding: 14

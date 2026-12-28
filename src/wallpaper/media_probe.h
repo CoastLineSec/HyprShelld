@@ -1,6 +1,7 @@
 #pragma once
 #include <QObject>
 #include <QProcess>
+#include <QSize>
 #include <QMap>
 #include <QTimer>
 #include <QVariantList>
@@ -19,6 +20,7 @@ public:
     void cancel();
     void discardPreview();
     QUrl previewUrl(const QString &path) const;
+    QSize previewImageSize(const QString &path) const { return path == previewPath_ ? previewSize_ : QSize{}; }
 signals:
     void finished(uint token, const QString &path, bool valid, const QString &message);
 private:
@@ -30,6 +32,7 @@ private:
     QString path_;
     QString helperExecutable_;
     QString previewPath_;
+    QSize previewSize_;
     QUrl preview_;
     uint token_ = 0;
     bool pending_ = false;

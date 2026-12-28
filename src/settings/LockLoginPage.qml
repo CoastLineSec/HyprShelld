@@ -19,7 +19,8 @@ Page {
         || configuration.hideLockScreenNotifications
     readonly property bool idleDirty: idleCard.dirty
     readonly property bool idleConflict: idleCard.conflict
-    property var wallpaperRuntime: null
+    property var wallpaper: null
+    property var desktop: null
     property bool active: false
     property var draft: LockLayout.defaults()
     property var trusted: LockLayout.defaults()
@@ -29,9 +30,6 @@ Page {
     property bool saving: false
     property string selectedElement: "clock"
     property string previewMode: "lock"
-    property string previewPath: ""
-    property url previewUrl: ""
-    property int previewToken: 0
     readonly property bool supported: configuration.available && configuration.lockLoginSettingsSupported
     readonly property bool draftDirty: initialized && JSON.stringify(draft) !== JSON.stringify(trusted)
     readonly property bool editable: supported && !configuration.busy && !saving && !externalChangeWhileEditing
@@ -94,34 +92,13 @@ Page {
         configuration.setLockLoginSettings(copy(draft), draftRevision);
         if (!configuration.busy) { observe(); saving = false; }
     }
-    function refreshPreview() {
-        previewToken = 0;
-        previewUrl = "";
-        previewPath = "";
-        if (!active || publishedPreview || !wallpaperRuntime || !configuration.wallpaperSupported) return;
-        const saved = configuration.wallpaperSettings;
-        if (!saved.enabled || !saved.default) return;
-        const assignment = saved.default;
-        // The preview represents the default assignment, not an arbitrary output.
-        // A rotation's accepted path is only valid for the exact saved revision.
-        if (assignment.mode === "rotation") {
-            if (wallpaperRuntime.revisionToken === configuration.revisionToken) {
-                const state = (wallpaperRuntime.rotations || []).find(item => item.name === "");
-                if (state && ["ready", "paused"].includes(state.status)) previewPath = state.path || "";
-            }
-        } else previewPath = assignment.mode === "appearance"
-            ? ShellTheme.isLight ? assignment.lightPath : assignment.darkPath : assignment.path;
-        if (previewPath) previewToken = wallpaperRuntime.validateImage(previewPath);
-    }
-    Component.onCompleted: { observe(); refreshPreview(); }
+    Component.onCompleted: observe()
     onSupportedChanged: observe()
-    onActiveChanged: { if (active && runtime) runtime.refresh(); refreshPreview(); }
-    onPreviewModeChanged: refreshPreview()
+    onActiveChanged: if (active && runtime) runtime.refresh()
     Connections {
         target: root.configuration
         function onLockLoginSettingsChanged() { root.observe(); }
-        function onRevisionChanged() { root.observe(); root.refreshPreview(); }
-        function onWallpaperSettingsChanged() { root.refreshPreview(); }
+        function onRevisionChanged() { root.observe(); }
         function onLockLoginMutationFinished(success, revision) {
             if (success) root.observe();
             root.saving = false;
@@ -130,16 +107,6 @@ Page {
             if (!root.configuration.busy) { root.observe(); root.saving = false; }
         }
     }
-    Connections {
-        target: root.wallpaperRuntime
-        function onValidationFinished(token, path, valid, message) {
-            if (token === root.previewToken && path === root.previewPath && root.active)
-                root.previewUrl = valid ? root.wallpaperRuntime.previewUrl(path) : "";
-        }
-        function onChanged() { root.refreshPreview(); }
-    }
-    Connections { target: ShellTheme; function onEffectiveModeChanged() { root.refreshPreview(); } }
-
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: root.width < 560 ? 16 : SettingsMetrics.pageInset
@@ -196,11 +163,18 @@ Page {
                     mode: root.publishedPreview ? "login" : root.previewMode
                     selectedElement: root.selectedElement
                     editable: root.editable && !root.publishedPreview
+                    desktop: root.publishedPreview ? null : root.desktop
                     borderWidth: root.publishedPreview && root.publicProfile
-                        ? root.publicProfile.borderEnabled ? root.publicProfile.borderWidth : 0 : root.borderWidth
-                    cornerRadius: root.publishedPreview && root.publicProfile ? root.publicProfile.cornerRadius : root.configuration.shellBorderRadius
-                    wallpaperSource: root.publishedPreview && root.publicProfile ? root.publicProfile.wallpaperSource : root.previewUrl
-                    wallpaperFit: root.publishedPreview && root.publicProfile ? root.publicProfile.wallpaperFit
+                        ? root.publicProfile.borderEnabled ? root.publicProfile.borderWidth : 0
+                        : desktop?.bar ? desktop.bar.borderDraftEnabled ? desktop.bar.borderDraftWidth : 0 : root.borderWidth
+                    cornerRadius: root.publishedPreview && root.publicProfile ? root.publicProfile.cornerRadius
+                        : desktop?.bar?.borderDraftRadius ?? root.configuration.shellBorderRadius
+                    displayWidth: root.wallpaper && root.Screen.width || 960
+                    displayHeight: root.wallpaper && root.Screen.height || 540
+                    wallpaperSource: root.publishedPreview ? root.publicProfile?.wallpaperSource ?? "" : root.wallpaper?.source ?? ""
+                    wallpaperSize: root.publishedPreview ? Qt.size(0, 0) : root.wallpaper?.imageSize ?? Qt.size(0, 0)
+                    wallpaperFit: root.publishedPreview ? root.publicProfile?.wallpaperFit ?? "cover"
+                        : root.wallpaper ? root.wallpaper.fit
                         : root.configuration.wallpaperSupported && root.configuration.wallpaperSettings.default
                             ? root.configuration.wallpaperSettings.default.fit : "cover"
                     publishedAppearance: root.publishedPreview ? root.publicProfile : null
@@ -408,7 +382,7 @@ Page {
                 }
                 Label {
                     Layout.fillWidth: true
-                    text: qsTr("The preview uses your default wallpaper assignment and approximates native blur. Per-display wallpapers are prepared when locking. An unavailable image uses an opaque theme background.")
+                    text: qsTr("The draft shows the wallpaper for this display and approximates native blur. Published login uses its own saved background. An unavailable image uses the theme background.")
                     color: ShellTheme.onSurfaceMuted
                     wrapMode: Text.Wrap
                     font.pixelSize: 12

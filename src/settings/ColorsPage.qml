@@ -8,6 +8,7 @@ import HyprShelld.UI
 
 Page {
     id: root
+    property var desktop: null
 
     required property var configuration
     required property var runtime
@@ -78,7 +79,7 @@ Page {
     palette.highlightedText: ShellTheme.primaryForeground
 
     function defaults() {
-        return {source: "preset", preset: "hsd", custom: {light: "#394fb3", dark: "#91a4ff"},
+        return {source: "preset", preset: "hsd", custom: {light: "#007d84", dark: "#40e1d1"},
             wallpaper: {source: "default", connector: "", lightPath: "", darkPath: ""},
             overrides: {light: {}, dark: {}}};
     }
@@ -93,10 +94,22 @@ Page {
         return value;
     }
     function same(left, right) { return JSON.stringify(canonical(left)) === JSON.stringify(canonical(right)); }
+    function palettePending(mode: string): bool {
+        if (!draftDirty) return false;
+        // The source and its selector are shared. Seeds, image paths and overrides belong to one mode.
+        return draft.source !== trustedSettings.source
+            || draft.preset !== trustedSettings.preset
+            || draft.wallpaper.source !== trustedSettings.wallpaper.source
+            || draft.wallpaper.connector !== trustedSettings.wallpaper.connector
+            || draft.wallpaper[mode + "Path"] !== trustedSettings.wallpaper[mode + "Path"]
+            || draft.custom[mode] !== trustedSettings.custom[mode]
+            || !same(draft.overrides[mode], trustedSettings.overrides[mode]);
+    }
     function observeAuthority() {
         if (!configAvailable) return;
         if (!initialized || !draftDirty || (saving && submittedSettings && same(savedSettings, submittedSettings))) {
             if (initialized && !same(savedSettings, trustedSettings) && !saving) {
+                saveNotice = "";
                 ++editGeneration;
                 colorPicker.close();
                 if (screenPicker.busy) screenPicker.cancel();
@@ -393,13 +406,23 @@ Page {
     component ModePreview: Frame {
         id: modePreview
         required property string mode
+        objectName: "colorsPreviewCard-" + mode
         readonly property var colors: root.previewPalettes[mode] || ColorPalette.defaultPalettes[mode]
         Layout.fillWidth: true
         Layout.minimumWidth: 0
+        Layout.fillHeight: true
         padding: 15
         background: Rectangle { radius: 14; color: modePreview.colors.canvas; border.color: modePreview.colors.outline }
         contentItem: ColumnLayout {
             spacing: 12
+            DesktopMiniature {
+                objectName: "colorsDesktop-" + modePreview.mode
+                Layout.fillWidth: true
+                Layout.preferredHeight: visible ? Math.max(110, Math.min(200, width / Math.max(0.1, ratio))) : 0
+                visible: !!root.desktop && root.active
+                mode: modePreview.mode
+                desktop: root.desktop
+            }
             Label { text: modePreview.mode === "light" ? qsTr("Light palette") : qsTr("Dark palette"); color: modePreview.colors.onSurface; font.weight: Font.DemiBold; wrapMode: Text.Wrap; Layout.fillWidth: true }
             RowLayout {
                 Layout.fillWidth: true
@@ -422,7 +445,15 @@ Page {
                 color: modePreview.colors.primaryContainer
                 Label { id: sampleText; anchors.fill: parent; anchors.margins: 12; text: qsTr("A calmer desktop, in your colors."); color: modePreview.colors.onPrimaryContainer; wrapMode: Text.Wrap; font.pixelSize: 12 }
             }
-            Description { text: qsTr("Preview only until saved"); color: modePreview.colors.onSurfaceMuted }
+            Description {
+                objectName: "colorsPreviewCaption-" + modePreview.mode
+                text: root.palettePending(modePreview.mode) ? qsTr("Preview only until saved") : ""
+                // Reserve the opposite caption row only when the cards are side by side.
+                visible: text.length > 0 || (root.draftDirty && previewGrid.columns === 2)
+                Accessible.ignored: text.length === 0
+                Layout.fillHeight: true
+                color: modePreview.colors.onSurfaceMuted
+            }
         }
     }
 
@@ -438,21 +469,25 @@ Page {
             width: Math.max(0, Math.min(scroll.availableWidth - 2 * SettingsMetrics.pageInset, 980))
             x: (scroll.availableWidth - width) / 2
             spacing: SettingsMetrics.sectionGap
-            ShellButton {
-                Layout.topMargin: SettingsMetrics.pageTop
-                objectName: "colorsBackButton"
-                text: qsTr("Back to Appearance")
-                implicitHeight: 44
-                onClicked: root.backRequested()
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: root.desktop ? 8 : SettingsMetrics.pageTop
+                Heading {
+                    text: qsTr("Colors")
+                    color: ShellTheme.onBackground
+                    font.pixelSize: SettingsMetrics.titleSize
+                    font.weight: SettingsMetrics.titleWeight
+                    Accessible.role: Accessible.Heading
+                }
+                ShellAction {
+                    objectName: "colorsBackButton"
+                    glyph: "arrow-left"
+                    text: qsTr("Appearance")
+                    hint: qsTr("Back to Appearance")
+                    onClicked: root.backRequested()
+                }
             }
-            Heading {
-                text: qsTr("Colors")
-                color: ShellTheme.onBackground
-                font.pixelSize: SettingsMetrics.titleSize
-                font.weight: SettingsMetrics.titleWeight
-                Accessible.role: Accessible.Heading
-            }
-            Description { text: qsTr("Generate your palette from a wallpaper, choose a preset, or make it your own. Colors are shared by the shell; theme layouts and light/dark schedules stay separate.") }
+            Description { text: qsTr("Choose a preset, sample a wallpaper or build a custom palette for the shell and apps.") }
             Card {
                 id: statusCard
                 objectName: "colorsStatusCard"
@@ -589,7 +624,9 @@ Page {
                 }
             }
             GridLayout {
+                id: previewGrid
                 Layout.fillWidth: true
+                uniformCellWidths: true
                 columns: width >= 520 ? 2 : 1
                 columnSpacing: 14
                 rowSpacing: 14

@@ -22,6 +22,8 @@ TestCase {
             property bool scheduling: false
             property alias style: preferences.controlStyle
             property alias mode: modes.mode
+            property alias compact: modes.compact
+            property alias effectiveMode: modes.effectiveMode
             property string requested: ""
             property int writes: 0
 
@@ -111,6 +113,40 @@ TestCase {
         verify(dark.visualFocus);
     }
 
+    function test_savedModeAndPreviewGeometry_data() {
+        return [{tag: "primary", compact: true}, {tag: "advanced", compact: false}];
+    }
+
+    function test_savedModeAndPreviewGeometry(data) {
+        const window = openWindow({mode: "automatic", effectiveMode: "light", compact: data.compact});
+        const prefix = data.compact ? "desktopMode-" : "themeMode-";
+        const buttons = ["light", "dark", "automatic"].map(id => findChild(window.contentItem, prefix + id));
+        verify(buttons[0].x < buttons[1].x && buttons[1].x < buttons[2].x);
+        for (const button of buttons) {
+            const mini = findChild(button, button.objectName + "Preview");
+            const border = findChild(button, button.objectName + "Outline");
+            verify(mini.width > 0 && mini.height > 0 && mini.cornerRadius > 0);
+            compare(border.x, mini.x);
+            compare(border.y, mini.y);
+            compare(border.width, mini.width);
+            compare(border.height, mini.height);
+            compare(border.radius, mini.cornerRadius);
+            compare(mini.split, button === buttons[2]);
+        }
+        for (const effective of ["light", "dark"]) {
+            window.effectiveMode = effective;
+            verify(buttons[2].Accessible.checked && !buttons[0].checked && !buttons[1].checked);
+        }
+        findChild(window.contentItem, "first").forceActiveFocus();
+        keyClick(Qt.Key_Tab);
+        tryCompare(buttons[2], "visualFocus", true);
+        compare(window.writes, 0);
+        keyClick(Qt.Key_Right);
+        compare(window.requested, "light");
+        compare(window.writes, 1);
+        verify(buttons[2].checked && !buttons[0].checked);
+    }
+
     function test_mirroredFocusAndContrast() {
         const window = openWindow({rtl: true});
         const light = findChild(window.contentItem, "themeMode-light");
@@ -147,8 +183,8 @@ TestCase {
         const first = findChild(window.contentItem, "first");
         first.forceActiveFocus();
         keyClick(Qt.Key_Tab);
-        tryCompare(automatic, "visualFocus", true);
-        verify(!automatic.checked);
+        tryCompare(light, "visualFocus", true);
+        verify(!light.checked);
         first.forceActiveFocus();
         window.mode = "automatic";
         automatic.enabled = false;

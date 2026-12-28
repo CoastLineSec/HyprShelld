@@ -7,6 +7,7 @@ import HyprShelld.UI
 
 SettingsScrollView {
     id: root
+    property var desktop: null
 
     property var rule: null
     property var overrideDefinitions: []
@@ -413,10 +414,20 @@ SettingsScrollView {
                         compact: true
                         summaryMode: "windows"
                         layoutMode: root.rule?.layout || "dwindle"
-                        borderSize: root.rule?.overrides?.no_border ? 0
-                            : Math.min(20, Math.max(0, root.rule?.overrides?.border_size ?? 1))
-                        rounding: root.rule?.overrides?.no_rounding ? 0 : 10
-                        shadowEnabled: !root.rule?.overrides?.no_shadow
+                        desktop: root.desktop
+                        readonly property var overrides: root.rule?.overrides ?? ({})
+                        readonly property bool decorated: overrides.decorate !== false
+                        gapsIn: overrides.gaps_in ?? desktop?.gapsIn ?? null
+                        gapsOut: overrides.gaps_out ?? desktop?.gapsOut ?? null
+                        borderSize: !decorated || overrides.no_border ? 0
+                            : overrides.border_size >= 0 ? Math.min(20, overrides.border_size)
+                            : desktop?.borderWidth ?? 1
+                        rounding: !decorated || overrides.no_rounding ? 0 : desktop?.radius ?? 10
+                        shadowEnabled: decorated && !overrides.no_shadow && (desktop?.shadow ?? true)
+                        shadowRange: desktop?.shadowRange ?? 4
+                        blurEnabled: desktop?.blur ?? true
+                        activeOpacity: desktop?.opacityActive ?? 1
+                        inactiveOpacity: desktop?.opacityInactive ?? 1
                         animationsEnabled: root.visible
                         motionButtonObjectName: "toggleWorkspaceLayoutMotionButton"
                     }
@@ -425,7 +436,7 @@ SettingsScrollView {
                 Label {
                     Layout.fillWidth: true
                     visible: layoutPreview.active
-                    text: qsTr("Layout example with this rule’s border, rounding and shadow choices. Direction, orientation and gaps depend on the active layout.")
+                    text: qsTr("This demo shows the rule’s spacing, borders, rounding and shadows. Large gaps are scaled to fit.")
                     color: root.palette.placeholderText
                     font.pixelSize: 12
                     wrapMode: Text.Wrap

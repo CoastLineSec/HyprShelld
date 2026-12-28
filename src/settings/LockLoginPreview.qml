@@ -14,28 +14,35 @@ Item {
     property bool editable: false
     property real borderWidth: 1
     property real cornerRadius: 15
+    property real displayWidth: 960
+    property real displayHeight: 540
+    property size wallpaperSize: Qt.size(0, 0)
     property url wallpaperSource: ""
     property string wallpaperFit: "cover"
     property var publishedAppearance: null
+    property var desktop: null
     readonly property bool publicPreview: publishedAppearance !== null
     readonly property var previewPalette: publishedAppearance ? publishedAppearance.palette
-        : ({canvas: ShellTheme.canvas, card: ShellTheme.card, onSurface: ShellTheme.onSurface,
-            primary: ShellTheme.primary, outline: ShellTheme.outline})
-    readonly property string previewFont: publishedAppearance ? publishedAppearance.fontFamily || "Sans" : ShellTheme.fontFamily
-    readonly property color previewPrimary: publicPreview ? previewPalette.primary : ShellTheme.primary
-    readonly property color previewOutline: publicPreview ? previewPalette.outline : ShellTheme.outline
+        : ({canvas: personalColor("canvas"), card: personalColor("card"), onSurface: personalColor("onSurface"),
+            primary: personalColor("primary"), outline: personalColor("outline")})
+    readonly property string previewFont: publishedAppearance ? publishedAppearance.fontFamily || "Sans"
+        : desktop?.fontFamily ?? ShellTheme.fontFamily
+    readonly property color previewPrimary: previewPalette.primary
+    readonly property color previewOutline: previewPalette.outline
     property bool clockRunning: true
     readonly property bool blurPreviewSupported: GraphicsInfo.api !== GraphicsInfo.Software
-    readonly property real previewScale: Math.min(width / 960, height / 540)
-    readonly property var geometry: LockLayout.geometry(settings, 960, 540, borderWidth)
-    readonly property var nativeColors: publicPreview
-        ? LockLayout.colors(previewPalette.canvas, previewPalette.card, previewPalette.onSurface)
-        : LockLayout.colors(ShellTheme.canvas, ShellTheme.card, ShellTheme.onSurface)
+    readonly property real previewScale: Math.min(width / displayWidth, height / displayHeight)
+    readonly property var geometry: LockLayout.geometry(settings, displayWidth, displayHeight, borderWidth)
+    readonly property var nativeColors: LockLayout.colors(previewPalette.canvas, previewPalette.card, previewPalette.onSurface)
     signal elementSelected(string element)
     signal elementMoved(string element, int offsetX, int offsetY)
     objectName: "lockLoginPreview"
     implicitWidth: 480
     implicitHeight: 270
+
+    function personalColor(role: string): color {
+        return desktop?.colorFor(ShellTheme.effectiveMode, role) ?? ShellTheme.colorFor(ShellTheme.effectiveMode, role);
+    }
 
     function formatClock(now, seconds) {
         if (!publicPreview) return ShellTime.formatTime(now);
@@ -53,8 +60,8 @@ Item {
 
     Item {
         id: stage
-        width: 960
-        height: 540
+        width: root.displayWidth
+        height: root.displayHeight
         x: (root.width - width * root.previewScale) / 2
         y: (root.height - height * root.previewScale) / 2
         scale: root.previewScale
@@ -63,17 +70,14 @@ Item {
         LayoutMirroring.enabled: false // A physical screen's positions are not language-dependent.
         LayoutMirroring.childrenInherit: true
 
-        Rectangle { anchors.fill: parent; color: root.nativeColors.canvas }
-        Image {
+        DesktopBackdrop {
             id: wallpaper
             objectName: "lockPreviewWallpaper"
             anchors.fill: parent
             source: root.wallpaperSource
-            sourceSize.width: 960
-            sourceSize.height: 540
-            asynchronous: true
-            fillMode: root.wallpaperFit === "contain" ? Image.PreserveAspectFit
-                : root.wallpaperFit === "tile" ? Image.Tile : Image.PreserveAspectCrop
+            imageSize: root.wallpaperSize
+            fit: root.wallpaperFit
+            fallback: root.nativeColors.canvas
             visible: !root.blurPreviewSupported
         }
         MultiEffect {
@@ -147,12 +151,16 @@ Item {
                     height: parent.height
                     visible: element.modelData === "avatar"
                     source: {
+                        if (element.modelData !== "avatar") return "";
                         if (root.publicPreview) {
                             // QIcon theme selection is process-global. This read-only
                             // preview must never replace the desktop's current theme.
                             return ShellTheme.identity.neutralAvatarSource(root.previewPrimary, root.nativeColors.canvas);
                         }
                         const theme = ShellTheme.iconTheme;
+                        if (root.desktop && root.desktop.iconTheme !== theme)
+                            return root.desktop.themedIcon("avatar-default-symbolic",
+                                ShellTheme.identity.neutralAvatarSource(root.previewPrimary, root.nativeColors.canvas).toString());
                         return ShellTheme.identity.avatarSource(root.previewPrimary, root.nativeColors.canvas);
                     }
                     Accessible.ignored: true

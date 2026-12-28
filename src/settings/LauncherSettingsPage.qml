@@ -7,6 +7,11 @@ import HyprShelld.UI
 
 Page {
     id: root
+    property var desktop: null
+    function previewColor(role: string): color {
+        return desktop ? desktop.colorFor(ShellTheme.effectiveMode, role)
+                       : ShellTheme.colorFor(ShellTheme.effectiveMode, role);
+    }
     readonly property alias navigationViewport: pageScroll.contentItem
 
     required property var favoriteDesktopIds
@@ -312,6 +317,7 @@ Page {
                     ? "" : String(application.genericName),
                 comment: application.comment === undefined
                     ? "" : String(application.comment),
+                iconName: String(application.iconName || ""),
                 iconSource: application.iconSource === undefined
                     ? "" : String(application.iconSource)
             };
@@ -333,6 +339,7 @@ Page {
                 name: application ? application.name : desktopId,
                 genericName: application ? application.genericName : "",
                 comment: application ? application.comment : "",
+                iconName: application?.iconName ?? "",
                 iconSource: application ? application.iconSource : "",
                 missing: !application && complete,
                 checking: !application && !complete
@@ -885,6 +892,7 @@ Page {
 
             Frame {
                 id: launcherPreview
+                font.family: root.desktop?.fontFamily ?? ShellTheme.fontFamily
 
                 objectName: "launcherSettingsPreview"
                 visible: root.currentSection === "applications"
@@ -894,9 +902,9 @@ Page {
 
                 background: Rectangle {
                     radius: 22
-                    color: ShellTheme.well
+                    color: root.previewColor("well")
                     border.width: 1
-                    border.color: ShellTheme.outline
+                    border.color: root.previewColor("outline")
 
                     Rectangle {
                         anchors {
@@ -908,9 +916,9 @@ Page {
                         height: 104
                         radius: 52
                         color: Qt.rgba(
-                            ShellTheme.primary.r,
-                            ShellTheme.primary.g,
-                            ShellTheme.primary.b,
+                            root.previewColor("primary").r,
+                            root.previewColor("primary").g,
+                            root.previewColor("primary").b,
                             0.08
                         )
                     }
@@ -929,9 +937,9 @@ Page {
                             width: root.compact ? 72 : 104
                             height: width
                             radius: root.compact ? 22 : 30
-                            color: ShellTheme.primaryContainer
+                            color: root.previewColor("primaryContainer")
                             border.width: 1
-                            border.color: ShellTheme.primary
+                            border.color: root.previewColor("primary")
 
                             Grid {
                                 anchors.centerIn: parent
@@ -948,11 +956,11 @@ Page {
                                         radius: 4
                                         color: index < Math.min(
                                             root.favoriteRows.length, 9
-                                        ) ? ShellTheme.primaryContainerForeground
+                                        ) ? root.previewColor("onPrimaryContainer")
                                             : Qt.rgba(
-                                                ShellTheme.primaryContainerForeground.r,
-                                                ShellTheme.primaryContainerForeground.g,
-                                                ShellTheme.primaryContainerForeground.b,
+                                                root.previewColor("onPrimaryContainer").r,
+                                                root.previewColor("onPrimaryContainer").g,
+                                                root.previewColor("onPrimaryContainer").b,
                                                 0.30
                                             )
                                     }
@@ -973,7 +981,7 @@ Page {
                                 : qsTr("%1 favorite%2 in order")
                                     .arg(root.favoriteRows.length)
                                     .arg(root.favoriteRows.length === 1 ? "" : "s")
-                            color: ShellTheme.onSurface
+                            color: root.previewColor("onSurface")
                             font.pixelSize: root.compact ? 17 : 20
                             font.weight: Font.DemiBold
                             wrapMode: Text.Wrap
@@ -986,7 +994,7 @@ Page {
                                 : root.missingFavoriteCount > 0
                                     ? qsTr("Installed apps stay launchable; missing desktop IDs stay preserved for repair.")
                                     : qsTr("Searchd keeps this exact order in its Favorites view.")
-                            color: ShellTheme.onSurfaceMuted
+                            color: root.previewColor("onSurfaceMuted")
                             font.pixelSize: 12
                             wrapMode: Text.Wrap
                         }
@@ -1009,16 +1017,18 @@ Page {
                                     radius: 12
                                     color: row.missing
                                         ? ShellTheme.warningContainer
-                                        : ShellTheme.card
+                                        : root.previewColor("card")
                                     border.width: 1
                                     border.color: row.missing
                                         ? ShellTheme.warningOutline
-                                        : ShellTheme.outline
+                                        : root.previewColor("outline")
 
                                     Image {
                                         anchors.fill: parent
                                         anchors.margins: 7
-                                        source: previewFavorite.row.iconSource
+                                        source: ShellTheme.desktopIcon(previewFavorite.row.desktopId)
+                                            || root.desktop?.themedIcon(previewFavorite.row.iconName, previewFavorite.row.iconSource)
+                                            || previewFavorite.row.iconSource
                                         sourceSize.width: 30
                                         sourceSize.height: 30
                                         fillMode: Image.PreserveAspectFit
@@ -1036,7 +1046,7 @@ Page {
                                                 .trim().charAt(0).toUpperCase()
                                         color: previewFavorite.row.missing
                                             ? ShellTheme.warningContainerForeground
-                                            : ShellTheme.onSurface
+                                            : root.previewColor("onSurface")
                                         font.pixelSize: 16
                                         font.weight: Font.DemiBold
                                         Accessible.ignored: true
@@ -1049,7 +1059,7 @@ Page {
                                 text: qsTr("+%1").arg(
                                     root.favoriteRows.length - 5
                                 )
-                                color: ShellTheme.onSurfaceMuted
+                                color: root.previewColor("onSurfaceMuted")
                                 font.pixelSize: 13
                                 font.weight: Font.DemiBold
                             }
@@ -1093,7 +1103,9 @@ Page {
                                 width: 28
                                 height: 28
                                 radius: 9
-                                color: ShellTheme.shellBorder
+                                color: root.desktop ? Qt.alpha(root.previewColor("onSurface"),
+                                    ControlMetrics.highContrast ? 1 : ShellTheme.isLight ? 0.098 : 0.106)
+                                    : ShellTheme.shellBorder
                                 opacity: root.renderedShellBorderWidth > 0
                                     ? 1 : 0.48
 

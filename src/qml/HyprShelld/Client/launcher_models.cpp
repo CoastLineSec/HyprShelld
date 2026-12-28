@@ -130,7 +130,11 @@ int LauncherResultModel::count() const { return rowCount(); }
 QVariantMap LauncherResultModel::get(const int index) const {
   if (index < 0 || index >= rows_.size())
     return {};
-  return resultMap(rows_.at(index), iconSourceCache_);
+  const auto &row = rows_.at(index);
+  auto result = resultMap(row, iconSourceCache_);
+  // Settings resolves this name against the draft icon theme.
+  result.insert(QStringLiteral("iconName"), row.iconName);
+  return result;
 }
 
 int LauncherResultModel::indexOfDesktopId(const QString &desktopId) const {
@@ -144,7 +148,10 @@ int LauncherResultModel::indexOfDesktopId(const QString &desktopId) const {
 
 QVariantMap
 LauncherResultModel::applicationByDesktopId(const QString &desktopId) const {
-  return get(indexOfDesktopId(desktopId));
+  const auto index = indexOfDesktopId(desktopId);
+  if (index < 0)
+    return {};
+  return resultMap(rows_.at(index), iconSourceCache_);
 }
 
 QString LauncherResultModel::desktopIdAt(const int index) const {

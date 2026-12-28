@@ -2,12 +2,19 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
+import HyprShelld.UI
 
 Control {
     id: root
 
     property var outputs: []
     property var topology: []
+    property var desktop: null
+    readonly property var wallpaper: desktop?.wallpaper ?? null
+    readonly property color accent: desktop?.primary ?? palette.highlight
+    readonly property color plate: desktop?.colorFor(ShellTheme.effectiveMode, "canvas") ?? palette.base
+    readonly property color title: desktop?.colorFor(ShellTheme.effectiveMode, "onSurface") ?? palette.text
+    readonly property color subtitle: desktop?.colorFor(ShellTheme.effectiveMode, "onSurfaceMuted") ?? palette.placeholderText
     property string selectedId: ""
     property bool interactive: true
 
@@ -152,28 +159,69 @@ Control {
         scene.height
     )
 
+    function assignmentKey(entry) {
+        const connector = entry.mirrored ? entry.mirror : entry.selector;
+        return Object.prototype.hasOwnProperty.call(wallpaper?.settings?.outputs ?? {}, connector) ? connector : "";
+    }
+
+    // Keep the bounded image readers independent of tile positions and sizes.
+    // Mirrored and default assignments share their source even while dragging.
+    readonly property var otherKeys: {
+        const keys = [];
+        if (wallpaper?.managed) {
+            for (const entry of layout.entries) {
+                const key = assignmentKey(entry);
+                if (entry.enabled && key !== wallpaper.key && !keys.includes(key))
+                    keys.push(key);
+            }
+        }
+        return keys;
+    }
+    Instantiator {
+        id: readers
+        model: root.otherKeys.length
+        delegate: DesktopWallpaper {
+            required property int index
+            configuration: root.wallpaper?.configuration ?? null
+            runtime: root.wallpaper?.runtime ?? null
+            draft: root.wallpaper?.draft ?? null
+            connector: root.otherKeys[index] ?? ""
+            active: root.visible && !!root.wallpaper?.active
+        }
+    }
+
+    function wallpaperFor(entry) {
+        if (!entry.enabled || !wallpaper?.managed)
+            return null;
+        const key = assignmentKey(entry);
+        if (key === wallpaper.key)
+            return wallpaper;
+        const index = otherKeys.indexOf(key);
+        return index >= 0 && index < readers.count ? readers.objectAt(index) : null;
+    }
+
     implicitHeight: 310
     padding: 0
     Accessible.ignored: true
 
     background: Rectangle {
         radius: 16
-        color: root.palette.base
-        border.color: root.palette.mid
+        color: root.plate
+        border.color: root.desktop?.colorFor(ShellTheme.effectiveMode, "outline") ?? root.palette.mid
 
         gradient: Gradient {
             GradientStop {
                 position: 0
-                color: Qt.rgba(
-                    root.palette.highlight.r,
-                    root.palette.highlight.g,
-                    root.palette.highlight.b,
+                color: Qt.tint(root.plate, Qt.rgba(
+                    root.accent.r,
+                    root.accent.g,
+                    root.accent.b,
                     0.15
-                )
+                ))
             }
             GradientStop {
                 position: 0.7
-                color: root.palette.base
+                color: root.plate
             }
         }
     }
@@ -199,23 +247,23 @@ Control {
                     + (modelData.mirrored ? 12 : 0)
                 width: Math.max(92, modelData.width * root.layout.scale)
                 height: Math.max(62, modelData.height * root.layout.scale)
-                radius: 10
+                radius: backdrop.visible ? 6 : 10
                 color: modelData.enabled
                     ? Qt.rgba(
-                        root.palette.highlight.r,
-                        root.palette.highlight.g,
-                        root.palette.highlight.b,
+                        root.accent.r,
+                        root.accent.g,
+                        root.accent.b,
                         modelData.id === root.selectedId ? 0.32 : 0.18
                     )
                     : Qt.rgba(
-                        root.palette.placeholderText.r,
-                        root.palette.placeholderText.g,
-                        root.palette.placeholderText.b,
+                        root.subtitle.r,
+                        root.subtitle.g,
+                        root.subtitle.b,
                         0.08
                     )
                 border.width: modelData.id === root.selectedId ? 3 : 1
                 border.color: modelData.id === root.selectedId
-                    ? root.palette.highlight : root.palette.placeholderText
+                    ? root.accent : root.subtitle
                 opacity: modelData.enabled ? 1 : 0.66
                 z: modelData.mirrored ? 2 : 1
 
@@ -228,15 +276,38 @@ Control {
                     NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
                 }
 
-                Column {
+                DesktopBackdrop {
+                    id: backdrop
+                    objectName: "displayBackdrop-" + displayTile.modelData.selector
+                    anchors.fill: parent
+                    anchors.margins: 3
+                    wallpaper: root.wallpaperFor(displayTile.modelData)
+                    displayWidth: displayTile.modelData.width
+                    displayHeight: displayTile.modelData.height
+                    visible: status === Image.Ready
+                }
+                Rectangle {
                     anchors.centerIn: parent
-                    width: parent.width - 16
+                    width: labels.width + 12
+                    height: labels.height + 8
+                    radius: 6
+                    visible: backdrop.visible
+                    color: root.plate
+                    opacity: 0.96
+                }
+                Column {
+                    id: labels
+                    anchors.centerIn: parent
+                    width: Math.min(parent.width - 26, Math.max(nameLabel.implicitWidth, modeLabel.implicitWidth))
                     spacing: 3
 
                     Label {
+                        id: nameLabel
                         width: parent.width
                         text: displayTile.modelData.selector
-                        color: root.palette.text
+                        textFormat: Text.PlainText
+                        color: root.title
+                        font.family: root.desktop?.fontFamily ?? ShellTheme.fontFamily
                         font.pixelSize: 13
                         font.weight: Font.DemiBold
                         horizontalAlignment: Text.AlignHCenter
@@ -244,6 +315,7 @@ Control {
                     }
 
                     Label {
+                        id: modeLabel
                         width: parent.width
                         text: !displayTile.modelData.enabled
                             ? qsTr("Disabled")
@@ -251,7 +323,9 @@ Control {
                                 ? qsTr("Mirrors %1")
                                     .arg(displayTile.modelData.mirror)
                                 : displayTile.modelData.modeLabel
-                        color: root.palette.placeholderText
+                        textFormat: Text.PlainText
+                        color: root.subtitle
+                        font.family: root.desktop?.fontFamily ?? ShellTheme.fontFamily
                         font.pixelSize: 10
                         horizontalAlignment: Text.AlignHCenter
                         elide: Text.ElideRight
@@ -316,7 +390,7 @@ Control {
             anchors.centerIn: parent
             visible: root.layout.entries.length === 0
             text: qsTr("No connected displays were reported")
-            color: root.palette.placeholderText
+            color: root.subtitle
             font.pixelSize: 14
         }
 
@@ -330,7 +404,7 @@ Control {
             text: root.interactive
                 ? qsTr("Drag non-mirrored displays to arrange them")
                 : qsTr("Display arrangement")
-            color: root.palette.placeholderText
+            color: root.subtitle
             font.pixelSize: 11
         }
     }

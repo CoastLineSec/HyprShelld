@@ -6,6 +6,8 @@ import "BarWidgetOrder.js" as WidgetOrder
 
 Page {
     id: root
+    property var desktop: null
+    readonly property int editingBarHeight: heightControl.previewValue
     readonly property alias navigationViewport: barOptionsScrollView.contentItem
 
     required property string barAttachmentMode
@@ -67,6 +69,22 @@ Page {
     property var widgetCatalog: []
     readonly property var widgetOrder: componentServiceAvailable && componentCatalogAvailable
         ? WidgetOrder.describe(widgetSnapshot, widgetCatalog) : null
+    // Only the read-only preview sees open editors. Drag, save and recovery
+    // continue to work from the saved snapshot and its original revision.
+    readonly property var previewWidgetOrder: {
+        if (!widgetOrder)
+            return null;
+        const editor = [clockEditor, deviceEditor, networkEditor, privacyEditor]
+            .find(candidate => candidate?.visible && candidate.instanceId && !candidate.stale && candidate.validDraft);
+        if (!editor)
+            return widgetOrder;
+        const regions = {};
+        for (const name of ["start", "center", "end"]) {
+            regions[name] = widgetOrder[name].map(row => row.id === editor.instanceId
+                ? Object.assign({}, row, {settings: editor.draft}) : row);
+        }
+        return Object.assign({}, widgetOrder, regions);
+    }
     signal widgetOrderSaveRequested(var snapshot)
     signal bluetoothSettingsRequested()
     property var connectedInputDevices: null
@@ -107,7 +125,7 @@ Page {
         root.width < 560 || root.height < 640
     readonly property bool defaultShellBorderEnabled: true
     readonly property int defaultShellBorderWidth: 1
-    readonly property int defaultShellBorderRadius: 15
+    readonly property int defaultShellBorderRadius: 19
     readonly property bool defaultSyncHyprlandWindowBorders: true
     readonly property int defaultShellInnerSpacing: 8
     readonly property int defaultShellOuterSpacing: 12
@@ -462,8 +480,8 @@ Page {
                         Label {
                             Layout.fillWidth: true
                             text: root.previewOutputName && (root.standaloneBarOutput || root.standaloneDockOutput || root.connectedFrameOutput)
-                                ? qsTr("Desktop preview · %1").arg(root.previewOutputName)
-                                : qsTr("Desktop preview")
+                                ? qsTr("Sample activity · %1").arg(root.previewOutputName)
+                                : qsTr("Sample activity")
                             textFormat: Text.PlainText
                             elide: Text.ElideRight
                             Layout.minimumWidth: 0
@@ -492,9 +510,9 @@ Page {
                             valueRole: "layout"
                             model: [
                                 { label: qsTr("Current layout"), layout: "current" },
-                                { label: qsTr("Bar only"), layout: "bar" },
-                                { label: qsTr("Bar and dock"), layout: "bar-dock" },
-                                { label: qsTr("Connected frame"), layout: "frame" }
+                                { label: qsTr("Demo · Bar only"), layout: "bar" },
+                                { label: qsTr("Demo · Bar and dock"), layout: "bar-dock" },
+                                { label: qsTr("Demo · Frame"), layout: "frame" }
                             ]
                         }
 
@@ -541,7 +559,10 @@ Page {
                     id: barPreview
 
                     objectName: "barPreview"
-                    widgetOrder: root.widgetOrder
+                    desktop: root.desktop
+                    // Keep the saved layout as the baseline in deliberate demo modes.
+                    currentLayout: !!root.desktop && previewLayout.currentValue === "current"
+                    widgetOrder: currentLayout ? root.previewWidgetOrder : root.widgetOrder
                     trayPreferences: traySettings.previewPreferences
                     Layout.fillWidth: true
                     // Preserve the live preview while leaving room for a
@@ -565,8 +586,8 @@ Page {
                             && FrameGeometry.appliesToOutput(root.connectedFrameEnabled, root.connectedFrameOutput, root.previewOutputName))
                     barVisible: demoBarAndDock || connectedFrameEnabled || !root.standaloneBarOutput
                         || root.standaloneBarOutput === root.previewOutputName
-                    railThickness: root.railThickness
-                    innerRadius: root.innerRadius
+                    railThickness: root.desktop?.railThickness ?? root.railThickness
+                    innerRadius: root.desktop?.innerRadius ?? root.innerRadius
                     barEdge: connectedFrameEnabled ? root.connectedFrameBarEdge : root.standaloneBarEdge
                     // Assignments on different displays can share an edge. The demo has one display.
                     dockEdge: connectedFrameEnabled ? root.connectedFrameDockEdge
@@ -575,8 +596,8 @@ Page {
                             : root.standaloneDockEdge
                     visibilityMode: root.dockVisibilityMode
                     dockPins: root.dockPins
-                    dockIconSize: root.dockIconSize
-                    dockItemSpacing: root.dockItemSpacing
+                    dockIconSize: root.desktop?.dockSize ?? root.dockIconSize
+                    dockItemSpacing: root.desktop?.dockSpacing ?? root.dockItemSpacing
                     dockVisible: demoBarAndDock || (previewLayout.currentValue !== "bar" && root.dockEnabled
                         && root.dockVisible && (connectedFrameEnabled || root.standaloneDockOnPreview))
                     samplePlacement: previewPosition.currentValue ?? "right"
@@ -676,7 +697,8 @@ Page {
                             Label {
                                 id: liveStatusLabel
 
-                                text: qsTr("Live preview")
+                                text: barPreview.currentLayout && root.previewWidgetOrder !== root.widgetOrder
+                                    ? qsTr("Widget draft") : qsTr("Interactive preview")
                                 color: root.palette.text
                                 font.pixelSize: 12
                             }

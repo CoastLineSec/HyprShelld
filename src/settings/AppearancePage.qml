@@ -8,6 +8,7 @@ import HyprShelld.Client
 
 Page {
     id: root
+    property var desktop: null
     readonly property alias navigationViewport: appearanceOptionsScrollView.contentItem
     property var identityConfiguration: null
     readonly property SharedTypographyCard typographyCard: typographyLoader.item as SharedTypographyCard
@@ -2333,9 +2334,11 @@ Page {
                 id: stickyPreview
 
                 objectName: "appearanceStickyPreview"
+                readonly property bool unavailable: !!root.desktop && !root.projectionInitialized
+                property bool showDetails: !root.desktop
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: Math.max(0, Math.min(root.width - 2 * SettingsMetrics.pageInset, 980))
-                padding: root.compactPreview ? 8 : SettingsMetrics.sectionPadding
+                padding: stickyPreview.unavailable || root.compactPreview ? 8 : SettingsMetrics.sectionPadding
 
                 background: SettingsSectionBackground {}
 
@@ -2344,7 +2347,7 @@ Page {
 
                     RowLayout {
                         Layout.fillWidth: true
-                        visible: !root.compactPreview
+                        visible: !stickyPreview.unavailable && !root.compactPreview && !root.desktop
 
                         Label {
                             Layout.fillWidth: true
@@ -2363,16 +2366,26 @@ Page {
                         }
                     }
 
+                    Label {
+                        objectName: "appearancePreviewFallback"
+                        visible: stickyPreview.unavailable
+                        Layout.fillWidth: true
+                        text: qsTr("Window preview unavailable. You can still change the shell appearance.")
+                        color: ShellTheme.onSurfaceMuted
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                    }
                     AppearancePreview {
+                        desktop: root.desktop
                         objectName: "appearancePreview"
+                        visible: !stickyPreview.unavailable
+                        abbreviated: !!desktop && !stickyPreview.showDetails
+                        onDetailsRequested: stickyPreview.showDetails = !stickyPreview.showDetails
                         Layout.fillWidth: true
                         compact: root.compactPreview
-                        borderSize: Number(
-                            root.draftValue(root.borderSizeId)
-                        ) || 0
-                        rounding: Number(
-                            root.draftValue(root.roundingId)
-                        ) || 0
+                        fallbackLayout: !!desktop && !root.projectionInitialized
+                        borderSize: fallbackLayout ? desktop.borderWidth : Number(root.draftValue(root.borderSizeId)) || 0
+                        rounding: fallbackLayout ? desktop.radius : Number(root.draftValue(root.roundingId)) || 0
                         roundingPower:
                             root.exactPreviewValue(root.roundingPowerId)
                         blurEnabled: root.draftValue(root.blurId) === true
@@ -2411,12 +2424,8 @@ Page {
                         dimStrength: Number(
                             root.draftValue(root.dimStrengthId)
                         ) || 0
-                        activeOpacity: Number(
-                            root.draftValue(root.activeOpacityId)
-                        ) || 0
-                        inactiveOpacity: Number(
-                            root.draftValue(root.inactiveOpacityId)
-                        ) || 0
+                        activeOpacity: fallbackLayout ? 1 : Number(root.draftValue(root.activeOpacityId)) || 0
+                        inactiveOpacity: fallbackLayout ? 1 : Number(root.draftValue(root.inactiveOpacityId)) || 0
                         fullscreenOpacity: Number(
                             root.draftValue(root.fullscreenOpacityId)
                         ) || 0
@@ -2475,13 +2484,14 @@ Page {
                         ) || 0
                         animationsEnabled:
                             root.draftValue(root.animationsId) === true
-                        layoutMode: "dwindle"
+                        layoutMode: desktop?.windowLayout ?? "dwindle"
                         resizeOnBorder: false
                         snapEnabled: false
                     }
 
                     Label {
                         objectName: "appearanceAnimationPreviewDisclaimer"
+                        visible: !stickyPreview.unavailable && stickyPreview.showDetails
                         Layout.fillWidth: true
                         text: root.compactPreview
                             ? qsTr("Inner glow size, falloff, color, opacity, blur, and motion are not simulated. Shadow scale and offsets are approximate. Shadow falloff, window corner power, border-inclusive bounds, blur details, fullscreen/contextual dimming, and animation details are summary-only; blur is on/off only.")
@@ -2563,13 +2573,14 @@ Page {
                     objectName: "appearanceStatusCard"
                     Layout.fillWidth: true
                     visible: root.statusVisible
-                    padding: 16
+                    horizontalPadding: 12
+                    verticalPadding: 8
 
                     background: Rectangle {
                         color: root.statusIsDanger
                             ? ShellTheme.errorContainer
                             : ShellTheme.warningContainer
-                        radius: 12
+                        radius: SettingsMetrics.sectionRadius
                         border.color: root.statusIsDanger
                             ? ShellTheme.errorOutline
                             : ShellTheme.warningOutline
@@ -2581,6 +2592,7 @@ Page {
 
                         Label {
                             objectName: "appearanceStatusMessage"
+                            font.pixelSize: 13
                             Layout.fillWidth: true
                             text: root.statusMessage
                             color: root.statusIsDanger
@@ -2593,8 +2605,10 @@ Page {
                         }
 
                         Flow {
+                            visible: (root.serviceAvailable && root.writable && root.managementState === "unmanaged")
+                                || root.externalChangeWhileEditing || root.retryApplyAvailable || root.recoveryAvailable
                             Layout.fillWidth: true
-                            Layout.preferredHeight: childrenRect.height
+                            Layout.preferredHeight: implicitHeight
                             spacing: 10
 
                             ShellButton {
@@ -2673,6 +2687,7 @@ Page {
                 }
 
                 ThemeModeSelector {
+                    desktop: root.desktop
                     Layout.fillWidth: true
                     mode: root.shellAppearanceMode
                     effectiveMode: root.shellEffectiveAppearanceMode
@@ -2709,7 +2724,10 @@ Page {
                     id: typographyLoader
                     Layout.fillWidth: true
                     active: root.identityConfiguration !== null
-                    sourceComponent: SharedTypographyCard { configuration: root.identityConfiguration }
+                    sourceComponent: SharedTypographyCard {
+                        configuration: root.identityConfiguration
+                        desktop: root.desktop
+                    }
                 }
 
                 ColumnLayout {

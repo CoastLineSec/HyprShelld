@@ -210,7 +210,8 @@ Frame {
     }
 
     visible: warningVisible
-    padding: 18
+    horizontalPadding: 12
+    verticalPadding: hasComponentFailures ? 12 : 7
     Accessible.role: Accessible.AlertMessage
     Accessible.name: warningTitle
     Accessible.description: warningDescription
@@ -218,42 +219,44 @@ Frame {
 
     background: Rectangle {
         color: root.errorTone ? ShellTheme.errorContainer : ShellTheme.warningContainer
-        radius: 14
+        radius: SettingsMetrics.sectionRadius
         border.color: root.errorTone ? ShellTheme.errorOutline : ShellTheme.warningOutline
     }
 
     contentItem: ColumnLayout {
-        spacing: 14
+        spacing: 8
 
         RowLayout {
             Layout.fillWidth: true
             spacing: 12
 
             Rectangle {
-                Layout.preferredWidth: 30
-                Layout.preferredHeight: 30
-                radius: 15
+                Layout.preferredWidth: 18
+                Layout.preferredHeight: 18
+                radius: 9
                 color: root.errorTone ? ShellTheme.error : ShellTheme.warning
 
                 Label {
                     anchors.centerIn: parent
                     text: "!"
                     color: ShellTheme.primaryForeground
-                    font.pixelSize: 17
+                    font.pixelSize: 13
                     font.weight: Font.Bold
                     Accessible.ignored: true
                 }
             }
 
-            ColumnLayout {
+            GridLayout {
                 Layout.fillWidth: true
-                spacing: 3
+                columns: root.width >= 680 && !root.hasComponentFailures ? 2 : 1
+                rowSpacing: 2
+                columnSpacing: 10
 
                 Label {
-                    Layout.fillWidth: true
+                    Layout.fillWidth: parent.columns === 1
                     text: root.warningTitle
                     color: root.errorTone ? ShellTheme.errorContainerForeground : ShellTheme.warningContainerForeground
-                    font.pixelSize: 15
+                    font.pixelSize: 13
                     font.weight: Font.DemiBold
                     wrapMode: Text.Wrap
                     Accessible.ignored: true
@@ -262,7 +265,7 @@ Frame {
                 Label {
                     Layout.fillWidth: true
                     text: root.warningDescription
-                    color: root.palette.text
+                    color: root.errorTone ? ShellTheme.errorContainerForeground : ShellTheme.warningContainerForeground
                     font.pixelSize: 12
                     wrapMode: Text.Wrap
                     Accessible.ignored: true

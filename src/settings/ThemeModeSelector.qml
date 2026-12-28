@@ -8,6 +8,13 @@ import HyprShelld.UI
 Frame {
     id: root
 
+    property var desktop: null
+    property bool compact: false
+    readonly property color surface: compact ? ShellTheme.canvas : ShellTheme.card
+    readonly property color accent: (desktop?.editingColors || desktop?.localPalette)
+        ? desktop.primary : ShellTheme.appAccent("Settings")
+    readonly property string effectiveLabel: effectiveMode === "light" ? qsTr("Light") : qsTr("Dark")
+    readonly property real aspect: desktop ? desktop.displayWidth / Math.max(1, desktop.displayHeight) : 16 / 9
     property string mode: "dark"
     property string effectiveMode: "dark"
     property bool serviceAvailable: false
@@ -19,11 +26,6 @@ Frame {
     readonly property int minimumTargetSize: 44
     readonly property var modes: [
         {
-            mode: "automatic",
-            label: qsTr("Automatic"),
-            description: qsTr("Follow desktop, schedule, or Night Light")
-        },
-        {
             mode: "light",
             label: qsTr("Light"),
             description: qsTr("A calm, low-glare light palette")
@@ -32,19 +34,27 @@ Frame {
             mode: "dark",
             label: qsTr("Dark"),
             description: qsTr("A deep, layered dark palette")
+        },
+        {
+            mode: "automatic",
+            label: qsTr("Automatic"),
+            description: qsTr("Follow desktop, schedule, or Night Light")
         }
     ]
 
-    objectName: "themeModeSelector"
-    padding: SettingsMetrics.sectionPadding
+    objectName: compact ? "desktopModeSelector" : "themeModeSelector"
+    padding: compact ? 0 : SettingsMetrics.sectionPadding
 
-    background: SettingsSectionBackground {}
+    background: SettingsSectionBackground {
+        visible: !root.compact
+        gradient: null
+    }
 
-    ColumnLayout {
-        anchors.fill: parent
+    contentItem: ColumnLayout {
         spacing: Math.min(14, SettingsMetrics.rowGap)
 
         RowLayout {
+            visible: !root.compact
             Layout.fillWidth: true
             spacing: 12
 
@@ -65,7 +75,7 @@ Frame {
 
                 Label {
                     Layout.fillWidth: true
-                    text: qsTr("One paired color system for Settings and the desktop shell.")
+                    text: root.desktop?.pending ? qsTr("Unsaved preview") : qsTr("Choose a look for Settings and the desktop shell.")
                     color: root.palette.placeholderText
                     font.pixelSize: 12
                     wrapMode: Text.Wrap
@@ -106,7 +116,7 @@ Frame {
             columns: 3
             uniformCellWidths: true
             uniformCellHeights: true
-            columnSpacing: 10
+            columnSpacing: root.compact ? 18 : 14
             rowSpacing: 10
 
             Repeater {
@@ -118,8 +128,9 @@ Frame {
 
                     required property var modelData
                     group: modeRepeater
-                    objectName: "themeMode-" + modelData.mode
-                    padding: 10
+                    objectName: (root.compact ? "desktopMode-" : "themeMode-") + modelData.mode
+                    padding: 0
+                    Layout.preferredWidth: 1
                     text: modelData.label
                     description: modelData.description
                     checked: root.mode === modelData.mode
@@ -131,240 +142,81 @@ Frame {
 
                     onClicked: root.modeRequested(modelData.mode)
 
+                    background: Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: -3
+                        color: "transparent"
+                        radius: ControlMetrics.fieldRadius
+                        border.width: ControlMetrics.highContrast && modeButton.checked ? 2 : 0
+                        border.color: ShellTheme.onSurface
+
+                        Rectangle {
+                            objectName: modeButton.objectName + "Focus"
+                            visible: modeButton.visualFocus
+                            anchors.fill: parent
+                            anchors.margins: -2
+                            radius: parent.radius + 2
+                            color: "transparent"
+                            border.width: ControlMetrics.focusWidth
+                            border.color: ControlMetrics.focusColor
+                        }
+                    }
+
                     contentItem: ColumnLayout {
-                        spacing: 8
+                        spacing: 9
 
                         Item {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 90
+                            Layout.preferredHeight: Math.min(root.compact ? 145 : 108, width / Math.max(0.1, root.aspect))
 
-                            Rectangle {
-                                id: modePreview
-                                anchors.fill: parent
-                                radius: ControlMetrics.fieldRadius
-                                clip: true
-                                color: modeButton.modelData.mode === "automatic"
-                                    ? "transparent"
-                                    : ShellTheme.colorFor(
-                                          modeButton.modelData.mode, "canvas"
-                                      )
-                                border.color: ShellTheme.colorFor(
-                                    modeButton.modelData.mode === "automatic"
-                                        ? root.effectiveMode
-                                        : modeButton.modelData.mode,
-                                    "outline"
-                                )
-
-                                Row {
-                                    anchors.fill: parent
-                                    visible:
-                                        modeButton.modelData.mode === "automatic"
-
-                                    Repeater {
-                                        model: ["light", "dark"]
-
-                                        Rectangle {
-                                            id: automaticHalf
-
-                                            required property string modelData
-                                            width: modePreview.width / 2
-                                            height: modePreview.height
-                                            color: ShellTheme.colorFor(
-                                                automaticHalf.modelData,
-                                                "canvas"
-                                            )
-
-                                            Rectangle {
-                                                anchors {
-                                                    left: parent.left
-                                                    right: parent.right
-                                                    top: parent.top
-                                                    margins: 7
-                                                }
-                                                height: 13
-                                                radius: 4
-                                                color: ShellTheme.colorFor(
-                                                    automaticHalf.modelData,
-                                                    "floating"
-                                                )
-                                            }
-
-                                            Rectangle {
-                                                anchors {
-                                                    left: parent.left
-                                                    right: parent.right
-                                                    top: parent.top
-                                                    bottom: parent.bottom
-                                                    leftMargin: 7
-                                                    rightMargin: 7
-                                                    topMargin: 27
-                                                    bottomMargin: 7
-                                                }
-                                                radius: 5
-                                                color: ShellTheme.colorFor(
-                                                    automaticHalf.modelData,
-                                                    "card"
-                                                )
-
-                                                Rectangle {
-                                                    anchors {
-                                                        left: parent.left
-                                                        right: parent.right
-                                                        top: parent.top
-                                                        margins: 7
-                                                    }
-                                                    height: 5
-                                                    radius: 3
-                                                    color: ShellTheme.colorFor(
-                                                        automaticHalf.modelData,
-                                                        "primary"
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                Rectangle {
-                                    visible:
-                                        modeButton.modelData.mode !== "automatic"
-                                    anchors {
-                                        left: parent.left
-                                        right: parent.right
-                                        top: parent.top
-                                        margins: 8
-                                    }
-                                    height: 14
-                                    radius: 5
-                                    color: ShellTheme.colorFor(
-                                        modeButton.modelData.mode, "floating"
-                                    )
-
-                                    Row {
-                                        anchors {
-                                            left: parent.left
-                                            verticalCenter: parent.verticalCenter
-                                            leftMargin: 6
-                                        }
-                                        spacing: 3
-
-                                        Repeater {
-                                            model: 3
-
-                                            Rectangle {
-                                                required property int index
-                                                width: 4
-                                                height: 4
-                                                radius: 2
-                                                color: index === 0
-                                                    ? ShellTheme.colorFor(
-                                                          modeButton.modelData.mode,
-                                                          "primary"
-                                                      )
-                                                    : ShellTheme.colorFor(
-                                                          modeButton.modelData.mode,
-                                                          "outlineStrong"
-                                                      )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                Rectangle {
-                                    visible:
-                                        modeButton.modelData.mode !== "automatic"
-                                    anchors {
-                                        left: parent.left
-                                        top: parent.top
-                                        bottom: parent.bottom
-                                        leftMargin: 8
-                                        topMargin: 30
-                                        bottomMargin: 8
-                                    }
-                                    width: Math.max(18, parent.width * 0.25)
-                                    radius: 5
-                                    color: ShellTheme.colorFor(
-                                        modeButton.modelData.mode, "card"
-                                    )
-
-                                    Rectangle {
-                                        anchors {
-                                            left: parent.left
-                                            right: parent.right
-                                            top: parent.top
-                                            margins: 5
-                                        }
-                                        height: 5
-                                        radius: 3
-                                        color: ShellTheme.colorFor(
-                                            modeButton.modelData.mode, "primary"
-                                        )
-                                    }
-                                }
-
-                                Rectangle {
-                                    visible:
-                                        modeButton.modelData.mode !== "automatic"
-                                    anchors {
-                                        left: parent.left
-                                        right: parent.right
-                                        top: parent.top
-                                        bottom: parent.bottom
-                                        leftMargin: Math.max(
-                                            32, parent.width * 0.25 + 14
-                                        )
-                                        rightMargin: 8
-                                        topMargin: 30
-                                        bottomMargin: 8
-                                    }
-                                    radius: 5
-                                    color: ShellTheme.colorFor(
-                                        modeButton.modelData.mode, "floating"
-                                    )
-                                }
+                            DesktopMiniature {
+                                id: mini
+                                objectName: modeButton.objectName + "Preview"
+                                anchors.centerIn: parent
+                                width: Math.min(parent.width, parent.height * root.aspect)
+                                height: width / Math.max(0.1, root.aspect)
+                                desktop: root.desktop
+                                mode: modeButton.modelData.mode
+                                cornerSurface: root.surface
+                                cornerRadius: Math.min(ControlMetrics.precise ? 6 : 12, width / 4, height / 4)
                             }
-
                             Rectangle {
-                                anchors {
-                                    right: parent.right
-                                    top: parent.top
-                                    margins: 7
-                                }
+                                objectName: modeButton.objectName + "Outline"
+                                anchors.fill: mini
+                                radius: mini.cornerRadius
+                                antialiasing: true
+                                color: "transparent"
+                                border.width: modeButton.checked ? 2 : 1
+                                border.color: ControlMetrics.highContrast ? ShellTheme.onSurface
+                                    : modeButton.checked || modeButton.hovered ? root.accent : ShellTheme.divider
+                            }
+                            Rectangle {
                                 visible: modeButton.checked
-                                width: 22
-                                height: 22
-                                radius: 11
-                                color: root.palette.highlight
-
-                                Label {
+                                anchors.right: mini.right
+                                anchors.bottom: mini.bottom
+                                anchors.margins: Math.min(8, mini.width / 10, mini.height / 10)
+                                width: Math.min(22, mini.width * 0.8, mini.height * 0.8)
+                                height: width
+                                radius: width / 2
+                                color: root.accent
+                                ShellGlyph {
                                     anchors.centerIn: parent
-                                    text: "✓"
-                                    color: root.palette.highlightedText
-                                    font.pixelSize: 13
-                                    font.weight: Font.Bold
-                                    Accessible.ignored: true
+                                    name: "check"
+                                    size: Math.min(16, parent.width)
+                                    color: root.desktop?.colorFor(ShellTheme.effectiveMode, "onPrimary")
+                                        ?? ShellTheme.primaryForeground
                                 }
                             }
                         }
 
                         Label {
                             Layout.fillWidth: true
-                            text: modeButton.text
+                            text: root.compact && modeButton.checked && modeButton.modelData.mode === "automatic"
+                                ? qsTr("Automatic · %1").arg(root.effectiveLabel) : modeButton.text
                             Accessible.ignored: true
-                            color: modeButton.labelColor
+                            color: modeButton.checked && !ControlMetrics.highContrast ? root.accent : modeButton.detailColor
                             font.pixelSize: 13
-                            font.weight: modeButton.checked
-                                ? Font.DemiBold : Font.Medium
-                            horizontalAlignment: Text.AlignHCenter
-                            elide: Text.ElideRight
-                        }
-
-                        Label {
-                            Layout.fillWidth: true
-                            text: modeButton.description
-                            Accessible.ignored: true
-                            color: modeButton.detailColor
-                            font.pixelSize: 11
+                            font.weight: modeButton.checked ? Font.DemiBold : Font.Medium
                             horizontalAlignment: Text.AlignHCenter
                             wrapMode: Text.Wrap
                         }
@@ -374,7 +226,7 @@ Frame {
         }
 
         Label {
-            objectName: "themeModeError"
+            objectName: root.compact ? "desktopModeError" : "themeModeError"
             Layout.fillWidth: true
             visible: !root.serviceAvailable || root.errorText.length > 0
             text: root.errorText.length > 0

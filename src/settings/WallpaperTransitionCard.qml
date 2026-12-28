@@ -34,8 +34,14 @@ Frame {
         }
         WallpaperTransitionPreview {
             id: preview
-            Layout.fillWidth: true
-            Layout.preferredHeight: root.editor.width < 560 ? 150 : 190
+            Layout.alignment: Qt.AlignHCenter
+            readonly property real ratio: usesPair
+                ? root.editor.selectedDisplay.width / root.editor.selectedDisplay.height : 16 / 9
+            Layout.preferredWidth: Math.min(root.availableWidth, (root.editor.width < 560 ? 150 : 190) * ratio)
+            Layout.preferredHeight: Layout.preferredWidth / ratio
+            lightSource: root.editor.selectedPaired ? root.editor.previewSource(root.editor.selectedAssignment.lightPath) : ""
+            darkSource: root.editor.selectedPaired ? root.editor.previewSource(root.editor.selectedAssignment.darkPath) : ""
+            fit: root.editor.selectedAssignment.fit
             effect: root.preferences.effect
             direction: root.preferences.direction
             durationMs: root.preferences.durationMs
@@ -44,7 +50,7 @@ Frame {
         }
         Label {
             Layout.fillWidth: true
-            text: preview.errorMessage || (!root.editor.animationsEnabled ? qsTr("Animations are disabled in Appearance. Images change immediately; your transition preferences are retained.") : !preview.presentation.effectSupported ? qsTr("This graphics renderer cannot preview Soft wipe or Circle reveal. The preview switches immediately; your selected effect is retained.") : qsTr("Built-in landscape preview only. Play does not save preferences or change your desktop."))
+            text: preview.errorMessage || preview.description + (!root.editor.animationsEnabled ? " " + qsTr("Animations are disabled in Appearance. Images change immediately.") : !preview.presentation.effectSupported ? " " + qsTr("This graphics renderer cannot preview Soft wipe or Circle reveal. The preview switches immediately.") : "")
             color: preview.errorMessage.length > 0 ? ShellTheme.warning : ShellTheme.onSurfaceMuted
             font.pixelSize: 12
             wrapMode: Text.Wrap

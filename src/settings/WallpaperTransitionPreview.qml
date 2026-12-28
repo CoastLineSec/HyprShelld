@@ -9,6 +9,14 @@ Item {
     property string direction: "left"
     property int durationMs: 500
     property bool motionEnabled: true
+    property url lightSource: ""
+    property url darkSource: ""
+    property string fit: "cover"
+    readonly property bool usesPair: !!lightSource.toString() && !!darkSource.toString()
+        && lightSource.toString() !== darkSource.toString()
+    readonly property string description: usesPair
+        ? qsTr("Play the transition between your draft light and dark images. Your desktop stays unchanged.")
+        : qsTr("Sample landscapes demonstrate this transition. Play does not save preferences or change your desktop.")
     property bool active: true
     property int sequence: 0
     property string pendingToken: ""
@@ -22,8 +30,8 @@ Item {
     implicitHeight: 190
     clip: true
     Accessible.role: Accessible.Graphic
-    Accessible.name: qsTr("Illustrative wallpaper transition preview")
-    Accessible.description: qsTr("Two built-in landscapes demonstrate the selected effect. No desktop wallpaper is changed.")
+    Accessible.name: usesPair ? qsTr("Draft wallpaper transition preview") : qsTr("Illustrative wallpaper transition preview")
+    Accessible.description: description
 
     component Landscape: Canvas {
         id: scene
@@ -102,8 +110,11 @@ Item {
     }
 
     function initialize() {
-        if (day.ready && night.ready && !transition.currentReady && !playing)
-            transition.present(day.toDataURL("image/png"));
+        if (!active || (!usesPair && !(day.ready && night.ready)))
+            return;
+        stop();
+        showingNight = false;
+        transition.present(usesPair ? lightSource : day.toDataURL("image/png"), usesPair ? fit : "cover");
     }
     function play() {
         if (!active || !ready || playing)
@@ -111,14 +122,19 @@ Item {
         errorMessage = "";
         nextNight = !showingNight;
         pendingToken = "preview-" + (++sequence);
-        transition.prepare(pendingToken, (nextNight ? night : day).toDataURL("image/png"));
+        const image = usesPair ? nextNight ? darkSource : lightSource
+            : (nextNight ? night : day).toDataURL("image/png");
+        transition.prepare(pendingToken, image, usesPair ? fit : "cover");
     }
     function stop() {
         if (pendingToken.length > 0)
             transition.cancel(pendingToken);
         pendingToken = "";
     }
-    onActiveChanged: if (!active) stop()
+    onActiveChanged: active ? Qt.callLater(initialize) : stop()
+    onLightSourceChanged: Qt.callLater(initialize)
+    onDarkSourceChanged: Qt.callLater(initialize)
+    onFitChanged: Qt.callLater(initialize)
     onEffectChanged: stop()
     onDirectionChanged: stop()
     onDurationMsChanged: stop()

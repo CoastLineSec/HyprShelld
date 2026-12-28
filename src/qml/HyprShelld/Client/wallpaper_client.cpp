@@ -108,6 +108,26 @@ bool validSnapshot(const QJsonObject &object) {
     return true;
 }
 }
+WallpaperThumbnail::WallpaperThumbnail(QObject *parent) : QObject(parent) {
+    load_.setSingleShot(true);
+    connect(&load_, &QTimer::timeout, this, [this] { probe_.validate(path_); });
+    connect(&probe_, &WallpaperMediaProbe::finished, this, [this](uint, const QString &name, bool valid) {
+        if (valid && name == path_) emit changed();
+    });
+}
+
+void WallpaperThumbnail::setPath(const QString &name) {
+    if (name == path_) return;
+    load_.stop();
+    probe_.cancel();
+    probe_.discardPreview();
+    path_ = name;
+    // Coalesce changes from the saved revision, output and draft bindings.
+    if (WallpaperSettings::isValidPath(name, false)) load_.start(0);
+    emit pathChanged();
+    emit changed();
+}
+
 WallpaperClient::WallpaperClient(QObject *parent) : WallpaperClient(QDBusConnection::sessionBus(), parent) {}
 WallpaperClient::WallpaperClient(QDBusConnection connection, QObject *parent)
     : QObject(parent), connection_(std::move(connection)),

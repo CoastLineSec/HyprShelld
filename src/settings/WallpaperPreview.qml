@@ -9,12 +9,13 @@ Item {
     id: root
 
     property url imageSource: ""
+    property size imageSize: Qt.size(0, 0)
     property string fit: "cover"
     property string displayName: qsTr("All displays")
     property real displayWidth: 1920
     property real displayHeight: 1080
     property bool checking: false
-    readonly property real displayRatio: Math.max(0.4, Math.min(3.6, displayWidth / Math.max(1, displayHeight)))
+    readonly property real displayRatio: Math.max(1, displayWidth) / Math.max(1, displayHeight)
     readonly property alias imageStatus: previewImage.status
     readonly property real bodyWidth: screenBody.width
     readonly property real bodyHeight: screenBody.height
@@ -42,17 +43,15 @@ Item {
             color: "black"
             clip: true
 
-            Image {
+            DesktopBackdrop {
                 id: previewImage
-                objectName: "wallpaperPreviewImage"
                 anchors.fill: parent
                 source: root.imageSource
-                asynchronous: true
-                cache: false
-                sourceSize.width: root.fit === "tile" ? Math.max(1, root.width / 3) : Math.ceil(width * 2)
-                sourceSize.height: root.fit === "tile" ? Math.max(1, root.height / 3) : Math.ceil(height * 2)
-                fillMode: root.fit === "contain" ? Image.PreserveAspectFit : root.fit === "tile" ? Image.Tile : Image.PreserveAspectCrop
-                smooth: true
+                fit: root.fit
+                imageSize: root.imageSize
+                displayWidth: root.displayWidth
+                displayHeight: root.displayHeight
+                fallback: ShellTheme.well
             }
 
             ColumnLayout {
@@ -63,7 +62,7 @@ Item {
                 Label {
                     Layout.alignment: Qt.AlignHCenter
                     text: root.checking ? qsTr("Checking image…") : previewImage.status === Image.Error ? qsTr("Preview unavailable") : qsTr("Choose your view")
-                    color: "white"
+                    color: ShellTheme.onSurface
                     font.pixelSize: 16
                     font.weight: Font.Medium
                     wrapMode: Text.Wrap
@@ -74,39 +73,11 @@ Item {
                 Label {
                     Layout.fillWidth: true
                     text: qsTr("Your desktop stays unchanged until you save.")
-                    color: "#bfc4cc"
+                    color: ShellTheme.onSurfaceMuted
                     font.pixelSize: 11
                     wrapMode: Text.Wrap
                     horizontalAlignment: Text.AlignHCenter
                     textFormat: Text.PlainText
-                }
-            }
-
-            Rectangle {
-                anchors.top: parent.top
-                anchors.horizontalCenter: parent.horizontalCenter
-                anchors.topMargin: 8
-                width: Math.max(0, parent.width - 20)
-                height: 16
-                radius: 5
-                color: ShellTheme.card
-                opacity: 0.9
-                visible: previewImage.status === Image.Ready
-                Rectangle {
-                    anchors.left: parent.left
-                    anchors.leftMargin: 8
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 22
-                    height: 3
-                    radius: 2
-                    color: ShellTheme.primary
-                }
-                Rectangle {
-                    anchors.centerIn: parent
-                    width: 14
-                    height: 3
-                    radius: 2
-                    color: ShellTheme.onSurfaceMuted
                 }
             }
         }

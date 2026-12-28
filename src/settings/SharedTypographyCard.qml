@@ -8,6 +8,7 @@ import HyprShelld.UI
 Frame {
     id: root
     required property var configuration
+    property var desktop: null
     property string draftFont: ""
     property string draftIcons: ""
     property string baseFont: ""
@@ -121,6 +122,43 @@ Frame {
             enabled: root.editable
             Accessible.name: qsTr("Shared icon theme")
             onActivated: root.draftIcons = currentValue
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 12
+            visible: root.desktop !== null && root.dirty
+            Repeater {
+                model: parent.visible ? ["folder", "preferences-system", "text-x-generic"] : []
+                delegate: Item {
+                    required property string modelData
+                    required property int index
+                    implicitWidth: 26
+                    implicitHeight: 26
+                    Image {
+                        id: icon
+                        anchors.fill: parent
+                        sourceSize: Qt.size(32, 32)
+                        fillMode: Image.PreserveAspectFit
+                        source: root.desktop?.themedIcon(parent.modelData, "") ?? ""
+                        visible: status === Image.Ready
+                    }
+                    ShellGlyph {
+                        anchors.fill: parent
+                        visible: !icon.visible
+                        name: ["folder", "settings", "file-text"][parent.index]
+                        color: root.desktop?.primary ?? ShellTheme.primary
+                    }
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                text: qsTr("HyprShelld · Aa 123")
+                elide: Text.ElideRight
+                font.family: root.desktop?.fontFamily ?? ShellTheme.fontFamily
+                font.pixelSize: 19
+                color: root.desktop?.colorFor(ShellTheme.effectiveMode, "onSurface") ?? ShellTheme.onSurface
+            }
         }
         Label {
             Layout.fillWidth: true

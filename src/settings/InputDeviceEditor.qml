@@ -8,6 +8,7 @@ import HyprShelld.UI
 SettingsScrollView {
     id: root
 
+    property var desktop: null
     property var device: null
     property bool globalKeymapActive: false
     property var overrideDefinitions: []
@@ -110,6 +111,7 @@ SettingsScrollView {
         }
 
         InputDevicePreview {
+            desktop: root.desktop
             kind: root.device ? String(root.device.kind) : "other"
             selector: root.device ? String(root.device.selector) : ""
             deviceEnabled: !!root.device && root.device.enabled === true

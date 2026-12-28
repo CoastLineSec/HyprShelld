@@ -145,10 +145,26 @@ TestCase {
         const w = fixture(); enroll(w);
         w.loginRuntime.publishedAppearance = publicAppearance();
         w.loginRuntime.published = true;
-        w.page.previewMode = "published";
+        w.page.wallpaper = { source: ShellTheme.logo, fit: "tile", imageSize: Qt.size(48, 48) };
+        w.page.desktop = {
+            bar: { borderDraftEnabled: true, borderDraftWidth: 2, borderDraftRadius: 21 },
+            fontFamily: "Monospace", iconTheme: ShellTheme.iconTheme,
+            colorFor: (mode, role) => role === "primary" ? Qt.color("#1166cc") : ShellTheme.colorFor(mode, role)
+        };
         const preview = findChild(w.page, "lockLoginPreview");
+        compare(preview.wallpaperSource, ShellTheme.logo);
+        compare(preview.wallpaperFit, "tile");
+        compare(preview.borderWidth, 2);
+        compare(preview.cornerRadius, 21);
+        compare(preview.previewFont, "Monospace");
+        compare(String(preview.previewPrimary), "#1166cc");
+        w.page.previewMode = "published";
         verify(preview.visible);
         verify(!preview.editable);
+        compare(preview.desktop, null);
+        compare(preview.wallpaperSource.toString(), "");
+        compare(preview.previewFont, "Sans");
+        compare(preview.cornerRadius, 12);
         compare(preview.publishedAppearance.configRevision, "33");
         compare(preview.wallpaperFit, "contain");
         compare(preview.borderWidth, 5);

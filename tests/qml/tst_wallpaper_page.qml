@@ -223,6 +223,99 @@ TestCase {
         ShellTheme.previewMode = "";
     }
 
+    Component {
+        id: reader
+        Settings.DesktopWallpaper { connector: "DP-1" }
+    }
+    function test_desktopTracksDraftDiscardAndDisplayWithoutApplying() {
+        const item = host();
+        item.page.active = false;
+        const settings = item.page.defaults();
+        settings.enabled = true;
+        settings.default.path = "/tmp/default.png";
+        settings.outputs["DP-1"] = {
+            mode: "appearance", path: "", fit: "contain",
+            lightPath: "/tmp/day.png", darkPath: "/tmp/night.jpg"
+        };
+        saved(item, settings);
+        const view = createTemporaryObject(reader, testCase, {configuration: item.config, runtime: item.runtime});
+        verify(view);
+        compare(view.light.path, "/tmp/day.png");
+        compare(view.dark.path, "/tmp/night.jpg");
+        compare(view.fit, "contain");
+        compare(view.shared, false);
+        view.connector = "HDMI-A-1";
+        compare(view.light.path, "/tmp/default.png");
+        compare(view.shared, true);
+        compare(view.second.path, "");
+        const changed = item.page.copy(settings);
+        changed.default.path = "/tmp/new.png";
+        changed.default.fit = "tile";
+        view.draft = changed;
+        compare(view.fit, "tile");
+        compare(view.light.path, "/tmp/new.png");
+        view.draft = null;
+        compare(view.light.path, "/tmp/default.png");
+        compare(view.fit, "cover");
+        item.config.available = false;
+        compare(view.managed, false);
+        compare(view.first.path, "");
+        compare(view.ready, false);
+        compare(item.runtime.requests.length, 0);
+        compare(item.config.saveCount, 0);
+    }
+    function test_desktopIgnoresStaleRotationsAndUnrelatedFolders() {
+        const item = host();
+        rotation(item, true);
+        const view = createTemporaryObject(reader, testCase, {configuration: item.config, runtime: item.runtime});
+        compare(view.light.path, "/tmp/wallpapers/one.png");
+        item.runtime.rotations = [{name: "", path: "/tmp/wallpapers/two.png", status: "ready"}];
+        compare(view.light.path, "/tmp/wallpapers/two.png");
+        item.runtime.rotations = [{name: "", path: "/tmp/wallpapers/two.png", status: "failed"}];
+        compare(view.light.path, "/tmp/wallpapers/two.png");
+        const changed = item.page.copy(item.config.wallpaperSettings);
+        changed.default.rotation.folder = "/tmp/other";
+        view.draft = changed;
+        compare(view.light.path, "");
+        view.draft = null;
+        item.runtime.revisionToken = "9";
+        compare(view.light.path, "");
+        item.runtime.revisionToken = "10";
+        compare(view.light.path, "/tmp/wallpapers/two.png");
+        item.runtime.available = false;
+        compare(view.light.path, "");
+        compare(item.runtime.steps.length, 0);
+        compare(item.runtime.retryCount, 0);
+        compare(item.config.saveCount, 0);
+    }
+    function test_desktopFallbackIsSpecificToTheAcceptedAppearance() {
+        const item = host();
+        item.page.active = false;
+        const settings = item.page.defaults();
+        settings.enabled = true;
+        settings.default.path = "/tmp/default.png";
+        settings.outputs["DP-1"] = {
+            mode: "appearance", path: "", fit: "contain",
+            lightPath: "/tmp/day.png", darkPath: "/tmp/missing.jpg"
+        };
+        saved(item, settings);
+        item.runtime.available = true;
+        item.runtime.outputs = [{ name: "DP-1", status: "fallback" }];
+        const view = createTemporaryObject(reader, testCase, {configuration: item.config, runtime: item.runtime});
+        compare(view.light.path, "/tmp/day.png");
+        compare(view.dark.path, "/tmp/default.png");
+        compare(view.fit, "cover");
+        view.active = false;
+        compare(view.light.path, "");
+        compare(view.dark.path, "");
+        view.active = true;
+        item.runtime.revisionToken = "9";
+        compare(view.dark.path, "/tmp/missing.jpg");
+        view.draft = item.page.defaults();
+        compare(view.light.path, "");
+        compare(view.dark.path, "");
+    }
+
     function rotation(item, paused = false) {
         const settings = item.page.defaults();
         settings.enabled = true;
@@ -1249,6 +1342,14 @@ TestCase {
         compare(item.page.validatedPreviewPath, "/tmp/night.jpg");
         verify(lightSource.startsWith("data:image/png"));
         compare(item.page.previewSource("/tmp/day.png"), lightSource);
+        const transition = findChild(item, "wallpaperTransitionPreview");
+        tryCompare(transition, "usesPair", true);
+        tryCompare(transition, "ready", true);
+        compare(transition.presentation.currentSource.toString(), lightSource);
+        item.page.animationsEnabled = false;
+        transition.play();
+        tryCompare(transition, "showingNight", true);
+        compare(transition.presentation.currentSource.toString(), darkSource);
         const requestCount = item.runtime.requests.length;
         item.config.effectiveAppearanceMode = "light";
         compare(item.page.validatedPreviewPath, "/tmp/day.png");

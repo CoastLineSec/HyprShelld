@@ -2,7 +2,7 @@
 
 [User guide](index.md) · [Desktop](desktop.md)
 
-Open **HyprShelld Settings** from the launcher. **Home** shows a preview of the display you're on. Move the window to another display to see its layout.
+Open **HyprShelld Settings** from the launcher. The window opens to **Appearance**. Choose **Bar & dock** to preview a different layout. The grid button in the title bar opens **All settings**, including the **Home** preview of the display you're on. Move the window to another display to see its layout.
 
 ## Open Settings
 

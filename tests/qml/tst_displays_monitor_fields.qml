@@ -119,6 +119,61 @@ TestCase {
 
     property list<var> detectedDisplays
 
+    Component {
+        id: previewState
+        Settings.DesktopPreviewState {
+            bar: null
+            connector: "DP-1"
+            displayWidth: 1920
+            displayHeight: 1080
+            wallpaper: Settings.DesktopWallpaper {
+                configuration: null
+                runtime: null
+                connector: "DP-1"
+            }
+        }
+    }
+
+    function test_wallpaperTracksDraftTopologyWithoutApplying() {
+        const page = configuredPage();
+        const state = createTemporaryObject(previewState, this);
+        verify(state);
+        page.desktop = state;
+        const second = connectedDisplay();
+        second.selector = "DP-2";
+        page.connectedDisplays = [connectedDisplay(), second];
+        page.synchronizeDraft(false);
+        const assignments = {
+            enabled: true, default: { mode: "static", path: "", fit: "tile" },
+            outputs: { "DP-1": { mode: "static", path: "", fit: "contain" } }
+        };
+        state.wallpaper.draft = assignments;
+        const first = findChild(page, "displayBackdrop-DP-1");
+        const other = findChild(page, "displayBackdrop-DP-2");
+        compare(first.wallpaper, state.wallpaper);
+        compare(first.fit, "contain");
+        compare(other.fit, "tile");
+        compare(page.previewOutputs.length, 2);
+        verify(first.displayHeight > first.displayWidth);
+        compare(first.displayHeight, page.previewOutputs[0].height);
+        compare(first.displayWidth, page.previewOutputs[0].width);
+        verify(!page.draftDirty);
+        const reader = other.wallpaper;
+        page.setOutputPosition(page.draftOutputs[1].id, 321, 100);
+        compare(findChild(page, "displayBackdrop-DP-2").wallpaper, reader);
+        compare(page.previewOutputs[1].x, 321);
+        const output = page.clone(page.draftOutputs[1]);
+        output.mirror = "DP-1";
+        page.replaceOutput(output);
+        compare(findChild(page, "displayBackdrop-DP-2").wallpaper, state.wallpaper);
+        output.enabled = false;
+        output.mirror = "";
+        page.replaceOutput(output);
+        compare(findChild(page, "displayBackdrop-DP-2").wallpaper, null);
+        state.wallpaper.draft = null;
+        compare(findChild(page, "displayBackdrop-DP-1").wallpaper, null);
+    }
+
     function test_readOnlyInventoryAcceptsQtSequencesAndRefreshes() {
         const window = createTemporaryObject(displaysComponent, this);
         verify(window !== null);

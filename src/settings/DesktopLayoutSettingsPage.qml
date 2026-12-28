@@ -7,7 +7,12 @@ import HyprShelld.UI
 
 Page {
     id: root
+    property var desktop: null
 
+    readonly property var editingRail: railEditor.previewing ? railEditor.previewValue : undefined
+    readonly property var editingRadius: radiusEditor.previewing ? radiusEditor.previewValue : undefined
+    readonly property var editingDockSize: iconSizeEditor.previewing ? iconSizeEditor.previewValue : undefined
+    readonly property var editingDockSpacing: spacingEditor.previewing ? spacingEditor.previewValue : undefined
     required property bool framePage
     property string standaloneDockOutput: ""
     property string standaloneDockEdge: "bottom"
@@ -183,10 +188,21 @@ Page {
                 objectName: "frameLayoutDesktopPreview"
 
                 Layout.fillWidth: true
+                Layout.alignment: Qt.AlignHCenter
+                Layout.maximumWidth: root.desktop ? implicitHeight * root.desktop.displayWidth / root.desktop.displayHeight : Infinity
                 Layout.leftMargin: SettingsMetrics.pageInset
                 Layout.rightMargin: SettingsMetrics.pageInset
                 implicitHeight: root.viewportHeight < 540 ? Math.max(64, Math.round(root.viewportHeight * 0.22)) : 160
-                readonly property real desktopScale: 0.5
+                readonly property real desktopScale: root.desktop
+                    ? Math.max(0.01, width / root.desktop.displayWidth) : 0.5
+                DesktopBackdrop {
+                    anchors.fill: parent
+                    visible: !!root.desktop
+                    wallpaper: root.desktop?.wallpaper ?? null
+                    displayWidth: root.desktop?.displayWidth ?? width
+                    displayHeight: root.desktop?.displayHeight ?? height
+                    fallback: root.desktop?.colorFor(ShellTheme.effectiveMode, "well") ?? ShellTheme.well
+                }
                 color: Qt.tint(ShellTheme.well, Qt.rgba(ShellTheme.primary.r,
                     ShellTheme.primary.g, ShellTheme.primary.b, 0.18))
                 clip: true
@@ -213,12 +229,15 @@ Page {
                     y: previewEdges.topInset
                     width: Math.max(0, parent.width - x - previewEdges.rightInset)
                     height: Math.max(0, parent.height - y - previewEdges.bottomInset)
-                    color: ShellTheme.card
-                    border.color: ShellTheme.shellBorder
+                    color: root.desktop?.colorFor(ShellTheme.effectiveMode, "card") ?? ShellTheme.card
+                    border.color: root.desktop?.primary ?? ShellTheme.shellBorder
+                    border.width: (root.desktop?.borderWidth ?? 1) * preview.desktopScale
+                    opacity: root.desktop?.opacityActive ?? 1
                 }
 
-                Bar {
+                DesktopBarContent {
                     id: previewBar
+                    desktop: root.desktop
                     objectName: "layoutPreviewBar"
                     visible: preview.showBar
                     readonly property real inset: attachedToTopEdge ? 0 : root.outerSpacing * preview.desktopScale
@@ -238,13 +257,14 @@ Page {
                     maximized: maximizePreview.checked
                     attachedToTopEdge: connectedFrameEnabled || root.barAttached || maximized
                     configurationAvailable: root.serviceAvailable
-                    screenName: qsTr("Preview")
+                    screenName: root.previewOutputName
                     animationsEnabled: false
                     Accessible.ignored: true
                 }
 
                 DesktopEdgesPreview {
                     id: previewEdges
+                    desktop: root.desktop
                     anchors.fill: parent
                     maximized: maximizePreview.checked
                     windowOverlaps: maximizePreview.checked

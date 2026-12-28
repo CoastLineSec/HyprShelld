@@ -8,6 +8,7 @@ import HyprShelld.UI
 Page {
     id: root
 
+    property var desktop: null
     property bool supportsHyprland057: false
 
     property bool serviceAvailable: false
@@ -1858,6 +1859,7 @@ Page {
             Layout.fillHeight: true
 
             InputDeviceEditor {
+                desktop: root.desktop
                 anchors.fill: parent
                 anchors.leftMargin: SettingsMetrics.pageInset
                 anchors.rightMargin: SettingsMetrics.pageInset

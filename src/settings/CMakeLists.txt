@@ -36,6 +36,14 @@ qt_add_qml_module(
     URI HyprShelld.Settings
     QML_FILES
         Main.qml
+        DesktopPreferences.qml
+        ServiceStatusButton.qml
+        DesktopMiniature.qml
+        DesktopPreviewState.qml
+        DesktopBarContent.qml
+        DesktopWindows.qml
+        DesktopWallpaper.qml
+        DesktopBackdrop.qml
         SettingsHomePage.qml
         SettingsDialog.qml
         SettingsScrollView.qml

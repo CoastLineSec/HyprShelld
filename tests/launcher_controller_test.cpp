@@ -505,6 +505,9 @@ private slots:
         QStringLiteral("matchClass"),  QStringLiteral("matchField"),
     };
     QCOMPARE(keySet(found), allowedKeys);
+    auto preview = controller.applicationModel()->get(70);
+    QCOMPARE(preview.take(QStringLiteral("iconName")).toString(), rows.at(70).iconName);
+    QCOMPARE(preview, found);
     QVERIFY(!found.contains(QStringLiteral("exec")));
     QVERIFY(!found.contains(QStringLiteral("path")));
     QVERIFY(!found.contains(QStringLiteral("activationToken")));

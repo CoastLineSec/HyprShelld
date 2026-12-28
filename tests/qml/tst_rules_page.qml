@@ -1090,6 +1090,7 @@ TestCase {
         verify(rulesNavigation !== null);
         verify(componentsNavigation !== null);
         verify(badge !== null);
+        findChild(application, "settingsCatalog").click();
         findChild(application, "windowsGroup").click();
         tryVerify(() => rulesNavigation.visible && rulesNavigation.y > workspacesNavigation.y);
         verify(rulesNavigation.height >= 44);

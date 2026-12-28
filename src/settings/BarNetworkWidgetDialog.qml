@@ -26,6 +26,12 @@ BarWidgetSettingsDialog {
     contentItem: ColumnLayout {
         spacing: 12
 
+        Label {
+            Layout.alignment: Qt.AlignHCenter
+            text: qsTr("Preview with sample network activity")
+            color: ShellTheme.onSurfaceMuted
+            font.pixelSize: 12
+        }
         BarNetworkSample {
             id: preview
             objectName: "barNetworkDraftPreview"

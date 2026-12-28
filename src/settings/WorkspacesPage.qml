@@ -7,6 +7,7 @@ import HyprShelld.UI
 
 Page {
     id: root
+    property var desktop: null
 
     property bool serviceAvailable: false
     property bool writable: false
@@ -1460,6 +1461,7 @@ Page {
 
             WorkspaceRuleEditor {
                 id: workspaceRuleEditor
+                desktop: root.desktop
 
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.max(

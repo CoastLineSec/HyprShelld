@@ -4,9 +4,25 @@
 
 Start in **Settings → Appearance**. Choose a control style, pick a palette, then try the result in a bar panel or the Calendar. These preferences work with your existing Hyprland configuration.
 
+The first page lets you switch modes, match wallpaper colors, choose an accent and change the connected frame. Open **Colors** for individual overrides. Your saved colors and placements continue to take priority over new defaults.
+
+First-party applications use their own light and dark artwork. With the HyprShelld palette each app has its own highlight color. Choosing another primary color brings the apps together under that accent. Other desktop environments can use the installed light icon as a fallback.
+
+## Preview your desktop
+
+The Light and Dark thumbnails use the wallpaper assigned to the display containing Settings. Automatic shows both sides of the pair. **Bar & dock** shows more of the image. Move Settings to another monitor to inspect that display. With rotation, the preview uses the last image accepted by the wallpaper service. It never advances the rotation. An unavailable or unmanaged image leaves a palette background.
+
+Try a color, font, icon theme or layout change to see its effect. An **Unsaved preview** can include valid drafts from other pages. Discard a draft on its own page to return to the saved value. Quick controls that normally apply immediately still do so.
+
+The checkmark identifies your saved mode. When you choose **Automatic**, the label also shows which mode is in use. A custom accent has its own checked swatch. **Preview** identifies a draft and **Custom** shows a saved color. Press Enter on that swatch to open **Colors**.
+
+Open **Bar & dock → Frame settings** to adjust the frame. Use **Alt+Left** to return to the previous page or **Ctrl+F** to search. If window settings are unavailable, the compact notice leaves the shell controls accessible. **Refresh** checks the window settings again.
+
+The desktop miniatures represent window borders, gaps and opacity with sample windows. Widget symbols occupy their configured regions without starting the widgets. Shadows and blur are approximations. The interactive layout and widget demonstrations use example activity so you can explore behavior without opening your own windows or messages.
+
 ## Choose a control style
 
-Select a preview under **Control style** or use the arrow keys while a preview has focus.
+Open **All appearance settings**. Select a preview under **Control style** or use the arrow keys while a preview has focus.
 
 | Style | Controls across HyprShelld | Inside Settings |
 | --- | --- | --- |

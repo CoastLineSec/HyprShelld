@@ -67,8 +67,7 @@ BarWidgetSettingsDialog {
             Layout.preferredHeight: root.vertical ? implicitHeight : root.barHeight
             vertical: root.vertical
             widgetSettings: root.draft
-            currentTime: new Date(1991, 8, 17, 15, 42, 8)
-            clockRunning: false
+            clockRunning: root.visible
             showSeconds: root.showSeconds
             interactive: false
             keyboardNavigationEnabled: false
