@@ -14,6 +14,12 @@ inline constexpr qsizetype MaxItems = 4096;
 QString identity(const struct stat &info);
 QVariantMap describe(const QString &path);
 
+// Descriptor-relative publication shared by transfers, rename, Trash and
+// ZIP. Return zero on success or a positive errno. Probe only in a private
+// staging directory before copying a top-level regular file.
+int moveExclusive(int from, const QByteArray &name, const struct stat &expected, int to, const QByteArray &target);
+int checkPublication(int stage);
+
 // Called on the worker thread. False means cancel before publication.
 using Progress = std::function<bool(qint64 done, qint64 total)>;
 using Checkpoint = std::function<bool(const QVariantMap &)>;

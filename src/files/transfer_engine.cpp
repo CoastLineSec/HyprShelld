@@ -655,12 +655,111 @@ struct Stage : Descriptor {
 
 constexpr int recoveryRequired = -2;
 
+bool flagUnsupported(int error)
+{
+    return error == ENOSYS || error == EOPNOTSUPP || error == EINVAL;
+}
+
+// A fresh private reservation makes a concurrent creator lose with
+// EEXIST, even when the filesystem has no native no-replace operation.
+// Only this exact empty directory may be replaced or cleaned up.
+int moveDirectory(int from, const QByteArray &name, const Stat &expected, int to, const QByteArray &target)
+{
+    if (inside(to, expected))
+        return ELOOP;
+    if (::mkdirat(to, target.constData(), 0700))
+        return errno == EEXIST ? ENOTEMPTY : errno;
+    const Descriptor reservation(::openat(to, target.constData(), O_PATH | O_NOFOLLOW | O_DIRECTORY | O_CLOEXEC));
+    Stat created{};
+    if (reservation.fd < 0 || ::fstat(reservation.fd, &created))
+        return errno;
+    const auto ours = [&] {
+        Stat current{};
+        return !::fstatat(to, target.constData(), &current, AT_SYMLINK_NOFOLLOW) && same(current, created);
+    };
+    if (!matches(from, name, expected) || !ours()) {
+        if (ours())
+            ::unlinkat(to, target.constData(), AT_REMOVEDIR);
+        return ESTALE;
+    }
+    if (!::renameat(from, name.constData(), to, target.constData()))
+        return 0;
+    const int error = errno;
+    if (ours())
+        ::unlinkat(to, target.constData(), AT_REMOVEDIR);
+    return error;
+}
+
+int moveByLink(int from, const QByteArray &name, const Stat &expected, int to, const QByteArray &target)
+{
+    // Flags zero links a symlink itself. Never use a replacing rename for
+    // a non-directory, even when the mount cannot create hard links.
+    if (::linkat(from, name.constData(), to, target.constData(), 0)) {
+        if (errno == EEXIST)
+            return ENOTEMPTY; // As for a lost directory reservation, ask about the new conflict.
+        if (metadataRefused(errno) || errno == EMLINK)
+            return EOPNOTSUPP;
+        return errno;
+    }
+    Stat linked{};
+    if (::fstatat(to, target.constData(), &linked, AT_SYMLINK_NOFOLLOW))
+        return errno;
+    auto rollback = qScopeGuard([&] {
+        if (same(expected, linked) && matches(to, target, linked))
+            ::unlinkat(to, target.constData(), 0);
+    });
+    // Linking changes ctime and link count on every sibling. Pin the
+    // resulting revision before removing the original name.
+    if (linked.st_nlink != expected.st_nlink + 1 || !unchanged(expected, linked, true))
+        return ESTALE;
+    if (::fsync(to))
+        return errno;
+    if (!matches(to, target, linked) || !matches(from, name, linked))
+        return ESTALE;
+    if (::unlinkat(from, name.constData(), 0))
+        return errno;
+    rollback.dismiss();
+    return 0;
+}
+
+} // namespace
+
 int moveExclusive(int from, const QByteArray &name, const Stat &expected, int to, const QByteArray &target)
 {
     if (!matches(from, name, expected))
         return ESTALE;
-    return ::renameat2(from, name.constData(), to, target.constData(), RENAME_NOREPLACE) ? errno : 0;
+    if (!::renameat2(from, name.constData(), to, target.constData(), RENAME_NOREPLACE))
+        return 0;
+    if (!flagUnsupported(errno))
+        return errno;
+    if (!matches(from, name, expected))
+        return ESTALE;
+    if (S_ISDIR(expected.st_mode))
+        return moveDirectory(from, name, expected, to, target);
+    return moveByLink(from, name, expected, to, target);
 }
+
+int checkPublication(int stage)
+{
+    // Test the actual destination with an empty file before copying data.
+    // A missing source name would fail in the VFS before reaching the mount.
+    const QByteArray probe(".probe"), moved(".moved");
+    Stat created{};
+    {
+        const Descriptor file(::openat(stage, probe.constData(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600));
+        if (file.fd < 0 || ::fstat(file.fd, &created))
+            return errno;
+    }
+    const int error = moveExclusive(stage, probe, created, stage, moved);
+    const auto &name = error ? probe : moved;
+    if (!matches(stage, name, created, true))
+        return ESTALE;
+    if (::unlinkat(stage, name.constData(), 0))
+        return errno;
+    return error;
+}
+
+namespace {
 
 int replaceViaStage(int from, const QByteArray &name, const Stat &incoming, int to,
                     const QByteArray &target, const Stat &existing, Stage &stage)
@@ -726,7 +825,7 @@ int publish(int from, const QByteArray &name, const Stat &incoming, int to,
         if (const int error = moveExclusive(from, name, incoming, to, target))
             return error;
     } else if (exchange()) {
-        if (errno == ENOSYS || errno == EOPNOTSUPP || errno == EINVAL)
+        if (flagUnsupported(errno))
             return replaceViaStage(from, name, incoming, to, target, existing, stage);
         return errno;
     }
@@ -864,6 +963,14 @@ QVariantMap perform(const QVariantMap &task, const Progress &progress, const Che
         return QVariantMap{{"status", "error"},
                            {"message", tr("Replacement interrupted. Check the destination and recovery folder %1.").arg(stagePath)}};
     };
+    const auto publishError = [&](int error) {
+        if (!replace && error == ENOTEMPTY) {
+            Stat taken{};
+            if (!::fstatat(to.fd, target.constData(), &taken, AT_SYMLINK_NOFOLLOW))
+                return conflict(output, taken, false);
+        }
+        return failure(error);
+    };
     if (moving) {
         const int error = publish(from.fd, item.name, item.original, to.fd, target, existing, replace, staging);
         if (error == recoveryRequired)
@@ -876,7 +983,7 @@ QVariantMap perform(const QVariantMap &task, const Progress &progress, const Che
         if (error == -1)
             return done(output, tr("Check both locations. The move could not be confirmed."));
         if (error != EXDEV || operation == "rename")
-            return failure(error);
+            return publishError(error);
     }
 
     Copy copy{progress, end, item.original.st_dev, moving};
@@ -889,6 +996,10 @@ QVariantMap perform(const QVariantMap &task, const Progress &progress, const Che
 
     if (const int error = staging.ensure())
         return failure(error);
+    if (!link && S_ISREG(item.original.st_mode)) {
+        if (const int error = checkPublication(staging.fd))
+            return failure(error);
+    }
     const QByteArray payload("item");
     bool published = false;
     QHash<ino_t, Stat> links;
@@ -921,7 +1032,7 @@ QVariantMap perform(const QVariantMap &task, const Progress &progress, const Che
     if (error == recoveryRequired)
         return recoveryError();
     if (error > 0)
-        return failure(error);
+        return publishError(error);
     published = true;
     if (error < 0)
         return done(output, tr("Check the destination and any recovery data in %1. Original retained.").arg(stagePath));

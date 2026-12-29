@@ -36,9 +36,11 @@ struct Failures {
     int link = 0;
     bool crossDevice = false;
     int exchange = 0;
+    int noReplace = 0;
+    bool raceFolder = false;
     int backup = -1, parent = -1;
     bool syncedBackup = false, syncedParent = false;
-    bool syncBackupError = false;
+    int failBackupSync = 0;
     bool failedPublication = false, interloper = false, exitBeforePublish = false, restored = false;
     void (*onExchange)(const char *, int) = nullptr;
 };
@@ -118,16 +120,19 @@ extern "C" int renameat2(int src, const char *from, int dst, const char *to, uns
             }
         }
     }
+    if (flags == RENAME_NOREPLACE && faults.noReplace) {
+        if (faults.raceFolder)
+            ::mkdirat(dst, to, 0700);
+        return refused(faults.noReplace);
+    }
     return ::syscall(SYS_renameat2, src, from, dst, to, flags);
 }
 
 extern "C" int fsync(int fd)
 {
     if (fd == faults.backup) {
-        if (faults.syncBackupError && !faults.syncedBackup) {
-            faults.syncedBackup = true;
+        if (faults.failBackupSync > 0 && --faults.failBackupSync == 0)
             return refused(EIO);
-        }
         faults.syncedBackup = true;
     }
     if (fd == faults.parent)
@@ -457,10 +462,13 @@ private slots:
         QTest::addColumn<QString>("operation");
         QTest::addColumn<bool>("cross");
         QTest::addColumn<int>("refusal");
+        QTest::addColumn<bool>("both");
         for (int e : {EOPNOTSUPP, ENOSYS, EINVAL}) {
-            QTest::addRow("copy-%d", e) << QString("copy") << false << e;
-            QTest::addRow("move-%d", e) << QString("move") << false << e;
-            QTest::addRow("cross-%d", e) << QString("move") << true << e;
+            for (bool both : {false, true}) {
+                QTest::addRow("copy-%d-%d", e, both) << QString("copy") << false << e << both;
+                QTest::addRow("move-%d-%d", e, both) << QString("move") << false << e << both;
+                QTest::addRow("cross-%d-%d", e, both) << QString("move") << true << e << both;
+            }
         }
     }
 
@@ -477,7 +485,9 @@ private slots:
         auto task = request(operation, source, dir.path(), "target");
         task["decision"] = "replace";
         task["conflictIdentity"] = describe(target).value("identity");
+        QFETCH(bool, both);
         faults.exchange = refusal;
+        faults.noReplace = both ? refusal : 0;
         faults.crossDevice = cross;
         const auto result = perform(task);
         QCOMPARE(result.value("status"), "done");
@@ -490,13 +500,18 @@ private slots:
     void interruptedReplace_data()
     {
         QTest::addColumn<QByteArray>("action");
-        for (const auto *action : {"edited", "publish", "sync", "taken", "crash"})
-            QTest::newRow(action) << QByteArray(action);
+        QTest::addColumn<bool>("both");
+        for (const auto *action : {"edited", "publish", "sync", "taken", "crash"}) {
+            QTest::newRow(action) << QByteArray(action) << false;
+            QTest::addRow("both-%s", action) << QByteArray(action) << true;
+        }
     }
 
     void interruptedReplace()
     {
         QFETCH(QByteArray, action);
+        QFETCH(bool, both);
+        faults.noReplace = both ? EOPNOTSUPP : 0;
         QTemporaryDir dir;
         const auto source = dir.filePath("source");
         const auto target = dir.filePath("target");
@@ -515,7 +530,10 @@ private slots:
                     faults.failedPublication = true;
             }
         } : nullptr;
-        faults.syncBackupError = action == "sync";
+        // The hard-link fallback also syncs before unlinking the old
+        // name. Fail the next sync, with the original already set aside.
+        if (action == "sync")
+            faults.failBackupSync = both ? 2 : 1;
         faults.failedPublication = action == "publish";
         faults.interloper = action == "taken";
         const auto stage = dir.filePath(".hyprshelld-transfer-" + task["token"].toString());
@@ -548,6 +566,90 @@ private slots:
             }
         }
         QCOMPARE(readFile(source), "new");
+    }
+
+    void withoutRenameFlags_data()
+    {
+        QTest::addColumn<int>("refusal");
+        for (int error : {EINVAL, EOPNOTSUPP, ENOSYS})
+            QTest::addRow("unsupported-%d", error) << error;
+    }
+
+    void withoutRenameFlags()
+    {
+        QFETCH(int, refusal);
+        QTemporaryDir dir;
+        const auto file = dir.filePath("file");
+        QVERIFY(writeFile(file, "new"));
+        QVERIFY(QDir().mkpath(dir.filePath("folder/out")));
+        QVERIFY(writeFile(dir.filePath("folder/data"), "data"));
+        QVERIFY(QFile::link(file, dir.filePath("link")));
+        faults.noReplace = refusal;
+        faults.exchange = refusal;
+        for (const auto *kind : {"file", "folder", "link"}) {
+            const auto name = QString::fromLatin1(kind) + "-copy";
+            const auto copy = request("copy", dir.filePath(kind), dir.path(), name);
+            QCOMPARE(perform(copy).value("status"), "done");
+            QCOMPARE(perform(copy).value("status"), "conflict");
+            const auto renamed = request("rename", dir.filePath(name), dir.path(), name + "-renamed");
+            QCOMPARE(perform(renamed).value("status"), "done");
+        }
+        QCOMPARE(readFile(dir.filePath("folder-copy-renamed/data")), "data");
+        QCOMPARE(readFile(dir.filePath("file-copy-renamed")), "new");
+        QVERIFY(QFileInfo(dir.filePath("link-copy-renamed")).isSymLink());
+        QCOMPARE(perform(request("move", dir.filePath("folder"), dir.filePath("folder/out"))).value("status"), "error");
+    }
+
+    void noPublicationSupport()
+    {
+        QTemporaryDir dir;
+        const auto file = dir.filePath("file");
+        QVERIFY(writeFile(file, QByteArray(900000, 'a')));
+        faults.noReplace = EINVAL;
+        faults.link = EPERM;
+        qint64 copied = 0;
+        const auto result = perform(request("duplicate", file, dir.path()), [&](qint64 n, qint64) {
+            copied = n;
+            return true;
+        });
+        QCOMPARE(result.value("status"), "error");
+        QCOMPARE(copied, 0);
+        QVERIFY(result.value("message").toString().contains("support"));
+        QCOMPARE(contents(dir.path()), QStringList{"file"});
+    }
+
+    void fileConflictDuringFallback()
+    {
+        QTemporaryDir dir;
+        const auto source = dir.filePath("original");
+        const auto target = dir.filePath("new");
+        QVERIFY(writeFile(source, "source"));
+        faults.noReplace = EOPNOTSUPP;
+        bool claimed = false;
+        const auto result = perform(request("copy", source, dir.path(), "new"), [&](qint64 done, qint64) {
+            if (done && !claimed)
+                claimed = writeFile(target, "other");
+            return true;
+        });
+        QVERIFY(claimed);
+        QCOMPARE(result.value("status"), "conflict");
+        QCOMPARE(readFile(source), "source");
+        QCOMPARE(readFile(target), "other");
+        QCOMPARE(contents(dir.path()).size(), 2);
+    }
+
+    void directoryConflictDuringFallback()
+    {
+        QTemporaryDir dir;
+        QVERIFY(QDir().mkpath(dir.filePath("folder")));
+        QVERIFY(writeFile(dir.filePath("folder/data"), "stored"));
+        faults.noReplace = EINVAL;
+        faults.raceFolder = true;
+        const auto result = perform(request("rename", dir.filePath("folder"), dir.path(), "taken"));
+        QCOMPARE(result.value("status"), "conflict");
+        QCOMPARE(readFile(dir.filePath("folder/data")), "stored");
+        QVERIFY(QDir(dir.filePath("taken")).exists());
+        QVERIFY(contents(dir.filePath("taken")).isEmpty());
     }
 
     void copyAndDuplicate()

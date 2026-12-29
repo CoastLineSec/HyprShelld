@@ -1,4 +1,5 @@
 #include "files/file_archive.h"
+#include "files_no_replace_fixture.h"
 #include "files/transfer_engine.h"
 
 #include <QDir>
@@ -74,6 +75,21 @@ private slots:
         QTRY_VERIFY(!archive.busy());
         QVERIFY(!archive.error().isEmpty());
         QCOMPARE(source("Files.zip"), item);
+    }
+
+    void zipWithoutFlags()
+    {
+        NoReplaceUnavailable fixture;
+        QVERIFY(write("Card", "contents"));
+        archive.create({source("Card")}, source(), "New");
+        QTRY_VERIFY(!archive.busy());
+        QVERIFY2(archive.error().isEmpty(), qPrintable(archive.error()));
+        archive.extract(source("New.zip"), source(), "Unpacked");
+        QTRY_VERIFY(!archive.busy());
+        QVERIFY2(archive.error().isEmpty(), qPrintable(archive.error()));
+        QFile file(path("Unpacked/Card"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), "contents");
     }
 
     void rejected_data()

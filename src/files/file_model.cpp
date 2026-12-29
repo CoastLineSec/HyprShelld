@@ -152,12 +152,14 @@ bool sameFolder(const QString &path, int fd)
         && current.st_dev == original.st_dev && current.st_ino == original.st_ino;
 }
 
-bool sameItem(int fd, const Item &item, bool requireUnchanged)
+bool sameItem(int fd, const Item &item, bool requireUnchanged, struct stat *verified = nullptr)
 {
     struct stat current{};
     if (::fstatat(fd, QFile::encodeName(item.name).constData(), &current, AT_SYMLINK_NOFOLLOW) != 0
         || current.st_dev != item.id.device || current.st_ino != item.id.inode)
         return false;
+    if (verified)
+        *verified = current;
     // A download into a subfolder changes its ctime without notifying the parent.
     // Destructive edits also check the revision the user reviewed.
     return !requireUnchanged || (current.st_ctim.tv_sec == item.id.changed.tv_sec
@@ -287,17 +289,24 @@ QString writeItem(const QString &path, const std::shared_ptr<DIR> &stream, const
         || (!source.name.isEmpty() && SecretPaths::protectedTree(QDir(path).filePath(source.name))))
         return changed();
     const auto to = QFile::encodeName(name);
+    int error;
     if (source.name.isEmpty()) {
         if (::mkdirat(fd, to.constData(), 0777) == 0)
             return {};
+        error = errno;
     } else {
-        if (!sameItem(fd, source, true))
+        struct stat verified{};
+        if (!sameItem(fd, source, true, &verified))
             return changed();
-        if (source.name == name || ::renameat2(fd, QFile::encodeName(source.name).constData(),
-                                               fd, to.constData(), RENAME_NOREPLACE) == 0)
+        if (source.name == name)
+            return {};
+        error = Transfers::moveExclusive(fd, QFile::encodeName(source.name), verified, fd, to);
+        if (!error)
             return {};
     }
-    switch (errno) {
+    switch (error) {
+    case EOPNOTSUPP:
+        return FileModel::tr("This location does not support renaming without replacing another item.");
     case EEXIST:
     case ENOTEMPTY:
         return FileModel::tr("That name is already taken. Choose another name.");

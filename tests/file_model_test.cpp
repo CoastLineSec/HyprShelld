@@ -1,4 +1,5 @@
 #include "files/file_model.h"
+#include "files_no_replace_fixture.h"
 #include "files/file_preferences.h"
 #include "files/drive_local.h"
 #include "files/file_archive.h"
@@ -52,6 +53,11 @@ private slots:
     void preferencesAndFiltering();
     void openDocumentsAndLinks();
     void createAndRename();
+    void renameWithoutFlags()
+    {
+        NoReplaceUnavailable fixture;
+        createAndRename();
+    }
     void renamedSinceConfirmation();
     void replacedParent();
     void watchAndRecover();

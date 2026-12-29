@@ -430,8 +430,10 @@ QString handleRecord(const QVariantMap &record, const RestoreTarget *destination
         if (to.fd < 0 || ::fstat(to.fd, &folder) != 0 || Transfers::identity(folder) != destination->identity)
             return issue();
         const auto &name = destination->name;
-        if (::renameat2(bin.files.fd, key.constData(), to.fd, name.constData(), RENAME_NOREPLACE) != 0) {
-            if (errno == EEXIST)
+        if (const int error = Transfers::moveExclusive(bin.files.fd, key, s, to.fd, name)) {
+            if (error == EOPNOTSUPP)
+                return FileRecovery::tr("This location does not support restoring without replacing another item.");
+            if (error == EEXIST || error == ENOTEMPTY)
                 return FileRecovery::tr("The name is now in use. Review the destination and try again.");
             return FileRecovery::tr("Could not restore the item. Check the destination and its permissions.");
         }
@@ -504,8 +506,11 @@ QString handleSource(const QVariantMap &source, bool erase, Result &result, Stat
     Stat current{};
     if (!inspect(from.fd, name, current) || revision(current) != revision(s))
         return issue();
-    if (::renameat2(from.fd, name.constData(), bin.files.fd, key.constData(), RENAME_NOREPLACE) != 0)
+    if (const int error = Transfers::moveExclusive(from.fd, name, current, bin.files.fd, key)) {
+        if (error == EOPNOTSUPP)
+            return FileRecovery::tr("This location does not support moving this item to Trash.");
         return unavailable();
+    }
     rollback.dismiss();
     const auto record = readRecord(bin, root, volume, key);
     if (record.isEmpty() || !inspect(bin.files.fd, key, current) || !sameObject(s, current)

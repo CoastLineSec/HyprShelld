@@ -378,7 +378,10 @@ QString process(const QVariantList &sources, const QVariantMap &folder, QString 
             || actual.st_ino != pinned.st_ino || actual.st_dev != pinned.st_dev)
             stage.setAutoRemove(false);
     });
+    const auto unsupported = FileArchive::tr("This location does not support publishing archives safely.");
     if (creating) {
+        if (const int error = Transfers::checkPublication(workspace.fd))
+            return error == EOPNOTSUPP ? unsupported : writeError();
         const auto output = QString("/proc/self/fd/%1/item").arg(workspace.fd);
         if (auto error = createZip(parent.fd, output, sources, stop); !error.isEmpty())
             return error;
@@ -395,8 +398,14 @@ QString process(const QVariantList &sources, const QVariantMap &folder, QString 
         return stopped();
     if (Transfers::describe(path).value("identity") != folder.value("identity"))
         return unavailable();
-    if (::renameat2(workspace.fd, "item", parent.fd, bytes.constData(), RENAME_NOREPLACE))
-        return errno == EEXIST ? conflict : writeError();
+    struct stat staged{};
+    if (::fstatat(workspace.fd, "item", &staged, AT_SYMLINK_NOFOLLOW))
+        return writeError();
+    if (const int error = Transfers::moveExclusive(workspace.fd, "item", staged, parent.fd, bytes)) {
+        if (error == EOPNOTSUPP)
+            return unsupported;
+        return error == EEXIST || error == ENOTEMPTY ? conflict : writeError();
+    }
     if (::fsync(parent.fd))
         return FileArchive::tr("Saved. The destination could not be synchronized. Check the output.");
     return {};

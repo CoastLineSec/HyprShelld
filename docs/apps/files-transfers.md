@@ -66,7 +66,10 @@ where to recover the old file.
 
 Files may leave the original in place if it cannot verify a move.
 Network shares can assign their own permissions and timestamps to copies
-and moves, even when the source has different settings.
+and moves, even when the source has different settings. On shares without
+exclusive rename support, Files uses a temporary hard link to publish
+files without overwriting a different item. If both operations are
+unavailable, choose another destination.
 
 When you copy, duplicate or move a folder across filesystems, Files
 preserves hard links between regular files inside that folder, including

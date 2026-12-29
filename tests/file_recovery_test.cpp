@@ -1,4 +1,5 @@
 #include "files/file_recovery.h"
+#include "files_no_replace_fixture.h"
 #include "files/transfer_engine.h"
 
 #include <QDir>
@@ -53,6 +54,16 @@ class FileRecoveryTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void trashWithoutFlags()
+    {
+        NoReplaceUnavailable fixture;
+        trashAndUndo();
+        if (!QTest::currentTestFailed())
+            hardLinkBatch();
+        if (!QTest::currentTestFailed())
+            symlinks();
+    }
+
     void trashAndUndo()
     {
         Fixture f;
