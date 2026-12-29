@@ -44,7 +44,7 @@ case "$*" in
     '--user show-environment') cat manager-environment ;;
     '--user --job-mode=fail start hyprshelld.target') printf '%s\n' "$*" >> start ;;
     '--user --job-mode=fail start hyprshelld-legacy-session@'*.service) printf '%s\n' "$*" >> legacy-start ;;
-    '--user --job-mode=fail stop hyprshelld.target') printf '%s\n' "$*" >> stop ;;
+    '--user --job-mode=replace stop hyprshelld.target') printf '%s\n' "$*" >> stop ;;
     *) exit 2 ;;
 esac
 """)
@@ -185,7 +185,7 @@ esac
         subprocess.run([self.cleanup, "old_2_0"], env=self.environment, check=True)
         self.assertFalse(stopped.exists())
         subprocess.run([self.cleanup, self.signature], env=self.environment, check=True)
-        self.assertEqual(stopped.read_text(), "--user --job-mode=fail stop hyprshelld.target\n")
+        self.assertEqual(stopped.read_text(), "--user --job-mode=replace stop hyprshelld.target\n")
 
     def test_packaged_legacy_session_uses_only_its_own_anchor(self):
         self.show_environment(self.signature)
@@ -225,7 +225,7 @@ esac
         self.assertFalse(stopped.exists())
         (self.runtime / "manager-environment").write_text("")
         subprocess.run([self.cleanup, self.signature, "--legacy-instance"], env=environment, check=True)
-        self.assertEqual(stopped.read_text(), "--user --job-mode=fail stop hyprshelld.target\n")
+        self.assertEqual(stopped.read_text(), "--user --job-mode=replace stop hyprshelld.target\n")
 
     def test_failed_legacy_watcher_does_not_stop_matching_shell(self):
         self.show_environment(self.signature)

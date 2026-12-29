@@ -23,13 +23,13 @@ session_ready() {
     [[ $pid =~ ^[1-9][0-9]*$ && $instance_display == "$display" ]] || return 1
     kill -0 "$pid" 2>/dev/null || return 1
 
-    /usr/bin/timeout 1s "@HYPRSHELLD_SESSION_SYSTEMCTL@" --user is-active --quiet graphical-session.target || return 1
-    manager_environment=$(/usr/bin/timeout 1s "@HYPRSHELLD_SESSION_SYSTEMCTL@" --user show-environment) || return 1
+    /usr/bin/timeout --kill-after=0.25s 1s "@HYPRSHELLD_SESSION_SYSTEMCTL@" --user is-active --quiet graphical-session.target || return 1
+    manager_environment=$(/usr/bin/timeout --kill-after=0.25s 1s "@HYPRSHELLD_SESSION_SYSTEMCTL@" --user show-environment) || return 1
     manager_environment=$'\n'$manager_environment$'\n'
     [[ $manager_environment == *$'\n'"WAYLAND_DISPLAY=$display"$'\n'* &&
        $manager_environment == *$'\n'"HYPRLAND_INSTANCE_SIGNATURE=$signature"$'\n'* ]] || return 1
 
-    /usr/bin/timeout 1s "@HYPRCTL_EXECUTABLE@" -i "$signature" -j monitors >/dev/null 2>&1 || return 1
+    /usr/bin/timeout --kill-after=0.25s 1s "@HYPRCTL_EXECUTABLE@" -i "$signature" -j monitors >/dev/null 2>&1 || return 1
 
     # Portal routing follows the user manager's desktop list. A custom
     # portals.conf can still route capture correctly without this entry.

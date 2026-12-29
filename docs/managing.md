@@ -43,9 +43,9 @@ and ordinary applications can stay open. An active screen lock, your keyring
 and the login manager are independent.
 
 If the coordinator crashes, systemd retries after one second while the other
-shell components keep running. Five starts are allowed in 30 seconds. If a
+shell components keep running. Five starts are allowed in 60 seconds. If a
 further start is refused, the shell group stops. Once the cause is resolved,
-wait 30 seconds and run `systemctl --user start hyprshelld.service`.
+wait 60 seconds and run `systemctl --user start hyprshelld.service`.
 A deliberate stop never schedules a restart.
 
 Background mail, contacts and [offline file checks](setup/packages.md#stop-before-changing-packages) can continue.

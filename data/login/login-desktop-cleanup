@@ -12,5 +12,5 @@ owner_variable=$'\n'HYPRLAND_INSTANCE_SIGNATURE=
 if [[ $manager_environment == *"$owner_variable$1"$'\n'* ||
       ( $# == 2 &&
         ( $manager_environment != *"$owner_variable"* || $manager_environment == *"$owner_variable"$'\n'* ) ) ]]; then
-    exec /usr/bin/systemctl --user --job-mode=fail stop hyprshelld.target
+    exec /usr/bin/systemctl --user --job-mode=replace stop hyprshelld.target
 fi

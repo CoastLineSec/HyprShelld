@@ -490,7 +490,7 @@ private slots:
         QCOMPARE(coordinator_->words("Service", "RestartMode"), QStringList{"direct"});
         QCOMPARE(coordinator_->words("Service", "RestartSec"), QStringList{"1s"});
         QCOMPARE(coordinator_->words("Unit", "StartLimitBurst"), QStringList{"5"});
-        QCOMPARE(coordinator_->words("Unit", "StartLimitIntervalSec"), QStringList{"30s"});
+        QCOMPARE(coordinator_->words("Unit", "StartLimitIntervalSec"), QStringList{"60s"});
         QVERIFY(!coordinator_->hasSection("Install"));
     }
 

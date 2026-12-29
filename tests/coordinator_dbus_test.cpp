@@ -1,4 +1,6 @@
 #include "coordinator1_interface.h"
+#include "coordinator_service.h"
+#include "systemd_user_manager.h"
 
 #include <QCoreApplication>
 #include <QDBusArgument>
@@ -26,6 +28,7 @@
 
 namespace {
 
+const QString shellTarget = QStringLiteral("hyprshelld.target");
 const QString trayRenderer = QStringLiteral("org.hyprshelld.TrayRenderer1");
 const QString coordinatorBusName = QStringLiteral("org.hyprshelld.Coordinator1");
 const QString coordinatorObjectPath = QStringLiteral("/org/hyprshelld/Coordinator1");
@@ -306,6 +309,7 @@ public:
     void reset()
     {
         activeStates_.clear();
+        activeStates_.insert(shellTarget, QStringLiteral("activating"));
         activeStates_.insert(configdUnit, QStringLiteral("active"));
         activeStates_.insert(componentdUnit, QStringLiteral("active"));
         activeStates_.insert(compositordUnit, QStringLiteral("active"));
@@ -768,6 +772,7 @@ private slots:
         QVERIFY(fakeSystemd_.listCallCount() >= 2);
 
         const auto expectedUnits = sorted({
+            shellTarget,
             configdUnit,
             componentdUnit,
             compositordUnit,
@@ -1026,6 +1031,63 @@ private slots:
         QCOMPARE(fakeSystemd_.callLog(), QStringList({QStringLiteral("reset:") + controlledUnit,
                                                      QStringLiteral("start:") + controlledUnit + ":fail"}));
         QTRY_VERIFY(proxy.failedUnits().isEmpty());
+    }
+
+    void losingCoordinatorNameIsFatalEvenWithAConnectedBus()
+    {
+        const auto id = QStringLiteral("coordinator-name-test");
+        auto other = QDBusConnection::connectToBus(QDBusConnection::SessionBus, id);
+        HyprShelld::SystemdUserManager manager(other);
+        HyprShelld::CoordinatorService service(&manager, other);
+        QSignalSpy ready(&service, &HyprShelld::CoordinatorService::initialized);
+        QSignalSpy fatal(&service, &HyprShelld::CoordinatorService::fatalError);
+        QString error;
+        QVERIFY2(service.start(error), qPrintable(error));
+        QTRY_COMPARE(ready.size(), 1);
+        QVERIFY(other.registerService(coordinatorBusName));
+        QVERIFY(other.unregisterService(coordinatorBusName));
+        QTRY_COMPARE_WITH_TIMEOUT(fatal.size(), 1, 1500);
+        QVERIFY(other.isConnected());
+        QDBusConnection::disconnectFromBus(id);
+    }
+
+    void coordinatorExitsOnSessionBusLoss()
+    {
+        QProcess broker;
+        const auto config = QFINDTESTDATA("no_activation_session.conf");
+        QVERIFY(!config.isEmpty());
+        broker.start(QStringLiteral("dbus-daemon"), {
+            QStringLiteral("--config-file=") + config, QStringLiteral("--nofork"),
+            QStringLiteral("--nopidfile"), QStringLiteral("--print-address=1")});
+        QVERIFY(broker.waitForReadyRead(3000));
+        const auto address = QString::fromUtf8(broker.readLine()).trimmed();
+        QVERIFY(!address.isEmpty());
+        const auto id = QStringLiteral("coordinator-disconnect-test");
+        auto isolated = QDBusConnection::connectToBus(address, id);
+        QVERIFY(isolated.registerObject(systemdManagerPath, &fakeSystemd_,
+            QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals));
+        QVERIFY(isolated.registerService(systemdBusName));
+        QVERIFY2(startCoordinator(address, isolated), qPrintable(processError_));
+        broker.terminate();
+        QVERIFY(broker.waitForFinished(3000));
+        QDBusConnection::disconnectFromBus(id);
+        QTRY_COMPARE_WITH_TIMEOUT(process_.state(), QProcess::NotRunning, 2500);
+        QCOMPARE(process_.exitStatus(), QProcess::NormalExit);
+        QVERIFY(process_.exitCode() != 0);
+    }
+
+    void coordinatorRecoveryPreservesManualTrayStopUntilDemandChanges()
+    {
+        fakeSystemd_.setActiveState(shellTarget, QStringLiteral("active"));
+        QVERIFY(bus_.registerService(trayRenderer));
+        QVERIFY2(startCoordinator(), qPrintable(processError_));
+        OrgHyprshelldCoordinator1Interface proxy(coordinatorBusName, coordinatorObjectPath, bus_);
+        QTest::qWait(250);
+        QVERIFY(fakeSystemd_.callLog().isEmpty());
+        QVERIFY(!proxy.componentStates().contains(shellTarget));
+        QVERIFY(bus_.unregisterService(trayRenderer));
+        QVERIFY(bus_.registerService(trayRenderer));
+        QTRY_COMPARE(proxy.componentStates().value(trayUnit).toString(), QStringLiteral("active"));
     }
 
     void trayIsDemandDrivenAndCannotBeStartedWithoutARenderer()
@@ -1287,7 +1349,9 @@ private:
         );
     }
 
-    bool startCoordinator()
+    bool startCoordinator() { return startCoordinator({}, bus_); }
+
+    bool startCoordinator(const QString &address, const QDBusConnection &bus)
     {
         stopCoordinator();
         resetSignalCapture();
@@ -1324,6 +1388,7 @@ private:
             }
             environment.insert(iterator.key(), path);
         }
+        if (!address.isEmpty()) environment.insert(QStringLiteral("DBUS_SESSION_BUS_ADDRESS"), address);
         process_.setProcessEnvironment(environment);
         process_.setProgram(executable_);
         process_.setProcessChannelMode(QProcess::MergedChannels);
@@ -1342,7 +1407,7 @@ private:
                 return false;
             }
 
-            const auto registered = bus_.interface()->isServiceRegistered(
+            const auto registered = bus.interface()->isServiceRegistered(
                 coordinatorBusName
             );
             if (registered.isValid() && registered.value()) {

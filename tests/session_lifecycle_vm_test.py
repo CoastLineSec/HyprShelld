@@ -165,7 +165,7 @@ def wait_for_shell():
     call_peer("Coordinator1")
     call_peer("Color1")
     call_peer("Audio1")
-    check("the tray started without a renderer", show(TRAY, "ActiveState") == "inactive")
+    check("the tray started without active demand or after a manual stop", show(TRAY, "ActiveState") == "inactive")
 
 
 def enable_companions():
@@ -272,6 +272,14 @@ def exercise_tray_session():
 
     with tray_renderer():
         wait_for("tray did not return on new demand", watcher_present)
+        control_component(TRAY, "stop")
+        wait_for("manual tray stop failed", lambda: inactive(TRAY) and not watcher_present())
+        verify_coordinator_recovery((*CHILDREN, LOCK, ACCOUNTS))
+        time.sleep(0.6)
+        check("recovery undid a manual tray stop", inactive(TRAY) and not watcher_present())
+    announce("coordinator recovery preserves a manual tray stop")
+    with tray_renderer():
+        wait_for("fresh demand did not restore the tray", watcher_present)
         stop_and_wait(COORDINATOR)
         wait_for("shell stop left a tray watcher", lambda: inactive(*SHELL) and not watcher_present())
     announce("coordinator shutdown releases the tray even with a live renderer")
@@ -329,7 +337,7 @@ def exhaust_coordinator_budget():
              lambda: show(COORDINATOR, "Result") == "start-limit-hit")
     wait_for("restart exhaustion left shell children running", lambda: inactive(*SHELL))
     assert_stays_stopped(BACKENDS)
-    announce("five starts in thirty seconds exhaust the budget and stop the shell group")
+    announce("five starts in sixty seconds exhaust the budget and stop the shell group")
 
 
 def exercise_verified_session(lock_pid, accounts_pid, product_coordinator):
@@ -490,6 +498,10 @@ def qualify_dock_lifetime():
                 "org.hyprshelld.Config1", "SetBarHeight", "u", "48")
     time.sleep(0.6)
     check("Configd restart or unrelated config reactivated a manually stopped dock", inactive(DOCK))
+    verify_coordinator_recovery((*CHILDREN, LOCK, ACCOUNTS))
+    time.sleep(0.6)
+    check("coordinator recovery undid a manual dock stop", inactive(DOCK))
+    announce("coordinator recovery preserves a manual dock stop")
     control_component(DOCK, "start")
     wait_for("explicit dock restart failed", lambda: main_pid(DOCK) > 0)
     set_dock_enabled(False)

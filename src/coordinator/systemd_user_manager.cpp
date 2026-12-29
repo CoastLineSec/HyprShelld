@@ -16,6 +16,7 @@
 namespace HyprShelld {
 namespace {
 
+const QString shellTarget = QStringLiteral("hyprshelld.target");
 const QString systemdService = QStringLiteral("org.freedesktop.systemd1");
 const QString managerPath = QStringLiteral("/org/freedesktop/systemd1");
 const QString managerInterface = QStringLiteral("org.freedesktop.systemd1.Manager");
@@ -315,7 +316,9 @@ void SystemdUserManager::requestSnapshot()
         managerInterface,
         QStringLiteral("ListUnitsByNames")
     );
-    message << CoordinatorPolicy::allowedUnits();
+    // The target orders itself after coordinator readiness on a fresh
+    // start. It is already active only when recovering the running shell.
+    message << (CoordinatorPolicy::allowedUnits() + QStringList{shellTarget});
 
     const auto serial = changeSerial_;
     snapshotWatcher_ = new QDBusPendingCallWatcher(
@@ -380,7 +383,8 @@ void SystemdUserManager::snapshotFinished(
     QHash<QString, QString> states;
     QHash<QString, QString> paths;
     for (const auto &record : reply.value()) {
-        if (!CoordinatorPolicy::isKnown(record.name) || states.contains(record.name)) {
+        if ((!CoordinatorPolicy::isKnown(record.name) && record.name != shellTarget)
+            || states.contains(record.name)) {
             retryMonitoring(QStringLiteral("systemd returned an invalid unit snapshot"));
             return;
         }
@@ -389,10 +393,10 @@ void SystemdUserManager::snapshotFinished(
             return;
         }
         states.insert(record.name, record.activeState);
-        paths.insert(record.name, record.unitPath.path());
+        if (record.name != shellTarget) paths.insert(record.name, record.unitPath.path());
     }
 
-    if (states.size() != CoordinatorPolicy::allowedUnits().size()) {
+    if (!states.contains(shellTarget) || paths.size() != CoordinatorPolicy::allowedUnits().size()) {
         retryMonitoring(QStringLiteral("systemd returned an incomplete unit snapshot"));
         return;
     }
@@ -410,7 +414,9 @@ void SystemdUserManager::snapshotFinished(
         return;
     }
 
-    emit snapshotReady(states);
+    // Keep the target out of both the control allowlist and the public state.
+    const bool targetActive = states.take(shellTarget) == QStringLiteral("active");
+    emit snapshotReady(states, targetActive);
 }
 
 bool SystemdUserManager::updateUnitConnections(

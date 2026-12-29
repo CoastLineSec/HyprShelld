@@ -4,7 +4,7 @@ PartOf=hyprshelld.target graphical-session.target
 Wants=hyprshelld.target hyprshelld-auth-agent.service
 Requisite=graphical-session.target
 After=graphical-session.target
-StartLimitIntervalSec=30s
+StartLimitIntervalSec=60s
 StartLimitBurst=5
 
 [Service]

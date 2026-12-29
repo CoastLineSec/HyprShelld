@@ -49,7 +49,7 @@ public:
                      std::function<bool()> stillRequested = {});
 
 signals:
-    void snapshotReady(const QHash<QString, QString> &activeStates);
+    void snapshotReady(const QHash<QString, QString> &activeStates, bool targetActive);
     void monitoringFailed(const QString &error);
 
 private slots:

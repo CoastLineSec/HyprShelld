@@ -80,7 +80,28 @@ QString CoordinatorService::failureSummary() const
 
 bool CoordinatorService::start(QString &error)
 {
+    // Type=notify leaves systemd tracking our process after D-Bus loss.
+    if (!connection_.connect({}, QStringLiteral("/org/freedesktop/DBus/Local"),
+            QStringLiteral("org.freedesktop.DBus.Local"), QStringLiteral("Disconnected"),
+            this, SLOT(sessionBusDisconnected()))) {
+        error = QStringLiteral("Cannot monitor the coordinator bus connection");
+        return false;
+    }
+    auto *owner = new QDBusServiceWatcher(coordinatorInterface, connection_,
+        QDBusServiceWatcher::WatchForOwnerChange, this);
+    connect(owner, &QDBusServiceWatcher::serviceOwnerChanged, this,
+        [this, ours = connection_.baseService()](const QString &, const QString &oldOwner,
+                                                  const QString &newOwner) {
+            if (oldOwner == ours && newOwner != ours)
+                emit fatalError(QStringLiteral("Lost the coordinator bus name"));
+        });
     return manager_->start(error);
+}
+
+void CoordinatorService::sessionBusDisconnected()
+{
+    if (!connection_.isConnected())
+        emit fatalError(QStringLiteral("Lost the coordinator session bus"));
 }
 
 void CoordinatorService::watchDockPreference()
@@ -163,10 +184,13 @@ void CoordinatorService::applyDemand(const QString &unitName, bool requested)
 {
     auto &demand = onDemandUnits_[unitName];
     if (demand.requested == requested) return;
-    const bool initiallyOff = !demand.requested.has_value() && !requested;
+    // During direct recovery the target and its peers outlive us. Record
+    // initial demand without undoing a manual stop. A later edge still acts.
+    const bool initial = !demand.requested.has_value();
     demand.requested = requested;
     const auto generation = ++demand.generation;
-    if (initiallyOff && componentStates_.value(unitName).toString() == QStringLiteral("inactive")) return;
+    if (initial && (recovering_ || !requested)
+        && componentStates_.value(unitName).toString() == QStringLiteral("inactive")) return;
     submitDemand(unitName, generation, 0);
 }
 
@@ -290,7 +314,7 @@ void CoordinatorService::requestUnitJob(const QString &unitName, const QString &
 }
 
 void CoordinatorService::applySnapshot(
-    const QHash<QString, QString> &activeStates
+    const QHash<QString, QString> &activeStates, bool targetActive
 )
 {
     QVariantMap changed;
@@ -307,6 +331,7 @@ void CoordinatorService::applySnapshot(
         changed.insert(QStringLiteral("ComponentStates"), states);
     }
     if (!initialized_) {
+        recovering_ = targetActive;
         initialized_ = true;
         emit initialized();
         watchDockPreference();

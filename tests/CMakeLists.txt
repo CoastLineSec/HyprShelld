@@ -2877,6 +2877,7 @@ target_include_directories(
 target_link_libraries(
     hyprshelld-coordinator-dbus-test
     PRIVATE
+        hyprshelld-coordinator-core
         Qt6::Core
         Qt6::DBus
         Qt6::Test
