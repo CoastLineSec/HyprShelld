@@ -534,6 +534,10 @@ void EmaildStorageTest::snoozeLifecycle() {
   QVERIFY(set(first, due, later).ok());
   QVERIFY(!set(first, due, 0).ok());
   QVERIFY(set(second, 0, due).ok());
+  auto backgroundOff = profile;
+  backgroundOff.backgroundEnabled = false;
+  QVERIFY(storage.reconcileProfile(backgroundOff).ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
 
   storage.close();
   QVERIFY(storage.open().ok());
@@ -3431,7 +3435,11 @@ WHEN NEW.recipient_key='reject@example.test' BEGIN SELECT RAISE(ABORT,'fixture')
 
   QVERIFY(storage.updateRecipientHistory(scope, "enable", {}).ok());
   submit(copy);
-  QCOMPARE(storage.readRecipientHistory(scope).recipients, QStringList{copy});
+  for (const auto enabled : {false, true}) {
+    profile.backgroundEnabled = enabled;
+    QVERIFY(storage.reconcileProfile(profile).ok());
+    QCOMPARE(storage.readRecipientHistory(scope).recipients, QStringList{copy});
+  }
   QVERIFY(storage.updateRecipientHistory(scope, "disable", {}).ok());
   QVERIFY(storage.prepareProfilePause(scope.profileId, scope.bindingReceipt, 2).ok());
   profile.bindingReceipt = id();

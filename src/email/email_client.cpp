@@ -1430,6 +1430,12 @@ bool EmailClient::applySnapshot(const QVariantMap &snapshot)
         const bool syncEligible = !scope.isEmpty() && authorityAvailable_;
         if (syncEligible)
             mailboxScopes.insert(profileId, scope);
+        // The mailbox scope survives a revoked background grant. Discard
+        // its old schedule and any in-flight pre-revocation status.
+        if (syncEligible && !profile.value(u"backgroundEnabled"_s).toBool()) {
+            syncStatus_.remove(scope);
+            syncStatusCall_ = nullptr;
+        }
         const auto adapter = profile.value(u"adapterKind"_s).toString();
         if (syncEligible && EmailIdentity::supported(adapter))
             directories.insert(scope, directories_.value(scope));

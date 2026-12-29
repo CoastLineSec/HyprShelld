@@ -205,6 +205,35 @@ private slots:
     QVERIFY(!row(client, second).contains(u"newMessages"_s));
   }
 
+  void backgroundRevocationDoesNotResumeAStoppedSchedule() {
+    QTemporaryDir temporary;
+    EmailStorage storage(temporary.filePath(u"emaild"_s));
+    QVERIFY(storage.open().ok());
+    auto profile = account();
+    QVERIFY(storage.reconcileProfile(profile).ok());
+    const ProfileScope scope{profile.profileId, profile.bindingReceipt, profile.bindingGeneration};
+    QVERIFY(storage.setSyncSettings(scope, {15, true, false, true, u"sender"_s}).ok());
+    EmailEngineService service(storage);
+    int checks = 0, cancelled = 0;
+    service.setSyncRuntime([&](auto, MailboxTarget target, auto) {
+      checks += target.background;
+      return true;
+    }, [&](auto which) { cancelled += which == profile.profileId; });
+    service.setSyncConditions(online);
+    QTRY_COMPARE_WITH_TIMEOUT(checks, 1, 8000);
+    for (const auto enable : {false, true}) {
+      profile.backgroundEnabled = enable;
+      QVERIFY(storage.reconcileProfile(profile).ok());
+      emit service.SnapshotChanged(storage.snapshot().revision);
+      if (!enable)
+        QTRY_VERIFY(cancelled > 0);
+    }
+    const auto settings = storage.snapshot().profiles.first().syncSettings;
+    QCOMPARE(settings.intervalMinutes, 0);
+    QVERIFY(!settings.notificationsEnabled);
+    QCOMPARE(checks, 1);
+  }
+
   void automaticChecksWithoutApplication() {
     QTemporaryDir temporary;
     EmailStorage storage(temporary.filePath(u"emaild"_s));

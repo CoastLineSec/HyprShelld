@@ -250,6 +250,8 @@ public:
     QList<quint64> pauseGenerations;
     QList<EmailConsumerBinding> retireRequests;
     QList<quint64> retireGenerations;
+    bool holdNextReconcile = false;
+    ReconcileCompleted pendingReconcile;
     bool reconcileAcknowledged = true;
     bool pauseAcknowledged = true;
     bool safeToPause = true;
@@ -264,6 +266,11 @@ public:
         reconciled.append(binding);
         reconciledProviders.append(providerId);
         reconciledNames.append(displayName);
+        if (holdNextReconcile) {
+            holdNextReconcile = false;
+            pendingReconcile = std::move(completed);
+            return;
+        }
         QTimer::singleShot(0, this,
             [this, completed = std::move(completed)]() mutable {
                 completed({reconcileAcknowledged,
@@ -686,6 +693,75 @@ private slots:
                          QVariant::fromValue<qulonglong>(1));
         QVERIFY(!validateEmailRetireAck(retireAck, request, binding, 8,
                                        QStringLiteral("remove-empty")).acknowledged);
+    }
+
+    void backgroundGrantKeepsReceiptAndRejectsUnconfirmedRevocation() {
+        addICloudMail();
+        const auto account = AccountStore(path_).load().snapshot.accounts.first().id;
+        const auto grant = [&](bool enable, bool acknowledged = true) {
+            QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+            emailConsumerBridge_->reconcileAcknowledged = acknowledged;
+            QVERIFY(service_->SetEmailConsumerState(requestId(), account, "active", enable));
+            QTRY_COMPARE(completed.size(), 1);
+            QCOMPARE(completed.first()[2].toString(), acknowledged ? QString() : QString("emaild-unavailable"));
+        };
+        grant(false);
+        const auto saved = [&] { return AccountStore(path_).load().snapshot.emailConsumerBindings.first(); };
+        const auto initial = saved();
+        const auto authorized = [&](const EmailConsumerBinding &binding) {
+            return resolveEmailCredentialLease(service_->emailCredentialLeaseSnapshot(), *vault_,
+                {requestId(), binding.profileId, "incoming", binding.bindingReceipt, binding.generation, {}, {}}).granted;
+        };
+        for (bool allowed : {true, true, false, false}) {
+            const auto count = emailConsumerBridge_->reconciled.size();
+            grant(allowed);
+            QCOMPARE(emailConsumerBridge_->reconciled.size(), count + 1);
+            for (const auto &binding : {saved(), emailConsumerBridge_->reconciled.last()}) {
+                QCOMPARE(binding.bindingReceipt, initial.bindingReceipt);
+                QCOMPARE(binding.generation, initial.generation);
+                QCOMPARE(binding.backgroundEnabled, allowed);
+            }
+        }
+        grant(true, false);
+        QCOMPARE(saved().bindingReceipt, initial.bindingReceipt);
+        QVERIFY(authorized(initial));
+        const auto count = emailConsumerBridge_->reconciled.size();
+        grant(false, false);
+        QCOMPARE(emailConsumerBridge_->reconciled.size(), count + 2);
+        const auto revoked = saved();
+        QVERIFY(!revoked.backgroundEnabled);
+        QCOMPARE(emailConsumerBridge_->reconciled.last().bindingReceipt, revoked.bindingReceipt);
+        QVERIFY(!emailConsumerBridge_->reconciled.last().backgroundEnabled);
+        QVERIFY(revoked.bindingReceipt != initial.bindingReceipt);
+        QCOMPARE(revoked.generation, initial.generation + 1);
+        QVERIFY(!authorized(initial));
+        QVERIFY(authorized(revoked));
+    }
+
+    void backgroundReplayReadsTheSavedGrantAtDispatch() {
+        addICloudMail();
+        addFastmailMail();
+        const auto accounts = AccountStore(path_).load().snapshot.accounts;
+        QCOMPARE(accounts.size(), 2);
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        for (const auto &account : accounts) {
+            QVERIFY(service_->SetEmailConsumerState(requestId(), account.id, "active", true));
+            QTRY_COMPARE(completed.size(), 1);
+            completed.clear();
+        }
+        auto &bridge = *emailConsumerBridge_;
+        bridge.holdNextReconcile = true;
+        bridge.announceOwner();
+        QTRY_VERIFY(bool(bridge.pendingReconcile));
+        const auto second = bridge.reconciled.last().accountId == accounts[0].id ? accounts[1].id : accounts[0].id;
+        QVERIFY(service_->SetEmailConsumerState(requestId(), second, "active", false));
+        QTRY_COMPARE(completed.size(), 1);
+        const auto count = bridge.reconciled.size();
+        bridge.pendingReconcile({true, {}});
+        QTRY_COMPARE(bridge.reconciled.size(), count + 1);
+        QCOMPARE(bridge.reconciled.last().accountId, second);
+        QVERIFY(!bridge.reconciled.last().backgroundEnabled);
+        QCOMPARE(bridge.reconciled.last().bindingReceipt, bridge.reconciled.at(count - 1).bindingReceipt);
     }
 
     void emailConsumerActivationPauseOwnerLossAndProjectionStaySecretFree() {

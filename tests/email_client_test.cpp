@@ -1041,6 +1041,29 @@ private slots:
         QCOMPARE(profile().value("newMessages").toUInt(), 3u);
         QVERIFY(!profile().contains("bindingReceipt"));
         QVERIFY(!profile().contains("generation"));
+        // Returning the grant cannot briefly resurrect revoked settings
+        // while the fresh preferences request is in flight.
+        auto denied = imapSnapshot();
+        auto deniedProfile = denied["profiles"].toList().first().toMap();
+        deniedProfile["backgroundEnabled"] = false;
+        denied["profiles"] = QVariantList{deniedProfile};
+        denied["revision"] = 8ULL;
+        runtime.replaceSnapshot(denied);
+        QTRY_VERIFY(!profile().value("backgroundEnabled").toBool());
+        bool stale = false;
+        QObject observer;
+        connect(&client, &EmailClient::changed, &observer, [&] {
+            if (profile().value("syncInterval").toUInt() == 15u)
+                stale = true;
+        });
+        status["syncInterval"] = 0u;
+        status["backgroundState"] = "manual";
+        runtime.syncStatus.insert(profileId, status);
+        auto allowed = imapSnapshot();
+        allowed["revision"] = 9ULL;
+        runtime.replaceSnapshot(allowed);
+        QTRY_COMPARE(profile().value("backgroundState").toString(), QString("manual"));
+        QVERIFY(!stale);
         status.insert("generation", 5ULL);
         runtime.syncStatus.insert(profileId, status);
         emit runtime.SyncStatusChanged();

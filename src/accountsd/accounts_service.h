@@ -241,7 +241,7 @@ private:
     QHash<QString, QString> sourceErrors_;
     QHash<QString, QString> sourceReceipts_;
     QTimer sharingDeadline_;
-    QList<Accounts::EmailConsumerBinding> emailReplayBindings_;
+    QStringList emailReplayAccounts_;
     qsizetype emailReplayIndex_ = 0;
     quint64 emailReplaySerial_ = 0;
 };

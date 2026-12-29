@@ -1015,26 +1015,28 @@ bool AccountsService::save(AccountSnapshot candidate) {
 void AccountsService::replayEmailConsumerBindings()
 {
     ++emailReplaySerial_;
-    emailReplayBindings_.clear();
+    emailReplayAccounts_.clear();
     emailReplayIndex_ = 0;
     if (!storeReady_ || !emailConsumerBridge_) return;
     for (const auto &binding : saved_.emailConsumerBindings) {
         if (binding.activationState == QStringLiteral("pausing")) continue;
-        emailReplayBindings_.append(binding);
+        emailReplayAccounts_.append(binding.accountId);
     }
     replayNextEmailConsumerBinding(emailReplaySerial_);
 }
 
 void AccountsService::replayNextEmailConsumerBinding(quint64 serial)
 {
-    if (serial != emailReplaySerial_ || !emailConsumerBridge_
-        || emailReplayIndex_ >= emailReplayBindings_.size()) return;
-    const auto binding = emailReplayBindings_.at(emailReplayIndex_++);
-    reconcileEmailBinding(uuid(), binding,
-        [this, serial](EmailReconcileResult) {
-            if (serial != emailReplaySerial_) return;
-            replayNextEmailConsumerBinding(serial);
-        });
+    if (serial != emailReplaySerial_ || !emailConsumerBridge_) return;
+    // Only the order is queued. The grant can change while an earlier
+    // account is still waiting for Emaild to acknowledge its binding.
+    while (emailReplayIndex_ < emailReplayAccounts_.size()) {
+        const auto *binding = findEmailConsumerBinding(saved_, emailReplayAccounts_.at(emailReplayIndex_++));
+        if (!binding || binding->activationState == QStringLiteral("pausing")) continue;
+        reconcileEmailBinding(uuid(), *binding,
+            [this, serial](EmailReconcileResult) { replayNextEmailConsumerBinding(serial); });
+        return;
+    }
 }
 
 void AccountsService::reconcileEmailBinding(
@@ -2221,7 +2223,12 @@ bool AccountsService::SetEmailConsumerState(const QString &id, const QString &ac
         auto *binding = findEmailConsumerBinding(candidate, accountId);
 
         if (activationState == QStringLiteral("active")) {
-            if (!binding) {
+            const bool alreadyActive = binding && binding->activationState == activationState;
+            const bool revoking = alreadyActive && binding->backgroundEnabled && !backgroundEnabled;
+            if (alreadyActive) {
+                // This is an account policy change, not a new mail connection.
+                binding->backgroundEnabled = backgroundEnabled;
+            } else if (!binding) {
                 EmailConsumerBinding created;
                 created.profileId = uuid();
                 created.accountId = accountId;
@@ -2247,13 +2254,25 @@ bool AccountsService::SetEmailConsumerState(const QString &id, const QString &ac
             publish();
             const auto active = *findEmailConsumerBinding(saved_, accountId);
             reconcileEmailBinding(operation_->id, active,
-                [this, operationGeneration, receipt = active.bindingReceipt]
+                [this, operationGeneration, receipt = active.bindingReceipt, revoking]
                 (EmailReconcileResult result) {
                     if (!operation_ || operation_->generation != operationGeneration) return;
                     const auto *current = findEmailConsumerBinding(saved_, operation_->accountId);
                     if (!current || current->bindingReceipt != receipt) {
                         finish(QStringLiteral("binding-changed"));
                         return;
+                    }
+                    if (!result.acknowledged && revoking) {
+                        // The old grant might still be in use. Invalidate its
+                        // lease authority even if Emaild remains unavailable.
+                        auto fallback = saved_;
+                        auto *replacement = findEmailConsumerBinding(fallback, current->accountId);
+                        replacement->bindingReceipt = uuid();
+                        replacement->generation = nextEmailGeneration(replacement->generation);
+                        if (!save(fallback)) { finish(QStringLiteral("storage-error")); return; }
+                        publish();
+                        reconcileEmailBinding(uuid(), *findEmailConsumerBinding(saved_, operation_->accountId),
+                                              [](EmailReconcileResult) {});
                     }
                     finish(result.acknowledged ? QString() : result.errorCode);
                 });
