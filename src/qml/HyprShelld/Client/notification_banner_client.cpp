@@ -422,7 +422,8 @@ void NotificationBannerClient::update(quint32 id, const QString &app, const QStr
         expiry_.stop();
     } else if (fresh || textChanged || critical_) {
         // Action and progress refreshes with identical text buy no extra time.
-        const auto elapsed = fresh ? 0 : opened_.elapsed();
+        const auto elapsed = fresh ? 0 : std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - opened_).count();
         if (elapsed >= 60000) {
             finishBanner(BannerProtocol::releaseBanner, id, delivery.version);
             update(0, {}, {}, {});
@@ -431,7 +432,7 @@ void NotificationBannerClient::update(quint32 id, const QString &app, const QStr
         expiry_.start(int(std::min<qint64>(15000, 60000 - elapsed)));
     }
     if (fresh && id)
-        opened_.start();
+        opened_ = std::chrono::steady_clock::now();
     const auto version = tagged ? delivery.version : QString{};
     if (id_ == id && !textChanged && actionToken_ == token && version_ == version && critical_ == critical)
         return;

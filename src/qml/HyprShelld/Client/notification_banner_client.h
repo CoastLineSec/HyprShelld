@@ -3,9 +3,12 @@
 #include <QAbstractListModel>
 #include <QDBusConnection>
 #include <QDBusMessage>
-#include <QElapsedTimer>
 #include <QTimer>
 #include <QtQml/qqmlregistration.h>
+
+#include <chrono>
+
+class NotificationDbusTest;
 
 namespace HyprShelld {
 
@@ -117,6 +120,7 @@ private slots:
     void clear();
 
 private:
+    friend class ::NotificationDbusTest;
     void setHistoryEnabled(bool enabled);
     void requestSnapshot();
     void setOwner(const QString &owner);
@@ -136,7 +140,7 @@ private:
     QString version_;
     bool critical_ = false;
     QTimer expiry_;
-    QElapsedTimer opened_;
+    std::chrono::steady_clock::time_point opened_;
 
     QDBusConnection bus_{QString()};
     QString owner_;

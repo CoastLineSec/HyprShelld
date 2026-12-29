@@ -911,6 +911,29 @@ private slots:
         QCOMPARE(bus_.call(snapshot).errorName(), "org.freedesktop.DBus.Error.AccessDenied");
     }
 
+    void routinePresentationDeadlines()
+    {
+        using namespace std::chrono_literals;
+        HyprShelld::NotificationBannerClient renderer;
+        renderer.update(17, "App", "Saving", {});
+        QCOMPARE(renderer.expiry_.interval(), 15000);
+        QVERIFY(renderer.expiry_.isActive());
+        const auto original = renderer.expiry_.id();
+        renderer.update(17, "App", "Saving", {});
+        QCOMPARE(renderer.expiry_.id(), original);
+
+        // Advance the original presentation age without a minute of sleeps.
+        renderer.opened_ -= 58s;
+        renderer.update(17, "App", "Almost done", {});
+        QCOMPARE(renderer.notificationId(), 17u);
+        QVERIFY(renderer.expiry_.isActive());
+        QVERIFY(renderer.expiry_.interval() > 0 && renderer.expiry_.interval() <= 2000);
+        renderer.opened_ -= 3s;
+        renderer.update(17, "App", "Saved", {});
+        QCOMPARE(renderer.notificationId(), 0u);
+        QVERIFY(!renderer.expiry_.isActive());
+    }
+
     void bannerDeadlineOnlyWithdrawsThePresentation()
     {
         using namespace HyprShelld;
