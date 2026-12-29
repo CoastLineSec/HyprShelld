@@ -42,6 +42,11 @@ struct Failures {
     bool changedTimes = false, changedProbe = false, changedSize = false, changedId = false;
     bool holdPrevious = false, protectPrevious = false;
     bool pathInodes = false, lostSource = false, replaceSource = false;
+    bool loseUnlinkReply = false, cachedUnlink = false;
+    struct stat linked{};
+    struct statx cached{};
+    int forcedError = 0;
+    bool reusedInode = false, concealedRemove = false, missingCount = false;
     bool raceFolder = false;
     int backup = -1, parent = -1;
     bool syncedBackup = false, syncedParent = false;
@@ -134,6 +139,10 @@ extern "C" int fstatfs(int fd, struct statfs *fs) noexcept
 extern "C" int fstatat(int dir, const char *name, struct stat *info, int flags) noexcept
 {
     const int result = ::syscall(SYS_newfstatat, dir, name, info, flags);
+    if (faults.cachedUnlink && (!strcmp(name, "original") || !strcmp(name, "renamed"))) {
+        *info = faults.linked;
+        return 0;
+    }
     if (!result && !strcmp(name, "item")) {
         if (std::exchange(faults.changedId, false))
             ++info->st_ino;
@@ -149,6 +158,27 @@ extern "C" int fstatat(int dir, const char *name, struct stat *info, int flags) 
         info->st_nlink = 1;
     }
     return result;
+}
+
+extern "C" int statx(int dir, const char *name, int flags, unsigned mask, struct statx *info) noexcept
+{
+    if (faults.cachedUnlink && !strcmp(name, "original")) {
+        // A stale dentry can still resolve to the live inode via its new name.
+        // Only a server refresh reveals the changed link count.
+        *info = faults.cached;
+        if (flags & AT_STATX_FORCE_SYNC) {
+            if (faults.forcedError)
+                return refused(faults.forcedError);
+            if (faults.reusedInode)
+                ++info->stx_ino;
+            if (faults.missingCount)
+                info->stx_mask &= ~STATX_NLINK;
+            if (!faults.concealedRemove)
+                --info->stx_nlink;
+        }
+        return 0;
+    }
+    return ::syscall(SYS_statx, dir, name, flags, mask, info);
 }
 
 extern "C" int renameat2(int src, const char *from, int dst, const char *to, unsigned flags) noexcept
@@ -197,6 +227,14 @@ extern "C" int renameat2(int src, const char *from, int dst, const char *to, uns
 
 extern "C" int unlinkat(int dir, const char *name, int flags) noexcept
 {
+    if (faults.loseUnlinkReply && !strcmp(name, "original")) {
+        if (::syscall(SYS_newfstatat, dir, name, &faults.linked, AT_SYMLINK_NOFOLLOW)
+            || ::syscall(SYS_statx, dir, name, AT_SYMLINK_NOFOLLOW, STATX_BASIC_STATS, &faults.cached)
+            || ::syscall(SYS_unlinkat, dir, name, flags))
+            ::abort();
+        faults.cachedUnlink = true;
+        return refused(EIO);
+    }
     if (!strcmp(name, "previous") && dir == faults.backup) {
         if (faults.protectPrevious)
             return refused(EINVAL);
@@ -904,6 +942,34 @@ private slots:
         QCOMPARE(QFile::exists(file), reused);
         if (reused)
             QCOMPARE(readFile(file), "other");
+    }
+
+    void staleSourceAfterLostUnlink_data()
+    {
+        QTest::addColumn<QString>("reply");
+        for (auto name : {"lower-count", "different-inode", "no-count", "timeout"})
+            QTest::newRow(name) << QString::fromLatin1(name);
+    }
+
+    void staleSourceAfterLostUnlink()
+    {
+        QFETCH(QString, reply);
+        QTemporaryDir dir;
+        const auto source = dir.filePath("original");
+        QVERIFY(writeFile(source, "data"));
+        faults.noReplace = EINVAL;
+        faults.loseUnlinkReply = true;
+        faults.reusedInode = reply == "different-inode";
+        faults.missingCount = reply == "no-count";
+        faults.concealedRemove = reply != "lower-count";
+        faults.forcedError = reply == "timeout" ? ETIMEDOUT : 0;
+        const auto result = perform(request("rename", source, dir.path(), "renamed"));
+        QVERIFY(faults.cachedUnlink);
+        faults = {};
+        QVERIFY(!QFile::exists(source));
+        QCOMPARE(readFile(dir.filePath("renamed")), "data");
+        QCOMPARE(result.value("status"), "error");
+        QVERIFY(result.value("message").toString().contains("both"));
     }
 
     void pathBasedInodes_data()

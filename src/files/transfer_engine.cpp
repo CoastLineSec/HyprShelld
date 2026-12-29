@@ -22,6 +22,7 @@
 #include <linux/posix_acl.h>
 #include <linux/posix_acl_xattr.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <sys/vfs.h>
 #include <sys/xattr.h>
 #include <unistd.h>
@@ -740,32 +741,36 @@ int moveByLink(int from, const QByteArray &name, const Stat &expected, int to, c
     Stat linked{};
     if (::fstatat(to, target.constData(), &linked, AT_SYMLINK_NOFOLLOW))
         return errno;
-    auto rollback = qScopeGuard([&] {
-        // The server may have removed the old name even if unlink
-        // reported an error. Never discard the last confirmed copy.
+    const auto rollback = [&](int error, bool unlinkAttempted = false) {
         Stat source{};
-        if (!matches(to, target, linked)
-            || ::fstatat(from, name.constData(), &source, AT_SYMLINK_NOFOLLOW)
-            || !unchanged(expected, source, Check::Renamed))
-            return;
+        if (unlinkAttempted) {
+            // A lost REMOVE reply can leave a stale dentry pointing at the
+            // still-live inode. Only the server can confirm both links remain.
+            if (!refreshStat(from, name, source) || !same(source, linked)
+                || source.st_nlink != linked.st_nlink)
+                return ESTALE;
+        } else if (::fstatat(from, name.constData(), &source, AT_SYMLINK_NOFOLLOW)) {
+            return ESTALE;
+        }
         // A path-numbering mount can give the new link a different inode.
-        // Require the same revision at both names before undoing our link.
-        if (source.st_dev == linked.st_dev && sameMetadata(source, linked))
-            ::unlinkat(to, target.constData(), 0);
-    });
+        if (!unchanged(expected, source, Check::Renamed) || source.st_dev != linked.st_dev
+            || !sameMetadata(source, linked) || !matches(to, target, linked)
+            || ::unlinkat(to, target.constData(), 0))
+            return ESTALE;
+        return error;
+    };
     // Linking changes ctime and link count on every sibling. Pin the
     // resulting revision before removing the original name.
     if (!same(expected, linked) || linked.st_nlink != expected.st_nlink + 1)
-        return EOPNOTSUPP;
+        return rollback(EOPNOTSUPP);
     if (!unchanged(expected, linked, afterRename(check)))
-        return ESTALE;
+        return rollback(ESTALE);
     if (::fsync(to))
-        return errno;
+        return rollback(errno);
     if (!matches(to, target, linked, check) || !matches(from, name, linked, check))
-        return ESTALE;
+        return rollback(ESTALE);
     if (::unlinkat(from, name.constData(), 0))
-        return errno;
-    rollback.dismiss();
+        return rollback(errno, true);
     return 0;
 }
 
@@ -785,6 +790,30 @@ int moveCandidate(int from, const QByteArray &name, const Stat &expected, int to
 }
 
 } // namespace
+
+bool refreshStat(int parent, const QByteArray &name, Stat &info)
+{
+    struct statx fresh{};
+    if (::statx(parent, name.constData(), AT_SYMLINK_NOFOLLOW | AT_STATX_FORCE_SYNC, STATX_BASIC_STATS, &fresh))
+        return false;
+    constexpr unsigned required = STATX_INO | STATX_NLINK | STATX_TYPE | STATX_MODE
+        | STATX_SIZE | STATX_CTIME | STATX_MTIME;
+    if ((fresh.stx_mask & required) != required) {
+        errno = EOPNOTSUPP;
+        return false;
+    }
+    info = {};
+    info.st_dev = makedev(fresh.stx_dev_major, fresh.stx_dev_minor);
+    info.st_ino = fresh.stx_ino;
+    info.st_nlink = fresh.stx_nlink;
+    info.st_mode = fresh.stx_mode;
+    info.st_size = fresh.stx_size;
+    info.st_mtim = {fresh.stx_mtime.tv_sec, fresh.stx_mtime.tv_nsec};
+    info.st_ctim = {fresh.stx_ctime.tv_sec, fresh.stx_ctime.tv_nsec};
+    info.st_uid = fresh.stx_uid;
+    info.st_gid = fresh.stx_gid;
+    return true;
+}
 
 int moveExclusive(int from, const QByteArray &name, const Stat &expected, int to, const QByteArray &target)
 {

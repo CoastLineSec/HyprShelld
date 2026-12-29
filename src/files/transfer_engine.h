@@ -14,6 +14,10 @@ inline constexpr qsizetype MaxItems = 4096;
 QString identity(const struct stat &info);
 QVariantMap describe(const QString &path);
 
+// Refresh the named object's identity, times and link count at the server.
+// Never follow a symlink or fall back to cached attributes.
+bool refreshStat(int parent, const QByteArray &name, struct stat &info);
+
 // Descriptor-relative publication shared by transfers, rename, Trash and
 // ZIP. Return zero on success or a positive errno. Probe only in a private
 // staging directory before copying a top-level regular file.
