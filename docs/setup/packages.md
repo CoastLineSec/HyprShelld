@@ -19,6 +19,11 @@ original manifest and backups. Never remove an entire installation prefix.
    If the Files timer was active, resume it with
    `systemctl --user start hyprshelld-filesd.timer`.
 
+Both packages record the shared library versions they link against. If pacman
+reports that a Hyprland library update would break a dependency, rebuild
+against the target versions in a matching Arch build environment and include
+the matching packages in the upgrade. Keep dependency checks enabled.
+
 ## Remove a package-managed installation
 
 **Before uninstalling**, make sure you can sign in and start Hyprland

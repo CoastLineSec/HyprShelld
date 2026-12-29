@@ -269,6 +269,15 @@ class ArchPackageContract(unittest.TestCase):
         for target in ("native-lock-build", "native-login-build"):
             self.assertIn(f'ctest --test-dir "$srcdir/{target}" --output-on-failure --no-tests=error', recipe)
 
+    def test_linked_abis_are_resolved_for_each_split_package(self):
+        recipe = (ROOT / "packaging/arch/PKGBUILD.in").read_text()
+        base, login = recipe.split("package_hyprshelld-login() {", 1)
+        common = {"libhyprgraphics.so", "libhyprlang.so", "libhyprutils.so", "libsdbus-c++.so"}
+        for package, expected in ((base, common | {"libhyprwire.so"}), (login, common)):
+            # Bare .so entries ask makepkg to read the ELF SONAME at packaging time.
+            depends = package.split("depends=(", 1)[1].split(")", 1)[0].split()
+            self.assertEqual({entry.strip("'") for entry in depends if entry.endswith(".so'")}, expected)
+
     def test_package_runs_shell_protocol_regressions(self):
         recipe = (ROOT / "packaging/arch/PKGBUILD.in").read_text()
         for check in ("geoclue-client", "time-zone-resolver", "system-time-zone", "clock-sync", "manual-clock",
@@ -379,6 +388,21 @@ class ArchPackageContract(unittest.TestCase):
                           "ProtectHome=yes", "PrivateDevices=yes",
                           "RestrictAddressFamilies=AF_UNIX", "MemoryMax=512M"):
             self.assertIn(f"\n{directive}\n", unit)
+
+    def test_greeter_loader_failure_returns_tty_to_console_login(self):
+        unit = (ROOT / "data/login/hyprshelld-login.service").read_text()
+        preflight = [line.split("=", 1)[1] for line in unit.splitlines() if line.startswith("ExecStartPre=")]
+        # Probe the real executable before touching the VT or handing control to
+        # greetd. A failed probe must fail the service, even if greetd retries.
+        self.assertEqual(preflight, [
+            "/usr/bin/setpriv --reuid=hyprshelld-greeter --regid=hyprshelld-greeter "
+            "--clear-groups --no-new-privs /usr/bin/timeout --kill-after=1s 3s "
+            "/usr/lib/hyprshelld/hyprshelld-hyprlogin --hsd-login-version",
+            "/usr/lib/hyprshelld/login-prepare-vt",
+        ])
+        for setting in ("StartLimitIntervalSec=30s", "StartLimitBurst=3", "Restart=always",
+                        "RestartSec=1s", "RestartMode=direct", "OnFailure=getty@tty1.service"):
+            self.assertIn(setting, unit.splitlines())
 
     def test_login_waits_for_previous_tty_owner_cleanup(self):
         unit = (ROOT / "data/login/hyprshelld-login.service").read_text()

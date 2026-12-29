@@ -40,7 +40,24 @@ def inspect_archive(archive, stage):
         fields = row.split()
         check(fields[2:4] == ["0", "0"], f"non-root archive owner: {row}")
         check(row[0] in "-dl", f"unexpected special archive member: {row}")
-    print(f"PASS archive manifest/ownership: {archive.name} ({len(files)} files)")
+    metadata = subprocess.check_output(["bsdtar", "-xOf", str(archive), ".PKGINFO"], text=True)
+    depends = {line.removeprefix("depend = ") for line in metadata.splitlines() if line.startswith("depend = ")}
+    # Verify makepkg actually expanded each declaration for the corresponding
+    # split package. No packaged binary is executed during inspection.
+    required = set()
+    for path in stage.values():
+        if path.is_symlink() or not os.access(path, os.X_OK):
+            continue
+        with path.open("rb") as binary:
+            header = binary.read(5)
+        if header[:4] != b"\x7fELF":
+            continue
+        bits = {1: 32, 2: 64}[header[4]]
+        dynamic = subprocess.check_output(["readelf", "-d", str(path)], text=True, env={"PATH": "/usr/bin", "LC_ALL": "C"})
+        for name, version in re.findall(r"\(NEEDED\).*?\[(lib(?:hypr[a-z]+|sdbus-c\+\+)\.so)\.([0-9.]+)\]", dynamic):
+            required.add(f"{name}={version}-{bits}")
+    check(required and required <= depends, f"{archive.name} missing ABI dependencies: {sorted(required - depends)}")
+    print(f"PASS archive manifest/ownership: {archive.name} ({len(files)} files, {len(required)} ABI dependencies)")
 
 
 def main():
@@ -143,7 +160,7 @@ def main():
             fixture_file(name, contents)
             for command in re.findall(r"^Exec\w*=([^\n]+)", contents, re.MULTILINE):
                 program = command.split()[0].lstrip("-+!:@")
-                check(program == "/usr/bin/greetd" or program.lstrip("/") in base or program.lstrip("/") in login,
+                check(program in ("/usr/bin/greetd", "/usr/bin/setpriv") or program.lstrip("/") in base or program.lstrip("/") in login,
                       f"unit executable is absent from packages/dependencies: {program}")
                 fixture_file(program.lstrip("/"), "#!/bin/sh\nexit 0\n", True)
         fixture_file("usr/bin/true", "#!/bin/sh\nexit 0\n", True)

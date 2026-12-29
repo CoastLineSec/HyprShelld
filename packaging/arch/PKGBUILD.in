@@ -16,6 +16,9 @@ depends=(
   'hyprland=0.57.2' 'hyprland-guiutils>=0.2.2' 'hyprsunset=0.4.0' 'procps-ng'
   'hyprpaper>=0.8.4' 'hyprwire>=0.3.1' 'hyprpicker>=0.4.7' 'hyprlock>=0.9.6' 'fontconfig' 'pango'
   'hypridle>=0.1.8' 'hyprshutdown>=0.1.2' 'hyprpolkitagent>=0.2.0' 'hyprtoolkit>=0.8.0' 'hyprgraphics>=0.8.0'
+  # makepkg resolves bare .so names against each package's ELF NEEDED entries.
+  # Keep version minima as well as the exact ABIs exported by Arch providers.
+  'libhyprgraphics.so' 'libhyprlang.so' 'libhyprutils.so' 'libhyprwire.so' 'libsdbus-c++.so'
   'xdg-desktop-portal' 'xdg-desktop-portal-hyprland' 'xdg-desktop-portal-gtk'
   'pipewire' 'pipewire-session-manager' 'grim' 'slurp'
   'cryptsetup>=2.6' 'tpm2-tss' 'libsecret>=0.21' 'openssl>=3.0' 'tzdata' 'polkit' 'libpulse'
@@ -126,7 +129,8 @@ package_hyprshelld-login() {
   pkgdesc='HyprShelld Login — based on Hyprlogin, using greetd (optional)'
   depends=("hyprshelld=$pkgver-$pkgrel" 'greetd=0.10.3' 'pam' 'pango' 'cairo'
     'libdrm' 'mesa' 'hyprlang>=0.6.0' 'hyprutils>=0.11.0' 'hyprgraphics>=0.1.6'
-    'sdbus-cpp>=2.0.0' 'polkit')
+    'sdbus-cpp>=2.0.0' 'polkit' 'util-linux' 'coreutils'
+    'libhyprgraphics.so' 'libhyprlang.so' 'libhyprutils.so' 'libsdbus-c++.so')
   optdepends=()
   # Component installation is inert. Enable/restore are separately authorized;
   # the pre-transaction removal hook restores only an unchanged owned alias.

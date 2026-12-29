@@ -6,9 +6,14 @@ Wants=hyprshelld-login-status.socket
 Conflicts=getty@tty1.service
 StartLimitIntervalSec=30s
 StartLimitBurst=3
+# Leave console login available on the same VT once retries are exhausted.
+OnFailure=getty@tty1.service
 
 [Service]
 Type=simple
+# Check the frontend as the greeter before clearing tty1 or starting greetd.
+# A missing shared library must fail this unit, even if greetd retries internally.
+ExecStartPre=/usr/bin/setpriv --reuid=hyprshelld-greeter --regid=hyprshelld-greeter --clear-groups --no-new-privs /usr/bin/timeout --kill-after=1s 3s /usr/lib/hyprshelld/hyprshelld-hyprlogin --hsd-login-version
 ExecStartPre=/usr/lib/hyprshelld/login-prepare-vt
 ExecStart=/usr/bin/greetd --config /usr/share/hyprshelld/login/greetd.toml
 StandardInput=tty-fail
@@ -22,6 +27,7 @@ TimeoutStopSec=15s
 KeyringMode=shared
 # greetd may log a fatal error but exit successfully. Explicit stop still wins.
 Restart=always
+RestartMode=direct
 RestartSec=1s
 
 [Install]

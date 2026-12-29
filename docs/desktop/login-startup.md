@@ -35,6 +35,12 @@ known failure or an unconfirmed start. If that separate status check is
 unavailable or times out, login remains usable without the message. An absent
 message is not proof that the desktop started successfully.
 
+If the graphical greeter cannot load, three quick startup failures return
+tty1 to the system's text login prompt. Sign in with your usual local
+account and check `journalctl -b -u hyprshelld-login.service`. If a shared
+library is missing, [rebuild the matching packages](../setup/packages.md#update).
+This fallback leaves your display manager selection unchanged.
+
 ## Start with a fresh configuration
 
 The desktop session keeps an existing `~/.config/hypr/hyprland.lua` and its
