@@ -175,7 +175,7 @@ private slots:
         QCOMPARE(unit.words("Service", "BusName"), QStringList{"org.hyprshelld.Notifications1"});
         QCOMPARE(unit.words("Service", "Restart"), QStringList{"on-failure"});
         QVERIFY(unit.words("Service", "ExecStart").value(0).endsWith("/hyprshelld-notificationd"));
-        QCOMPARE(unit.words("Service", "ExecStart").value(1), QStringLiteral("--shell-only"));
+        QCOMPARE(unit.words("Service", "ExecStart").value(1), QStringLiteral("--shell"));
     }
 
     void accountsRemainsIndependentOfShellLifetime()
@@ -455,6 +455,7 @@ private slots:
                 QStringLiteral("hyprshelld-audiod.service"),
                 QStringLiteral("hyprshelld-bard.service"),
                 QStringLiteral("hyprshelld-launcherd.service"),
+                QStringLiteral("hyprshelld-notificationd.service"),
                 QStringLiteral("hyprshelld-surfaced.service"),
             })
         );

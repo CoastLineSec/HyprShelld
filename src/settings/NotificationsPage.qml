@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
+import HyprShelld.Client
 
 Page {
     id: root
@@ -17,6 +18,7 @@ Page {
     signal historyRequested(bool enabled)
     signal lockPrivacyRequested()
 
+    NotificationReceiverInfo { id: receiver }
     objectName: "notificationsPage"
     background: Rectangle { color: ShellTheme.canvas }
     SettingsScrollView {
@@ -48,6 +50,17 @@ Page {
                 ColumnLayout {
                     anchors.fill: parent
                     spacing: 10
+                    Label {
+                        objectName: "notificationReceiver"
+                        Layout.fillWidth: true
+                        text: receiver.provider === NotificationReceiverInfo.Shell
+                            ? qsTr("Application notifications are received by HyprShelld.")
+                            : receiver.provider === NotificationReceiverInfo.Other
+                                ? qsTr("Another program is receiving application notifications.")
+                                : qsTr("No notification receiver is running. A registered program may start on demand.")
+                        color: ShellTheme.onSurfaceMuted
+                        wrapMode: Text.Wrap
+                    }
                     ShellSwitchDelegate {
                         id: historySwitch
                         objectName: "notificationHistorySwitch"

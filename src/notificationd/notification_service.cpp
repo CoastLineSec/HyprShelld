@@ -11,6 +11,7 @@
 #include <QDBusReply>
 #include <QDBusServiceWatcher>
 #include <QJsonObject>
+#include <QRandomGenerator>
 #include <QTimer>
 #include <QUuid>
 #include <algorithm>
@@ -21,6 +22,63 @@ namespace {
 constexpr qsizetype maxActive = 256;
 constexpr qsizetype maxHistory = 50;
 constexpr qsizetype maxTextUnits = 32 * 1024;
+
+// Application display strings are bounded and rendered as plain text. Action
+// keys are opaque provider data and never go to the renderer.
+QString displayText(QStringView source, qsizetype limit)
+{
+    QString result;
+    for (const char32_t c : source.left(limit).toUcs4()) {
+        const auto kind = QChar::category(c);
+        if (kind == QChar::Other_Format && c != 0x200c && c != 0x200d)
+            continue;
+        if (kind == QChar::Other_Control || kind == QChar::Separator_Line || kind == QChar::Separator_Paragraph)
+            result += u' ';
+        else
+            result += QChar::fromUcs4(c);
+    }
+    return result.trimmed();
+}
+
+QString applicationName(const QString &name)
+{
+    auto text = displayText(name, 128);
+    // A public sender's display label must not select first-party artwork.
+    if (text.startsWith(u"io.github.CoastLineSec.HyprShelld."))
+        return NotificationService::tr("%1 (app)").arg(text);
+    constexpr QStringView prefix = u"HyprShelld ";
+    const auto id = text.startsWith(prefix) ? QStringView(text).sliced(prefix.size()) : QStringView(text);
+    for (const auto reserved : {u"Files", u"Emaild", u"Contactsd", u"Calendard", u"Notepadd",
+                                u"Weather", u"Clock", u"Calculator", u"Settings"}) {
+        if (id == reserved)
+            return NotificationService::tr("%1 (app)").arg(text);
+    }
+    return text;
+}
+
+QStringList applicationActions(const QStringList &values)
+{
+    QStringList actions;
+    for (qsizetype i = 0; i < values.size(); i += 2) {
+        const auto &key = values.at(i);
+        const bool primary = key == u"default";
+        if (key.trimmed().isEmpty() || (actions.size() == 6 && !primary))
+            continue;
+        bool duplicate = false;
+        for (qsizetype k = 0; k < actions.size(); k += 2)
+            duplicate |= actions.at(k) == key;
+        if (duplicate)
+            continue;
+        auto label = displayText(values.value(i + 1), 64);
+        if (label.isEmpty() && !primary)
+            continue;
+        if (actions.size() == 6)
+            actions.remove(4, 2);
+        actions << key << (label.isEmpty() ? NotificationService::tr("Open") : label);
+    }
+    return actions;
+}
+
 constexpr int defaultTimeoutMs = 5000;
 
 bool validActions(const QStringList &values)
@@ -47,20 +105,91 @@ bool validActions(const QStringList &values)
 }
 
 NotificationService::NotificationService(const QDBusConnection &bus, const QDBusConnection &configBus, bool shellOnly)
-    : bus_(bus), configBus_(configBus), shellOnly_(shellOnly)
+    : bus_(bus), configBus_(configBus), appBus_(shellOnly ? QDBusConnection(QString{}) : bus), shellOnly_(shellOnly)
 {
+    // notify-send also parses IDs as signed integers. Keep generated IDs in
+    // that range, with an independent starting point for each daemon lifetime.
+    lastId_ = QRandomGenerator::system()->generate() & 0x7fffffffU;
     // Wait until notificationd has registered its bus name before asking Clock for focus state.
     QTimer::singleShot(0, this, &NotificationService::watchFocus);
     actionSenders_.setConnection(bus_);
     actionSenders_.setWatchMode(QDBusServiceWatcher::WatchForUnregistration);
-    connect(&actionSenders_, &QDBusServiceWatcher::serviceUnregistered, this, [this](const QString &sender) {
-        const auto ids = creationOrder_;
-        for (const auto id : ids) {
-            const auto entry = active_.constFind(id);
-            if (entry != active_.cend() && entry->sender == sender && !entry->actions.isEmpty())
-                close(id, CloseReason::ClosedByRequest);
+    connect(&actionSenders_, &QDBusServiceWatcher::serviceUnregistered, this, &NotificationService::senderExited);
+}
+
+void NotificationService::senderExited(const QString &sender)
+{
+    const auto ids = creationOrder_;
+    for (const auto id : ids) {
+        auto entry = active_.find(id);
+        if (entry == active_.end() || entry->sender != sender || entry->actions.isEmpty())
+            continue;
+        if (!entry->application) {
+            close(id, CloseReason::ClosedByRequest);
+            continue;
         }
+        entry->actions.clear();
+        entry->token.clear();
+        sendItem(BannerProtocol::itemChanged, id);
+        if (bannerId_ == id) {
+            sendToRenderer(BannerProtocol::delivery, {id, entry->version, entry->critical, false});
+            sendItem(BannerProtocol::changed, id);
+        }
+    }
+    watchActionSenders();
+}
+
+void NotificationService::watchApplicationProvider()
+{
+    // A second connection separates the public application endpoint from
+    // trusted shell traffic, even for calls to a unique name.
+    appBus_ = QDBusConnection::connectToBus(QDBusConnection::SessionBus,
+                                             QStringLiteral("notification-applications"));
+    if (!appBus_.isConnected())
+        return;
+    claimDelay_ = new QTimer(this);
+    claimDelay_->setSingleShot(true);
+    claimDelay_->setTimerType(Qt::PreciseTimer);
+    claimDelay_->setInterval(5000);
+    connect(claimDelay_, &QTimer::timeout, this, &NotificationService::claimApplicationName);
+    auto *watcher = new QDBusServiceWatcher(BannerProtocol::server, appBus_,
+                                            QDBusServiceWatcher::WatchForOwnerChange, this);
+    connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this,
+            [this](const QString &, const QString &, const QString &owner) {
+        if (owner.isEmpty())
+            claimDelay_->start();
+        else
+            claimDelay_->stop();
     });
+    appBus_.connect("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                    "ActivatableServicesChanged", this, SLOT(claimApplicationName()));
+    claimApplicationName();
+}
+
+void NotificationService::claimApplicationName()
+{
+    if (claimDelay_->isActive() || !appBus_.isConnected())
+        return;
+    auto *broker = appBus_.interface();
+    const auto owned = broker->isServiceRegistered(BannerProtocol::server);
+    if (!owned.isValid() || owned.value())
+        return;
+    const auto available = broker->activatableServiceNames();
+    if (!available.isValid() || available.value().contains(BannerProtocol::server))
+        return;
+    const auto path = QStringLiteral("/org/freedesktop/Notifications");
+    if (!appBus_.registerObject(path, this, QDBusConnection::ExportScriptableSlots |
+                                          QDBusConnection::ExportScriptableSignals))
+        return;
+    const auto reply = broker->registerService(BannerProtocol::server,
+        QDBusConnectionInterface::DontQueueService, QDBusConnectionInterface::DontAllowReplacement);
+    if (!reply.isValid() || reply.value() != QDBusConnectionInterface::ServiceRegistered)
+        appBus_.unregisterObject(path);
+}
+
+bool NotificationService::applicationCall() const
+{
+    return !shellOnly_ || connection().name() == appBus_.name();
 }
 
 void NotificationService::watchFocus()
@@ -121,7 +250,7 @@ void NotificationService::setQuiet(bool enabled)
     }
 }
 
-void NotificationService::watchActionSenders()
+void NotificationService::watchActionSenders(const QString &newApplication)
 {
     QStringList senders;
     for (const auto &record : std::as_const(active_)) {
@@ -129,7 +258,22 @@ void NotificationService::watchActionSenders()
             senders.append(record.sender);
     }
     senders.removeDuplicates();
+    const bool verify = !newApplication.isEmpty() && !actionSenders_.watchedServices().contains(newApplication);
     actionSenders_.setWatchedServices(senders);
+    if (!verify)
+        return;
+    // A fire-and-forget sender can disconnect before the broker sees our
+    // subscription. Check once after subscribing, without blocking delivery.
+    auto check = QDBusMessage::createMethodCall("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                                "org.freedesktop.DBus", "NameHasOwner");
+    check << newApplication;
+    auto *watcher = new QDBusPendingCallWatcher(bus_.asyncCall(check, 1000), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, newApplication] {
+        const QDBusPendingReply<bool> present = *watcher;
+        watcher->deleteLater();
+        if (present.isValid() && !present.value())
+            senderExited(newApplication);
+    });
 }
 
 bool NotificationService::isRenderer(const QString &sender) const
@@ -300,7 +444,7 @@ bool NotificationService::invokeAction(quint32 id, const QString &token, quint32
         QStringLiteral("/org/freedesktop/Notifications"), BannerProtocol::server, QStringLiteral("ActionInvoked"));
     invocation.setAutoStartService(false);
     invocation << id << item->actions.at(index * 2);
-    return bus_.send(invocation) && close(id, CloseReason::Dismissed);
+    return (item->application ? appBus_ : bus_).send(invocation) && close(id, CloseReason::Dismissed);
 }
 
 void NotificationCenterControl::Dismiss(quint32 id)
@@ -377,7 +521,7 @@ void NotificationService::retainExpired(quint32 id, const Text &text)
 
 QStringList NotificationService::GetCapabilities()
 {
-    if (!rendererOwner_.isEmpty())
+    if (applicationCall() || !rendererOwner_.isEmpty())
         return {QStringLiteral("body"), QStringLiteral("actions")};
     setDelayedReply(true);
     answerLockQuery(message(), LockQuery::Capabilities);
@@ -393,81 +537,105 @@ void NotificationService::GetServerInformation(QString &name, QString &vendor, Q
     spec_version = QStringLiteral("1.3");
 }
 
+bool NotificationService::makeRoom(bool application)
+{
+    // Public traffic cannot evict shell alarms or consume their capacity.
+    qsizetype count = 0;
+    quint32 oldest = 0;
+    for (const auto id : std::as_const(creationOrder_)) {
+        const auto item = active_.constFind(id);
+        if (item->application != application)
+            continue;
+        ++count;
+        if (!oldest && !item->critical)
+            oldest = id;
+    }
+    return count < maxActive || (application && oldest && close(oldest, CloseReason::Expired));
+}
+
 quint32 NotificationService::Notify(const QString &app_name, quint32 replaces_id, const QString &,
                                     const QString &summary, const QString &body, const QStringList &actions,
                                     const QVariantMap &hints, int expire_timeout)
 {
-    if (expire_timeout < -1) {
-        sendErrorReply(QDBusError::InvalidArgs, QStringLiteral("Invalid notification timeout."));
-        return 0;
-    }
-    if (app_name.size() + summary.size() + body.size() > maxTextUnits) {
-        sendErrorReply(QDBusError::LimitsExceeded, QStringLiteral("Notification text is too long."));
-        return 0;
+    const bool app = applicationCall();
+    const auto sender = message().service();
+    if (!app) {
+        if (!isSessionBusPeer(bus_, sender, "hyprshelld-emaild.service", HYPRSHELLD_EMAILD_EXECUTABLE)
+            && !isSessionBusPeer(bus_, sender, "hyprshelld-clockd.service", HYPRSHELLD_CLOCKD_EXECUTABLE)
+            && !isSessionBusPeer(bus_, sender, "hyprshelld-weatherd.service", HYPRSHELLD_WEATHERD_EXECUTABLE)) {
+            sendErrorReply(QDBusError::AccessDenied, QStringLiteral("Untrusted notification sender."));
+            return 0;
+        }
+        if (expire_timeout < -1 || !validActions(actions)) {
+            sendErrorReply(QDBusError::InvalidArgs, QStringLiteral("Invalid notification timeout or actions."));
+            return 0;
+        }
+        if (app_name.size() + summary.size() + body.size() > maxTextUnits) {
+            sendErrorReply(QDBusError::LimitsExceeded, QStringLiteral("Notification text is too long."));
+            return 0;
+        }
     }
 
-    const auto sender = message().service();
-    if (!validActions(actions)) {
-        sendErrorReply(QDBusError::InvalidArgs, QStringLiteral("Expected up to three notification actions."));
-        return 0;
-    }
-    if (shellOnly_
-        && !isSessionBusPeer(bus_, sender, "hyprshelld-emaild.service", HYPRSHELLD_EMAILD_EXECUTABLE)
-        && !isSessionBusPeer(bus_, sender, "hyprshelld-clockd.service", HYPRSHELLD_CLOCKD_EXECUTABLE)
-        && !isSessionBusPeer(bus_, sender, "hyprshelld-weatherd.service", HYPRSHELLD_WEATHERD_EXECUTABLE)) {
-        sendErrorReply(QDBusError::AccessDenied, QStringLiteral("Untrusted notification sender."));
-        return 0;
-    }
     quint32 id = replaces_id;
     auto record = active_.find(id);
-    const bool fresh = id == 0;
+    if (record != active_.end() && (record->application != app
+        || (record->sender != sender && (!app || !record->actions.isEmpty())))) {
+        if (!app) {
+            sendErrorReply(QDBusError::AccessDenied, QStringLiteral("Wrong notification owner."));
+            return 0;
+        }
+        id = 0;
+        record = active_.end();
+    }
+    const bool fresh = record == active_.end();
     if (fresh) {
-        if (active_.size() >= maxActive) {
+        if (id && !app) {
+            sendErrorReply(QDBusError::InvalidArgs, QStringLiteral("Unknown notification ID."));
+            return 0;
+        }
+        if (!makeRoom(app)) {
             sendErrorReply(QDBusError::LimitsExceeded, QStringLiteral("Too many active notifications."));
             return 0;
         }
-        do {
-            id = ++lastId_;
-        } while (id == 0 || active_.contains(id) || std::ranges::any_of(history_,
-                 [id](const auto &item) { return item.id == id; }));
+        if (!id) {
+            do {
+                lastId_ = (lastId_ + 1) & 0x7fffffffU;
+                id = lastId_;
+            } while (!id || active_.contains(id) || std::ranges::any_of(history_,
+                     [id](const auto &item) { return item.id == id; }));
+        } else if (history_.removeIf([id](const auto &item) { return item.id == id; })) {
+            sendToRenderer(BannerProtocol::historyRemoved, {id});
+        }
         auto *timer = new QTimer(this);
         timer->setSingleShot(true);
         timer->setTimerType(Qt::PreciseTimer);
         connect(timer, &QTimer::timeout, this, [this, id] { close(id, CloseReason::Expired); });
         creationOrder_.append(id);
         record = active_.insert(id, Notification{{}, timer});
-    } else if (record == active_.end()) {
-        sendErrorReply(QDBusError::InvalidArgs, QStringLiteral("Unknown notification ID."));
-        return 0;
+        record->application = app;
     }
 
-    // Explicit private brokers allow notify-send replacements from another
-    // invocation for plain notices. Actionable deliveries always bind to a peer.
-    if (!record->sender.isEmpty() && record->sender != sender
-        && (shellOnly_ || !record->actions.isEmpty() || !actions.isEmpty())) {
-        sendErrorReply(QDBusError::AccessDenied, QStringLiteral("Wrong notification owner."));
-        return 0;
-    }
-    const bool watchChanged = record->actions.isEmpty() != actions.isEmpty();
+    const bool watched = !record->actions.isEmpty();
     record->sender = sender;
-    record->actions = actions;
+    record->actions = app ? applicationActions(actions) : actions;
     record->version = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    record->token = actions.isEmpty() ? QString{} : record->version;
-    if (watchChanged)
-        watchActionSenders();
-    record->text = {app_name, summary, body};
+    record->token = record->actions.isEmpty() ? QString{} : record->version;
+    if (watched != !record->actions.isEmpty())
+        watchActionSenders(app && !watched ? sender : QString{});
+    record->text = app ? Text{applicationName(app_name), displayText(summary, 512), displayText(body, 4096)}
+                       : Text{app_name, summary, body};
     record->delivery = ++delivery_;
     const auto transient = hints.constFind(QStringLiteral("transient"));
     // A malformed transient hint cannot opt a notification into retention.
     record->eligibleForHistory = historyEnabled_ && (transient == hints.cend()
         || (transient->metaType().id() == QMetaType::Bool && !transient->toBool()));
-    if (expire_timeout == 0)
-        record->timer->stop();
-    else
-        record->timer->start(expire_timeout == -1 ? defaultTimeoutMs : expire_timeout);
-    sendItem(BannerProtocol::itemChanged, id);
     const auto urgency = hints.value("urgency");
     record->critical = urgency.typeId() == QMetaType::UChar && urgency.toUInt() == 2;
+    if (expire_timeout == 0 || (expire_timeout < 0 && app && record->critical))
+        record->timer->stop();
+    else
+        record->timer->start(expire_timeout < 0 ? defaultTimeoutMs : expire_timeout);
+    sendItem(BannerProtocol::itemChanged, id);
     const bool exempt = record->critical || (!clockOwner_.isEmpty() && sender == clockOwner_);
     // A replacement can change its own visible card, but never reopen a withdrawn
     // one or take the slot back from a newer notice.
@@ -490,7 +658,8 @@ quint32 NotificationService::Notify(const QString &app_name, quint32 replaces_id
 void NotificationService::CloseNotification(quint32 id)
 {
     const auto item = active_.constFind(id);
-    if (item != active_.cend() && (shellOnly_ || !item->actions.isEmpty()) && item->sender != message().service()) {
+    if (item != active_.cend() && (item->application != applicationCall()
+        || ((!item->application || !item->actions.isEmpty()) && item->sender != message().service()))) {
         sendErrorReply(QDBusError::AccessDenied, QStringLiteral("Wrong notification owner."));
         return;
     }
@@ -509,6 +678,7 @@ bool NotificationService::close(quint32 id, CloseReason reason)
         retainExpired(id, record->text);
     const auto sender = record->sender;
     const bool watched = !record->actions.isEmpty();
+    const bool application = record->application;
     active_.erase(record);
     if (watched)
         watchActionSenders();
@@ -518,14 +688,17 @@ bool NotificationService::close(quint32 id, CloseReason reason)
         bannerId_ = 0;
         sendItem(BannerProtocol::changed, 0);
     }
-    if (shellOnly_) {
+    if (!application) {
         auto closed = QDBusMessage::createTargetedSignal(sender,
             QStringLiteral("/org/freedesktop/Notifications"), BannerProtocol::server, QStringLiteral("NotificationClosed"));
         closed.setAutoStartService(false);
         closed << id << static_cast<quint32>(reason);
         bus_.send(closed);
     } else {
-        Q_EMIT NotificationClosed(id, static_cast<quint32>(reason));
+        auto closed = QDBusMessage::createSignal(QStringLiteral("/org/freedesktop/Notifications"),
+                                                  BannerProtocol::server, QStringLiteral("NotificationClosed"));
+        closed << id << static_cast<quint32>(reason);
+        appBus_.send(closed);
     }
     return true;
 }

@@ -23,6 +23,7 @@ public:
     enum class LockQuery { Capabilities, Preview };
     void answerLockQuery(const QDBusMessage &call, LockQuery query);
     void watchRenderer();
+    void watchApplicationProvider();
     void sendSnapshot(const QString &subscription, const QString &renderer);
     bool dismiss(quint32 id);
     bool finishBanner(quint32 id, const QString &version, bool dismissNotice);
@@ -44,6 +45,7 @@ Q_SIGNALS:
     Q_SCRIPTABLE void ActivationToken(quint32 id, const QString &activation_token);
 
 private Q_SLOTS:
+    void claimApplicationName();
     void focusChanged(const QDBusMessage &message);
 
 private:
@@ -62,6 +64,7 @@ private:
         QString token;
         QString version;
         bool critical = false;
+        bool application = false;
     };
     struct ExpiredNotification {
         quint32 id;
@@ -69,9 +72,12 @@ private:
     };
     enum class CloseReason : quint32 { Expired = 1, Dismissed = 2, ClosedByRequest = 3 };
 
+    bool applicationCall() const;
+    bool makeRoom(bool application);
     QStringList lockPreview() const;
     void setRenderer(const QString &owner);
-    void watchActionSenders();
+    void watchActionSenders(const QString &newApplication = {});
+    void senderExited(const QString &sender);
     void watchFocus();
     void setClockOwner(const QString &owner);
     void readFocus();
@@ -83,6 +89,8 @@ private:
     void sendHistoryItem(const ExpiredNotification &item) const;
     QDBusConnection bus_;
     QDBusConnection configBus_;
+    QDBusConnection appBus_;
+    QTimer *claimDelay_ = nullptr;
     bool shellOnly_;
     QDBusServiceWatcher actionSenders_;
     QHash<quint32, Notification> active_;

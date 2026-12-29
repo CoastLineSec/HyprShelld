@@ -174,6 +174,8 @@ qt_add_qml_module(
         iwd_wifi_backend.h
         notification_banner_client.cpp
         notification_banner_client.h
+        notification_receiver_info.cpp
+        notification_receiver_info.h
         tray_client.cpp
         tray_client.h
         search_result_model.cpp

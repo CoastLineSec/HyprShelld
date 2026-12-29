@@ -48,6 +48,8 @@ TestCase {
         const toggle = findChild(page, "hideLockScreenNotificationsSwitch");
         const viewport = findChild(page, "lockLoginOptions").contentItem;
         const source = createTemporaryObject(notifications, window.contentItem);
+        const receiver = findChild(source, "notificationReceiver");
+        verify(receiver && receiver.text.length > 0);
         const link = findChild(source, "notificationLockPrivacy");
         let opens = 0;
         source.lockPrivacyRequested.connect(() => ++opens);

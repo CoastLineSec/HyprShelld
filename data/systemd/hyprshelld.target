@@ -6,3 +6,4 @@ BindsTo=hyprshelld.service
 Requisite=graphical-session.target
 After=graphical-session.target hyprshelld.service
 PartOf=graphical-session.target
+Wants=hyprshelld-notificationd.service

@@ -48,19 +48,27 @@ ctest --test-dir build -V -R '^notification-dbus$'
 
 The check starts a private D-Bus daemon and sends a notification with libnotify’s
 `notify-send`. The packaged helper, `/usr/lib/hyprshelld/hyprshelld-notificationd`,
-supports `--bus-address ADDRESS` on a private broker. It keeps up to 256 active notifications in
-memory. Replacement keeps the ID and uses the new timeout. A timeout of zero
-keeps the notification active until closed, and the server default is five
-seconds. The helper exits if another provider owns the name. Its installation
-leaves the desktop’s current provider in control of `org.freedesktop.Notifications`.
+supports `--bus-address ADDRESS` on a private broker. That mode accepts
+application notices and exits if the public name is taken. Ordinary notices
+default to five seconds. Critical notices with the default timeout and any
+notice with a zero timeout remain active until closed. Application traffic
+has 256 slots independent of the 256 shell slots. A full application list
+retires its oldest routine entry first. A list containing only critical
+entries cannot take another application notice until one closes.
 
-Bard and Emaild can request `hyprshelld-notificationd.service` directly from
-the user service manager. Its `--shell-only` mode uses the separate
-`org.hyprshelld.Notifications1` name. It requires the running shell, stops
-with its target, and has no bus activation descriptor. The installed
-sender, renderer and lock helper are verified against their executables and
-user services. Only the managed lock helper can request a read-only preview
-with current permission from Configd.
+The shell target starts `hyprshelld-notificationd.service` with `--shell`.
+It requires the running shell and stops with the target, even without a bell.
+Its readiness name is `org.hyprshelld.Notifications1`. Only verified senders
+may use this private endpoint. The daemon checks installed executables and
+user services for senders, the renderer and the managed lock helper. Lock
+previews require current permission from Configd.
+
+A second connection offers `org.freedesktop.Notifications` when no program
+owns that name or can be activated for it. The service never queues or
+displaces a provider. When the name is released it waits five seconds for
+the previous provider to return. Neither name has a bus activation descriptor.
+Setting `HYPRSHELLD_NOTIFICATION_BUS_ADDRESS` suppresses the public claim.
+The legacy `--shell-only` argument keeps just the private endpoint.
 
 In an isolated HyprShelld session, start the
 helper with the private broker’s address and pass that same address to Bard, Emaild and the lock helper in

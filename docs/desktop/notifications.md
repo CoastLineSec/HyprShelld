@@ -42,9 +42,18 @@ item, then Tab to its actions and Enter to activate one. Press Delete or click
 use the center for actions. Actions are unavailable on the lock screen and
 in history. Emaild alerts never enter session history.
 
-HyprShelld starts its own notification service on demand as
-`org.hyprshelld.Notifications1` and leaves the desktop notification provider
-in place. For a dedicated D-Bus broker, set `HYPRSHELLD_NOTIFICATION_BUS_ADDRESS`
+## Which service receives messages?
+
+Open **Settings → Notifications** to see who receives app notifications.
+The shell starts its private service even when the bell is absent. It also
+accepts ordinary app notifications if another provider is neither running
+nor registered for D-Bus activation. After a provider exits, HyprShelld
+waits five seconds before checking again to allow it to restart. If an
+installed provider cannot start, repair that provider or remove its
+activation registration before using HyprShelld for app notifications.
+
+App messages use plain text. Buttons disappear when the sending app exits.
+For a dedicated broker, set `HYPRSHELLD_NOTIFICATION_BUS_ADDRESS`
 for the shell and use the same address with the notification service’s
 `--bus-address` option. The center shows **Notifications unavailable** until the
 provider connects. A connected provider with an empty list shows

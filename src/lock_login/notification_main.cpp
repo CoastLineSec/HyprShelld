@@ -95,7 +95,7 @@ QString preview(const QStringList &args)
 
     const auto fields = reply.value();
     const int count = fields.at(0).toInt();
-    if (count <= 0 || count > 256)
+    if (count <= 0 || count > 512)
         return {};
 
     const auto sender = cleanLine(fields.at(1));

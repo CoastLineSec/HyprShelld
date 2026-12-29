@@ -1,13 +1,16 @@
 #include "notificationd/banner_protocol.h"
 #include "clockd/protocol.h"
 #include "qml/HyprShelld/Client/notification_banner_client.h"
+#include "qml/HyprShelld/Client/notification_receiver_info.h"
 
 #include <QDBusConnectionInterface>
 #include <QDBusMessage>
 #include <QDBusPendingReply>
 #include <QDBusReply>
 #include <QProcess>
+#include <QTemporaryDir>
 #include <QSet>
+#include <QScopeGuard>
 #include <QStandardPaths>
 #include <QTest>
 #include <QUuid>
@@ -227,25 +230,17 @@ private slots:
         QCOMPARE(reply.errorName(), QStringLiteral("org.freedesktop.DBus.Error.AccessDenied"));
     }
 
-    void lockBodyCapabilityRequiresCurrentConsent()
+    void appCapabilitiesIndependentOfLockConsent()
     {
         QVERIFY(config_.publish(bus_));
         QVERIFY(startServer());
-        const auto capabilities = [&]() -> QStringList {
-            const auto request = QDBusMessage::createMethodCall(service, path, service, "GetCapabilities");
-            const QDBusPendingReply<QStringList> reply = bus_.asyncCall(request, 1000);
-            if (!QTest::qWaitFor([&] { return reply.isFinished(); }, 1500) || reply.isError())
-                return {QStringLiteral("ERROR")};
-            return reply.value();
-        };
-        QVERIFY(capabilities().isEmpty());
+        const auto capabilities = [&]() { return QDBusReply<QStringList>(call("GetCapabilities")).value(); };
+        const QStringList expected{"body", "actions"};
+        QCOMPARE(capabilities(), expected);
         config_.hidden = false;
-        QCOMPARE(capabilities(), QStringList{"body"});
-        config_.hidden = true;
-        QVERIFY(capabilities().isEmpty());
-        config_.hidden = false;
+        QCOMPARE(capabilities(), expected);
         QVERIFY(bus_.unregisterService(configName));
-        QVERIFY(capabilities().isEmpty());
+        QCOMPARE(capabilities(), expected);
     }
 
     void lockLabelValidatesConsentAndEscapesText()
@@ -327,7 +322,7 @@ private slots:
         QVERIFY(!info.arguments().first().toString().isEmpty());
         const QDBusReply<QStringList> capabilities = call("GetCapabilities");
         QVERIFY(capabilities.isValid());
-        QVERIFY(!capabilities.value().contains("actions"));
+        QVERIFY(capabilities.value().contains("actions"));
         QVERIFY(!capabilities.value().contains("persistence"));
 
         const auto original = notify(0, "First title", 0);
@@ -367,49 +362,58 @@ private slots:
         QCOMPARE(call("CloseNotification", {original.value()}).type(), QDBusMessage::ErrorMessage);
     }
 
-    void rejectedReplacementPreservesExpiry()
+    void fixedIdsAvoidHistoryDuplicates()
     {
-        QVERIFY2(startServer(), daemon_.readAllStandardError().constData());
-        const auto original = notify(0, "Expire this", 450);
-        QVERIFY(original.isValid());
-        const auto invalid = notify(original.value(), "Invalid timeout", -2);
-        QCOMPARE(invalid.error().type(), QDBusError::InvalidArgs);
-        const auto oversized = notify(original.value(), QString(32769, QLatin1Char('x')), 0);
-        QCOMPARE(oversized.error().type(), QDBusError::LimitsExceeded);
-        QTRY_COMPARE_WITH_TIMEOUT(events_.closed.size(), 1, 3000);
-        QCOMPARE(events_.closed.front(), std::make_pair(original.value(), 1U));
-
-        const auto stale = notify(original.value(), "Retired ID", 0);
-        QCOMPARE(stale.error().type(), QDBusError::InvalidArgs);
-        const auto fresh = notify(0, "New notification", 0);
-        QVERIFY(fresh.isValid());
-        QVERIFY(fresh.value() > 0 && fresh.value() != original.value());
+        using namespace HyprShelld;
+        config_.enabled = true;
+        QVERIFY(config_.publish(bus_));
+        QVERIFY(startServer());
+        qputenv("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS", address_.toUtf8());
+        NotificationBannerClient renderer;
+        renderer.setEnabled(true);
+        QTRY_VERIFY(renderer.available() && renderer.historyEnabled());
+        for (int round = 0; round < 2; ++round) {
+            QCOMPARE(notify(2593, "Volume", 0).value(), 2593u);
+            QTRY_COMPARE(renderer.activeCount(), 1);
+            QCOMPARE(renderer.historyCount(), 0);
+            QCOMPARE(notify(2593, "Volume updated", 115).value(), 2593u);
+            QTRY_COMPARE(renderer.historyCount(), 1);
+            QCOMPARE(field(renderer.historyEntries(), 0, "entrySummary").toString(), "Volume updated");
+        }
+        const auto first = notify(0, "Old", 0);
+        QVERIFY(first.isValid());
+        stop(daemon_);
+        QTRY_VERIFY(!renderer.available());
+        QVERIFY(startServer());
+        const auto next = notify(0, "New", 0);
+        QVERIFY(next.isValid() && next.value() != first.value());
     }
 
-    void capacityAllowsReplacementAndRecovery()
+    void capacityProtectsCriticalAndShellNotices()
     {
-        QVERIFY2(startServer(), daemon_.readAllStandardError().constData());
-        QSet<uint> ids;
-        for (int i = 0; i < 256; ++i) {
-            const auto reply = notify(0, "Active", 0);
-            QVERIFY2(reply.isValid(), qPrintable(reply.error().message()));
-            QVERIFY(reply.value() > 0 && !ids.contains(reply.value()));
-            ids.insert(reply.value());
-        }
-        QCOMPARE(notify(0, "Full", 0).error().type(), QDBusError::LimitsExceeded);
-        const uint existing = *ids.constBegin();
-        const auto replaced = notify(existing, "Still active", 0);
-        QVERIFY(replaced.isValid());
-        QCOMPARE(replaced.value(), existing);
-        QCOMPARE(notify(0, "Still full", 0).error().type(), QDBusError::LimitsExceeded);
-
-        QCOMPARE(call("CloseNotification", {existing}).type(), QDBusMessage::ReplyMessage);
-        const auto fresh = notify(0, "Fits now", 0);
-        QVERIFY(fresh.isValid());
-        QVERIFY(fresh.value() > 0 && !ids.contains(fresh.value()));
-        QCOMPARE(notify(0, "Full again", 0).error().type(), QDBusError::LimitsExceeded);
+        using namespace HyprShelld;
+        daemon_.start(program_, {"--shell"});
+        QVERIFY(daemon_.waitForStarted(3000));
+        QTRY_VERIFY(bus_.interface()->isServiceRegistered(service).value());
+        const auto critical = notify(0, "Alarm", -1, {{"urgency", QVariant::fromValue(quint8(2))}});
+        const auto oldest = notify(0, "Oldest", 0);
+        QVERIFY(critical.isValid() && oldest.isValid());
+        for (int i = 2; i < 256; ++i)
+            QVERIFY(notify(0, "Active", 0).isValid());
+        QCOMPARE(notify(oldest.value(), "Updated", 0).value(), oldest.value());
+        QVERIFY(notify(0, "More", 0).isValid());
         QTRY_COMPARE(events_.closed.size(), 1);
-        QCOMPARE(events_.closed.front(), std::make_pair(existing, 3U));
+        QCOMPARE(events_.closed.first(), std::make_pair(oldest.value(), 1U));
+        const QDBusReply<uint> internal = bus_.call(mailNotice(BannerProtocol::shellServer));
+        QVERIFY(internal.isValid());
+        QCOMPARE(events_.closed.size(), 1);
+        QTest::qWait(5200);
+        QCOMPARE(call("CloseNotification", {critical.value()}).type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(call("CloseNotification", {internal.value()}).errorName(), "org.freedesktop.DBus.Error.AccessDenied");
+        const auto unrelated = notify(internal.value(), "Another", 0);
+        QVERIFY(unrelated.isValid() && unrelated.value() != internal.value());
+        QTRY_COMPARE(events_.closed.size(), 2); // The critical close frees one application slot.
+        QCOMPARE(events_.closed.last(), std::make_pair(critical.value(), 3U));
     }
 
     void actionsBoundToDeliveryOwnerAndCurrentRenderer()
@@ -445,7 +449,6 @@ private slots:
                                                        BannerProtocol::control, BannerProtocol::invokeAction);
             forge << id << firstToken << 1U;
             QCOMPARE(other.call(forge).errorName(), "org.freedesktop.DBus.Error.AccessDenied");
-            QCOMPARE(other.call(mailNotice(service, id)).errorName(), "org.freedesktop.DBus.Error.AccessDenied");
             auto close = QDBusMessage::createMethodCall(service, path, service, "CloseNotification");
             close << id;
             QCOMPARE(other.call(close).errorName(), "org.freedesktop.DBus.Error.AccessDenied");
@@ -468,6 +471,13 @@ private slots:
             QCOMPARE(renderer.notificationId(), 0U);
             const auto latest = field(&renderer, 0, "entryActionToken").toString();
             QVERIFY(!latest.isEmpty() && latest != second);
+            const QDBusReply<uint> separate = other.call(mailNotice(service, id));
+            QVERIFY(separate.isValid() && separate.value() != id);
+            auto remove = QDBusMessage::createMethodCall(service, path, service, "CloseNotification");
+            remove << separate.value();
+            QCOMPARE(other.call(remove).type(), QDBusMessage::ReplyMessage);
+            QTRY_COMPARE(events_.closed.size(), 1);
+            events_.closed.clear();
             renderer.invokeAction(second, 0);
             renderer.invokeAction(latest, 2);
             renderer.invokeAction(latest, 2);
@@ -484,45 +494,116 @@ private slots:
             QTRY_COMPARE(renderer.notificationId(), disconnected.value());
         }
         QDBusConnection::disconnectFromBus(otherName);
-        QTRY_COMPARE(renderer.activeCount(), 0);
+        QTRY_VERIFY(renderer.actionLabels().isEmpty() && renderer.actionToken().isEmpty());
+        QCOMPARE(renderer.activeCount(), 1);
+        QCOMPARE(renderer.summary(), QStringLiteral("Three new messages"));
+        QCOMPARE(field(&renderer, 0, "entryActionLabels").toStringList(), QStringList{});
         QCOMPARE(renderer.historyCount(), 0);
         QCOMPARE(events_.invoked.size(), 1);
     }
 
-    void actionBoundsAndDismissal()
+    void shellRulesRemainStrict()
+    {
+        using namespace HyprShelld;
+        daemon_.start(program_, {"--shell"});
+        QVERIFY(daemon_.waitForStarted(3000));
+        QTRY_VERIFY(bus_.interface()->isServiceRegistered(BannerProtocol::shellServer).value());
+        const auto send = [&](QVariantList args) {
+            auto notice = mailNotice(BannerProtocol::shellServer);
+            notice.setArguments(args);
+            return bus_.call(notice);
+        };
+        const auto original = mailNotice(BannerProtocol::shellServer).arguments();
+        for (const QStringList &invalid : QList<QStringList>{
+                {"key"}, {"duplicate", "One", "duplicate", "Two"}, {"blank", "  "},
+                {"key", "misleading\nlabel"}, {QString(129, 'k'), "Open"}, {"key", QString(65, 'l')},
+                {"a", "Open", "b", "Mark read", "c", "Archive", "d", "One more"}}) {
+            auto args = original;
+            args[5] = invalid;
+            QCOMPARE(send(args).errorName(), "org.freedesktop.DBus.Error.InvalidArgs");
+        }
+        auto args = original;
+        args[1] = 2593u;
+        QCOMPARE(send(args).errorName(), "org.freedesktop.DBus.Error.InvalidArgs");
+        args[1] = 0u;
+        args[7] = -2;
+        QCOMPARE(send(args).errorName(), "org.freedesktop.DBus.Error.InvalidArgs");
+        args[7] = 0;
+        args[3] = QString(32769, u'x');
+        QCOMPARE(send(args).errorName(), "org.freedesktop.DBus.Error.LimitsExceeded");
+    }
+
+    void ordinaryContentAndActions()
     {
         using namespace HyprShelld;
         QVERIFY(startServer());
-        const QList<QStringList> invalidActions{
-            {"key"}, {"duplicate", "One", "duplicate", "Two"}, {"blank", "  "},
-            {"key", "misleading\nlabel"}, {QString(129, 'k'), "Open"}, {"key", QString(65, 'l')},
-            {"a", "Open", "b", "Mark read", "c", "Archive", "d", "One more"}
-        };
-        for (const auto &invalid : invalidActions) {
-            auto args = mailNotice(service).arguments();
-            args[5] = invalid;
-            QCOMPARE(call("Notify", args).errorName(), "org.freedesktop.DBus.Error.InvalidArgs");
-        }
         qputenv("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS", address_.toUtf8());
         NotificationBannerClient renderer;
         renderer.setEnabled(true);
         QTRY_VERIFY(renderer.available());
-        QCOMPARE(renderer.activeCount(), 0);
-        const QDBusReply<uint> delivered = bus_.call(mailNotice(service));
+        const auto key = QString(4096, u'k');
+        auto args = mailNotice(service).arguments();
+        args[0] = QStringLiteral("Test\u202eApp\t");
+        args[3] = QStringLiteral("<b>Visible</b>\u2069") + QString(40000, u'x');
+        args[4] = QStringLiteral("Body\u0001") + QString(60000, u'y');
+        args[5] = QStringList{"", "skip", key, QString(256, u'z'), key, "duplicate", "a", "First\tlabel",
+                              "b", "Second", "c", "Third", "default", "", "odd"};
+        args[7] = -9;
+        const QDBusReply<uint> delivered = call("Notify", args);
         QVERIFY(delivered.isValid());
         QTRY_COMPARE(renderer.notificationId(), delivered.value());
+        QVERIFY(renderer.summary().startsWith("<b>Visible</b>") && renderer.summary().size() <= 512);
+        QVERIFY(renderer.body().startsWith("Body") && renderer.body().size() <= 4096);
+        QVERIFY(!renderer.appName().contains(u'\u202e') && !renderer.appName().contains(u'\t'));
+        QVERIFY(!renderer.summary().contains(u'\u2069') && !renderer.body().contains(u'\x01'));
+        QCOMPARE(renderer.actionLabels().size(), 3);
+        QVERIFY(renderer.actionLabels().contains(QStringLiteral("Open")));
+        for (const auto &label : renderer.actionLabels())
+            QVERIFY(!label.isEmpty() && label.size() <= 64 && !label.contains(u'\t'));
+        renderer.invokeAction(renderer.actionToken(), 0);
+        QTRY_COMPARE(events_.invoked.size(), 1);
+        QCOMPARE(events_.invoked.first().second, key);
+        args[5] = QStringList{"default", ""};
+        const QDBusReply<uint> actionable = call("Notify", args);
+        QTRY_COMPARE(renderer.notificationId(), actionable.value());
+        QCOMPARE(renderer.actionLabels(), QStringList{"Open"});
+        renderer.invokeAction(renderer.actionToken(), 0);
+        QTRY_COMPARE(events_.invoked.size(), 2);
+        QCOMPARE(events_.invoked.last().second, "default");
+        const QDBusReply<uint> dismissible = bus_.call(mailNotice(service));
+        QTRY_COMPARE(renderer.notificationId(), dismissible.value());
         renderer.dismissBanner(renderer.actionToken());
         QTRY_COMPARE(renderer.activeCount(), 0);
-        QTRY_COMPARE(events_.closed.size(), 1);
-        QCOMPARE(events_.closed.front(), std::make_pair(delivered.value(), 2U));
-        QVERIFY(events_.invoked.isEmpty());
+        QCOMPARE(events_.invoked.size(), 2);
+    }
+
+    void appExitBeforeReplyLeavesOnlyTheText()
+    {
+        using namespace HyprShelld;
+        QVERIFY(startServer());
+        qputenv("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS", address_.toUtf8());
+        NotificationBannerClient renderer;
+        renderer.setEnabled(true);
+        QTRY_VERIFY(renderer.available());
+        QProcess sender;
+        sender.setProcessEnvironment(environment_);
+        sender.start("busctl", {"--address=" + address_, "--expect-reply=no", "call", service, path,
+                               service, "Notify", "susssasa{sv}i", "Synthetic", "2593", "", "Posted",
+                               "Body", "2", "key", "Open", "0", "0"});
+        QVERIFY2(sender.waitForFinished(3000), sender.readAllStandardError().constData());
+        QCOMPARE(sender.exitCode(), 0);
+        QTRY_COMPARE(renderer.notificationId(), 2593u);
+        QTRY_VERIFY_WITH_TIMEOUT(renderer.actionLabels().isEmpty(), 1500);
+        QCOMPARE(renderer.summary(), "Posted");
+        QCOMPARE(renderer.activeCount(), 1);
+        QCOMPARE(notify(2593, "Replaced", 0).value(), 2593u);
     }
 
     void shellModePreservesDesktopProvider()
     {
         using namespace HyprShelld;
         QVERIFY(bus_.registerService(service));
-        daemon_.start(program_, {"--shell-only"});
+        daemon_.start(program_, {"--shell"});
         QVERIFY(daemon_.waitForStarted(3000));
         qputenv("HYPRSHELLD_TEST_NOTIFICATION_PID", QByteArray::number(daemon_.processId()));
         QTRY_VERIFY(bus_.interface()->isServiceRegistered(BannerProtocol::shellServer).value());
@@ -535,6 +616,96 @@ private slots:
         QTRY_COMPARE(renderer.notificationId(), delivered.value());
         QCOMPARE(renderer.actionLabels().size(), 3);
         QCOMPARE(bus_.interface()->serviceOwner(service).value(), bus_.baseService());
+
+        NotificationReceiverInfo info;
+        QCOMPARE(info.provider(), NotificationReceiverInfo::Other);
+        QVERIFY(bus_.unregisterService(service));
+        QTRY_COMPARE(info.provider(), NotificationReceiverInfo::Unavailable);
+        QTest::qWait(1000);
+        QVERIFY(bus_.registerService(service));
+        QTRY_COMPARE(info.provider(), NotificationReceiverInfo::Other);
+        QVERIFY(bus_.unregisterService(service));
+        QTRY_COMPARE(info.provider(), NotificationReceiverInfo::Unavailable);
+        QTest::qWait(4510); // The first five-second deadline must no longer apply.
+        QVERIFY(!bus_.interface()->isServiceRegistered(service).value());
+        QTRY_COMPARE_WITH_TIMEOUT(info.provider(), NotificationReceiverInfo::Shell, 3000);
+        const auto desktop = bus_.interface()->serviceOwner(service).value();
+        QVERIFY(!desktop.isEmpty());
+        QVERIFY(desktop != bus_.interface()->serviceOwner(BannerProtocol::shellServer).value());
+        QVERIFY(!bus_.registerService(service));
+        auto untrusted = QDBusMessage::createMethodCall(service, BannerProtocol::controlPath,
+                                                        BannerProtocol::control, BannerProtocol::dismiss);
+        untrusted << delivered.value();
+        QCOMPARE(bus_.call(untrusted).type(), QDBusMessage::ErrorMessage);
+        QProcess client;
+        client.setProcessEnvironment(environment_);
+        client.start("notify-send", {"--print-id", "--expire-time=0", "--action=key=Explore", "Public card"});
+        QVERIFY(client.waitForReadyRead(4000));
+        const auto id = client.readLine().trimmed().toUInt();
+        QVERIFY(id);
+        QTRY_COMPARE(renderer.notificationId(), id);
+        QCOMPARE(renderer.summary(), "Public card");
+        QTRY_COMPARE(renderer.actionLabels(), QStringList{"Explore"});
+        renderer.invokeAction(renderer.actionToken(), 0);
+        QVERIFY(client.waitForFinished(4000));
+        QCOMPARE(client.exitCode(), 0);
+        QCOMPARE(client.readAllStandardOutput().trimmed(), "key");
+        QCOMPARE(events_.invoked.size(), 0);
+        QTRY_VERIFY(events_.closed.contains(std::make_pair(id, 2u)));
+        QTRY_COMPARE(renderer.activeCount(), 1);
+    }
+
+    void alternateBusDoesNotTakeDesktopName()
+    {
+        using namespace HyprShelld;
+        auto env = environment_;
+        env.insert("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS", address_);
+        daemon_.setProcessEnvironment(env);
+        daemon_.start(program_, {"--shell"});
+        QVERIFY(daemon_.waitForStarted(3000));
+        QTRY_VERIFY(bus_.interface()->isServiceRegistered(BannerProtocol::shellServer).value());
+        QVERIFY(QDBusReply<uint>(bus_.call(mailNotice(BannerProtocol::shellServer))).isValid());
+        QVERIFY(!bus_.interface()->isServiceRegistered(service).value());
+    }
+
+    void doesNotDisplaceActivatableProvider()
+    {
+        using namespace HyprShelld;
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        QFile descriptor(temp.filePath(service + ".service"));
+        QVERIFY(descriptor.open(QIODevice::WriteOnly));
+        QVERIFY(descriptor.write("[D-BUS Service]\nName=org.freedesktop.Notifications\nExec=/usr/bin/false\n") > 0);
+        descriptor.close();
+        QFile config(qEnvironmentVariable("HYPRSHELLD_TEST_BUS_CONFIG"));
+        QVERIFY(config.open(QIODevice::ReadOnly));
+        auto cfg = config.readAll();
+        cfg.replace("</busconfig>", "<servicedir>" + temp.path().toUtf8() + "</servicedir></busconfig>");
+        QFile local(temp.filePath("bus.conf"));
+        QVERIFY(local.open(QIODevice::WriteOnly));
+        QCOMPARE(local.write(cfg), cfg.size());
+        local.close();
+        QProcess broker;
+        const auto cleanup = qScopeGuard([&] {
+            stop(daemon_);
+            QDBusConnection::disconnectFromBus("activatable-only");
+            stop(broker);
+        });
+        broker.start("dbus-daemon", {"--nofork", "--print-address=1", "--config-file=" + local.fileName()});
+        QVERIFY(broker.waitForReadyRead(2000));
+        const auto address = broker.readLine().trimmed();
+        QVERIFY(address.startsWith("unix:"));
+        auto bus = QDBusConnection::connectToBus(QString::fromUtf8(address), "activatable-only");
+        QVERIFY(bus.isConnected());
+        QVERIFY(bus.interface()->activatableServiceNames().value().contains(service));
+        auto env = environment_;
+        env.insert("DBUS_SESSION_BUS_ADDRESS", QString::fromUtf8(address));
+        daemon_.setProcessEnvironment(env);
+        daemon_.start(program_, {"--shell"});
+        QVERIFY(daemon_.waitForStarted(3000));
+        QTRY_VERIFY(bus.interface()->isServiceRegistered(BannerProtocol::shellServer).value());
+        QVERIFY(QDBusReply<uint>(bus.call(mailNotice(BannerProtocol::shellServer))).isValid());
+        QVERIFY(!bus.interface()->isServiceRegistered(service).value());
     }
 
     void shellLockPreviewRequiresConsentAndOmitsActions()
@@ -571,10 +742,12 @@ private slots:
     void installedDaemonRejectsImpersonation()
     {
         using namespace HyprShelld;
-        daemon_.start(qEnvironmentVariable("HYPRSHELLD_INSTALLED_NOTIFICATIOND"), {"--shell-only"});
+        daemon_.start(qEnvironmentVariable("HYPRSHELLD_INSTALLED_NOTIFICATIOND"), {"--shell"});
         QVERIFY(daemon_.waitForStarted(3000));
         QTRY_VERIFY(bus_.interface()->isServiceRegistered(BannerProtocol::shellServer).value());
         QCOMPARE(bus_.call(mailNotice(BannerProtocol::shellServer)).errorName(), "org.freedesktop.DBus.Error.AccessDenied");
+        QTRY_VERIFY(bus_.interface()->isServiceRegistered(service).value());
+        QVERIFY(QDBusReply<uint>(bus_.call(mailNotice(service))).isValid());
         auto preview = QDBusMessage::createMethodCall(BannerProtocol::shellServer, BannerProtocol::controlPath,
                                                       BannerProtocol::control, BannerProtocol::lockPreview);
         QCOMPARE(bus_.call(preview).errorName(), "org.freedesktop.DBus.Error.AccessDenied");
@@ -689,7 +862,7 @@ private slots:
             NotificationBannerClient renderer;
             QVERIFY(!renderer.enabled());
             QVERIFY(!bus_.interface()->isServiceRegistered(BannerProtocol::renderer).value());
-            QVERIFY(!QDBusReply<QStringList>(call("GetCapabilities")).value().contains("body"));
+            QVERIFY(QDBusReply<QStringList>(call("GetCapabilities")).value().contains("body"));
             renderer.setEnabled(true);
             QTRY_VERIFY(renderer.available());
             QCOMPARE(renderer.activeCount(), 1);
@@ -735,7 +908,7 @@ private slots:
         QCOMPARE(restarted.notificationId(), 0U);
         QVERIFY(restarted.summary().isEmpty());
         QVERIFY(!bus_.interface()->isServiceRegistered(BannerProtocol::renderer).value());
-        QTRY_VERIFY(!QDBusReply<QStringList>(call("GetCapabilities")).value().contains("body"));
+        QTRY_VERIFY(QDBusReply<QStringList>(call("GetCapabilities")).value().contains("body"));
         const auto hidden = notify(0, "While disabled", 0);
         QVERIFY(hidden.isValid());
         QCOMPARE(restarted.notificationId(), 0U);
@@ -1232,7 +1405,7 @@ private slots:
         QVERIFY(renderer.summary().isEmpty());
         QVERIFY(startServer());
         QTRY_VERIFY(renderer.available());
-        const auto next = notify(0, "Restarted server", 0);
+        const auto next = notify(first.value(), "Restarted server", 0);
         QVERIFY(next.isValid());
         QTRY_COMPARE(renderer.summary(), QStringLiteral("Restarted server"));
         QTRY_VERIFY(renderer.available());

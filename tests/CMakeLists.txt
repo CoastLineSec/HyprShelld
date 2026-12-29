@@ -1926,6 +1926,8 @@ target_include_directories(hyprshelld-notification-fixture PRIVATE "${PROJECT_SO
 target_link_libraries(hyprshelld-notification-fixture PRIVATE Qt6::Core Qt6::DBus PkgConfig::Systemd)
 
 qt_add_executable(hyprshelld-notification-dbus-test notification_dbus_test.cpp notification_peer_fixture.cpp
+    ../src/qml/HyprShelld/Client/notification_receiver_info.cpp
+    ../src/qml/HyprShelld/Client/notification_receiver_info.h
     ../src/qml/HyprShelld/Client/notification_banner_client.cpp
     ../src/qml/HyprShelld/Client/notification_banner_client.h)
 target_include_directories(hyprshelld-notification-dbus-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
@@ -1934,7 +1936,7 @@ target_compile_definitions(hyprshelld-notification-dbus-test PRIVATE HYPRSHELLD_
 add_dependencies(hyprshelld-notification-dbus-test hyprshelld-notificationd hyprshelld-notification-fixture hyprshelld-lock-notification)
 add_test(NAME notification-dbus COMMAND hyprshelld-notification-dbus-test)
 set_tests_properties(notification-dbus PROPERTIES
-    TIMEOUT 30
+    TIMEOUT 55
     ENVIRONMENT "HYPRSHELLD_TEST_NOTIFICATIOND=$<TARGET_FILE:hyprshelld-notification-fixture>;HYPRSHELLD_INSTALLED_NOTIFICATIOND=$<TARGET_FILE:hyprshelld-notificationd>;HYPRSHELLD_TEST_LOCK_PREVIEW=$<TARGET_FILE:hyprshelld-lock-notification>;HYPRSHELLD_TEST_BUS_CONFIG=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
 )
 
