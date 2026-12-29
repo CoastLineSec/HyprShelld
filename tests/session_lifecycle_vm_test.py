@@ -235,7 +235,8 @@ def tray_renderer():
     )
     try:
         wait_for("the renderer did not start the tray",
-                 lambda: reported_state(TRAY) == "active" and main_pid(TRAY) > 0)
+                 lambda: show(COORDINATOR, "ActiveState") == "active"
+                 and reported_state(TRAY) == "active" and main_pid(TRAY) > 0)
         call_peer("Tray1")
         yield
     finally:
@@ -249,7 +250,6 @@ def exercise_tray_session():
     check("the coordinator allowed a tray start without a renderer",
           control_component(TRAY, "start", check=False).returncode != 0)
     peers = (COORDINATOR, *CHILDREN, LOCK, ACCOUNTS)
-    previous = pids(peers)
 
     def watcher_present():
         return run_as_user("busctl", "--user", "call", "org.freedesktop.DBus",
@@ -257,8 +257,12 @@ def exercise_tray_session():
                            "NameHasOwner", "s", "org.kde.StatusNotifierWatcher").stdout.strip() == "b true"
 
     check("idle shell claimed the tray watcher", not watcher_present())
+    crash_coordinator()
+    wait_for("coordinator did not enter recovery", lambda: main_pid(COORDINATOR) == 0)
     with tray_renderer():
         wait_for("tray did not advertise a watcher", watcher_present)
+        previous = pids(peers)
+        announce("recovery picked up a new tray renderer")
         old_pid = main_pid(TRAY)
         ctl("kill", "--kill-whom=main", "--signal=SIGKILL", TRAY)
         wait_for("tray did not recover after SIGKILL",
@@ -462,6 +466,13 @@ def exercise_dock_session(lock_pid, accounts_pid):
     ctl("start", TARGET)
     wait_for_shell()
     check("the dock started with its default preference off", reported_state(DOCK) == "inactive")
+    crash_coordinator()
+    wait_for("coordinator did not enter recovery", lambda: main_pid(COORDINATOR) == 0)
+    set_dock_enabled(True)
+    wait_for("recovery missed a newly enabled dock", lambda: main_pid(DOCK) > 0)
+    set_dock_enabled(False)
+    wait_for("dock remained after withdrawal", lambda: reported_state(DOCK) == "inactive")
+    announce("recovery picked up a newly enabled dock")
     qualify_dock_lifetime()
 
     verify_coordinator_recovery((*CHILDREN, DOCK, LOCK, ACCOUNTS))

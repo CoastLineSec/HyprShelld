@@ -30,8 +30,12 @@ journalctl --user -b -u hyprshelld-bard.service -n 80 --no-pager
 | Connected accounts | `hyprshelld-accountsd.service` |
 
 The dock starts when **Show dock** is enabled. All displays share a single
-tray host. Removing the last tray widget releases it. Leave wallpaper and
-idle companions under shell control to avoid duplicate processes.
+tray host. Removing the last tray widget releases it. A Stop in Desktop
+services lasts through coordinator recovery. Starting the component,
+turning its demand off and back on, or starting a fresh shell releases
+that stop. New demand during recovery still starts the component.
+
+Leave wallpaper and idle companions under shell control to avoid duplicate processes.
 
 ## Restart is unavailable
 

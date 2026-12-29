@@ -642,6 +642,7 @@ private slots:
     void cleanup()
     {
         stopCoordinator();
+        testHome_.reset();
         bus_.unregisterService(trayRenderer);
         QDBusConnection::disconnectFromBus(QStringLiteral("tray-renderer-replacement"));
         fakeSystemd_.reset();
@@ -1076,10 +1077,42 @@ private slots:
         QVERIFY(process_.exitCode() != 0);
     }
 
-    void coordinatorRecoveryPreservesManualTrayStopUntilDemandChanges()
+    void coordinatorRecoveryStartsNewlyRequestedTray()
     {
         fakeSystemd_.setActiveState(shellTarget, QStringLiteral("active"));
         QVERIFY(bus_.registerService(trayRenderer));
+        QVERIFY2(startCoordinator(), qPrintable(processError_));
+        OrgHyprshelldCoordinator1Interface proxy(coordinatorBusName, coordinatorObjectPath, bus_);
+        QTRY_COMPARE_WITH_TIMEOUT(proxy.componentStates().value(trayUnit).toString(), QStringLiteral("active"), 1500);
+    }
+
+    void coordinatorRecoveryPreservesManualTrayStopUntilDemandChanges_data()
+    {
+        QTest::addColumn<bool>("direct");
+        QTest::newRow("desktop-services") << false;
+        QTest::newRow("systemd") << true;
+    }
+
+    void coordinatorRecoveryPreservesManualTrayStopUntilDemandChanges()
+    {
+        QFETCH(bool, direct);
+        QVERIFY(bus_.registerService(trayRenderer));
+        QVERIFY2(startCoordinator(), qPrintable(processError_));
+        {
+            OrgHyprshelldCoordinator1Interface proxy(coordinatorBusName, coordinatorObjectPath, bus_);
+            QTRY_COMPARE(proxy.componentStates().value(trayUnit).toString(), QStringLiteral("active"));
+            if (direct) {
+                fakeSystemd_.setActiveState(trayUnit, QStringLiteral("inactive"));
+            } else {
+                auto reply = proxy.ControlComponent(trayUnit, QStringLiteral("stop"));
+                QTRY_VERIFY(reply.isFinished());
+                QVERIFY2(!reply.isError(), qPrintable(reply.error().message()));
+            }
+            QTRY_COMPARE(proxy.componentStates().value(trayUnit).toString(), QStringLiteral("inactive"));
+        }
+        stopCoordinator();
+        fakeSystemd_.setActiveState(shellTarget, QStringLiteral("active"));
+        fakeSystemd_.clearCallLog();
         QVERIFY2(startCoordinator(), qPrintable(processError_));
         OrgHyprshelldCoordinator1Interface proxy(coordinatorBusName, coordinatorObjectPath, bus_);
         QTest::qWait(250);
@@ -1357,9 +1390,11 @@ private:
         resetSignalCapture();
         processError_.clear();
 
-        testHome_ = std::make_unique<QTemporaryDir>(
-            QDir::tempPath() + QStringLiteral("/hyprshelld-coordinator-test-XXXXXX")
-        );
+        if (!testHome_) {
+            testHome_ = std::make_unique<QTemporaryDir>(
+                QDir::tempPath() + QStringLiteral("/hyprshelld-coordinator-test-XXXXXX")
+            );
+        }
         if (!testHome_->isValid()) {
             processError_ = QStringLiteral("Cannot create isolated coordinator state");
             return false;

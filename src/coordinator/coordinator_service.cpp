@@ -7,6 +7,8 @@
 #include <QDBusPendingReply>
 #include <QDBusServiceWatcher>
 #include <QDBusVariant>
+#include <QFile>
+#include <QStandardPaths>
 #include <QTimer>
 #include <QDebug>
 #include <QVariantMap>
@@ -34,6 +36,24 @@ const QString componentNotFailedError = QStringLiteral(
 const QString restartFailedError = QStringLiteral(
     "org.hyprshelld.Coordinator1.Error.RestartFailed"
 );
+
+// Only the two known on-demand units have a stop preference. It belongs
+// to this shell session and must survive a direct coordinator restart.
+QString stopMarker(const QString &unitName)
+{
+    const auto runtime = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    return runtime.isEmpty() ? QString{} : runtime + QLatin1Char('/') + unitName + QStringLiteral(".stopped");
+}
+
+void rememberStop(const QString &unitName, bool stopped)
+{
+    QFile marker(stopMarker(unitName));
+    if (marker.fileName().isEmpty()) return;
+    if (stopped == marker.exists()) return;
+    if (stopped ? !marker.open(QIODevice::WriteOnly | QIODevice::NewOnly) : !marker.remove()) {
+        qWarning().noquote() << "Cannot record session control for" << unitName << marker.errorString();
+    }
+}
 
 } // namespace
 
@@ -184,13 +204,13 @@ void CoordinatorService::applyDemand(const QString &unitName, bool requested)
 {
     auto &demand = onDemandUnits_[unitName];
     if (demand.requested == requested) return;
-    // During direct recovery the target and its peers outlive us. Record
-    // initial demand without undoing a manual stop. A later edge still acts.
     const bool initial = !demand.requested.has_value();
     demand.requested = requested;
     const auto generation = ++demand.generation;
-    if (initial && (recovering_ || !requested)
-        && componentStates_.value(unitName).toString() == QStringLiteral("inactive")) return;
+    if (!requested) rememberStop(unitName, false);
+    // Inactive alone can also mean that demand arrived while we were down.
+    if (initial && requested && recovering_ && QFile::exists(stopMarker(unitName))) return;
+    if (initial && !requested && componentStates_.value(unitName).toString() == QStringLiteral("inactive")) return;
     submitDemand(unitName, generation, 0);
 }
 
@@ -293,11 +313,14 @@ void CoordinatorService::requestUnitJob(const QString &unitName, const QString &
     setDelayedReply(true);
     manager_->controlUnit(
         unitName, method, resetFailed,
-        [connection = connection_, request, errorName](
+        [connection = connection_, request, errorName, unitName, method, stillRequested](
             bool accepted,
             const QString &error
         ) {
             if (accepted) {
+                if (stillRequested && stillRequested()) {
+                    rememberStop(unitName, method == QStringLiteral("StopUnit"));
+                }
                 connection.send(request.createReply());
                 return;
             }
@@ -309,7 +332,7 @@ void CoordinatorService::requestUnitJob(const QString &unitName, const QString &
                     QStringLiteral("systemd did not accept the component job")
                 )
             );
-        }, std::move(stillRequested)
+        }, stillRequested
     );
 }
 
@@ -327,11 +350,29 @@ void CoordinatorService::applySnapshot(
     for (auto it = activeStates.cbegin(); it != activeStates.cend(); ++it)
         states.insert(it.key(), it.value());
     if (states != componentStates_) {
+        // A direct systemd stop bypasses ControlComponent. Only a unit we
+        // actually saw running can have been stopped this way.
+        for (auto it = onDemandUnits_.cbegin(); it != onDemandUnits_.cend(); ++it) {
+            if (!it->requested.value_or(false)) continue;
+            const auto before = componentStates_.value(it.key()).toString();
+            const auto after = activeStates.value(it.key());
+            if (before == after) continue;
+            if (after == QStringLiteral("active")) {
+                rememberStop(it.key(), false);
+            } else if (after == QStringLiteral("inactive")
+                       && (before == QStringLiteral("active") || before == QStringLiteral("deactivating"))) {
+                rememberStop(it.key(), true);
+            }
+        }
         componentStates_ = states;
         changed.insert(QStringLiteral("ComponentStates"), states);
     }
     if (!initialized_) {
         recovering_ = targetActive;
+        if (!recovering_) {
+            rememberStop(trayUnit, false);
+            rememberStop(dockUnit, false);
+        }
         initialized_ = true;
         emit initialized();
         watchDockPreference();
