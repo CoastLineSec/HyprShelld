@@ -135,7 +135,7 @@ constexpr auto bridgeName = "live-activation.pending.json";
 {
     return left.st_dev == right.st_dev && left.st_ino == right.st_ino
         && left.st_mode == right.st_mode && left.st_uid == right.st_uid
-        && left.st_nlink == right.st_nlink;
+        && (S_ISDIR(left.st_mode) || left.st_nlink == right.st_nlink);
 }
 
 [[nodiscard]] bool sameFileIdentity(

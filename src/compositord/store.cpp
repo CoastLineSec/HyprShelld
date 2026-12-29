@@ -114,6 +114,7 @@ StoreOperationResult failure(QString code, QString message)
         }
         struct stat opened {};
         struct stat named {};
+        // A sibling mkdir/rmdir changes the parent link count without replacing it.
         const auto ancestrySafe = ::fstat(next, &opened) == 0
             && ::fstatat(current, encoded.constData(), &named,
                          AT_SYMLINK_NOFOLLOW) == 0
@@ -121,7 +122,6 @@ StoreOperationResult failure(QString code, QString message)
             && opened.st_dev == named.st_dev && opened.st_ino == named.st_ino
             && opened.st_mode == named.st_mode
             && opened.st_uid == named.st_uid
-            && opened.st_nlink == named.st_nlink
             && (opened.st_uid == rootOwner || opened.st_uid == ::geteuid())
             && (((opened.st_mode & 0022) == 0)
                 || (opened.st_uid == rootOwner
@@ -360,7 +360,6 @@ StoreOperationResult PersistentStore::initialize()
         && stateOpened.st_ino == stateNamed.st_ino
         && stateOpened.st_mode == stateNamed.st_mode
         && stateOpened.st_uid == stateNamed.st_uid
-        && stateOpened.st_nlink == stateNamed.st_nlink
         && stateOpened.st_uid == ::geteuid()
         && (stateOpened.st_mode & 0777) == privateDirectoryMode;
     if (!stateRootSafe
@@ -476,7 +475,6 @@ bool PersistentStore::managedDirectoryStillNamed() const
         || managedOpened.st_ino != named.st_ino
         || managedOpened.st_mode != named.st_mode
         || managedOpened.st_uid != named.st_uid
-        || managedOpened.st_nlink != named.st_nlink
         || managedOpened.st_uid != ::geteuid()
         || (managedOpened.st_mode & 0777) != privateDirectoryMode) {
         return false;
@@ -551,7 +549,6 @@ bool PersistentStore::leaseStillNamed() const
         || stateOpened.st_ino != stateNamed.st_ino
         || stateOpened.st_mode != stateNamed.st_mode
         || stateOpened.st_uid != stateNamed.st_uid
-        || stateOpened.st_nlink != stateNamed.st_nlink
         || stateOpened.st_uid != ::geteuid()
         || (stateOpened.st_mode & 0777) != privateDirectoryMode) {
         return false;
@@ -566,8 +563,7 @@ bool PersistentStore::leaseStillNamed() const
         && canonicalState.st_dev == stateOpened.st_dev
         && canonicalState.st_ino == stateOpened.st_ino
         && canonicalState.st_mode == stateOpened.st_mode
-        && canonicalState.st_uid == stateOpened.st_uid
-        && canonicalState.st_nlink == stateOpened.st_nlink;
+        && canonicalState.st_uid == stateOpened.st_uid;
     ::close(canonical);
     if (!canonicalMatches) return false;
     struct stat opened {};

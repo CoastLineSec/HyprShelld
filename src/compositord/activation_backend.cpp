@@ -75,8 +75,7 @@ constexpr qsizetype maximumEntrypointBytes = 16 * 1024 * 1024;
             || opened.st_dev != named.st_dev
             || opened.st_ino != named.st_ino
             || opened.st_mode != named.st_mode
-            || opened.st_uid != named.st_uid
-            || opened.st_nlink != named.st_nlink) {
+            || opened.st_uid != named.st_uid) {
             if (next >= 0) ::close(next);
             ::close(current);
             return -1;
@@ -171,8 +170,7 @@ struct SafeFile final {
         && retainedRoot.st_dev == canonicalRoot.st_dev
         && retainedRoot.st_ino == canonicalRoot.st_ino
         && retainedRoot.st_mode == canonicalRoot.st_mode
-        && retainedRoot.st_uid == canonicalRoot.st_uid
-        && retainedRoot.st_nlink == canonicalRoot.st_nlink;
+        && retainedRoot.st_uid == canonicalRoot.st_uid;
     if (canonical >= 0) ::close(canonical);
     ::close(configDirectory);
     if (!exact || !rootExact) return {.kind = SafeFileKind::Unsafe};

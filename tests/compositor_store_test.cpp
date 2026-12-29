@@ -9,6 +9,7 @@
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
+#include <QScopedValueRollback>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -32,6 +33,22 @@ static_assert(!std::is_invocable_v<
               decltype(&GenerationStore::publish),
               GenerationStore &,
               const DormantRenderedGenerationV2 &>);
+
+// Emulate an unrelated mkdir between descriptor and name lookups, without
+// relying on scheduler timing or altering the metadata of regular files.
+static bool varyDirectoryLinks = false;
+static int variedDirectories = 0;
+
+extern "C" int __real_fstatat(int, const char *, struct stat *, int);
+extern "C" int __wrap_fstatat(int parent, const char *name, struct stat *info, int flags)
+{
+    const int result = __real_fstatat(parent, name, info, flags);
+    if (result == 0 && varyDirectoryLinks && S_ISDIR(info->st_mode)) {
+        ++info->st_nlink;
+        ++variedDirectories;
+    }
+    return result;
+}
 
 namespace {
 
@@ -269,6 +286,20 @@ private slots:
         QCOMPARE(store.stateDirectoryFd(), -1);
         QCOMPARE(store.configDirectoryFd(), -1);
         QCOMPARE(store.managedDirectoryFd(), -1);
+    }
+
+    void changingDirectoryLinkCountsDoNotInvalidateTheStore()
+    {
+        StoreFixture fixture;
+        QVERIFY(fixture.temporary.isValid());
+        QScopedValueRollback guard(varyDirectoryLinks, true);
+        variedDirectories = 0;
+        PersistentStore store(fixture.paths);
+        const auto initialized = store.initialize();
+        QVERIFY2(initialized.success, qPrintable(initialized.errorMessage));
+        QVERIFY(store.write(StoreFile::Desired, QByteArrayLiteral("new")).success);
+        QCOMPARE(store.read(StoreFile::Desired).bytes, QByteArrayLiteral("new"));
+        QVERIFY(variedDirectories > 0);
     }
 
     void initializeAcquiresPrivateNamedLifetimeLease()

@@ -2243,6 +2243,7 @@ qt_add_executable(
     hyprshelld-compositor-store-test
     compositor_store_test.cpp
 )
+target_link_options(hyprshelld-compositor-store-test PRIVATE "-Wl,--wrap=fstatat")
 
 target_compile_definitions(
     hyprshelld-compositor-store-test

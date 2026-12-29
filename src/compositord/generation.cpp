@@ -100,8 +100,7 @@ GenerationResult failure(QString code, QString message)
                      AT_SYMLINK_NOFOLLOW) == 0
         && S_ISDIR(opened.st_mode) && S_ISDIR(named.st_mode)
         && opened.st_dev == named.st_dev && opened.st_ino == named.st_ino
-        && opened.st_mode == named.st_mode && opened.st_uid == named.st_uid
-        && opened.st_nlink == named.st_nlink;
+        && opened.st_mode == named.st_mode && opened.st_uid == named.st_uid;
 }
 
 [[nodiscard]] QString hashBytes(const QByteArrayView bytes)
