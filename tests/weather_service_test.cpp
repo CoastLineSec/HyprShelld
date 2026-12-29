@@ -283,6 +283,30 @@ private slots:
         QCOMPARE(readObject(unrelated), marker);
     }
 
+    void recoverHardLinkedSettingsWithoutChangingOtherName()
+    {
+        QTemporaryDir dir;
+        Network network;
+        const auto path = dir.filePath("settings.json");
+        const auto other = dir.filePath("other.json");
+        const auto previous = dir.filePath("settings.previous.json");
+        const auto original = configure(40, "metric", "unknown");
+        writeObject(path, original);
+        QVERIFY(QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup));
+        QVERIFY(::link(QFile::encodeName(path), QFile::encodeName(other)) == 0);
+        const auto permissions = QFile::permissions(other);
+        Engine engine(dir.path(), network);
+        engine.setAllowed(true);
+        QCOMPARE(engine.request(configure()).value("ok"), true);
+        QCOMPARE(readObject(other), original);
+        QCOMPARE(QFile::permissions(other), permissions);
+        QCOMPARE(readObject(previous), original);
+        QVERIFY(!QFile::permissions(previous).testFlag(QFile::ReadGroup));
+        QVERIFY(readObject(path) != original);
+        writeObject(other, {});
+        QCOMPARE(readObject(previous), original);
+    }
+
     void preserveOriginalOnFailedRecovery()
     {
         QTemporaryDir dir;

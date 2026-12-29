@@ -73,11 +73,32 @@ bool writeSettings(const QString &directory, const QVariantMap &data, bool prese
         const auto source = QFile::encodeName(path);
         const auto backup = QFile::encodeName(previous);
         struct stat st {};
-        if (::lstat(source.constData(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
+        if (::lstat(source.constData(), &st) != 0 || !S_ISREG(st.st_mode) ||
             ::chmod(QFile::encodeName(directory).constData(), 0700) != 0 ||
             !staged.open() || staged.write(bytes) != bytes.size() || !staged.flush() ||
-            ::fsync(staged.handle()) != 0 || ::chmod(source.constData(), 0600) != 0 ||
-            ::rename(source.constData(), backup.constData()) != 0)
+            ::fsync(staged.handle()) != 0)
+            return false;
+        if (st.st_nlink > 1) {
+            // chmod would also change a linked backup. Preserve independent
+            // bytes and replace just this directory entry on commit.
+            QFile original(path);
+            QSaveFile saved(previous);
+            if (!original.open(QIODevice::ReadOnly) || !saved.open(QIODevice::WriteOnly)
+                || !saved.setPermissions(QFile::ReadOwner | QFile::WriteOwner))
+                return false;
+            char chunk[16384];
+            for (;;) {
+                const auto n = original.read(chunk, sizeof chunk);
+                if (n < 0 || (n && saved.write(chunk, n) != n))
+                    return false;
+                if (!n)
+                    break;
+            }
+            return saved.commit()
+                && ::rename(QFile::encodeName(staged.fileName()).constData(), source.constData()) == 0
+                && (!removeCopy || QFile::remove(previous));
+        }
+        if (::chmod(source.constData(), 0600) != 0 || ::rename(source.constData(), backup.constData()) != 0)
             return false;
         if (::rename(QFile::encodeName(staged.fileName()).constData(), source.constData()) != 0) {
             ::rename(backup.constData(), source.constData());
