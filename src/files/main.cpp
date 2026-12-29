@@ -219,6 +219,10 @@ int main(int argc, char **argv)
         QObject::connect(win, &QWindow::visibleChanged, win, [&, win](bool visible) {
             if (visible || win->property("waitingForWorker").toBool())
                 return;
+            // A pending D-Bus Open can keep the process alive after the last
+            // window closes. Leave that window available for reactivation.
+            if (windows.size() == 1)
+                return;
             windows.removeOne(win);
             if (windows.size() == 1)
                 windows.first()->setProperty("lastWindow", true);

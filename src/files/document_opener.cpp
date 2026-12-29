@@ -3,9 +3,15 @@
 
 #include "document_opener.h"
 
+#include <QCoreApplication>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QEventLoopLocker>
 #include <QFile>
 #include <QFileInfo>
 #include <QFutureWatcher>
+#include <QPointer>
 #include <QSet>
 #include <QtConcurrentRun>
 
@@ -25,6 +31,7 @@ struct Result {
     QString error;
     QVariantList applications;
     QList<quint64> identity;
+    QDBusMessage activation;
 };
 
 QList<quint64> documentIdentity(const QByteArray &path)
@@ -38,7 +45,8 @@ QList<quint64> documentIdentity(const QByteArray &path)
             quint64(file.st_ctim.tv_sec), quint64(file.st_ctim.tv_nsec)};
 }
 
-bool launchViewer(GAppInfo *app, GFile *file, const QString &path, const DocumentScope &scope)
+bool launchViewer(GAppInfo *app, GFile *file, const QString &path, const DocumentScope &scope,
+                  QDBusMessage &activation)
 {
     if (!G_IS_DESKTOP_APP_INFO(app))
         return false;
@@ -50,33 +58,18 @@ bool launchViewer(GAppInfo *app, GFile *file, const QString &path, const Documen
     // GIO uses Exec for malformed activation IDs. Keep those launches in a
     // separate scope too, so they can never inherit the Files service.
     const QFileInfo entry(QFile::decodeName(desktop));
+    const auto name = entry.completeBaseName();
     if (!g_desktop_app_info_get_boolean(info, G_KEY_FILE_DESKTOP_KEY_DBUS_ACTIVATABLE)
-        || entry.suffix() != "desktop" || !g_application_id_is_valid(entry.completeBaseName().toUtf8().constData()))
+        || entry.suffix() != "desktop" || !g_application_id_is_valid(name.toUtf8().constData()))
         return scope.launch(path, entry.filePath());
 
-    // A short-lived 'gio launch' can disconnect before dbus-daemon forwards
-    // Open to a cold application. Let GIO dispatch it once and wait for the
-    // activation reply on this worker, without pumping the GUI event loop.
-    g_autoptr(GMainContext) context = g_main_context_new();
-    g_autoptr(GMainContextPusher) push = g_main_context_pusher_new(context);
-    g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
-    if (!bus)
-        return false;
+    // The Desktop Entry specification maps the application ID to its
+    // object path by replacing dots with slashes and dashes with underscores.
+    const auto object = "/" + QString(name).replace('.', '/').replace('-', '_');
+    activation = QDBusMessage::createMethodCall(name, object, "org.freedesktop.Application", "Open");
     g_autofree char *uri = g_file_get_uri(file);
-    GList uris{uri, nullptr, nullptr};
-    struct Reply {
-        bool done = false;
-        bool success = false;
-    } reply;
-    g_app_info_launch_uris_async(app, &uris, nullptr, nullptr,
-        [](GObject *sender, GAsyncResult *result, gpointer data) {
-            auto &reply = *static_cast<Reply *>(data);
-            reply.success = g_app_info_launch_uris_finish(G_APP_INFO(sender), result, nullptr);
-            reply.done = true;
-        }, &reply);
-    while (!reply.done)
-        g_main_context_iteration(context, true);
-    return reply.success;
+    activation << QStringList{QString::fromUtf8(uri)} << QVariantMap{};
+    return true;
 }
 
 Result handleDocument(const QString &path, bool choosing, const QString &selected,
@@ -148,9 +141,9 @@ Result handleDocument(const QString &path, bool choosing, const QString &selecte
         return {Opener::tr("The file changed. Select it again.")};
     if (cancelled)
         return {};
-    if (!launchViewer(handler, file, path, scope))
+    if (!launchViewer(handler, file, path, scope, result.activation))
         return {Opener::tr("Could not open this file. Try another application.")};
-    return {};
+    return result;
 }
 } // namespace
 
@@ -234,6 +227,11 @@ void DocumentOpener::start(Action action, QString path, QString id)
                 emit applicationsChanged();
             }
         }
+        if (!cancelled && enabled_ && result.activation.type() == QDBusMessage::MethodCallMessage) {
+            activateViewer(result.activation, path);
+            emit busyChanged();
+            return;
+        }
         emit busyChanged();
         if (cancelled || !enabled_)
             return;
@@ -247,6 +245,32 @@ void DocumentOpener::start(Action action, QString path, QString id)
     watcher->setFuture(QtConcurrent::run([path, choosing, id, expected, cancelled = cancelled_, scope = scope_] {
         return handleDocument(path, choosing, id, expected, *cancelled, scope);
     }));
+}
+
+void DocumentOpener::activateViewer(const QDBusMessage &message, const QString &path)
+{
+    // Keep the sender connected through cold activation even if its
+    // window closes. Waiting for a viewer must never occupy a pane.
+    auto *reply = new QDBusPendingCallWatcher(
+        QDBusConnection::sessionBus().asyncCall(message), QCoreApplication::instance());
+    connect(reply, &QDBusPendingCallWatcher::finished, reply,
+            [pane = QPointer(this), path, hold = QEventLoopLocker()](QDBusPendingCallWatcher *call) {
+        call->deleteLater();
+        if (!pane || !pane->enabled_)
+            return;
+        const auto error = call->error().type();
+        // No reply is ambiguous. Never encourage a retry, or mark an
+        // unconfirmed open as recent.
+        const bool uncertain = error == QDBusError::NoReply || error == QDBusError::TimedOut
+            || error == QDBusError::Timeout;
+        if (!call->isError())
+            emit pane->opened(path);
+        else if (!uncertain) {
+            pane->error_ = tr("Could not open this file. Try another application.");
+            emit pane->errorChanged();
+        }
+        emit pane->launchFinished(!call->isError() || uncertain);
+    });
 }
 
 void DocumentOpener::resetChoice()

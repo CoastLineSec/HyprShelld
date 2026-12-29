@@ -9,6 +9,8 @@
 #include <atomic>
 #include <memory>
 
+class QDBusMessage;
+
 namespace HyprShelld {
 class DocumentOpener final : public QObject {
     Q_OBJECT
@@ -43,6 +45,7 @@ signals:
 private:
     enum class Action { Open, Choose, Launch };
     void start(Action action, QString path, QString id = {});
+    void activateViewer(const QDBusMessage &message, const QString &path);
     void resetChoice();
 
     DocumentScope scope_;

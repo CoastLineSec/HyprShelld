@@ -18,6 +18,7 @@
 
 #include <QDBusConnectionInterface>
 #include <QDBusReply>
+#include <QDBusVirtualObject>
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -29,6 +30,7 @@
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -36,6 +38,21 @@
 using namespace HyprShelld;
 
 namespace {
+class SlowViewer final : public QDBusVirtualObject {
+public:
+    QList<QDBusMessage> requests;
+
+    QString introspect(const QString &) const override { return {}; }
+    bool handleMessage(const QDBusMessage &message, const QDBusConnection &) override
+    {
+        if (message.interface() != "org.freedesktop.Application" || message.member() != "Open")
+            return false;
+        message.setDelayedReply(true);
+        requests.append(message);
+        return true;
+    }
+};
+
 QQuickItem *visibleItem(QQuickItem *parent, const QString &name)
 {
     if (!parent || !parent->isVisible())
@@ -144,8 +161,10 @@ private slots:
         QVERIFY(QFile::link("/usr/share/mime", mimeRoot + "/mime"));
         QVERIFY(write(data.filePath("applications/test.desktop"),
                       "[Desktop Entry]\nType=Application\nName=Test Reader\nExec=/bin/true %f\nMimeType=text/plain;\n"));
+        QVERIFY(write(data.filePath("applications/org.example.Slow.desktop"),
+                      "[Desktop Entry]\nType=Application\nName=Slow\nDBusActivatable=true\nExec=/bin/true %f\n"));
         QVERIFY(write(qEnvironmentVariable("XDG_CONFIG_HOME") + "/mimeapps.list",
-                      "[Default Applications]\ntext/plain=test.desktop;\n"));
+                      "[Default Applications]\ntext/plain=test.desktop;\nimage/png=org.example.Slow.desktop;\n"));
         files.setEnabled(true);
         actions.setEnabled(true);
         details.observe(&files, &recovery, &transfers);
@@ -966,6 +985,64 @@ private slots:
         QTest::keyClick(app, Qt::Key_W, Qt::ControlModifier);
         QTRY_COMPARE(workspace->property("count").toInt(), 1);
         QVERIFY(app->close());
+    }
+
+    void delayedViewerDoesNotBlockFiles()
+    {
+        auto viewer = QDBusConnection::connectToBus(QDBusConnection::SessionBus, "viewer");
+        const auto closeBus = qScopeGuard([] { QDBusConnection::disconnectFromBus("viewer"); });
+        SlowViewer receiver;
+        QVERIFY(viewer.registerVirtualObject("/org/example/Slow", &receiver));
+        QVERIFY(viewer.registerService("org.example.Slow"));
+        const auto folder = home.filePath("Delayed");
+        QVERIFY(QDir().mkpath(folder));
+        for (const auto *name : {"A #1.png", "B.png", "C.png"})
+            QVERIFY(write(folder + "/" + name, "\x89PNG\r\n\x1a\n"));
+
+        window->hide();
+        engine.load(QUrl::fromLocalFile(FILES_MAIN));
+        auto *app = qobject_cast<QQuickWindow *>(engine.rootObjects().last());
+        QVERIFY(app && QTest::qWaitForWindowExposed(app));
+        auto *pane = visibleItem(app->contentItem(), "leftPane");
+        QVERIFY(pane);
+        auto *model = qobject_cast<FileModel *>(pane->property("files").value<QObject *>());
+        auto *handler = qobject_cast<DocumentOpener *>(pane->property("opener").value<QObject *>());
+        QVERIFY(model && handler);
+        QTRY_VERIFY(model->valid() && !model->busy());
+        model->navigate(folder);
+        QTRY_VERIFY(model->path() == folder && !model->busy());
+        QSignalSpy opened(&opener, &DocumentOpener::opened);
+        QSignalSpy finished(handler, &DocumentOpener::launchFinished);
+        int count = 0;
+        for (const auto *name : {"A #1.png", "B.png", "C.png"}) {
+            const auto rows = model->rowsNamed({name});
+            QCOMPARE(rows.size(), 1);
+            model->activate(rows.constFirst().toInt());
+            ++count;
+            QTRY_COMPARE_WITH_TIMEOUT(receiver.requests.size(), count, 2000);
+            const auto urls = receiver.requests.last().arguments().constFirst().toStringList();
+            QCOMPARE(urls.size(), 1);
+            QCOMPARE(QUrl(urls.constFirst()).toLocalFile(), folder + "/" + name);
+            QTRY_VERIFY_WITH_TIMEOUT(pane->property("ready").toBool() && !opener.busy(), 1000);
+        }
+        QCOMPARE(finished.size(), 0);
+        // A slow viewer must not delay closing the real main window. Finish
+        // out of order and never retry a call whose answer was lost.
+        QVERIFY(app->close());
+        QVERIFY(!app->isVisible());
+        QVERIFY(viewer.send(receiver.requests[1].createReply()));
+        QTRY_COMPARE(opened.size(), 1);
+        QCOMPARE(opened.first().first().toString(), folder + "/B.png");
+        QVERIFY(viewer.send(receiver.requests[0].createErrorReply(QDBusError::TimedOut, "Late response")));
+        QTRY_COMPARE(finished.size(), 2);
+        QVERIFY(finished.last().first().toBool());
+        QVERIFY(handler->error().isEmpty());
+        QVERIFY(viewer.send(receiver.requests[2].createErrorReply(QDBusError::Failed, "Rejected")));
+        QTRY_COMPARE(finished.size(), 3);
+        QVERIFY(!finished.last().first().toBool());
+        QVERIFY(!handler->error().isEmpty());
+        QCOMPARE(receiver.requests.size(), 3);
+        QCOMPARE(opened.size(), 1);
     }
 
     void splitWorkspace()
