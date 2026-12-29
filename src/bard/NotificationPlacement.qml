@@ -14,6 +14,15 @@ QtObject {
     property bool fullscreen: false
     property bool centerOpen: false
     property rect panel
+    property rect firewall
+    // A shrinking layer stretches its last row during compositor animations.
+    // Reserve room for both body lines and actions. Grow for taller fonts,
+    // but only the visible card participates in placement and hit testing.
+    property int surfaceHeight: 192
+    onCardSizeChanged: {
+        if (cardSize.height > surfaceHeight)
+            surfaceHeight = Math.ceil(cardSize.height);
+    }
     readonly property bool permitted: enabled && outputAvailable && !fullscreen && (framed || !centerOpen)
     readonly property var cornerNotice: permitted && !framed ? notification : null
     readonly property int gap: 12
@@ -24,41 +33,55 @@ QtObject {
     readonly property real normalX: left ? area.x : rightX
     property var held: null
 
-    function overlaps(x: real, y: real): bool {
-        return panelOpen && x < panel.right && x + cardSize.width > panel.x
-            && y < panel.bottom && y + cardSize.height > panel.y;
+    function overlaps(rectangle: rect, x: real, y: real): bool {
+        return rectangle.width > 0 && rectangle.height > 0
+            && x < rectangle.right && x + cardSize.width > rectangle.x
+            && y < rectangle.bottom && y + cardSize.height > rectangle.y;
+    }
+
+    function clearPrompt(x: real, y: real): real {
+        return overlaps(firewall, x, y) ? Math.ceil(firewall.bottom + gap) : y;
     }
 
     readonly property point position: {
         const x = normalX;
-        const y = area.y;
+        const y = clearPrompt(x, area.y);
+        const lastY = area.bottom - cardSize.height;
         if (!panelOpen && held && held.id === notification?.id
-                && held.x >= area.x && held.x <= rightX && held.y >= y
-                && held.y + cardSize.height <= area.bottom)
-            return Qt.point(held.x, held.y);
-        if (!overlaps(x, y))
+                && held.x >= area.x && held.x <= rightX) {
+            const kept = clearPrompt(held.x, Math.max(area.y, held.y));
+            if (kept <= lastY)
+                return Qt.point(held.x, kept);
+        }
+        if (!overlaps(panel, x, y))
             return Qt.point(x, y);
         const beside = left ? Math.ceil(panel.right + gap) : Math.floor(panel.x - gap - cardSize.width);
-        if (beside >= area.x && beside <= rightX)
-            return Qt.point(beside, y);
+        const sideY = clearPrompt(beside, area.y);
+        if (beside >= area.x && beside <= rightX && sideY <= lastY)
+            return Qt.point(beside, sideY);
         const opposite = left ? rightX : area.x;
-        if (!overlaps(opposite, y))
-            return Qt.point(opposite, y);
-        const below = Math.ceil(panel.bottom + gap);
-        if (below + cardSize.height <= area.bottom)
+        const otherY = clearPrompt(opposite, area.y);
+        if (otherY <= lastY && !overlaps(panel, opposite, otherY))
+            return Qt.point(opposite, otherY);
+        const below = clearPrompt(x, Math.ceil(panel.bottom + gap));
+        if (below <= lastY)
             return Qt.point(x, below);
         // No free rectangle. Keep the notice visible and shield the panel.
         return Qt.point(x, y);
     }
-    readonly property bool blockBody: overlaps(position.x, position.y)
+    readonly property bool blockBody: overlaps(panel, position.x, position.y)
 
     // Reaching for dismiss may itself close the panel. Keep that button
     // still until the current notice goes away or another panel opens.
     function remember() {
         if (!cornerNotice)
             held = null;
-        else if (panelOpen)
-            held = {id: cornerNotice.id, x: position.x, y: position.y};
+        else if (panelOpen) {
+            const x = position.x;
+            const y = position.y;
+            held = x === normalX && y === clearPrompt(x, area.y) ? null
+                : {id: cornerNotice.id, x, y: y === clearPrompt(x, area.y) ? area.y : y};
+        }
     }
     onPositionChanged: remember()
     onCornerNoticeChanged: remember()

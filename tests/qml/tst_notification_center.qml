@@ -86,6 +86,35 @@ TestCase {
         verify(!place.blockBody);
     }
 
+    function test_promptOnlyDisplacesAnIntersectingCard() {
+        const place = createTemporaryObject(layoutFixture, testCase);
+        place.firewall = Qt.rect(1498, 74, 410, 172);
+        compare(place.position, Qt.point(1544, 258));
+        place.notification = {id: 2, side: "left"};
+        compare(place.position, Qt.point(12, 74));
+        place.area = Qt.rect(12, 74, 690, 994);
+        place.firewall = Qt.rect(292, 74, 410, 172);
+        compare(place.position, Qt.point(12, 258));
+        place.firewall = Qt.rect(0, 0, 0, 0);
+        compare(place.position, Qt.point(12, 74));
+    }
+
+    function test_shortReplacementKeepsTransparentBufferOutOfLayout() {
+        const place = createTemporaryObject(layoutFixture, testCase);
+        const tall = place.surfaceHeight;
+        verify(tall >= place.cardSize.height);
+        place.cardSize = Qt.size(364, 96);
+        compare(place.surfaceHeight, tall);
+        place.panel = Qt.rect(1510, 176, 410, 490);
+        compare(place.position, Qt.point(1544, 74));
+        verify(!place.blockBody);
+        place.cardSize = Qt.size(364, 232);
+        compare(place.position, Qt.point(1134, 74));
+        verify(place.surfaceHeight >= 232);
+        place.cardSize = Qt.size(364, 96);
+        verify(place.surfaceHeight >= 232);
+    }
+
     function test_reservedArtwork() {
         for (const name of ["Files", "Emaild"]) {
             verify(ShellTheme.notificationIcon(name).length > 0);

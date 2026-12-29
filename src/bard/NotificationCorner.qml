@@ -14,7 +14,6 @@ PanelWindow { // qmllint disable uncreatable-type
     readonly property var notice: placement.cornerNotice
     required property bool permitted
     required property BarSurface bar
-    required property int firewallSpace
     readonly property int gap: placement.gap
     readonly property bool left: card.fromLeft
     // Normal exclusion gives us the compositor's work area. Convert the
@@ -31,7 +30,7 @@ PanelWindow { // qmllint disable uncreatable-type
     function overlay(edge: string): int {
         return bar?.dynamicVisibility && bar.visible && bar.edge === edge ? bar.thickness + bar.outerMargin : 0;
     }
-    readonly property int topInset: Math.max(firewallSpace, overlay("top"))
+    readonly property int topInset: overlay("top")
     readonly property rect area: Qt.rect(work.x + gap + overlay("left"), work.y + gap + topInset,
         Math.max(1, work.width - 2 * gap - overlay("left") - overlay("right")),
         Math.max(1, work.height - 2 * gap - topInset - overlay("bottom")))
@@ -53,7 +52,8 @@ PanelWindow { // qmllint disable uncreatable-type
     required property var output
     screen: output
     implicitWidth: cardSize.width
-    implicitHeight: card.implicitHeight
+    implicitHeight: placement.surfaceHeight
+    surfaceFormat.opaque: false
     exclusionMode: ExclusionMode.Normal
     exclusiveZone: 0
     WlrLayershell.namespace: "hyprshelld:notification"
@@ -85,7 +85,8 @@ PanelWindow { // qmllint disable uncreatable-type
 
     NotificationCard {
         id: card
-        anchors.fill: parent
+        width: parent.width
+        height: implicitHeight
         notice: root.permitted ? root.notice : null
         reducedMotion: !root.permitted || !ControlMetrics.motionEnabled
         fromLeft: displayed?.side === "left"

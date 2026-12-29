@@ -38,6 +38,8 @@ require_layer_binding(NotificationCorner.qml
     "readonly property var notice: placement.cornerNotice"
     "visible: permitted && (!!notice || card.progress > 0)"
     "notice: root.permitted ? root.notice : null"
+    "implicitHeight: placement.surfaceHeight"
+    "NotificationCard { id: card width: parent.width height: implicitHeight"
     "WlrLayershell.keyboardFocus: WlrKeyboardFocus.None"
     "mask: Region { ButtonRegion { bounds: root.placement.blockBody ? Qt.rect(0, 0, card.width, card.height) : Qt.rect(0, 0, 0, 0)"
     "ButtonRegion { bounds: card.actionRect(0) }")

@@ -12,7 +12,8 @@ import HyprShelld.UI
 Scope {
     id: root
     required property bool desktopVisible
-    readonly property int occupiedHeight: prompt.item?.visible ? prompt.item.height + 12 : 0
+    readonly property int occupiedWidth: prompt.item?.visible ? prompt.item.width : 0
+    readonly property int occupiedHeight: prompt.item?.visible ? prompt.item.height : 0
     readonly property string outputName: prompt.item?.screen?.name ?? ""
     IncomingFirewallClient { id: firewallService; passive: true; active: root.desktopVisible }
     IncomingFirewallRequests { id: requests; provider: firewallService; desktopVisible: root.desktopVisible }

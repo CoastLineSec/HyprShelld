@@ -339,6 +339,10 @@ ShellRoot {
             && root.popoutKind === BarWidgetPopout.Notifications
         notification: root.bannerNotice
         panel: root.bannerHost?.panelBounds ?? Qt.rect(0, 0, 0, 0)
+        firewall: root.bannerOutput === firewallPrompt.outputName
+            ? Qt.rect(corner.work.right - gap - firewallPrompt.occupiedWidth, corner.work.y + gap,
+                      firewallPrompt.occupiedWidth, firewallPrompt.occupiedHeight)
+            : Qt.rect(0, 0, 0, 0)
         area: corner.area
         cardSize: corner.cardSize
     }
@@ -389,7 +393,6 @@ ShellRoot {
         permitted: !root.bannerFramed && root.bannerPermitted
         placement: presentation
         bar: root.bannerBar
-        firewallSpace: root.bannerOutput === firewallPrompt.outputName ? firewallPrompt.occupiedHeight : 0
     }
 
     function togglePopout(source: BarSurface, trigger: Item, placement: string, kind: int) {
