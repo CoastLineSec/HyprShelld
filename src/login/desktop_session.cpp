@@ -445,6 +445,8 @@ bool publishStarter(int dir, const char* name, std::string_view contents) {
     return fsync(dir) == 0;
 }
 
+constexpr std::string_view closeDispatcher = "hl.dsp.window.close()";
+
 // A new session needs an editable entrypoint. An upgrade only owns an exact,
 // private, unmodified copy of the previous starter, never a custom Lua file.
 void installStarter(const std::string& configRoot, std::string_view contents, std::string_view previous = {}) {
@@ -454,14 +456,17 @@ void installStarter(const std::string& configRoot, std::string_view contents, st
     auto dir = directory(root.n, "hypr", !upgrade, false);
     if (!dir) return;
     constexpr auto main = "hyprland.lua";
+    constexpr auto done = ".hyprland.lua.graceful-close-done";
     if (!upgrade) {
-        publishStarter(dir.n, main, contents);
+        // Only our own successful publication can claim a fresh starter.
+        // A later, deliberate edit can exactly reproduce the old binding.
+        if (publishStarter(dir.n, main, contents) && contents.contains(closeDispatcher))
+            publishStarter(dir.n, done, {});
         return;
     }
 
     constexpr auto backup = ".hyprland.lua.before-graceful-close";
     constexpr auto pending = ".hyprland.lua.graceful-close-pending";
-    constexpr auto done = ".hyprland.lua.graceful-close-done";
     if (flock(dir.n, LOCK_EX | LOCK_NB) != 0) return;
     struct stat st{};
     if (matchesStarter(dir.n, main, previous)) {
@@ -487,9 +492,8 @@ void installStarter(const std::string& configRoot, std::string_view contents, st
     } else if (!matchesStarter(dir.n, main, contents)) {
         return;
     } else if (!matchesStarter(dir.n, pending, previous)) {
-        // A prior build may already have completed the exchange without a marker.
-        if (fstatat(dir.n, done, &st, AT_SYMLINK_NOFOLLOW) != 0 && errno == ENOENT
-            && matchesStarter(dir.n, backup, previous))
+        // A prior build could create the current starter without a marker.
+        if (fstatat(dir.n, done, &st, AT_SYMLINK_NOFOLLOW) != 0 && errno == ENOENT)
             publishStarter(dir.n, done, {});
         return;
     }
@@ -517,11 +521,10 @@ std::string selectedConfig(const std::string& configRoot, const char* starter = 
         if (lstat(path.c_str(), &st) != 0) return errno == ENOENT ? starter : std::string{};
     } else if (S_ISREG(st.st_mode) && st.st_uid == geteuid() && st.st_nlink == 1 && (st.st_mode & 07777) == 0600) {
         const auto contents = starterContents(starter);
-        constexpr std::string_view close = "hl.dsp.window.close()";
-        const auto offset = contents.find(close);
+        const auto offset = contents.find(closeDispatcher);
         if (offset != std::string::npos) {
             auto previous = contents;
-            previous.replace(offset, close.size(), "hl.dsp.window.kill()");
+            previous.replace(offset, closeDispatcher.size(), "hl.dsp.window.kill()");
             if (st.st_size == ssize_t(previous.size()) || st.st_size == ssize_t(contents.size()))
                 installStarter(configRoot, contents, previous);
         }

@@ -43,7 +43,24 @@ void starterUpgradeFixture() {
           && !shipped.contains("window.kill()"), "starter requests a graceful close");
     auto original = shipped;
     original.replace(original.find("window.close()"), sizeof("window.close()") - 1, "window.kill()");
-    installStarter(root, original);
+    for (bool existing : {false, true}) {
+        Temporary current;
+        const auto config = current.path + "/.config";
+        const auto entry = config + "/hypr/hyprland.lua";
+        if (existing) {
+            fs::create_directories(config + "/hypr");
+            writeFixture(entry, shipped);
+        }
+        check(selectedConfig(config, starter.c_str()) == entry && contents(entry) == shipped,
+              "select the current starter with or without a previous installation");
+        writeFixture(entry, original);
+        check(selectedConfig(config, starter.c_str()) == entry && contents(entry) == original
+              && !fs::exists(config + "/hypr/.hyprland.lua.before-graceful-close"),
+              "preserve an exact hand edit back to kill on a current starter");
+    }
+
+    fs::create_directories(root + "/hypr");
+    writeFixture(main, original);
     check(selectedConfig(root, starter.c_str()) == main && contents(main) == shipped,
           "unchanged starter receives the graceful-close default");
     const auto backup = root + "/hypr/.hyprland.lua.before-graceful-close";
@@ -58,7 +75,8 @@ void starterUpgradeFixture() {
         const auto config = interrupted.path + "/.config";
         const auto entry = config + "/hypr/hyprland.lua";
         const auto copy = config + "/hypr/.hyprland.lua.before-graceful-close";
-        installStarter(config, original);
+        fs::create_directories(config + "/hypr");
+        writeFixture(entry, original);
         writeFixture(copy, bytes);
         check(selectedConfig(config, starter.c_str()) == entry && contents(entry) == shipped
               && contents(copy) == original, "recover incomplete legacy backup publication");
@@ -70,7 +88,8 @@ void starterUpgradeFixture() {
         const auto entry = config + "/hypr/hyprland.lua";
         const auto pending = config + "/hypr/.hyprland.lua.graceful-close-pending";
         const auto copy = config + "/hypr/.hyprland.lua.before-graceful-close";
-        installStarter(config, exchanged ? shipped : original);
+        fs::create_directories(config + "/hypr");
+        writeFixture(entry, exchanged ? shipped : original);
         writeFixture(pending, exchanged ? original : shipped);
         check(selectedConfig(config, starter.c_str()) == entry && contents(entry) == shipped
               && contents(copy) == original && !fs::exists(pending), "resume either side of the starter exchange");
