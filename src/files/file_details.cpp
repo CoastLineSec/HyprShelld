@@ -144,7 +144,7 @@ void FileDetails::undo(QObject *trash, QObject *queue)
         return;
     for (const auto &output : std::as_const(outputs_)) {
         const auto path = output.toMap().value("path").toString();
-        if (Transfers::describe(path) != output.toMap()) {
+        if (Transfers::describeForUndo(path) != output.toMap()) {
             error_ = tr("The result changed. Undo stopped to protect your files.");
             emit changed();
             return;

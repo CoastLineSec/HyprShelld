@@ -174,7 +174,7 @@ QVariantMap readRecord(const Bin &bin, const QString &root, const QString &volum
     if (key.isEmpty() || key == "." || key == ".." || key.contains('/') || QFile::encodeName(name) != key)
         return {};
     Stat data{}, info{};
-    if (!inspect(bin.files.fd, key, data) || !inspect(bin.info.fd, metadata, info)
+    if (!Transfers::statForUndo(bin.files.fd, key, data) || !Transfers::statForUndo(bin.info.fd, metadata, info)
         || !S_ISREG(info.st_mode) || info.st_uid != ::geteuid() || info.st_size > 16384)
         return {};
     const Handle fd(::openat(bin.info.fd, metadata.constData(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK));

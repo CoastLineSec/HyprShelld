@@ -414,6 +414,41 @@ private slots:
         QCOMPARE(readFile(dir.filePath("out/source/a")), "abc");
     }
 
+    void cifsReplacementChecksOldFile_data()
+    {
+        QTest::addColumn<int>("exchange");
+        QTest::newRow("exchange") << 0;
+        QTest::newRow("holding-folder") << EOPNOTSUPP;
+    }
+
+    void cifsReplacementChecksOldFile()
+    {
+        QFETCH(int, exchange);
+        QTemporaryDir dir;
+        const auto source = dir.filePath("source");
+        const auto target = dir.filePath("target");
+        QVERIFY(writeFile(source, "new"));
+        QVERIFY(writeFile(target, "old"));
+        const timespec past[]{{1, 0}, {1, 0}};
+        QVERIFY(!::utimensat(AT_FDCWD, QFile::encodeName(target), past, 0));
+        auto task = request("copy", source, dir.path(), "target");
+        task["decision"] = "replace";
+        task["conflictIdentity"] = describe(target).value("identity");
+        faults.mountType = SMB2_SUPER_MAGIC;
+        faults.exchange = exchange;
+        bool edited = false;
+        const auto result = perform(task, [&](qint64 bytes, qint64 total) {
+            if (!edited && total && bytes == total)
+                edited = writeFile(target, "OLD");
+            return true;
+        });
+        QVERIFY(edited);
+        QCOMPARE(readFile(target), "OLD");
+        QCOMPARE(readFile(source), "new");
+        QCOMPARE(result.value("status"), "error");
+        QCOMPARE(contents(dir.path()), QStringList({"source", "target"}));
+    }
+
     void stagedShareTimes_data()
     {
         QTest::addColumn<long>("mountType");

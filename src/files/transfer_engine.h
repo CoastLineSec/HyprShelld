@@ -13,6 +13,9 @@ inline constexpr qsizetype MaxItems = 4096;
 // folders and symbolic links can be selected for a local transfer.
 QString identity(const struct stat &info);
 QVariantMap describe(const QString &path);
+// Capture and verify the same server revision for transfers and Trash.
+QVariantMap describeForUndo(const QString &path);
+bool statForUndo(int parent, const QByteArray &name, struct stat &info);
 
 // Refresh the named object's identity, times and link count at the server.
 // Never follow a symlink or fall back to cached attributes.

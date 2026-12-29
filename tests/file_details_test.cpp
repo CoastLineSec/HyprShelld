@@ -4,11 +4,65 @@
 #include "files/transfer_engine.h"
 #include "files/transfer_queue.h"
 
+#include <QDir>
 #include <QFile>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <atomic>
+#include <fcntl.h>
+#include <linux/magic.h>
+#include <sys/syscall.h>
+#include <sys/vfs.h>
+#include <unistd.h>
+
 using namespace HyprShelld;
+
+namespace {
+enum class Cache { Local, ClosePending, Current, PeerEdit, Offline };
+std::atomic<Cache> cache{Cache::Local};
+}
+
+extern "C" int fstatfs(int fd, struct statfs *fs) noexcept
+{
+    const int result = ::syscall(SYS_fstatfs, fd, fs);
+    if (!result && cache != Cache::Local)
+        fs->f_type = SMB2_SUPER_MAGIC;
+    return result;
+}
+
+// The local close timestamp is stale until the client refreshes it.
+extern "C" int lstat(const char *path, struct stat *info) noexcept
+{
+    const int result = ::syscall(SYS_newfstatat, AT_FDCWD, path, info, AT_SYMLINK_NOFOLLOW);
+    if (!result && cache == Cache::ClosePending && QByteArrayView(path).endsWith("/received"))
+        --info->st_ctim.tv_sec;
+    return result;
+}
+
+extern "C" int fstatat(int parent, const char *name, struct stat *info, int flags) noexcept
+{
+    const int result = ::syscall(SYS_newfstatat, parent, name, info, flags);
+    if (!result && cache == Cache::ClosePending && !strcmp(name, "original.trashinfo"))
+        --info->st_ctim.tv_sec;
+    return result;
+}
+
+// Only the server sees a second client's same-size write until cache expiry.
+extern "C" int statx(int parent, const char *name, int flags, unsigned mask, struct statx *info) noexcept
+{
+    const int result = ::syscall(SYS_statx, parent, name, flags, mask, info);
+    if (!result && (flags & AT_STATX_FORCE_SYNC) && (!strcmp(name, "received") || !strcmp(name, "original"))) {
+        if (cache == Cache::PeerEdit)
+            ++info->stx_ctime.tv_sec;
+        if (cache == Cache::Offline) {
+            errno = EIO;
+            return -1;
+        }
+    }
+    return result;
+}
 
 class FileDetailsTest : public QObject {
     Q_OBJECT
@@ -47,6 +101,75 @@ private slots:
         QVERIFY(QFile::rename(path, temp.filePath("other")));
         QVERIFY(QFile::link(temp.filePath("other"), path));
         QVERIFY(!change(before, 0777).isEmpty());
+    }
+
+    void smbUndo_data()
+    {
+        QTest::addColumn<QString>("operation");
+        QTest::addColumn<int>("response");
+        for (const char *op : {"copy", "move", "rename", "trash"}) {
+            QTest::addRow("%s-close", op) << QString(op) << int(Cache::Current);
+            QTest::addRow("%s-peer-edit", op) << QString(op) << int(Cache::PeerEdit);
+            QTest::addRow("%s-no-reply", op) << QString(op) << int(Cache::Offline);
+        }
+    }
+
+    void smbUndo()
+    {
+        QFETCH(QString, operation);
+        QFETCH(int, response);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto original = dir.filePath("original");
+        const auto output = dir.filePath("received");
+        qputenv("XDG_STATE_HOME", QFile::encodeName(dir.filePath("state")));
+        qputenv("XDG_DATA_HOME", QFile::encodeName(dir.filePath("data")));
+        QFile source(original);
+        QVERIFY(source.open(QIODevice::WriteOnly));
+        QCOMPARE(source.write("old"), 3);
+        source.close();
+        const auto reset = qScopeGuard([] { cache = Cache::Local; });
+        cache = Cache(response) == Cache::Current ? Cache::ClosePending : Cache::Current;
+        FileModel model;
+        FileDetails details;
+        FileRecovery recovery;
+        TransferQueue transfers;
+        details.setEnabled(true);
+        details.observe(&model, &recovery, &transfers);
+        transfers.setLauncher([] { return runTransferWorker() == 0; });
+        transfers.setEnabled(true);
+        recovery.setEnabled(true);
+        if (operation == "trash") {
+            recovery.trash({Transfers::describe(original)});
+            QTRY_VERIFY(!recovery.busy());
+            QCOMPARE(recovery.error(), "");
+            QVERIFY(recovery.canUndo());
+        } else if (operation == "rename") {
+            model.setEnabled(true);
+            model.navigate(dir.path());
+            QTRY_VERIFY(!model.busy());
+            const auto rows = model.rowsNamed({"original"});
+            QCOMPARE(rows.size(), 1);
+            QVERIFY(model.beginEdit(rows.first().toInt()));
+            model.renameItem("original", "received");
+            QTRY_VERIFY(!model.busy());
+            QVERIFY(details.canUndo());
+        } else {
+            QVERIFY(transfers.enqueue(operation, {Transfers::describe(original)},
+                                      Transfers::describe(dir.path()), {"received"}));
+            QTRY_VERIFY(!transfers.busy());
+            QVERIFY(details.canUndo());
+        }
+        cache = Cache(response);
+        if (operation == "trash")
+            recovery.undo();
+        else
+            details.undo(&recovery, &transfers);
+        QTRY_VERIFY(!recovery.busy() && !transfers.busy());
+        const bool unchanged = cache == Cache::Current;
+        QCOMPARE(details.error().isEmpty() && recovery.error().isEmpty(), unchanged);
+        QCOMPARE(QFile::exists(original), unchanged || operation == "copy");
+        QCOMPARE(QFile::exists(operation == "trash" ? dir.filePath("data/Trash/files/original") : output), !unchanged);
     }
 
     void changedUndo()

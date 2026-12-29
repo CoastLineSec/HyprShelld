@@ -105,13 +105,18 @@ bool equalTime(const timespec &a, const timespec &b)
 
 enum class Check { Exact, Renamed, CifsStage };
 
+bool kernelSmb(const struct statfs &fs)
+{
+    return fs.f_type == CIFS_SUPER_MAGIC || fs.f_type == SMB2_SUPER_MAGIC;
+}
+
 // The kernel SMB client may report the close time before the server's
 // timestamps become visible. Only Files' own staged copies and probes
 // can use this exception. Never relax the source or conflict revision.
 Check stagingCheck(int fd)
 {
     struct statfs fs{};
-    if (!::fstatfs(fd, &fs) && (fs.f_type == CIFS_SUPER_MAGIC || fs.f_type == SMB2_SUPER_MAGIC))
+    if (!::fstatfs(fd, &fs) && kernelSmb(fs))
         return Check::CifsStage;
     return Check::Exact;
 }
@@ -988,6 +993,31 @@ QVariantMap describe(const QString &path)
 {
     Stat info{};
     if (!validPath(path) || SecretPaths::protectedPath(path) || ::lstat(QFile::encodeName(path).constData(), &info) != 0 || !supported(info))
+        return {};
+    return description(path, info);
+}
+
+// On kernel SMB the cached local close time may differ from the server's
+// timestamp. Compare server revisions on both sides of Undo so a same-size
+// edit by a second client cannot hide behind a cached receipt.
+bool statForUndo(int parent, const QByteArray &name, Stat &info)
+{
+    struct statfs fs{};
+    if (::fstatfs(parent, &fs))
+        return false;
+    if (kernelSmb(fs))
+        return refreshStat(parent, name, info);
+    return ::fstatat(parent, name.constData(), &info, AT_SYMLINK_NOFOLLOW) == 0;
+}
+
+QVariantMap describeForUndo(const QString &path)
+{
+    if (!validPath(path) || SecretPaths::protectedPath(path))
+        return {};
+    const QFileInfo file(path);
+    const Descriptor parent(::open(QFile::encodeName(file.absolutePath()), O_PATH | O_DIRECTORY | O_CLOEXEC));
+    Stat info{};
+    if (parent.fd < 0 || !statForUndo(parent.fd, QFile::encodeName(file.fileName()), info) || !supported(info))
         return {};
     return description(path, info);
 }

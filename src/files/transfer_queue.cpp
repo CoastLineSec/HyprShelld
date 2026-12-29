@@ -250,7 +250,7 @@ void advance(Job &job, const QVariantMap &result)
         auto outputs = job.value("outputs").toList();
         const auto path = job.value("output").toString();
         const auto source = job.value("source").toString();
-        const auto output = Transfers::describe(path);
+        const auto output = Transfers::describeForUndo(path);
         auto names = job.value("originalNames").toStringList();
         if (job.contains("originalFolder"))
             names.append(QFileInfo(source).fileName());

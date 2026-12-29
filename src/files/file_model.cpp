@@ -1047,7 +1047,7 @@ void FileModel::submitNameChange(const QString &oldName, const QString &newName)
         if (message.isEmpty()) {
             const auto old = d->edit->source.name;
             d->edit.reset();
-            const auto output = Transfers::describe(QDir(path()).filePath(newName));
+            const auto output = Transfers::describeForUndo(QDir(path()).filePath(newName));
             d->history[d->current].selected = newName;
             d->history[d->current].identity = output.value("identity").toString();
             if (old != newName)
