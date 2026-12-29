@@ -1563,8 +1563,12 @@ ConfigLoadResult ConfigStore::load(const LegacyTimeSecondsReader &legacyTimeSeco
   for (const auto *source : damaged) {
     const auto revision = source->revision();
     if (!revision) continue;
-    if (*revision == std::numeric_limits<quint64>::max())
-      return {.error = QStringLiteral("Cannot advance exhausted configuration revision")};
+    if (*revision == std::numeric_limits<quint64>::max()) {
+      // Both snapshots were unusable and their bytes are already preserved.
+      // Start a new baseline without overflowing or adopting the other revision.
+      defaults.revision = 0;
+      break;
+    }
     defaults.revision = std::max(defaults.revision, *revision + 1);
   }
   defaults.timeHourCycle = TimePreferences::systemHourCycle();

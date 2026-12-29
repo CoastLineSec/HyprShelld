@@ -3917,16 +3917,68 @@ private slots:
     QCOMPARE(backups(paths.recoveryFile).size(), 1);
   }
 
-  void exhaustedDamagedRevisionNeverWraps() {
+  void backupFailureProtectsWritableSymlinkTarget() {
+    if (geteuid() == 0) QSKIP("A privileged writer bypasses directory permissions");
     QTemporaryDir directory;
     const auto paths = pathsFor(directory.path());
-    const QByteArray bytes(R"({"formatVersion":1,"revision":"18446744073709551615","barHeight":1})");
-    QVERIFY(writeFile(paths.activeFile, bytes));
+    const auto target = directory.filePath("writable/settings.json");
+    QVERIFY(writeFile(target, "only copy"));
+    const auto folder = QFileInfo(paths.activeFile).absolutePath();
+    QVERIFY(QDir().mkpath(folder));
+    QVERIFY(QFile::link(target, paths.activeFile));
+    QVERIFY(QFile::setPermissions(folder, QFile::ReadOwner | QFile::ExeOwner));
     const auto result = ConfigStore(paths).load();
+    QVERIFY(QFile::setPermissions(folder, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+    QCOMPARE(readFile(target), "only copy");
     QVERIFY(!result.success);
-    QVERIFY(!result.error.isEmpty());
-    QCOMPARE(readFile(paths.activeFile), bytes);
     QVERIFY(!QFileInfo::exists(paths.recoveryFile));
+    QVERIFY(ConfigStore(paths).load().success);
+    QVERIFY(readFile(target) != "only copy");
+  }
+
+  void pruningLeavesUnrelatedAndEditedFilesAlone() {
+    QTemporaryDir directory;
+    const auto paths = pathsFor(directory.path());
+    const auto folder = QFileInfo(paths.activeFile).absoluteDir();
+    const auto other = folder.filePath("settings.damaged-other.json");
+    QVERIFY(writeFile(other, "unrelated"));
+    QVERIFY(writeFile(paths.activeFile, "original"));
+    QVERIFY(ConfigStore(paths).load().success);
+    auto candidates = backups(paths.activeFile);
+    candidates.removeAll(other);
+    QCOMPARE(candidates.size(), 1);
+    const auto edited = candidates.first();
+    QVERIFY(writeFile(edited, "manually changed"));
+    for (int index = 0; index < 8; ++index) {
+      QVERIFY(writeFile(paths.activeFile, "damage " + QByteArray::number(index)));
+      QVERIFY(ConfigStore(paths).load().success);
+    }
+    QCOMPARE(readFile(other), "unrelated");
+    QCOMPARE(readFile(edited), "manually changed");
+    QCOMPARE(backups(paths.activeFile).size(), 7);
+  }
+
+  void exhaustedDamagedRevisionNeverWraps() {
+    for (const bool active : {true, false}) {
+      QTemporaryDir directory;
+      const auto paths = pathsFor(directory.path());
+      const QByteArray bytes(R"({"formatVersion":1,"revision":"18446744073709551615","barHeight":1})");
+      const auto path = active ? paths.activeFile : paths.recoveryFile;
+      QVERIFY(writeFile(path, bytes));
+      QVERIFY(writeFile(active ? paths.recoveryFile : paths.activeFile,
+                        R"({"formatVersion":1,"revision":"89","barHeight":1})"));
+      const auto result = ConfigStore(paths).load();
+      QVERIFY2(result.success, qPrintable(result.error));
+      QCOMPARE(result.recoveryState, ConfigRecoveryState::Defaulted);
+      QCOMPARE(result.state.revision, 0);
+      const auto saved = backups(path);
+      QCOMPARE(saved.size(), 1);
+      QCOMPARE(readFile(saved.first()), bytes);
+      const auto next = ConfigStore(paths).load();
+      QVERIFY(next.success);
+      QCOMPARE(next.recoveryState, ConfigRecoveryState::Normal);
+      QCOMPARE(next.state.revision, 0);
+    }
   }
 
   void replacesDamagedCoreStateWithDefaults() {
