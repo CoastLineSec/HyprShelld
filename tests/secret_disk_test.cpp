@@ -1,3 +1,4 @@
+#include "document_scope_fixture.h"
 #include "files/secret_disk.h"
 #include "files/secret_folder.h"
 #include "files/secret_volume.h"
@@ -374,7 +375,9 @@ private slots:
         disks.key = SecretVolume::recoveryKey().toLatin1();
         const auto password = QString::fromLatin1(disks.key);
         FilePreferences prefs;
-        SecretFolder vault(&prefs);
+        const auto runner = directory.filePath("scope");
+        QVERIFY(writeScopeRunner(runner));
+        SecretFolder vault(&prefs, nullptr, {runner});
         vault.setDesktopVisible(true);
         QVERIFY(!prefs.values()["secretEnabled"].toBool());
         QVERIFY(!prefs.values()["secretSidebar"].toBool());
@@ -402,6 +405,18 @@ private slots:
         QTRY_VERIFY(!vault.busy());
         QCOMPARE(vault.items().size(), 1);
         QVERIFY(outside.exists());
+        vault.openFile("outside.txt");
+        QTRY_VERIFY(!vault.busy());
+        QVERIFY2(vault.error().isEmpty(), qPrintable(vault.error()));
+        QFile opened(runner + ".opened");
+        QVERIFY(opened.open(QIODevice::ReadOnly));
+        QCOMPARE(opened.readAll(), (disks.mount + "/outside.txt").toUtf8());
+        QFile deny(runner + ".deny");
+        QVERIFY(deny.open(QIODevice::WriteOnly));
+        vault.openFile("outside.txt");
+        QTRY_VERIFY(!vault.busy());
+        QVERIFY(!vault.error().isEmpty());
+        QVERIFY(!vault.error().contains("outside.txt"));
         QVERIFY(!disks.changes.contains("Resize"));
         disks.used = disks.fsBytes - 1024;
         QFile large(directory.filePath("large.txt"));
@@ -424,11 +439,16 @@ private slots:
         QVERIFY(disks.fsBytes + headerBytes > 512 * MiB);
         const auto grown = disks.fsBytes + headerBytes;
         disks.busy = true;
+        QVERIFY(deny.remove());
+        QVERIFY(opened.remove());
+        vault.openFile("outside.txt");
+        QVERIFY(vault.busy());
         vault.setDesktopVisible(false);
         QCOMPARE(vault.state(), "pending");
         QVERIFY(vault.items().isEmpty());
         QTRY_VERIFY(!vault.busy());
         QVERIFY(disks.mounted);
+        QVERIFY(!opened.exists());
         const auto moved = disks.image + ".moved";
         QVERIFY(QFile::rename(disks.image, moved));
         vault.lock();

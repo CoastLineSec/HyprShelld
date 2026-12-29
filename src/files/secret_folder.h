@@ -1,5 +1,7 @@
 #pragma once
 
+#include "document_scope.h"
+
 #include <QElapsedTimer>
 #include <QFutureWatcher>
 #include <QTimer>
@@ -20,7 +22,7 @@ class SecretFolder final : public QObject {
     Q_PROPERTY(QString error READ error NOTIFY changed)
     Q_PROPERTY(QVariantList items READ items NOTIFY changed)
 public:
-    explicit SecretFolder(FilePreferences *preferences, QObject *parent = nullptr);
+    explicit SecretFolder(FilePreferences *preferences, QObject *parent = nullptr, DocumentScope scope = {});
     ~SecretFolder() override;
     static bool shutdown();
     QString state() const { return locking_ ? QStringLiteral("pending") : view_.state; }
@@ -79,6 +81,7 @@ private:
     void fail(const QString &message);
     bool eventFilter(QObject *, QEvent *) override;
     FilePreferences *preferences_;
+    DocumentScope scope_;
     QFutureWatcher<View> job_;
     QTimer timer_;
     QElapsedTimer activity_;

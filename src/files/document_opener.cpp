@@ -38,7 +38,8 @@ QList<quint64> documentIdentity(const QByteArray &path)
 }
 
 Result handleDocument(const QString &path, bool choosing, const QString &selected,
-                      const QList<quint64> &expected, const std::atomic_bool &cancelled)
+                      const QList<quint64> &expected, const std::atomic_bool &cancelled,
+                      const DocumentScope &scope)
 {
     using Opener = DocumentOpener;
     const auto bytes = QFile::encodeName(path);
@@ -103,14 +104,16 @@ Result handleDocument(const QString &path, bool choosing, const QString &selecte
                                    : Opener::tr("That application is no longer available. Try Open With again.")};
     if (documentIdentity(bytes) != identity)
         return {Opener::tr("The file changed. Select it again.")};
-    GList files{file, nullptr, nullptr};
-    if (!cancelled && !g_app_info_launch(handler, &files, nullptr, nullptr))
+    const char *desktop = G_IS_DESKTOP_APP_INFO(handler)
+        ? g_desktop_app_info_get_filename(G_DESKTOP_APP_INFO(handler)) : nullptr;
+    if (!cancelled && (!desktop || *desktop != '/' || !scope.launch(path, QFile::decodeName(desktop))))
         return {Opener::tr("Could not open this file. Try another application.")};
     return {};
 }
 } // namespace
 
-DocumentOpener::DocumentOpener(QObject *parent) : QObject(parent) {}
+DocumentOpener::DocumentOpener(QObject *parent, DocumentScope scope)
+    : QObject(parent), scope_(std::move(scope)) {}
 
 DocumentOpener::~DocumentOpener()
 {
@@ -132,7 +135,7 @@ QObject *DocumentOpener::createPane(QObject *owner)
 {
     // Each pane owns its file choice. Only activity and successful opens
     // are shared with the application lifecycle and recent documents.
-    auto *pane = new DocumentOpener(owner);
+    auto *pane = new DocumentOpener(owner, scope_);
     pane->setEnabled(enabled_);
     connect(this, &DocumentOpener::enabledChanged, pane, &DocumentOpener::setEnabled);
     connect(pane, &DocumentOpener::opened, this, &DocumentOpener::opened);
@@ -199,8 +202,8 @@ void DocumentOpener::start(Action action, QString path, QString id)
         else if (result.error.isEmpty())
             emit choicesReady();
     });
-    watcher->setFuture(QtConcurrent::run([path, choosing, id, expected, cancelled = cancelled_] {
-        return handleDocument(path, choosing, id, expected, *cancelled);
+    watcher->setFuture(QtConcurrent::run([path, choosing, id, expected, cancelled = cancelled_, scope = scope_] {
+        return handleDocument(path, choosing, id, expected, *cancelled, scope);
     }));
 }
 

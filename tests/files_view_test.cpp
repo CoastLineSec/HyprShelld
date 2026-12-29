@@ -1,3 +1,4 @@
+#include "document_scope_fixture.h"
 #include "files/document_opener.h"
 #include "files/file_model.h"
 #include "files/file_preferences.h"
@@ -62,7 +63,8 @@ class FilesViewTest : public QObject {
     FileLibrary library;
     FileDetails details;
     FileRecovery recovery;
-    DocumentOpener opener;
+    const QString runner = qEnvironmentVariable("XDG_DATA_HOME") + "/scope";
+    DocumentOpener opener{nullptr, {runner}};
     QQmlApplicationEngine engine;
     QQuickWindow *window = nullptr;
     const QDir home = QDir::home();
@@ -135,6 +137,7 @@ private slots:
             QVERIFY(write(project + name, QByteArray(1200 + qstrlen(name) * 2721, 'a')));
         const QDir data(qEnvironmentVariable("XDG_DATA_HOME"));
         QVERIFY(data.mkpath("applications"));
+        QVERIFY(writeScopeRunner(runner));
         QVERIFY(QDir().mkpath(qEnvironmentVariable("XDG_CONFIG_HOME")));
         const auto mimeRoot = qEnvironmentVariable("XDG_DATA_DIRS");
         QVERIFY(QDir().mkpath(mimeRoot));

@@ -8,7 +8,6 @@
 
 #include <QCoreApplication>
 #include <QDBusConnection>
-#include <QDesktopServices>
 #include <QEvent>
 #include <QSaveFile>
 #include <QScopeGuard>
@@ -69,8 +68,8 @@ void wipe(QByteArray &data)
 }
 }
 
-SecretFolder::SecretFolder(FilePreferences *preferences, QObject *parent)
-    : QObject(parent), preferences_(preferences)
+SecretFolder::SecretFolder(FilePreferences *preferences, QObject *parent, DocumentScope scope)
+    : QObject(parent), preferences_(preferences), scope_(std::move(scope))
 {
     activity_.start();
     timer_.setInterval(3000);
@@ -245,7 +244,7 @@ void SecretFolder::start(Request request)
     view_.error.clear();
     emit changed();
     const auto name = request.name;
-    connect(&job_, &QFutureWatcher<View>::finished, this, [this, op, name] {
+    const auto finish = [this, op] {
         view_ = job_.result();
         busy_ = false;
         if (op == "lock")
@@ -261,12 +260,24 @@ void SecretFolder::start(Request request)
         } else {
             timer_.stop();
         }
-        if (op == "open" && state() == "open" && view_.error.isEmpty()
-            && !QDesktopServices::openUrl(QUrl::fromLocalFile(QDir(view_.mount).filePath(name))))
-            view_.error = tr("No application could open this document.");
         emit changed();
         if (view_.error.isEmpty())
             emit completed(op);
+    };
+    connect(&job_, &QFutureWatcher<View>::finished, this, [this, op, name, finish] {
+        // A lock requested while validating the file takes priority. Keep
+        // the mount busy until the asynchronous viewer handoff completes.
+        auto view = job_.result();
+        if (op != "open" || locking_ || view.state != "open" || !view.error.isEmpty()) {
+            finish();
+            return;
+        }
+        connect(&job_, &QFutureWatcher<View>::finished, this, finish, Qt::SingleShotConnection);
+        job_.setFuture(QtConcurrent::run([view, name, scope = scope_]() mutable {
+            if (!scope.launch(QDir(view.mount).filePath(name)))
+                view.error = tr("No application could open this document.");
+            return view;
+        }));
     }, Qt::SingleShotConnection);
     job_.setFuture(QtConcurrent::run(&SecretFolder::run, view_, std::move(request)));
 }

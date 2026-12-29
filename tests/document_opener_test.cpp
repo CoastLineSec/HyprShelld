@@ -1,3 +1,4 @@
+#include "document_scope_fixture.h"
 #include "files/document_opener.h"
 
 #include <QCoreApplication>
@@ -32,6 +33,7 @@ class DocumentOpenerTest : public QObject {
     Q_OBJECT
     const QString data = qEnvironmentVariable("XDG_DATA_HOME");
     const QString settings = qEnvironmentVariable("XDG_CONFIG_HOME") + "/mimeapps.list";
+    const QString runner = data + "/scope";
     const QString marker = data + "/opened";
     const QString path = data + "/Notes 'é' \"draft\" $HOME #1 %; &.txt";
 
@@ -46,8 +48,10 @@ private slots:
         QVERIFY(QDir().mkpath(dir));
         QVERIFY(QDir().mkpath(qEnvironmentVariable("XDG_CONFIG_HOME")));
         QVERIFY(writeFile(settings, defaults));
+        QVERIFY(writeScopeRunner(runner));
         const auto script = data + "/record.sh";
-        QVERIFY(writeFile(script, "printf '%s:%s:%s' \"$1\" \"$#\" \"$2\" > \"$XDG_DATA_HOME/opened\"\n"));
+        QVERIFY(writeFile(script, "printf '%s' \"$TEST_DOCUMENT_SCOPE\" > \"$XDG_DATA_HOME/scoped\"\n"
+                          "printf '%s:%s:%s' \"$1\" \"$#\" \"$2\" > \"$XDG_DATA_HOME/opened\"\n"));
         const auto app = "[Desktop Entry]\nType=Application\nMimeType=text/plain;\nExec=/bin/sh \""
             + script.toUtf8() + "\" ";
         QVERIFY(writeFile(dir + first, app + "reader %f\nName=Reader\n"));
@@ -61,12 +65,14 @@ private slots:
     void init()
     {
         QFile::remove(marker);
+        QFile::remove(data + "/scoped");
+        QFile::remove(runner + ".deny");
         QVERIFY(writeFile(path, "Document\n"));
     }
 
     void defaultApplicationReceivesOneLiteralPath()
     {
-        DocumentOpener opener;
+        DocumentOpener opener(nullptr, {runner});
         QSignalSpy launched(&opener, &DocumentOpener::launchFinished);
         opener.open(path);
         QVERIFY(!opener.busy());
@@ -79,11 +85,27 @@ private slots:
         QVERIFY2(launched.first().first().toBool(), qPrintable(opener.error()));
         QVERIFY(!opener.busy());
         QTRY_COMPARE(readFile(marker), "reader:2:" + path.toUtf8());
+        QCOMPARE(readFile(data + "/scoped"), "1");
+    }
+
+    void failedScopeDoesNotFallBackToFiles()
+    {
+        QVERIFY(writeFile(runner + ".deny", {}));
+        DocumentOpener opener(nullptr, {runner});
+        opener.setEnabled(true);
+        QSignalSpy opened(&opener, &DocumentOpener::opened);
+        QSignalSpy launched(&opener, &DocumentOpener::launchFinished);
+        opener.open(path);
+        QTRY_COMPARE(launched.count(), 1);
+        QVERIFY(!launched.first().first().toBool());
+        QVERIFY(!opener.error().isEmpty());
+        QCOMPARE(opened.count(), 0);
+        QVERIFY(!QFile::exists(marker));
     }
 
     void openWithDoesNotChangeTheDefault()
     {
-        DocumentOpener opener;
+        DocumentOpener opener(nullptr, {runner});
         opener.setEnabled(true);
         QSignalSpy ready(&opener, &DocumentOpener::choicesReady);
         QSignalSpy launched(&opener, &DocumentOpener::launchFinished);
@@ -109,12 +131,13 @@ private slots:
         QVERIFY2(launched.first().first().toBool(), qPrintable(opener.error()));
         QTRY_COMPARE(readFile(marker), "editor:2:" + path.toUtf8());
         QVERIFY(opener.applications().isEmpty());
+        QCOMPARE(readFile(data + "/scoped"), "1");
         QCOMPARE(readFile(settings), defaults);
     }
 
     void independentPaneChoosers()
     {
-        DocumentOpener opener;
+        DocumentOpener opener(nullptr, {runner});
         opener.setEnabled(true);
         QObject owner;
         auto *firstPane = qobject_cast<DocumentOpener *>(opener.createPane(&owner));
@@ -140,7 +163,7 @@ private slots:
 
     void cancelAndDisableDiscardPendingChoices()
     {
-        DocumentOpener opener;
+        DocumentOpener opener(nullptr, {runner});
         opener.setEnabled(true);
         QSignalSpy ready(&opener, &DocumentOpener::choicesReady);
         opener.choose(path);
@@ -161,7 +184,7 @@ private slots:
 
     void replacedTargetInvalidatesSelection()
     {
-        DocumentOpener opener;
+        DocumentOpener opener(nullptr, {runner});
         opener.setEnabled(true);
         opener.choose(path);
         QTRY_VERIFY(!opener.busy());
@@ -179,7 +202,7 @@ private slots:
         const auto script = data + "/script.sh";
         QVERIFY(writeFile(script, "#!/bin/sh\nprintf 'executed' > \"$XDG_DATA_HOME/opened\"\n"));
         QCOMPARE(chmod(QFile::encodeName(script).constData(), 0700), 0);
-        DocumentOpener opener;
+        DocumentOpener opener(nullptr, {runner});
         opener.setEnabled(true);
         opener.open(script);
         QTRY_VERIFY(!opener.busy());
@@ -189,7 +212,7 @@ private slots:
 
     void rejectNonDocumentsAndLaunchers()
     {
-        DocumentOpener opener;
+        DocumentOpener opener(nullptr, {runner});
         opener.setEnabled(true);
         const auto fifo = data + "/pipe";
         const auto launcher = data + "/run.desktop";

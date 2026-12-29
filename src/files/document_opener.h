@@ -1,5 +1,7 @@
 #pragma once
 
+#include "document_scope.h"
+
 #include <QObject>
 #include <QSet>
 #include <QVariantList>
@@ -14,7 +16,7 @@ class DocumentOpener final : public QObject {
     Q_PROPERTY(QString error READ error NOTIFY errorChanged FINAL)
     Q_PROPERTY(QVariantList applications READ applications NOTIFY applicationsChanged FINAL)
 public:
-    explicit DocumentOpener(QObject *parent = nullptr);
+    explicit DocumentOpener(QObject *parent = nullptr, DocumentScope scope = {});
     ~DocumentOpener() override;
     void setEnabled(bool enabled);
     static bool isDirectoryHandler();
@@ -43,6 +45,7 @@ private:
     void start(Action action, QString path, QString id = {});
     void resetChoice();
 
+    DocumentScope scope_;
     QSet<DocumentOpener *> pendingPanes_;
     bool enabled_ = false;
     std::shared_ptr<std::atomic_bool> cancelled_;

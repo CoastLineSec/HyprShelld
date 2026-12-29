@@ -37,7 +37,7 @@ qt_add_library(hyprshelld-files-core STATIC
     folder_requests.cpp folder_requests.h
     file_details.cpp file_details.h file_recovery.cpp file_recovery.h
     file_actions.cpp file_actions.h
-    file_model.cpp file_model.h document_opener.cpp document_opener.h)
+    file_model.cpp file_model.h document_opener.cpp document_opener.h document_scope.h)
 target_include_directories(hyprshelld-files-core PUBLIC "${PROJECT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(hyprshelld-files-core PRIVATE HYPRSHELLD_FILESD_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-filesd")
 target_link_libraries(hyprshelld-files-core PUBLIC hyprshelld-files-preferences hyprshelld-drive-access Qt6::Core hyprshelld-transfers PRIVATE hyprshelld-secret-volume hyprshelld-share-credentials libzip::zip Qt6::DBus Qt6::Quick Qt6::Gui Qt6::Concurrent PkgConfig::CalendarAppGio PkgConfig::Systemd)
