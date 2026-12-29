@@ -242,7 +242,6 @@ class ArchPackageContract(unittest.TestCase):
         self.assertIn("'enchant>=2'", runtime)
         self.assertIn("'hyprpolkitagent>=0.2.0'", runtime)
         self.assertIn("'hyprtoolkit>=0.8.0'", runtime)
-        self.assertIn("'hyprgraphics>=0.8.0'", runtime)
         self.assertIn("'otf-font-awesome:", optional)
         self.assertNotIn("'hyprpolkitagent:", recipe)
         # CMake converts an untyped relative -D value to a build-host absolute
@@ -263,6 +262,11 @@ class ArchPackageContract(unittest.TestCase):
         # The pkg-config module sdbus-c++ comes from Arch's sdbus-cpp package.
         for dependencies in (runtime, login):
             self.assertIn("'sdbus-cpp>=2.0.0'", dependencies)
+            self.assertIn("'hyprgraphics>=0.9.0'", dependencies)
+        self.assertIn("hyprgraphics>=0.9.0", (ROOT / "src/configd/CMakeLists.txt").read_text())
+        for component in ("hyprlock", "hyprlogin"):
+            patch = ROOT / f"packaging/native/{component}-controls-v1.patch"
+            self.assertIn("+  hyprgraphics>=0.9.0)", patch.read_text().splitlines())
         self.assertIn("'hyprwayland-scanner>=0.4.4'", build)
         self.assertIn("'nlohmann-json>=3.11'", build)
         self.assertIn("'gtest'", build)

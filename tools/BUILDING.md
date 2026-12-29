@@ -84,7 +84,7 @@ The build and checks require:
   does not open or qualify a permission prompt. Read the
   [permission safety guidance](../docs/permissions.md#before-enabling-enforcement)
   before enabling enforcement.
-- Build with `hyprgraphics` 0.8.0 or newer for Hyprtoolkit button contrast.
+- Build with `hyprgraphics` 0.9.0 or newer for Hyprtoolkit button contrast.
   Install `polkit`, `hyprpolkitagent` 0.2.0 or newer and `hyprtoolkit` 0.8.0 or
   newer for the [graphical agent](../docs/settings.md#check-graphical-authentication).
   The user service check uses `ps` from `procps-ng`. Run `hyprtoolkit-sync`

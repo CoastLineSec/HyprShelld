@@ -15,7 +15,7 @@ depends=(
   'taglib>=2.0' 'attr>=2.5' 'libxkbcommon' 'xkeyboard-config' 're2' 'glib2>=2.80' 'libnl'
   'hyprland=0.57.2' 'hyprland-guiutils>=0.2.2' 'hyprsunset=0.4.0' 'procps-ng'
   'hyprpaper>=0.8.4' 'hyprwire>=0.3.1' 'hyprpicker>=0.4.7' 'hyprlock>=0.9.6' 'fontconfig' 'pango'
-  'hypridle>=0.1.8' 'hyprshutdown>=0.1.2' 'hyprpolkitagent>=0.2.0' 'hyprtoolkit>=0.8.0' 'hyprgraphics>=0.8.0'
+  'hypridle>=0.1.8' 'hyprshutdown>=0.1.2' 'hyprpolkitagent>=0.2.0' 'hyprtoolkit>=0.8.0' 'hyprgraphics>=0.9.0'
   # makepkg resolves bare .so names against each package's ELF NEEDED entries.
   # Keep version minima as well as the exact ABIs exported by Arch providers.
   'libEGL.so' 'libGLESv2.so' 'libcairo.so' 'libcamel-1.2.so'
@@ -148,7 +148,7 @@ package_hyprshelld() {
 package_hyprshelld-login() {
   pkgdesc='HyprShelld Login — based on Hyprlogin, using greetd (optional)'
   depends=("hyprshelld=$pkgver-$pkgrel" 'greetd=0.10.3' 'pam' 'pango' 'cairo'
-    'libdrm' 'mesa' 'hyprlang>=0.6.0' 'hyprutils>=0.11.0' 'hyprgraphics>=0.1.6'
+    'libdrm' 'mesa' 'hyprlang>=0.6.0' 'hyprutils>=0.11.0' 'hyprgraphics>=0.9.0'
     'sdbus-cpp>=2.0.0' 'polkit' 'util-linux' 'coreutils'
     'glibc' 'qt6-base>=6.8'
     'libEGL.so' 'libGLESv2.so' 'libcairo.so' 'libgcc_s.so'

@@ -23,6 +23,13 @@
  find_package(PkgConfig REQUIRED)
  find_package(OpenGL REQUIRED COMPONENTS EGL GLES3)
  find_package(hyprwayland-scanner 0.4.4 REQUIRED)
+@@ -111,5 +112,5 @@
+   hyprutils>=0.11.0
+   sdbus-c++>=2.0.0
+-  hyprgraphics>=0.1.6)
++  hyprgraphics>=0.9.0)
+ find_library(PAM_FOUND NAMES pam libpam)
+ if(PAM_FOUND)
 @@ -132,11 +133,28 @@
  
  file(GLOB_RECURSE SRCFILES CONFIGURE_DEPENDS "src/*.cpp")

@@ -1,4 +1,4 @@
-pkg_check_modules(ConfigGraphics REQUIRED IMPORTED_TARGET hyprgraphics>=0.8.0)
+pkg_check_modules(ConfigGraphics REQUIRED IMPORTED_TARGET hyprgraphics>=0.9.0)
 pkg_check_modules(ConfigGio REQUIRED IMPORTED_TARGET gio-2.0>=2.80)
 
 qt_add_library(hyprshelld-time-zones STATIC time_zone_resolver.cpp time_zone_resolver.h)
