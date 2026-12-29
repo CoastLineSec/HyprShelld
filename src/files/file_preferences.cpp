@@ -10,6 +10,7 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QUrl>
+#include <utility>
 #include <unistd.h>
 
 namespace HyprShelld {
@@ -62,7 +63,8 @@ bool valid(const QVariantMap &input, bool folder)
 }
 }
 
-FilePreferences::FilePreferences(QObject *parent) : QObject(parent), values_(defaults)
+FilePreferences::FilePreferences(QObject *parent, DocumentScope scope)
+    : QObject(parent), scope_(std::move(scope)), values_(defaults)
 {
     const auto base = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
     if (QDir::isAbsolutePath(base))
@@ -243,8 +245,10 @@ void FilePreferences::openSecretFolder()
 
 void FilePreferences::openSettings()
 {
-    if (!QProcess::startDetached(QStringLiteral(HYPRSHELLD_SETTINGS_PATH),
-        {"--route", "settings.components.files", "--anchor", "files"}))
+    // Settings can own unapplied edits long after the last Files window closes.
+    const auto arguments = DocumentScope::arguments("HyprShelld Settings", QStringLiteral(HYPRSHELLD_SETTINGS_PATH),
+                                                    {"--route", "settings.components.files", "--anchor", "files"});
+    if (!QProcess::startDetached(scope_.runner, arguments))
         fail(tr("Could not open Settings. Check the HyprShelld installation."));
 }
 } // namespace HyprShelld

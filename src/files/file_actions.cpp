@@ -1,4 +1,5 @@
 #include "file_actions.h"
+#include "document_scope.h"
 #include "transfer_engine.h"
 
 #include <QClipboard>
@@ -269,10 +270,8 @@ void FileActions::openTerminal(const QString &location)
         const bool managed = QByteArrayView(unit) == "hyprshelld-files.service";
         std::free(unit);
         if (managed) {
-            arguments = QStringList{"--user", "--scope", "--quiet", "--collect", "--slice=app.slice",
-                                    "--description=Terminal", "--expand-environment=no", "--", program}
-                + arguments;
-            program = "/usr/bin/systemd-run";
+            arguments = DocumentScope::arguments("Terminal", program, arguments);
+            program = DocumentScope{}.runner;
         }
     }
     QProcess terminal;

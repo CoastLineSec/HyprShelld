@@ -1,4 +1,5 @@
 #include "file_preferences.h"
+#include "document_scope_fixture.h"
 #include "file_session.h"
 #include <QFile>
 #include <QTemporaryDir>
@@ -15,6 +16,22 @@ private slots:
         QVERIFY(temporary.isValid());
         qputenv("XDG_CONFIG_HOME", temporary.path().toUtf8());
         qputenv("XDG_STATE_HOME", temporary.filePath("state").toUtf8());
+    }
+
+    void launchIndependentSettings()
+    {
+        const auto runner = temporary.filePath("scope");
+        QVERIFY(writeScopeRunner(runner));
+        FilePreferences files(nullptr, {runner});
+        files.openSettings();
+        QVERIFY(files.error().isEmpty());
+        QFile marker(runner + ".settings");
+        QTRY_VERIFY(marker.size() > 0);
+        QVERIFY(marker.open(QIODevice::ReadOnly));
+        QCOMPARE(marker.readAll(), "--route settings.components.files --anchor files");
+        QVERIFY(QFile::remove(runner));
+        files.openSettings();
+        QVERIFY(!files.error().isEmpty());
     }
 
     void persistence()

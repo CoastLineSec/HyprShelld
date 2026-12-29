@@ -1,5 +1,7 @@
 #pragma once
 
+#include "document_scope.h"
+
 #include <QFileSystemWatcher>
 #include <QVariantMap>
 
@@ -12,7 +14,7 @@ class FilePreferences final : public QObject {
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
 
 public:
-    explicit FilePreferences(QObject *parent = nullptr);
+    explicit FilePreferences(QObject *parent = nullptr, DocumentScope scope = {});
     QVariantMap values() const { return values_; }
     int folderCount() const { return folders_.size(); }
     QString error() const { return error_; }
@@ -39,6 +41,7 @@ private:
     bool read(QVariantMap &values, QVariantMap &folders);
     void publish(const QVariantMap &values, const QVariantMap &folders);
     bool fail(const QString &message);
+    DocumentScope scope_;
     QFileSystemWatcher watcher_;
     QString directory_, error_;
     QVariantMap values_, folders_;

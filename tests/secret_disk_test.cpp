@@ -1,4 +1,3 @@
-#include "document_scope_fixture.h"
 #include "files/secret_disk.h"
 #include "files/secret_folder.h"
 #include "files/secret_volume.h"
@@ -9,6 +8,7 @@
 #include <QDBusMetaType>
 #include <QDBusUnixFileDescriptor>
 #include <QDBusVirtualObject>
+#include <QDesktopServices>
 #include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTest>
@@ -174,6 +174,8 @@ class SecretDiskTest final : public QObject {
     QDBusConnection bus = QDBusConnection::connectToBus(QDBusConnection::SessionBus, "mock-storage");
     QTemporaryDir directory;
     FakeStorage disks;
+    QList<QUrl> requested;
+    Q_INVOKABLE void openDocument(const QUrl &url) { requested.append(url); }
 
     Disk::Result unlock(bool initialize = false)
     {
@@ -375,9 +377,9 @@ private slots:
         disks.key = SecretVolume::recoveryKey().toLatin1();
         const auto password = QString::fromLatin1(disks.key);
         FilePreferences prefs;
-        const auto runner = directory.filePath("scope");
-        QVERIFY(writeScopeRunner(runner));
-        SecretFolder vault(&prefs, nullptr, {runner});
+        QDesktopServices::setUrlHandler("file", this, "openDocument");
+        const auto removeHandler = qScopeGuard([] { QDesktopServices::unsetUrlHandler("file"); });
+        SecretFolder vault(&prefs);
         vault.setDesktopVisible(true);
         QVERIFY(!prefs.values()["secretEnabled"].toBool());
         QVERIFY(!prefs.values()["secretSidebar"].toBool());
@@ -408,15 +410,13 @@ private slots:
         vault.openFile("outside.txt");
         QTRY_VERIFY(!vault.busy());
         QVERIFY2(vault.error().isEmpty(), qPrintable(vault.error()));
-        QFile opened(runner + ".opened");
-        QVERIFY(opened.open(QIODevice::ReadOnly));
-        QCOMPARE(opened.readAll(), (disks.mount + "/outside.txt").toUtf8());
-        QFile deny(runner + ".deny");
-        QVERIFY(deny.open(QIODevice::WriteOnly));
-        vault.openFile("outside.txt");
+        // Hand the private URL to the desktop directly. A detached scope can
+        // hold this mount open past Files' final lock attempt.
+        QCOMPARE(requested, QList<QUrl>{QUrl::fromLocalFile(disks.mount + "/outside.txt")});
+        vault.openFile("missing.txt");
         QTRY_VERIFY(!vault.busy());
         QVERIFY(!vault.error().isEmpty());
-        QVERIFY(!vault.error().contains("outside.txt"));
+        QCOMPARE(requested.size(), 1);
         QVERIFY(!disks.changes.contains("Resize"));
         disks.used = disks.fsBytes - 1024;
         QFile large(directory.filePath("large.txt"));
@@ -439,8 +439,7 @@ private slots:
         QVERIFY(disks.fsBytes + headerBytes > 512 * MiB);
         const auto grown = disks.fsBytes + headerBytes;
         disks.busy = true;
-        QVERIFY(deny.remove());
-        QVERIFY(opened.remove());
+        requested.clear();
         vault.openFile("outside.txt");
         QVERIFY(vault.busy());
         vault.setDesktopVisible(false);
@@ -448,7 +447,7 @@ private slots:
         QVERIFY(vault.items().isEmpty());
         QTRY_VERIFY(!vault.busy());
         QVERIFY(disks.mounted);
-        QVERIFY(!opened.exists());
+        QVERIFY(requested.isEmpty());
         const auto moved = disks.image + ".moved";
         QVERIFY(QFile::rename(disks.image, moved));
         vault.lock();

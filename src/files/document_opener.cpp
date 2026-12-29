@@ -4,6 +4,7 @@
 #include "document_opener.h"
 
 #include <QFile>
+#include <QFileInfo>
 #include <QFutureWatcher>
 #include <QSet>
 #include <QtConcurrentRun>
@@ -35,6 +36,47 @@ QList<quint64> documentIdentity(const QByteArray &path)
         return {};
     return {folder.st_dev, folder.st_ino, file.st_dev, file.st_ino,
             quint64(file.st_ctim.tv_sec), quint64(file.st_ctim.tv_nsec)};
+}
+
+bool launchViewer(GAppInfo *app, GFile *file, const QString &path, const DocumentScope &scope)
+{
+    if (!G_IS_DESKTOP_APP_INFO(app))
+        return false;
+    auto *info = G_DESKTOP_APP_INFO(app);
+    const char *desktop = g_desktop_app_info_get_filename(info);
+    if (!desktop || *desktop != '/')
+        return false;
+
+    // GIO uses Exec for malformed activation IDs. Keep those launches in a
+    // separate scope too, so they can never inherit the Files service.
+    const QFileInfo entry(QFile::decodeName(desktop));
+    if (!g_desktop_app_info_get_boolean(info, G_KEY_FILE_DESKTOP_KEY_DBUS_ACTIVATABLE)
+        || entry.suffix() != "desktop" || !g_application_id_is_valid(entry.completeBaseName().toUtf8().constData()))
+        return scope.launch(path, entry.filePath());
+
+    // A short-lived 'gio launch' can disconnect before dbus-daemon forwards
+    // Open to a cold application. Let GIO dispatch it once and wait for the
+    // activation reply on this worker, without pumping the GUI event loop.
+    g_autoptr(GMainContext) context = g_main_context_new();
+    g_autoptr(GMainContextPusher) push = g_main_context_pusher_new(context);
+    g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
+    if (!bus)
+        return false;
+    g_autofree char *uri = g_file_get_uri(file);
+    GList uris{uri, nullptr, nullptr};
+    struct Reply {
+        bool done = false;
+        bool success = false;
+    } reply;
+    g_app_info_launch_uris_async(app, &uris, nullptr, nullptr,
+        [](GObject *sender, GAsyncResult *result, gpointer data) {
+            auto &reply = *static_cast<Reply *>(data);
+            reply.success = g_app_info_launch_uris_finish(G_APP_INFO(sender), result, nullptr);
+            reply.done = true;
+        }, &reply);
+    while (!reply.done)
+        g_main_context_iteration(context, true);
+    return reply.success;
 }
 
 Result handleDocument(const QString &path, bool choosing, const QString &selected,
@@ -104,9 +146,9 @@ Result handleDocument(const QString &path, bool choosing, const QString &selecte
                                    : Opener::tr("That application is no longer available. Try Open With again.")};
     if (documentIdentity(bytes) != identity)
         return {Opener::tr("The file changed. Select it again.")};
-    const char *desktop = G_IS_DESKTOP_APP_INFO(handler)
-        ? g_desktop_app_info_get_filename(G_DESKTOP_APP_INFO(handler)) : nullptr;
-    if (!cancelled && (!desktop || *desktop != '/' || !scope.launch(path, QFile::decodeName(desktop))))
+    if (cancelled)
+        return {};
+    if (!launchViewer(handler, file, path, scope))
         return {Opener::tr("Could not open this file. Try another application.")};
     return {};
 }

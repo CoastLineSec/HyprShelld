@@ -4,6 +4,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QProcess>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -14,7 +15,9 @@ using HyprShelld::DocumentOpener;
 namespace {
 constexpr auto first = "org.example.Reader.desktop";
 constexpr auto second = "org.example.Editor.desktop";
-constexpr auto defaults = "[Default Applications]\ntext/plain=org.example.Reader.desktop;\n";
+constexpr auto defaults = "[Default Applications]\ntext/plain=org.example.Reader.desktop;\n"
+                          "image/png=org.example.Cold.desktop;\napplication/pdf=org.example.Missing.desktop;\n"
+                          "image/gif=viewer.desktop;\n";
 
 bool writeFile(const QString &path, const QByteArray &data)
 {
@@ -31,6 +34,7 @@ QByteArray readFile(const QString &path)
 
 class DocumentOpenerTest : public QObject {
     Q_OBJECT
+    QProcess bus;
     const QString data = qEnvironmentVariable("XDG_DATA_HOME");
     const QString settings = qEnvironmentVariable("XDG_CONFIG_HOME") + "/mimeapps.list";
     const QString runner = data + "/scope";
@@ -48,18 +52,98 @@ private slots:
         QVERIFY(QDir().mkpath(dir));
         QVERIFY(QDir().mkpath(qEnvironmentVariable("XDG_CONFIG_HOME")));
         QVERIFY(writeFile(settings, defaults));
+        const auto services = data + "/services";
+        QVERIFY(QDir().mkpath(services));
+        QVERIFY(writeFile(services + "/org.example.Cold.service",
+            "[D-BUS Service]\nName=org.example.Cold\nExec=/usr/bin/python3 "
+            + data.toUtf8() + "/viewer.py\n"));
+        QVERIFY(writeFile(data + "/viewer.py", R"PY(
+from gi.repository import Gio
+from pathlib import Path
+import os, time
+time.sleep(0.25)
+app = Gio.Application(application_id="org.example.Cold", flags=Gio.ApplicationFlags.HANDLES_OPEN)
+def opened(app, files, count, hint):
+    with Path(os.environ["XDG_DATA_HOME"], "received").open("a") as record:
+        record.write(files[0].get_path())
+app.connect("open", opened)
+app.run(["viewer", "--gapplication-service"])
+)PY"));
+        const auto config = data + "/bus.conf";
+        QVERIFY(writeFile(config,
+            "<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen>"
+            "<servicedir>" + services.toHtmlEscaped().toUtf8() + "</servicedir>"
+            "<policy context='default'><allow send_destination='*'/><allow receive_sender='*'/>"
+            "<allow own='*'/></policy></busconfig>"));
+        bus.start("dbus-daemon", {"--nofork", "--print-address=1", "--config-file=" + config});
+        QVERIFY(bus.waitForReadyRead(4000));
+        const auto address = bus.readLine().trimmed();
+        QVERIFY(address.startsWith("unix:"));
+        qputenv("DBUS_SESSION_BUS_ADDRESS", address);
+        for (const auto &id : {"Cold", "Missing"}) {
+            QVERIFY(writeFile(dir + "org.example." + id + ".desktop",
+                "[Desktop Entry]\nType=Application\nName=Viewer\nDBusActivatable=true\nExec=/bin/true %f\n"));
+        }
         QVERIFY(writeScopeRunner(runner));
         const auto script = data + "/record.sh";
         QVERIFY(writeFile(script, "printf '%s' \"$TEST_DOCUMENT_SCOPE\" > \"$XDG_DATA_HOME/scoped\"\n"
                           "printf '%s:%s:%s' \"$1\" \"$#\" \"$2\" > \"$XDG_DATA_HOME/opened\"\n"));
         const auto app = "[Desktop Entry]\nType=Application\nMimeType=text/plain;\nExec=/bin/sh \""
             + script.toUtf8() + "\" ";
+        QVERIFY(writeFile(dir + "viewer.desktop", app + "viewer %f\nName=Viewer\nDBusActivatable=true\n"));
         QVERIFY(writeFile(dir + first, app + "reader %f\nName=Reader\n"));
         QVERIFY(writeFile(dir + second, app + "editor %f\nName=Editor\n"));
         QVERIFY(writeFile(dir + "org.example.None.desktop", app + "none\nName=No file support\n"));
         QVERIFY(writeFile(dir + "org.example.Hidden.desktop", app + "hidden %f\nName=Hidden\nNoDisplay=true\n"));
         QVERIFY(writeFile(dir + "mimeinfo.cache", "[MIME Cache]\ntext/plain=org.example.Reader.desktop;"
                            "org.example.Editor.desktop;org.example.Hidden.desktop;org.example.None.desktop;\n"));
+    }
+
+    void cleanupTestCase()
+    {
+        bus.terminate();
+        QVERIFY(bus.waitForFinished(4000));
+    }
+
+    void coldBusActivationReceivesFirstDocument()
+    {
+        DocumentOpener opener(nullptr, {runner});
+        opener.setEnabled(true);
+        QSignalSpy launched(&opener, &DocumentOpener::launchFinished);
+        const auto image = data + "/sample #1.png";
+        QVERIFY(writeFile(image, "\x89PNG\r\n\x1a\n"));
+        opener.open(image);
+        QTRY_COMPARE(launched.count(), 1);
+        QVERIFY2(launched.first().first().toBool(), qPrintable(opener.error()));
+        QCOMPARE(readFile(data + "/received"), image.toUtf8());
+    }
+
+    void invalidActivationIdKeepsExecScoped()
+    {
+        DocumentOpener opener(nullptr, {runner});
+        opener.setEnabled(true);
+        const auto gif = data + "/sample.gif";
+        QVERIFY(writeFile(gif, "GIF89a"));
+        opener.open(gif);
+        QTRY_VERIFY(!opener.busy());
+        QVERIFY2(opener.error().isEmpty(), qPrintable(opener.error()));
+        QTRY_COMPARE(readFile(marker), "viewer:2:" + gif.toUtf8());
+        QCOMPARE(readFile(data + "/scoped"), "1");
+    }
+
+    void failedBusActivationDoesNotRecordAnOpen()
+    {
+        DocumentOpener opener(nullptr, {runner});
+        opener.setEnabled(true);
+        QSignalSpy opened(&opener, &DocumentOpener::opened);
+        QSignalSpy launched(&opener, &DocumentOpener::launchFinished);
+        const auto pdf = data + "/sample.pdf";
+        QVERIFY(writeFile(pdf, "%PDF-1.5"));
+        opener.open(pdf);
+        QTRY_COMPARE(launched.count(), 1);
+        QVERIFY(!launched.first().first().toBool());
+        QVERIFY(!opener.error().isEmpty());
+        QCOMPARE(opened.count(), 0);
     }
 
     void init()
