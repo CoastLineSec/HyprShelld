@@ -23,7 +23,7 @@ separate acceptance work.
 | --- | --- |
 | Email service | `org.hyprshelld.Email1`, interface version 1 |
 | Online Accounts | Registry version 11 and service-model version 6 |
-| Local storage | Catalog schema version 10 plus isolated profile schema version 28 |
+| Local storage | Catalog schema version 10 plus isolated profile schema version 29 |
 | Product processes | On-demand `hyprshelld-email` window and background `hyprshelld-emaild` engine |
 | Credential channel | Private, bounded AF_UNIX lease protocol version 2 with endpoint and transport binding. No public D-Bus method returns credentials. |
 
@@ -126,6 +126,15 @@ Message-ID and multipart boundary from the original queue timestamp and
 opaque queue identity. It records whether envelope addresses require SMTPUTF8.
 Canonical MIME omits blind recipients. Reply headers follow
 [RFC 5322 section 3.6.4](https://www.rfc-editor.org/rfc/rfc5322.html#section-3.6.4).
+
+Profile schema 29 records separate one-way mailbox fingerprints for folder
+inventory and sender verification. The first successful check after upgrading
+establishes that evidence for the current receipt. After a receipt change,
+the sync coordinator must verify the same mailbox before restoring folder
+choices and snoozes. Restoring a signature or default From address also
+requires a verified sending identity. The fingerprint never authorizes mail
+access. See the [upgrade tests](../../tests/emaild_storage_test.cpp) and
+[mailbox identity tests](../../tests/emaild_sync_coordinator_test.cpp).
 
 Profile schema 24 adds local snooze deadlines for received Inbox messages.
 Stored references follow the original mailbox membership and active binding.
