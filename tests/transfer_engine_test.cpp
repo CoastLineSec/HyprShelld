@@ -130,7 +130,7 @@ extern "C" int linkat(int src, const char *from, int dst, const char *to, int fl
 {
     if (faults.link)
         return refused(faults.link);
-    if (faults.cacheLink) {
+    if (faults.cacheLink || faults.hideCount) {
         if (::syscall(SYS_newfstatat, src, from, &faults.beforeLink, AT_SYMLINK_NOFOLLOW))
             ::abort();
         faults.cachedName = from;
@@ -169,7 +169,7 @@ extern "C" int fstatat(int dir, const char *name, struct stat *info, int flags) 
     if (!result && faults.cacheLink && faults.cachedName == name
         && faults.beforeLink.st_ino == info->st_ino)
         *info = faults.beforeLink;
-    if (!result && faults.hideCount && S_ISREG(info->st_mode))
+    if (!result && faults.hideCount && faults.beforeLink.st_ino == info->st_ino)
         info->st_nlink = 1;
     if (!result && !strcmp(name, "item")) {
         if (std::exchange(faults.changedId, false))
@@ -206,7 +206,10 @@ extern "C" int statx(int dir, const char *name, int flags, unsigned mask, struct
         }
         return 0;
     }
-    return ::syscall(SYS_statx, dir, name, flags, mask, info);
+    const int result = ::syscall(SYS_statx, dir, name, flags, mask, info);
+    if (!result && faults.hideCount && faults.beforeLink.st_ino == info->stx_ino)
+        info->stx_nlink = 1;
+    return result;
 }
 
 extern "C" int renameat2(int src, const char *from, int dst, const char *to, unsigned flags) noexcept
@@ -1441,6 +1444,54 @@ private slots:
         QCOMPARE(readFile(source), incoming);
         QCOMPARE(readFile(target), "old");
         QCOMPARE(contents(small.path()), QStringList{"target"});
+    }
+
+    void hardlinksWithCachedAttributes_data()
+    {
+        QTest::addColumn<bool>("hidden");
+        QTest::addColumn<bool>("cached");
+        QTest::addColumn<bool>("move");
+        QTest::newRow("cached") << false << true << false;
+        QTest::newRow("hidden") << true << false << false;
+        QTest::newRow("both") << true << true << false;
+        QTest::newRow("move") << true << true << true;
+    }
+
+    void hardlinksWithCachedAttributes()
+    {
+        QFETCH(bool, hidden);
+        QFETCH(bool, cached);
+        QFETCH(bool, move);
+        QTemporaryDir dir;
+        const auto tree = dir.filePath("tree"), target = dir.filePath("out");
+        QVERIFY(QDir().mkpath(tree));
+        QVERIFY(QDir().mkpath(target));
+        const QByteArray data(400000, 'n');
+        QVERIFY(writeFile(tree + "/one", data));
+        for (const auto *name : {"/two", "/three"})
+            QVERIFY(!::link(QFile::encodeName(tree + "/one"), QFile::encodeName(tree + name)));
+        faults.hideCount = hidden;
+        faults.cacheLink = cached;
+        faults.crossDevice = move;
+        qint64 bytes = 0;
+        const auto result = perform(request(move ? "move" : "copy", tree, target),
+                                    [&](qint64 n, qint64 total) {
+            if (n < bytes || total < n)
+                return false;
+            bytes = n;
+            return true;
+        });
+        faults = {};
+        QCOMPARE(result.value("status"), hidden ? "retained" : "done");
+        QCOMPARE(result.value("message").toString().contains("independent"), hidden);
+        QCOMPARE(bytes, 3 * data.size());
+        QCOMPARE(contents(target), QStringList{"tree"});
+        for (const auto *name : {"/one", "/two", "/three"}) {
+            QCOMPARE(readFile(tree + name), data);
+            QCOMPARE(readFile(target + "/tree" + name), data);
+        }
+        QVERIFY(writeFile(target + "/tree/one", "updated"));
+        QCOMPARE(readFile(target + "/tree/two"), hidden ? data : QByteArray("updated"));
     }
 
     void folderHardlinks()

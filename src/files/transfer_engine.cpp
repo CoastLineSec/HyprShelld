@@ -216,9 +216,19 @@ struct Item {
     const Stat &stagedRevision() const { return linked ? linked->staged : staged; }
 };
 
+// A link changes ctime for the whole group, but cached attributes on
+// previously staged names can still describe the previous link count.
+bool stagedLinkMatches(int dir, const QByteArray &name, const Stat &expected, Check check)
+{
+    Stat current{};
+    return refreshStat(dir, name, current) && unchanged(expected, current, check);
+}
+
 bool sameTree(int dir, const QByteArray &name, const Item &item, bool copy, Check check = Check::Exact)
 {
     const auto &expected = copy ? item.stagedRevision() : item.original;
+    if (copy && item.parent && S_ISREG(expected.st_mode) && item.original.st_nlink > 1)
+        return stagedLinkMatches(dir, name, expected, check);
     if (!matches(dir, name, expected, check))
         return false;
     if (!S_ISDIR(expected.st_mode))
@@ -492,7 +502,7 @@ struct Copy {
             return file(parent, target, name, item);
         }
         const Descriptor from(reopen(*first->parent));
-        if (from.fd < 0 || !matches(from.fd, first->name, first->staged, stagedCheck))
+        if (from.fd < 0 || !stagedLinkMatches(from.fd, first->name, first->staged, stagedCheck))
             return ESTALE;
         if (::linkat(from.fd, first->name.constData(), target, name.constData(), 0) != 0) {
             const int error = errno;
@@ -505,9 +515,24 @@ struct Copy {
             return errno;
         // linkat changes ctime on every name. Keep one verified revision for
         // the whole group so later edits still invalidate publication.
-        if (item.staged.st_nlink != first->staged.st_nlink + 1
-            || !unchanged(first->staged, item.staged, afterRename(stagedCheck)))
+        if (!sameMetadata(first->staged, item.staged, afterRename(stagedCheck)))
             return ESTALE;
+        if (item.staged.st_nlink != first->staged.st_nlink + 1 || !same(first->staged, item.staged)) {
+            // Some mounts hide link counts or give each name its own inode.
+            // Discard only our unconfirmed link in the private staging tree.
+            Stat remaining{};
+            if (!stagedLinkMatches(from.fd, first->name, first->staged, afterRename(stagedCheck))
+                || !stagedLinkMatches(target, name, item.staged, stagedCheck))
+                return ESTALE;
+            if (::unlinkat(target, name.constData(), 0))
+                return errno;
+            if (!refreshStat(from.fd, first->name, remaining)
+                || !unchanged(first->staged, remaining, afterRename(stagedCheck)))
+                return ESTALE;
+            first->staged = remaining;
+            splitLinks = true;
+            return file(parent, target, name, item);
+        }
         first->staged = item.staged;
         item.linked = first;
         done += item.original.st_size;
