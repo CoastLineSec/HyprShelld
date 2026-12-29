@@ -1393,7 +1393,11 @@ PRAGMA user_version=25;
                                        "TEXT NOT NULL DEFAULT '' "
                                        "CHECK(length(CAST(formatting AS BLOB))<=8192)")) &&
                     protectCachedNotes(database) &&
-                    execute(database, "PRAGMA user_version=28") &&
+                    execute(database, "CREATE TABLE IF NOT EXISTS mailbox_proofs ("
+                                      "kind TEXT PRIMARY KEY CHECK(kind IN ('inventory','sender')),"
+                                      "binding_receipt TEXT NOT NULL,binding_generation INTEGER NOT NULL,"
+                                      "fingerprint TEXT NOT NULL CHECK(length(fingerprint)=64))") &&
+                    execute(database, "PRAGMA user_version=29") &&
                     execute(database, conversationIndexes) && commit(database);
   if (!okay)
     rollback(database);
@@ -1529,6 +1533,103 @@ bool protectCachedNotes(sqlite3 *database) {
     return false;
   return sqlite3_bind_int64(statement, index,
                             static_cast<sqlite3_int64>(value)) == SQLITE_OK;
+}
+
+// Only rebind local choices. A fresh receipt must start a fresh sync, even
+// when its first check finds the same mailbox with a much newer head page.
+[[nodiscard]] bool carryMailboxChoices(sqlite3 *db, quint64 previous, quint64 generation) {
+  Statement folders;
+  if (!folders.prepare(db,
+        "UPDATE folders SET binding_generation=?,sync_cursor='',oldest_uid=0,"
+        "arrival_mark=-1,uid_next=0,highest_mod_sequence=0 WHERE binding_generation=?") ||
+      !bindUnsigned(folders.get(), 1, generation) ||
+      !bindUnsigned(folders.get(), 2, previous) ||
+      sqlite3_step(folders.get()) != SQLITE_DONE)
+    return false;
+
+  // Changing the generation intentionally discards cached text and fires
+  // discard_changed_snooze. Restore only the captured deadlines, not the
+  // other message rows. Normal inventory and UID validity checks follow.
+  Statement keep;
+  Statement messages;
+  Statement restore;
+  return keep.prepare(db,
+           "CREATE TEMP TABLE kept_snoozes AS SELECT s.message_id,s.native_id,s.until_utc_ms "
+           "FROM message_snoozes s JOIN messages m USING(message_id) "
+           "WHERE s.binding_generation=?1 AND m.binding_generation=?1") &&
+      bindUnsigned(keep.get(), 1, previous) && sqlite3_step(keep.get()) == SQLITE_DONE &&
+      messages.prepare(db,
+          "UPDATE messages SET binding_generation=? WHERE message_id IN "
+          "(SELECT message_id FROM kept_snoozes)") &&
+      bindUnsigned(messages.get(), 1, generation) && sqlite3_step(messages.get()) == SQLITE_DONE &&
+      restore.prepare(db,
+          "INSERT INTO message_snoozes(message_id,binding_generation,native_id,until_utc_ms) "
+          "SELECT message_id,?,native_id,until_utc_ms FROM kept_snoozes") &&
+      bindUnsigned(restore.get(), 1, generation) && sqlite3_step(restore.get()) == SQLITE_DONE;
+}
+
+[[nodiscard]] bool reconcileSenderChoices(sqlite3 *db, const ProfileScope &scope,
+                                          const QString &oldReceipt, quint64 oldGeneration) {
+  // Keep the choice private until a fresh sender lookup verifies the same
+  // identity. Neither a folder list nor a fingerprint grants sending rights.
+  if (oldGeneration) {
+    for (const auto *sql : {
+        "UPDATE sender_settings SET binding_receipt=?,binding_generation=?,available=0 "
+        "WHERE binding_receipt=? AND binding_generation=?",
+        "UPDATE identity_signatures SET binding_receipt=?,binding_generation=? "
+        "WHERE binding_receipt=? AND binding_generation=?"}) {
+      Statement update;
+      if (!update.prepare(db, sql) || !bindText(update.get(), 1, scope.bindingReceipt) ||
+          !bindUnsigned(update.get(), 2, scope.generation) ||
+          !bindText(update.get(), 3, oldReceipt) || !bindUnsigned(update.get(), 4, oldGeneration) ||
+          sqlite3_step(update.get()) != SQLITE_DONE)
+        return false;
+    }
+  }
+  for (const auto *sql : {
+      "DELETE FROM sender_settings WHERE binding_receipt<>? OR binding_generation<>?",
+      "DELETE FROM identity_signatures WHERE binding_receipt<>? OR binding_generation<>?"}) {
+    Statement remove;
+    if (!remove.prepare(db, sql) || !bindText(remove.get(), 1, scope.bindingReceipt) ||
+        !bindUnsigned(remove.get(), 2, scope.generation) || sqlite3_step(remove.get()) != SQLITE_DONE)
+      return false;
+  }
+  return execute(db, "DELETE FROM verified_senders WHERE NOT EXISTS "
+                     "(SELECT 1 FROM sender_settings WHERE available=1)");
+}
+
+// Sender verification can succeed independently of a failed inventory
+// write. Keep the two proofs separate and update each with its own data.
+[[nodiscard]] bool confirmMailbox(sqlite3 *db, const ProfileScope &scope,
+                                  QStringView fingerprint, QStringView kind) {
+  if (fingerprint.isEmpty())
+    return true;
+  Statement read;
+  if (!read.prepare(db, "SELECT binding_receipt,binding_generation,fingerprint "
+                        "FROM mailbox_proofs WHERE kind=?") ||
+      !bindText(read.get(), 1, kind))
+    return false;
+  const int step = sqlite3_step(read.get());
+  if (step != SQLITE_ROW && step != SQLITE_DONE)
+    return false;
+  const auto receipt = step == SQLITE_ROW ? readTextColumn(read.get(), 0) : QString{};
+  const auto generation = step == SQLITE_ROW ? readUnsignedColumn(read.get(), 1) : 0;
+  const bool same = step == SQLITE_ROW && readTextColumn(read.get(), 2) == fingerprint;
+  if (receipt == scope.bindingReceipt && generation == scope.generation)
+    return same;
+  if (kind == u"sender") {
+    if (!reconcileSenderChoices(db, scope, receipt, same ? generation : 0))
+      return false;
+  } else if (same && !carryMailboxChoices(db, generation, scope.generation)) {
+    return false;
+  }
+  Statement record;
+  return record.prepare(db,
+             "INSERT OR REPLACE INTO mailbox_proofs(kind,binding_receipt,binding_generation,"
+             "fingerprint) VALUES(?,?,?,?)") &&
+      bindText(record.get(), 1, kind) && bindText(record.get(), 2, scope.bindingReceipt) &&
+      bindUnsigned(record.get(), 3, scope.generation) && bindText(record.get(), 4, fingerprint) &&
+      sqlite3_step(record.get()) == SQLITE_DONE;
 }
 
 [[nodiscard]] IdentityResult senderDirectory(sqlite3 *database,
@@ -2147,6 +2248,9 @@ SELECT draft_id,revision,subject,plain_body,updated_utc_ms,recipients_to,
                      QStringLiteral("state")}) &&
          hasColumns(database, u"sending_identities",
                     {QStringLiteral("identity_id")}) &&
+         hasColumns(database, u"mailbox_proofs",
+                    {QStringLiteral("kind"), QStringLiteral("binding_receipt"),
+                     QStringLiteral("binding_generation"), QStringLiteral("fingerprint")}) &&
          hasColumns(database, u"sender_settings",
                     {QStringLiteral("singleton"), QStringLiteral("binding_receipt"),
                      QStringLiteral("binding_generation"), QStringLiteral("available"),
@@ -2239,7 +2343,8 @@ public:
   ImapEnvelopeBatchResult writeImap(
       QStringView profileId, QStringView bindingReceipt, quint64 bindingGeneration,
       const QVector<ImapFolderInventoryEntry> *folders,
-      const ImapEnvelopeBatch *batch, const CancellationCheck &cancelled);
+      const ImapEnvelopeBatch *batch, const CancellationCheck &cancelled,
+      QStringView mailboxFingerprint = {});
 
   [[nodiscard]] bool injectFailure(QStringView point) const {
     return failureInjection && failureInjection(point);
@@ -3182,10 +3287,6 @@ EmailStorage::reconcileProfile(const EmailProfileBinding &binding) {
   if (!begin(impl_->catalog.get()))
     return {{StorageError::StorageFailure, sqliteDetail(impl_->catalog.get())},
             current};
-  if (connectionChanged && !execute(profile.get(), "DELETE FROM message_snoozes")) {
-    rollback(impl_->catalog.get());
-    return {{StorageError::StorageFailure, QStringLiteral("clear-snoozes-failed")}, current};
-  }
   if ((connectionChanged || !binding.backgroundEnabled) && !holdSchedules(profile.get())) {
     rollback(impl_->catalog.get());
     return {{StorageError::StorageFailure, QStringLiteral("schedule-hold-failed")}, current};
@@ -3456,7 +3557,7 @@ StorageResult EmailStorage::updateRecipientHistory(const ProfileScope &scope,
 
 StorageResult EmailStorage::replaceIdentities(
     const ProfileScope &scope, const QList<SendingIdentity> &identities,
-    bool available) {
+    bool available, QStringView mailboxFingerprint) {
   QMutexLocker lock(&impl_->mutex);
   if ((!available && !identities.isEmpty()) || !EmailIdentity::valid(identities))
     return {StorageError::InvalidValue, QStringLiteral("invalid-identities")};
@@ -3466,8 +3567,18 @@ StorageResult EmailStorage::replaceIdentities(
     return opened;
   if (!begin(database.get()))
     return {StorageError::StorageFailure, QStringLiteral("identity-begin-failed")};
+  if (!available) {
+    // A failed lookup cannot decide which mailbox owns prior choices.
+    if (execute(database.get(), "UPDATE sender_settings SET available=0") &&
+        execute(database.get(), "DELETE FROM verified_senders") &&
+        invalidateQueuedSenders(database.get(), scope, false) && commit(database.get()))
+      return {};
+    rollback(database.get());
+    return {StorageError::StorageFailure, QStringLiteral("identity-write-failed")};
+  }
   Statement insert;
-  bool okay = execute(database.get(), "DELETE FROM verified_senders") &&
+  bool okay = confirmMailbox(database.get(), scope, mailboxFingerprint, u"sender") &&
+              execute(database.get(), "DELETE FROM verified_senders") &&
               insert.prepare(database.get(),
                              "INSERT INTO verified_senders(identity_id,address,display_name,preferred) "
                              "VALUES(?,?,?,?)");
@@ -3480,29 +3591,26 @@ StorageResult EmailStorage::replaceIdentities(
            sqlite3_bind_int(insert.get(), 4, identity.preferred) == SQLITE_OK &&
            sqlite3_step(insert.get()) == SQLITE_DONE;
   }
-  // Keep the user's preference through a failed lookup, hidden until a
-  // successful response for this exact binding confirms it is still valid.
+  // Only successfully verified identities can expose a retained choice.
   Statement settings;
   Statement prune;
   if (!okay || !settings.prepare(database.get(),
           "INSERT INTO sender_settings(singleton,binding_receipt,binding_generation,available) "
-          "VALUES(1,?,?,?) ON CONFLICT(singleton) DO UPDATE SET "
+          "VALUES(1,?,?,1) ON CONFLICT(singleton) DO UPDATE SET "
           "binding_receipt=excluded.binding_receipt,binding_generation=excluded.binding_generation,"
-          "available=excluded.available,default_id=CASE WHEN binding_receipt=excluded.binding_receipt "
-          "AND binding_generation=excluded.binding_generation AND (excluded.available=0 OR "
-          "default_id IN (SELECT identity_id FROM verified_senders)) THEN default_id ELSE '' END") ||
+          "available=1,default_id=CASE WHEN binding_receipt=excluded.binding_receipt "
+          "AND binding_generation=excluded.binding_generation AND "
+          "default_id IN (SELECT identity_id FROM verified_senders) THEN default_id ELSE '' END") ||
       !bindText(settings.get(), 1, scope.bindingReceipt) ||
       !bindUnsigned(settings.get(), 2, scope.generation) ||
-      sqlite3_bind_int(settings.get(), 3, available) != SQLITE_OK ||
       sqlite3_step(settings.get()) != SQLITE_DONE ||
       !prune.prepare(database.get(),
           "DELETE FROM identity_signatures WHERE binding_receipt<>? OR binding_generation<>? "
-          "OR (? AND NOT EXISTS (SELECT 1 FROM verified_senders v "
+          "OR NOT EXISTS (SELECT 1 FROM verified_senders v "
           "WHERE v.identity_id=identity_signatures.identity_id "
-          "AND identity_signatures.address=v.address))") ||
+          "AND identity_signatures.address=v.address)") ||
       !bindText(prune.get(), 1, scope.bindingReceipt) ||
       !bindUnsigned(prune.get(), 2, scope.generation) ||
-      sqlite3_bind_int(prune.get(), 3, available) != SQLITE_OK ||
       sqlite3_step(prune.get()) != SQLITE_DONE ||
       !invalidateQueuedSenders(database.get(), scope, available) ||
       !commit(database.get())) {
@@ -5490,7 +5598,8 @@ ImapEnvelopeBatchResult writeImapEnvelopes(
 ImapEnvelopeBatchResult EmailStorage::Impl::writeImap(
     QStringView profileId, QStringView bindingReceipt, quint64 bindingGeneration,
     const QVector<ImapFolderInventoryEntry> *folders,
-    const ImapEnvelopeBatch *batch, const CancellationCheck &cancelled) {
+    const ImapEnvelopeBatch *batch, const CancellationCheck &cancelled,
+    QStringView mailboxFingerprint) {
   QMutexLocker lock(&mutex);
   if (const auto state = ensureMutable(); !state.ok())
     return {state};
@@ -5512,6 +5621,12 @@ ImapEnvelopeBatchResult EmailStorage::Impl::writeImap(
 
   ImapEnvelopeBatchResult result;
   if (folders) {
+    const ProfileScope scope{profileId.toString(), bindingReceipt.toString(), bindingGeneration};
+    if (!confirmMailbox(database.get(), scope, mailboxFingerprint, u"inventory") ||
+        !confirmMailbox(database.get(), scope, mailboxFingerprint, u"sender")) {
+      rollback(database.get());
+      return {{StorageError::StorageFailure, QStringLiteral("mailbox-choices-failed")}};
+    }
     const auto inventory = writeImapInventory(
         database, providerId, bindingGeneration, *folders, batch,
         result.uidValidityReset, cancelled);
@@ -5533,18 +5648,20 @@ ImapEnvelopeBatchResult EmailStorage::Impl::writeImap(
 ImapEnvelopeBatchResult EmailStorage::applyImapSync(
     QStringView profileId, QStringView bindingReceipt, quint64 bindingGeneration,
     const QVector<ImapFolderInventoryEntry> &folders,
-    const ImapEnvelopeBatch &batch, CancellationCheck cancelled) {
+    const ImapEnvelopeBatch &batch, CancellationCheck cancelled,
+    QStringView mailboxFingerprint) {
   if (!batch.firstUid && batch.apiPage == ImapEnvelopeBatch::ApiPage::None)
     return {{StorageError::InvalidValue, QStringLiteral("missing-imap-window")}};
   return impl_->writeImap(profileId, bindingReceipt, bindingGeneration, &folders,
-                          &batch, cancelled);
+                          &batch, cancelled, mailboxFingerprint);
 }
 
 ImapFolderInventoryResult EmailStorage::replaceImapFolderInventory(
     QStringView profileId, QStringView bindingReceipt, quint64 bindingGeneration,
-    const QVector<ImapFolderInventoryEntry> &folders, CancellationCheck cancelled) {
+    const QVector<ImapFolderInventoryEntry> &folders, CancellationCheck cancelled,
+    QStringView mailboxFingerprint) {
   const auto result = impl_->writeImap(profileId, bindingReceipt, bindingGeneration,
-                                        &folders, nullptr, cancelled);
+                                        &folders, nullptr, cancelled, mailboxFingerprint);
   return {result, result.ok() ? static_cast<quint64>(folders.size()) : 0};
 }
 

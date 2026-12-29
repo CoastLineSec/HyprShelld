@@ -27,6 +27,19 @@ or changing its credentials can require renewed access.
 These choices leave mail at the provider intact. Already submitted messages
 may still be delivered. [Check your Outbox](email-outbox.md) before pausing.
 
+After you resume or sign in again, the first successful check for the
+same mailbox restores local folder names, muted folders, All Inboxes
+choices and snoozes. Signatures and the default From address return
+after Emaild verifies the sending addresses again. Check intervals and
+notifications need to be set again. Review queued and scheduled mail
+before sending.
+
+Signing in to a different mailbox on the same profile keeps that profile’s
+drafts, templates and general mailbox preferences. It clears the previous
+mailbox’s folder choices, snoozes and sender settings after a successful
+check. Profiles from an earlier installation need one successful check
+before Emaild can recognize the mailbox after a new sign-in.
+
 ## Turn off the whole app
 
 In **Settings → Apps & accounts → Components → Shell Applications**, turn off

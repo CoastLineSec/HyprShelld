@@ -79,7 +79,8 @@ private:
       const EmailCredentialLeaseResult &lease, SubmissionResult attempt,
       GCancellable *cancel) const;
   [[nodiscard]] EmailSyncOutcome savePage(
-      const EmailProfileBinding &binding, const ImapPageRequest &request,
+      const EmailProfileBinding &binding, const EmailCredentialLeaseResult &lease,
+      const ImapPageRequest &request,
       const ImapSyncResult &result, const QString &forwardCursor,
       bool native, GCancellable *cancellable, bool background = false,
       bool older = false) const;

@@ -133,6 +133,10 @@ class EmaildSyncCoordinatorTest final : public QObject {
 private slots:
   void persistsBoundedNewestMetadataWithoutCredentialMaterial();
   void resumesFromThePersistedNumericCursor();
+  void opaqueMailboxIdentity_data();
+  void opaqueMailboxIdentity();
+  void mailboxProof_data();
+  void mailboxProof();
   void backgroundChecksAreIncomingOnly();
   void backgroundPreviewUsesCurrentConsent();
   void backgroundArrivalsSurviveLaterFolderFailure();
@@ -386,6 +390,227 @@ void EmaildSyncCoordinatorTest::backgroundArrivalsSurviveLaterFolderFailure() {
   check();
   QCOMPARE(result->state, QStringLiteral("cancelled"));
   QVERIFY(result->newMessageIds.isEmpty());
+}
+
+void EmaildSyncCoordinatorTest::opaqueMailboxIdentity_data() {
+  QTest::addColumn<QString>("adapter");
+  for (const char *kind : {"gmail-api", "microsoft-graph-mail", "fastmail-jmap-mail"})
+    QTest::newRow(kind) << QString::fromLatin1(kind);
+}
+
+void EmaildSyncCoordinatorTest::opaqueMailboxIdentity() {
+  QFETCH(QString, adapter);
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  QVERIFY(storage.open().ok());
+  auto profile = binding();
+  profile.adapterKind = adapter;
+  const auto sender = *HyprShelld::EmailIdentity::make(u"shop", u"shop@example.test");
+  QString account = "OpaqueMailboxId";
+  ImapSyncCoordinator worker(storage, {
+    .acquireLease = [&](const auto &request, int) {
+      auto result = leaseFor(request);
+      result.endpoint = EmailCredentialLease::mailApiEndpoint(adapter);
+      result.loginName = account;
+      result.audience = EmailCredentialLease::canonicalEndpointAuthority(result.endpoint, request.role);
+      return result;
+    },
+    .apiSync = [&](auto &&...) {
+      auto selected = inbox();
+      selected.uidValidity = 1;
+      selected.uidNext = 0;
+      selected.serverIdentity = "id-inbox";
+      ImapSyncResult result;
+      result.status = ImapSyncStatus::Ready;
+      result.folders = {selected};
+      result.selectedFolder = selected;
+      result.identities = QList{sender};
+      return result;
+    }
+  }, {});
+  for (int i = 0; i < 3; ++i) {
+    if (i == 2) account = account.toLower();
+    profile.bindingReceipt = id();
+    ++profile.bindingGeneration;
+    QVERIFY(storage.reconcileProfile(profile).ok());
+    const ProfileScope scope{profile.profileId, profile.bindingReceipt, profile.bindingGeneration};
+    std::optional<EmailSyncOutcome> result;
+    QVERIFY(worker.request(profile, [&](auto value) { result = value; }));
+    QTRY_VERIFY(result.has_value());
+    QCOMPARE(result->state, "metadata-ready");
+    const auto directory = storage.readIdentities(scope);
+    QVERIFY(directory.available);
+    QCOMPARE(directory.defaultId, i == 1 ? sender.id : QString{});
+    if (!i) QVERIFY(storage.setDefaultIdentity(scope, sender.id).ok());
+    storage.close();
+    QVERIFY(!storedBytes(storage.rootPath()).contains(account.toUtf8()));
+    QVERIFY(storage.open().ok());
+  }
+}
+
+void EmaildSyncCoordinatorTest::mailboxProof_data() {
+  QTest::addColumn<QString>("change");
+  for (const char *change : {"resume", "signin", "case", "inventory", "bad-page", "other-login",
+                             "other-server", "other-port", "other-provider", "other-bad-page"})
+    QTest::newRow(change) << QString::fromLatin1(change);
+}
+
+void EmaildSyncCoordinatorTest::mailboxProof() {
+  QFETCH(QString, change);
+  const bool same = !change.startsWith("other");
+  QTemporaryDir temporary;
+  constexpr qint64 now = 1'800'000'000'000LL;
+  EmailStorage storage(temporary.filePath("emaild"), {}, [] { return now; });
+  QVERIFY(storage.open().ok());
+  auto profile = binding();
+  const auto scope = [&] { return ProfileScope{profile.profileId, profile.bindingReceipt, profile.bindingGeneration}; };
+  const auto original = scope();
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  bool switched = false, failPage = false, verify = true, offline = false;
+  QVector<ImapPageRequest> calls;
+  ImapSyncCoordinator worker(storage, {
+    .acquireLease = [&](const auto &request, int) {
+      auto result = leaseFor(request);
+      if (request.role == u"outgoing") {
+        result.endpoint.protocol = "smtp";
+        result.endpoint.host = "smtp.example.test";
+        result.endpoint.port = 465;
+      } else {
+        result.loginName = switched && (change == u"other-login" || change == u"other-bad-page")
+            ? "other@example.test" : "account@example.test";
+        if (switched && change == u"case") {
+          result.loginName = result.loginName.toUpper();
+        }
+        if (switched && change == u"other-server") result.endpoint.host = "imap2.example.test";
+        if (switched && change == u"other-port") result.endpoint.port = 994;
+      }
+      result.audience = EmailCredentialLease::canonicalEndpointAuthority(result.endpoint, request.role);
+      return result;
+    },
+    .sync = [&](const auto &, auto, const ImapPageRequest &request, auto *) {
+      calls.append(request);
+      if (offline) return ImapSyncResult{};
+      const quint64 newest = switched && same ? 300 : 100;
+      auto result = page(newest, newest + 1);
+      result.firstFetchedUid = newest - 49;
+      auto alias = inbox(newest + 1);
+      alias.displayName = alias.serverIdentity = "Work";
+      alias.specialUse = ImapSpecialUse::None;
+      result.folders.append(alias);
+      if (request.folderServerIdentity == alias.serverIdentity)
+        result.selectedFolder = alias;
+      if (request.role == u"sent")
+        result.status = ImapSyncStatus::FolderUnavailable;
+      if (request.mode == ImapPageMode::StartingAtUid) {
+        result.messages.clear();
+        result.firstFetchedUid = request.firstUid;
+        result.nextFirstUid = std::min(newest + 1, request.firstUid + request.maximumMessages);
+      }
+      if (failPage) result.firstFetchedUid = 0;
+      return result;
+    },
+    .smtpVerify = [&](auto &&...) { return verify; }
+  }, {});
+  const auto check = [&](MailboxTarget target = {}, bool success = true) {
+    std::optional<EmailSyncOutcome> result;
+    QVERIFY(worker.request(profile, [&](auto value) { result = value; }, target));
+    QTRY_VERIFY(result.has_value());
+    QVERIFY2((result->state == u"metadata-ready") == success, qPrintable(result->state));
+    QVERIFY(result->newMessageIds.isEmpty());
+  };
+  const auto folders = [&] {
+    return storage.queryImapFolders(profile.profileId, profile.bindingReceipt, profile.bindingGeneration).folders;
+  };
+  const auto inboxRow = [&] {
+    for (const auto &row : folders())
+      if (row.folder.specialUse == u"inbox") return row;
+    return ImapFolderSnapshot{};
+  };
+  check();
+  QCOMPARE(folders().size(), 2);
+  const auto box = inboxRow().folder.folderId;
+  const auto alias = folders()[0].folder.folderId == box ? folders()[1].folder.folderId : folders()[0].folder.folderId;
+  const auto senders = storage.readIdentities(scope());
+  QCOMPARE(senders.identities.size(), 1);
+  const auto sender = senders.identities.first().id;
+  QVERIFY(storage.setDefaultIdentity(scope(), sender).ok());
+  const QVariantMap signature{{"text", "Mailbox only"}, {"newMessages", true}, {"replies", false},
+                              {"placement", "beforeQuote"}};
+  QVERIFY(storage.setSignature(scope(), sender, signature).ok());
+  QVERIFY(storage.setInboxFolder(profile.profileId, profile.bindingReceipt, 7, alias, true).ok());
+  const QVariantMap options{{"colorSlot", "auto"}, {"cacheLimit", 128}, {"clearCache", false},
+      {"quietStart", 0}, {"quietEnd", 30}, {"folders", QVariantList{
+        QVariantMap{{"folderId", box}, {"alias", "Private"}, {"muted", true}}}}};
+  QVERIFY(storage.setMailboxOptions(scope(), 1, options).ok());
+  const auto messages = storage.queryImapMessages(profile.profileId, profile.bindingReceipt, 7, box, 1);
+  QCOMPARE(messages.messages.size(), 1);
+  const auto messageId = messages.messages.first().messageId;
+  QVERIFY(storage.setSnooze(scope(), box, messageId, 0, now + 60000).ok());
+  const auto reopen = [&] { storage.close(); QVERIFY(storage.open().ok()); };
+  if (change == u"resume") {
+    QVERIFY(storage.prepareProfilePause(profile.profileId, profile.bindingReceipt, 8).ok());
+    profile.activationState = "paused";
+    profile.bindingReceipt = id();
+    profile.bindingGeneration = 8;
+    profile.backgroundEnabled = false;
+    QVERIFY(storage.reconcileProfile(profile).ok());
+    reopen();
+  }
+  switched = true;
+  profile.bindingReceipt = id();
+  profile.bindingGeneration = 9;
+  profile.activationState = "active";
+  profile.backgroundEnabled = true;
+  if (change == u"other-provider") profile.providerId = "different";
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  reopen();
+  QVERIFY(!storage.readIdentities(original).ok());
+  QVERIFY(!storage.readIdentities(scope()).available);
+  QVERIFY(folders().isEmpty());
+  QCOMPARE(storage.reconcileSnoozes(scope()).nextUtcMs, 0);
+  offline = true;
+  check({}, false);
+  offline = false;
+  reopen();
+  if (change.endsWith("bad-page")) {
+    failPage = true;
+    check({}, false);
+    failPage = false;
+    QCOMPARE(storage.readIdentities(scope()).signatures.contains(sender), same);
+    QVERIFY(folders().isEmpty());
+  }
+  check({.id = change == u"inventory" ? QStringLiteral("sent") : QStringLiteral("inbox"), .background = change != u"inventory"});
+  reopen();
+  const auto current = inboxRow();
+  QCOMPARE(current.folder.folderId, box);
+  QCOMPARE(current.localAlias, same ? QString("Private") : QString{});
+  QCOMPARE(current.muted, same);
+  for (const auto &row : folders())
+    if (row.folder.folderId == alias) QCOMPARE(row.includedInInbox, same);
+  QCOMPARE(storage.reconcileSnoozes(scope()).nextUtcMs, same ? now + 60000 : 0);
+  const auto hidden = storage.queryImapMessages(profile.profileId, profile.bindingReceipt,
+      profile.bindingGeneration, {}, 10, 0, {}, u"snoozed");
+  QCOMPARE(hidden.messages.size(), same ? 1 : 0);
+  if (same) QCOMPARE(hidden.messages.first().messageId, messageId);
+  if (change == u"inventory") {
+    QCOMPARE(current.oldestUid, 0ULL);
+    QVERIFY(current.syncCursor.isEmpty());
+  } else if (same) {
+    QCOMPARE(current.oldestUid, 251ULL);
+    check({box, true});
+    QCOMPARE(calls.last().firstUid, 201ULL);
+  }
+  verify = false;
+  check({box});
+  QVERIFY(!storage.readIdentities(scope()).available);
+  verify = true;
+  reopen();
+  check({box});
+  const auto restored = storage.readIdentities(scope());
+  QVERIFY(restored.available);
+  QCOMPARE(restored.signatures.contains(sender), same);
+  QCOMPARE(restored.defaultId, same ? sender : QString{});
+  QVERIFY(!storedBytes(storage.rootPath()).contains("account@example.test"));
 }
 
 void EmaildSyncCoordinatorTest::olderPagesDoNotRewindTheForwardCursor() {

@@ -18,7 +18,7 @@
 
 namespace HyprShelld::Emaild {
 
-inline constexpr quint32 emailStorageSchemaVersion = 28;
+inline constexpr quint32 emailStorageSchemaVersion = 29;
 inline constexpr qsizetype maximumEmailProfiles = 64;
 inline constexpr qsizetype maximumMailTemplates = 64;
 inline constexpr qsizetype maximumTemplateName = 80;
@@ -556,7 +556,7 @@ public:
   [[nodiscard]] IdentityResult readIdentities(const ProfileScope &scope) const;
   [[nodiscard]] StorageResult replaceIdentities(
       const ProfileScope &scope, const QList<SendingIdentity> &identities,
-      bool available);
+      bool available, QStringView mailboxFingerprint = {});
   [[nodiscard]] StorageResult setDefaultIdentity(const ProfileScope &scope,
                                                  const QString &id);
   [[nodiscard]] StorageResult setSignature(const ProfileScope &scope,
@@ -660,12 +660,14 @@ public:
       QStringView profileId, QStringView bindingReceipt,
       quint64 bindingGeneration,
       const QVector<ImapFolderInventoryEntry> &folders,
-      const ImapEnvelopeBatch &batch, CancellationCheck cancelled = {});
+      const ImapEnvelopeBatch &batch, CancellationCheck cancelled = {},
+      QStringView mailboxFingerprint = {});
   [[nodiscard]] ImapFolderInventoryResult replaceImapFolderInventory(
       QStringView profileId, QStringView bindingReceipt,
       quint64 bindingGeneration,
       const QVector<ImapFolderInventoryEntry> &folders,
-      CancellationCheck cancelled = {});
+      CancellationCheck cancelled = {},
+      QStringView mailboxFingerprint = {});
   [[nodiscard]] ImapEnvelopeBatchResult applyImapEnvelopeBatch(
       QStringView profileId, QStringView bindingReceipt,
       quint64 bindingGeneration, const ImapEnvelopeBatch &batch,

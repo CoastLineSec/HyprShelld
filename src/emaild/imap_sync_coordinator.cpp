@@ -3,7 +3,10 @@
 #include "email_organization.h"
 #include "smtp_adapter.h"
 
+#include <QCryptographicHash>
 #include <QDeadlineTimer>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QDBusMessage>
 #include <QDBusReply>
 
@@ -27,6 +30,22 @@
 
 namespace HyprShelld::Emaild {
 namespace {
+
+// Compare the authenticated incoming mailbox, never an outgoing address,
+// server-provided folder ID or UID. API account identifiers are opaque.
+[[nodiscard]] QString mailboxFingerprint(const EmailProfileBinding &binding,
+                                         const EmailCredentialLeaseResult &lease) {
+  QJsonArray fields{binding.profileId, binding.providerId, binding.adapterKind};
+  if (lease.role == u"api") {
+    fields.append(lease.loginName);
+  } else {
+    fields.append(lease.endpoint.host.toCaseFolded());
+    fields.append(int(lease.endpoint.port));
+    fields.append(lease.loginName.toCaseFolded());
+  }
+  const auto encoded = QJsonDocument(fields).toJson(QJsonDocument::Compact);
+  return QString::fromLatin1(QCryptographicHash::hash(encoded, QCryptographicHash::Sha256).toHex());
+}
 
 [[nodiscard]] QByteArray randomChallenge() {
   QByteArray bytes(EmailCredentialLease::challengeSize, Qt::Uninitialized);
@@ -520,7 +539,7 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
       return cancellationOutcome();
     // Even a missing target can return a new inventory. Continue a group
     // after a removed folder, but stop if discovery found no matching role.
-    const auto saved = savePage(binding, page, result, forward, native, cancellable,
+    const auto saved = savePage(binding, lease, page, result, forward, native, cancellable,
                                 target.background, target.older);
     if (page.discoverIdentities && (result.status == ImapSyncStatus::Ready ||
                                     result.status == ImapSyncStatus::FolderUnavailable)) {
@@ -545,7 +564,7 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
       const bool valid = result.identities && EmailIdentity::valid(*result.identities);
       const auto replaced = storage_.replaceIdentities(
           {binding.profileId, binding.bindingReceipt, binding.bindingGeneration},
-          valid ? *result.identities : QList<SendingIdentity>{}, valid);
+          valid ? *result.identities : QList<SendingIdentity>{}, valid, mailboxFingerprint(binding, lease));
       if (!replaced.ok())
         return storageFailure(replaced, cancellable);
     }
@@ -859,7 +878,7 @@ EmailSyncOutcome ImapSyncCoordinator::runSmtpSubmission(
       (copy.systemFlags & (ImapMessageDraft | ImapMessageDeleted)) ||
       EmailRecipients::mailbox(copy.sender).address.compare(message.sender, Qt::CaseInsensitive) != 0)
     return result;
-  if (savePage(binding, page, sent, {}, false, cancel).state != u"metadata-ready" ||
+  if (savePage(binding, lease, page, sent, {}, false, cancel).state != u"metadata-ready" ||
       cancelled(cancel))
     return result;
   if (!attempt.accepted) {
@@ -1000,7 +1019,7 @@ EmailSyncOutcome ImapSyncCoordinator::runSubmission(
       return storageFailure(saved, cancel);
     result.submissionState = QStringLiteral("accepted");
   }
-  const auto synced = savePage(binding, page, sent, {}, true, cancel);
+  const auto synced = savePage(binding, lease, page, sent, {}, true, cancel);
   if (!failed && synced.state == u"metadata-ready" && !cancelled(cancel) &&
       storage_.completeSubmission(scope, id, attempt.attemptId).ok())
     result.submissionState = QStringLiteral("complete");
@@ -1008,7 +1027,8 @@ EmailSyncOutcome ImapSyncCoordinator::runSubmission(
 }
 
 EmailSyncOutcome ImapSyncCoordinator::savePage(
-    const EmailProfileBinding &binding, const ImapPageRequest &request,
+    const EmailProfileBinding &binding, const EmailCredentialLeaseResult &lease,
+    const ImapPageRequest &request,
     const ImapSyncResult &result, const QString &forwardCursor,
     bool native, GCancellable *cancellable, bool background, bool older) const {
   const bool missing = result.status == ImapSyncStatus::FolderUnavailable;
@@ -1044,7 +1064,7 @@ EmailSyncOutcome ImapSyncCoordinator::savePage(
   if (missing) {
     const auto saved = storage_.replaceImapFolderInventory(
         binding.profileId, binding.bindingReceipt, binding.bindingGeneration,
-        folders, [cancellable] { return cancelled(cancellable); });
+        folders, [cancellable] { return cancelled(cancellable); }, mailboxFingerprint(binding, lease));
     return saved.ok() ? EmailSyncOutcome{QStringLiteral("metadata-ready"), {}}
                       : storageFailure(saved, cancellable);
   }
@@ -1112,7 +1132,7 @@ EmailSyncOutcome ImapSyncCoordinator::savePage(
   }
   const auto applied = storage_.applyImapSync(
       binding.profileId, binding.bindingReceipt, binding.bindingGeneration,
-      folders, batch, [cancellable] { return cancelled(cancellable); });
+      folders, batch, [cancellable] { return cancelled(cancellable); }, mailboxFingerprint(binding, lease));
   if (!applied.ok())
     return storageFailure(applied, cancellable);
   EmailSyncOutcome outcome{QStringLiteral("metadata-ready"), {}};

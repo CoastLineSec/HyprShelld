@@ -259,6 +259,7 @@ private slots:
   void mailboxOptionsPersistenceAndCache();
   void mailboxAlertHoursAndMute();
   void notificationMessagesRespectScopeAndPreview();
+  void mailboxEvidenceUpgrade();
   void snoozeLifecycle();
   void snoozeInboxEligibility();
   void protectsOfflineFastmailNotes();
@@ -477,6 +478,68 @@ void EmaildStorageTest::notificationOptInAfterUpgrade() {
   storage.close();
   QVERIFY(storage.open().ok());
   QCOMPARE(storage.snapshot().profiles.first().syncSettings, enabled);
+}
+
+void EmaildStorageTest::mailboxEvidenceUpgrade() {
+  for (const bool checked : {false, true}) {
+    QTemporaryDir temporary;
+    constexpr qint64 now = 1'800'000'000'000LL;
+    EmailStorage storage(temporary.filePath("emaild"), {}, [] { return now; });
+    QVERIFY(storage.open().ok());
+    auto profile = binding();
+    const ProfileScope original{profile.profileId, profile.bindingReceipt, 1};
+    const auto db = storage.rootPath() + "/profiles/" + profile.profileId + "/mail.sqlite";
+    const auto inbox = imapFolder();
+    const auto item = imapMessage(2, u"Earlier");
+    const auto sender = *Identity::make(u"sender", u"me@example.test");
+    const auto inventory = [&](const QString &fingerprint) {
+      return storage.replaceImapFolderInventory(profile.profileId, profile.bindingReceipt,
+          profile.bindingGeneration, {inbox}, {}, fingerprint);
+    };
+    QVERIFY(storage.reconcileProfile(profile).ok());
+    QVERIFY(inventory({}).ok());
+    QVERIFY(storage.applyImapEnvelopeBatch(profile.profileId, profile.bindingReceipt, 1,
+                                           imapBatch(inbox.folderId, {item})).ok());
+    QVERIFY(storage.setSnooze(original, inbox.folderId, item.messageId, 0, now + 60000).ok());
+    QVERIFY(storage.replaceIdentities(original, {sender}, true).ok());
+    QVERIFY(storage.setDefaultIdentity(original, sender.id).ok());
+    QVERIFY(storage.setSignature(original, sender.id,
+        {{"text", "Keep"}, {"newMessages", true}, {"replies", true}, {"placement", "beforeQuote"}}).ok());
+    storage.close();
+    QVERIFY(createLegacyDatabase(db, "DROP TABLE mailbox_proofs; PRAGMA user_version=28;"));
+    QVERIFY(storage.open().ok());
+    QCOMPARE(storage.readIdentities(original).defaultId, sender.id);
+    QCOMPARE(storage.reconcileSnoozes(original).nextUtcMs, now + 60000);
+    const QString fingerprint(64, 'a');
+    if (checked) QVERIFY(inventory(fingerprint).ok());
+
+    ++profile.bindingGeneration;
+    profile.bindingReceipt = id();
+    QVERIFY(storage.reconcileProfile(profile).ok());
+    const ProfileScope next{profile.profileId, profile.bindingReceipt, 2};
+    QCOMPARE(scalar(db, "SELECT count(*) FROM message_snoozes"), 1);
+    QCOMPARE(scalar(db, "SELECT count(*) FROM identity_signatures"), 1);
+    QVERIFY(!storage.readIdentities(next).available);
+    QVERIFY(!storage.queryImapFolders(original.profileId, original.bindingReceipt, 1).ok());
+    QVERIFY(!storage.replaceIdentities(original, {sender}, true, fingerprint).ok());
+
+    // An invalid page cannot consume either the old rows or their evidence.
+    auto invalid = imapBatch(inbox.folderId, {item});
+    invalid.firstUid = 1;
+    invalid.endUid = 1;
+    QVERIFY(!storage.applyImapSync(profile.profileId, profile.bindingReceipt, 2,
+                                    {inbox}, invalid, {}, QString(64, 'b')).ok());
+    QCOMPARE(scalar(db, "SELECT count(*) FROM message_snoozes"), 1);
+    QCOMPARE(scalar(db, "SELECT count(*) FROM identity_signatures"), 1);
+    QVERIFY(inventory(fingerprint).ok());
+    QCOMPARE(scalar(db, "SELECT count(*) FROM message_snoozes"), int(checked));
+    QCOMPARE(scalar(db, "SELECT count(*) FROM identity_signatures"), int(checked));
+    QVERIFY(!storage.readIdentities(next).available);
+    QVERIFY(storage.replaceIdentities(next, {sender}, true, fingerprint).ok());
+    const auto directory = storage.readIdentities(next);
+    QCOMPARE(directory.defaultId, checked ? sender.id : QString{});
+    QCOMPARE(directory.signatures.contains(sender.id), checked);
+  }
 }
 
 void EmaildStorageTest::snoozeLifecycle() {
