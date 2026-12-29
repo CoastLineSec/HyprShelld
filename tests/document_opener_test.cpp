@@ -3,6 +3,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QProcess>
 #include <QSignalSpy>
@@ -65,6 +66,13 @@ time.sleep(0.25)
 app = Gio.Application(application_id="org.example.Cold", flags=Gio.ApplicationFlags.HANDLES_OPEN)
 def opened(app, files, count, hint):
     if files[0].get_basename() == "exit.png":
+        os._exit(1)
+    if files[0].get_basename() == "timeout.png":
+        time.sleep(32)
+        return
+    if files[0].get_basename() == "gone.png":
+        time.sleep(0.35)
+        Path(os.environ["XDG_DATA_HOME"], "exiting").touch()
         os._exit(1)
     if files[0].get_basename() == "closed.png":
         time.sleep(0.35)
@@ -136,6 +144,29 @@ app.run(["viewer", "--gapplication-service"])
         QVERIFY(!launched.first().first().toBool());
         QVERIFY(!opener.error().isEmpty());
         QVERIFY(opened.isEmpty());
+    }
+
+    void failedOpenAfterPaneClosesIsNotRecent()
+    {
+        DocumentOpener opener(nullptr, {runner});
+        opener.setEnabled(true);
+        QSignalSpy opened(&opener, &DocumentOpener::opened);
+        const auto image = data + "/gone.png";
+        QVERIFY(writeFile(image, "\x89PNG\r\n\x1a\n"));
+        {
+            QObject owner;
+            auto *pane = qobject_cast<DocumentOpener *>(opener.createPane(&owner));
+            QVERIFY(pane);
+            pane->open(image);
+            QTRY_VERIFY(!pane->busy());
+        }
+        QTRY_VERIFY(QFile::exists(data + "/exiting"));
+        // A later successful open proves the bus processed the failure.
+        const auto after = data + "/after.png";
+        QVERIFY(writeFile(after, "\x89PNG\r\n\x1a\n"));
+        opener.open(after);
+        QTRY_COMPARE(opened.size(), 1);
+        QCOMPARE(opened.first().first().toString(), after);
     }
 
     void confirmedOpenOutlivesPane()
@@ -353,6 +384,27 @@ app.run(["viewer", "--gapplication-service"])
             QVERIFY(opener.error().isEmpty());
         }
         QVERIFY(!QFile::exists(marker));
+    }
+
+    void unansweredOpenStaysSilentAfterBothDeadlines()
+    {
+        DocumentOpener opener(nullptr, {runner});
+        opener.setEnabled(true);
+        QSignalSpy opened(&opener, &DocumentOpener::opened);
+        QSignalSpy launched(&opener, &DocumentOpener::launchFinished);
+        const auto image = data + "/timeout.png";
+        QVERIFY(writeFile(image, "\x89PNG\r\n\x1a\n"));
+        QElapsedTimer elapsed;
+        elapsed.start();
+        opener.open(image);
+        QTRY_VERIFY_WITH_TIMEOUT(!launched.isEmpty(), 28000);
+        QVERIFY(elapsed.elapsed() >= 25000);
+        QVERIFY(elapsed.elapsed() < 29000);
+        QVERIFY(launched.first().first().toBool());
+        QTest::qWait(8000);
+        QCOMPARE(launched.size(), 1);
+        QVERIFY(opened.isEmpty());
+        QVERIFY(opener.error().isEmpty());
     }
 };
 
