@@ -831,7 +831,11 @@ int replaceViaStage(int from, const QByteArray &name, const Stat &incoming, int 
     // If a third party has claimed the name, keep both files and direct
     // the user to the recorded folder. Never replace that third party.
     const auto restore = [&](int error) {
-        if (moveExclusive(stage.fd, previous, saved, to, target))
+        // A writer may still hold the old file open. Restore its latest
+        // revision only while the original folder and inode are intact.
+        Stat latest{};
+        if (!stage.current() || ::fstatat(stage.fd, previous.constData(), &latest, AT_SYMLINK_NOFOLLOW)
+            || !same(existing, latest) || moveExclusive(stage.fd, previous, latest, to, target))
             return recoveryRequired;
         if (::fsync(to) || ::fsync(stage.fd))
             return EIO;
@@ -842,7 +846,7 @@ int replaceViaStage(int from, const QByteArray &name, const Stat &incoming, int 
     if (::fsync(stage.fd) || ::fsync(to))
         return restore(errno);
     if (!matches(stage.fd, previous, saved) || !stage.current())
-        return recoveryRequired;
+        return restore(ESTALE);
     if (const int error = moveCandidate(from, name, incoming, to, target, check))
         return restore(error);
 

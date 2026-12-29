@@ -45,11 +45,30 @@ struct Failures {
     bool raceFolder = false;
     int backup = -1, parent = -1;
     bool syncedBackup = false, syncedParent = false;
+    int writer = -1;
+    bool editDuringRename = false, editDuringParentSync = false;
+    bool claimAfterEdit = false, swapAfterEdit = false;
     int failBackupSync = 0;
     bool failedPublication = false, interloper = false, exitBeforePublish = false, restored = false;
     void (*onExchange)(const char *, int) = nullptr;
 };
 thread_local Failures faults;
+
+void editPrevious()
+{
+    if (::write(std::exchange(faults.writer, -1), "-edit", 5) != 5)
+        ::abort();
+    if (faults.claimAfterEdit || faults.swapAfterEdit) {
+        if (faults.swapAfterEdit && ::renameat(faults.backup, "previous", faults.backup, "other"))
+            ::abort();
+        const int fd = faults.swapAfterEdit
+            ? ::openat(faults.backup, "previous", O_CREAT | O_EXCL | O_WRONLY, 0600)
+            : ::openat(faults.parent, "target", O_CREAT | O_EXCL | O_WRONLY, 0600);
+        if (fd < 0 || ::write(fd, "third", 5) != 5)
+            ::abort();
+        ::close(fd);
+    }
+}
 
 int refused(int error)
 {
@@ -144,6 +163,8 @@ extern "C" int renameat2(int src, const char *from, int dst, const char *to, uns
         return refused(faults.exchange);
     }
     if (flags == RENAME_NOREPLACE && !strcmp(to, "previous")) {
+        if (faults.editDuringRename)
+            editPrevious();
         faults.backup = dst;
         faults.parent = src;
     }
@@ -187,6 +208,9 @@ extern "C" int unlinkat(int dir, const char *name, int flags) noexcept
 
 extern "C" int fsync(int fd)
 {
+    if (faults.writer >= 0 && fd == (faults.editDuringParentSync ? faults.parent : faults.backup)
+        && ::faccessat(faults.parent, "target", F_OK, 0) && errno == ENOENT)
+        editPrevious();
     if (fd == faults.backup) {
         if (faults.failBackupSync > 0 && --faults.failBackupSync == 0)
             return refused(EIO);
@@ -701,6 +725,58 @@ private slots:
         QVERIFY(text.contains("Replacement completed"));
         QVERIFY(text.contains(stage));
         QCOMPARE(text.contains("/previous"), protectedFile);
+    }
+
+    void editedReplacement_data()
+    {
+        QTest::addColumn<QString>("event");
+        QTest::addColumn<bool>("noFlags");
+        QTest::newRow("rename") << QString("rename") << false;
+        for (const auto *event : {"stage-sync", "parent-sync", "taken", "swapped"}) {
+            QTest::newRow(event) << QString(event) << false;
+            QTest::addRow("link-%s", event) << QString(event) << true;
+        }
+    }
+
+    void editedReplacement()
+    {
+        QFETCH(QString, event);
+        QFETCH(bool, noFlags);
+        QTemporaryDir dir;
+        const auto source = dir.filePath("incoming");
+        const auto target = dir.filePath("target");
+        QVERIFY(writeFile(source, "new"));
+        QVERIFY(writeFile(target, "old"));
+        QFile writer(target);
+        QVERIFY(writer.open(QIODevice::WriteOnly | QIODevice::Append));
+        auto task = request("move", source, dir.path(), "target");
+        task["decision"] = "replace";
+        task["conflictIdentity"] = describe(target).value("identity");
+        const auto stage = dir.filePath(".hyprshelld-transfer-" + task["token"].toString());
+        faults.exchange = EINVAL;
+        faults.noReplace = noFlags ? EINVAL : 0;
+        faults.writer = writer.handle();
+        faults.editDuringRename = event == "rename";
+        faults.editDuringParentSync = event == "parent-sync";
+        faults.claimAfterEdit = event == "taken";
+        faults.swapAfterEdit = event == "swapped";
+        const auto result = perform(task);
+        QCOMPARE(faults.writer, -1);
+        faults = {};
+        QCOMPARE(result.value("status"), "error");
+        QCOMPARE(readFile(source), "new");
+        if (event == "taken" || event == "swapped") {
+            QVERIFY(result.value("message").toString().contains(stage));
+            const auto saved = stage + "/previous";
+            const bool swapped = event == "swapped";
+            QCOMPARE(readFile(swapped ? saved : target), "third");
+            QCOMPARE(readFile(swapped ? stage + "/other" : saved), "old-edit");
+            if (swapped)
+                QVERIFY(!QFile::exists(target));
+        } else {
+            QCOMPARE(readFile(target), "old-edit");
+            QVERIFY(!QFile::exists(stage));
+        }
     }
 
     void interruptedReplace_data()
