@@ -102,22 +102,42 @@ bool equalTime(const timespec &a, const timespec &b)
     return a.tv_sec == b.tv_sec && a.tv_nsec == b.tv_nsec;
 }
 
-bool sameMetadata(const Stat &a, const Stat &b, bool renamed = false)
+enum class Check { Exact, Renamed, CifsStage };
+
+// The kernel SMB client may report the close time before the server's
+// timestamps become visible. Only Files' own staged copies and probes
+// can use this exception. Never relax the source or conflict revision.
+Check stagingCheck(int fd)
 {
-    return a.st_size == b.st_size && a.st_mode == b.st_mode
-        && equalTime(a.st_mtim, b.st_mtim) && (renamed || equalTime(a.st_ctim, b.st_ctim));
+    struct statfs fs{};
+    if (!::fstatfs(fd, &fs) && (fs.f_type == CIFS_SUPER_MAGIC || fs.f_type == SMB2_SUPER_MAGIC))
+        return Check::CifsStage;
+    return Check::Exact;
 }
 
-bool unchanged(const Stat &a, const Stat &b, bool renamed = false)
+Check afterRename(Check check)
 {
-    return same(a, b) && sameMetadata(a, b, renamed);
+    return check == Check::CifsStage ? check : Check::Renamed;
 }
 
-bool matches(int parent, const QByteArray &name, const Stat &expected, bool renamed = false)
+bool sameMetadata(const Stat &a, const Stat &b, Check check = Check::Exact)
+{
+    if (a.st_size != b.st_size || a.st_mode != b.st_mode)
+        return false;
+    return check == Check::CifsStage || (equalTime(a.st_mtim, b.st_mtim)
+        && (check == Check::Renamed || equalTime(a.st_ctim, b.st_ctim)));
+}
+
+bool unchanged(const Stat &a, const Stat &b, Check check = Check::Exact)
+{
+    return same(a, b) && sameMetadata(a, b, check);
+}
+
+bool matches(int parent, const QByteArray &name, const Stat &expected, Check check = Check::Exact)
 {
     Stat info{};
     return ::fstatat(parent, name.constData(), &info, AT_SYMLINK_NOFOLLOW) == 0
-        && unchanged(expected, info, renamed);
+        && unchanged(expected, info, check);
 }
 
 bool supported(const Stat &info)
@@ -195,10 +215,10 @@ struct Item {
     const Stat &stagedRevision() const { return linked ? linked->staged : staged; }
 };
 
-bool sameTree(int dir, const QByteArray &name, const Item &item, bool copy, bool renamed = false)
+bool sameTree(int dir, const QByteArray &name, const Item &item, bool copy, Check check = Check::Exact)
 {
     const auto &expected = copy ? item.stagedRevision() : item.original;
-    if (!matches(dir, name, expected, renamed))
+    if (!matches(dir, name, expected, check))
         return false;
     if (!S_ISDIR(expected.st_mode))
         return true;
@@ -206,9 +226,9 @@ bool sameTree(int dir, const QByteArray &name, const Item &item, bool copy, bool
     if (child.fd < 0)
         return false;
     for (const auto &entry : item.children)
-        if (!sameTree(child.fd, entry.name, entry, copy))
+        if (!sameTree(child.fd, entry.name, entry, copy, check == Check::Renamed ? Check::Exact : check))
             return false;
-    return matches(dir, name, expected, renamed);
+    return matches(dir, name, expected, check);
 }
 
 // A directory may gain new entries after it was scanned. Remove only
@@ -234,7 +254,7 @@ bool removeTree(int dir, const QByteArray &name, const Item &item, bool staging,
         Stat after{};
         if (file.fd < 0 || ::fstat(file.fd, &after) || !unchanged(info, after)
             || ::unlinkat(dir, name.constData(), 0) || ::fstat(file.fd, &after)
-            || after.st_nlink + 1 != info.st_nlink || !unchanged(info, after, true))
+            || after.st_nlink + 1 != info.st_nlink || !unchanged(info, after, Check::Renamed))
             return false;
         links.insert(info.st_ino, after);
         return true;
@@ -326,6 +346,7 @@ struct Copy {
     const Stat &destination;
     dev_t sourceDevice;
     bool verify;
+    Check stagedCheck;
     qint64 total = 0;
     qint64 done = 0;
     QByteArray buffer = QByteArray(256 * 1024, Qt::Uninitialized);
@@ -470,7 +491,7 @@ struct Copy {
             return file(parent, target, name, item);
         }
         const Descriptor from(reopen(*first->parent));
-        if (from.fd < 0 || !matches(from.fd, first->name, first->staged))
+        if (from.fd < 0 || !matches(from.fd, first->name, first->staged, stagedCheck))
             return ESTALE;
         if (::linkat(from.fd, first->name.constData(), target, name.constData(), 0) != 0) {
             const int error = errno;
@@ -483,7 +504,8 @@ struct Copy {
             return errno;
         // linkat changes ctime on every name. Keep one verified revision for
         // the whole group so later edits still invalidate publication.
-        if (item.staged.st_nlink != first->staged.st_nlink + 1 || !unchanged(first->staged, item.staged, true))
+        if (item.staged.st_nlink != first->staged.st_nlink + 1
+            || !unchanged(first->staged, item.staged, afterRename(stagedCheck)))
             return ESTALE;
         first->staged = item.staged;
         item.linked = first;
@@ -668,7 +690,7 @@ bool flagUnsupported(int error)
 // A fresh private reservation makes a concurrent creator lose with
 // EEXIST, even when the filesystem has no native no-replace operation.
 // Only this exact empty directory may be replaced or cleaned up.
-int moveDirectory(int from, const QByteArray &name, const Stat &expected, int to, const QByteArray &target)
+int moveDirectory(int from, const QByteArray &name, const Stat &expected, int to, const QByteArray &target, Check check)
 {
     if (inside(to, expected))
         return ELOOP;
@@ -682,7 +704,7 @@ int moveDirectory(int from, const QByteArray &name, const Stat &expected, int to
         Stat current{};
         return !::fstatat(to, target.constData(), &current, AT_SYMLINK_NOFOLLOW) && same(current, created);
     };
-    if (!matches(from, name, expected) || !ours()) {
+    if (!matches(from, name, expected, check) || !ours()) {
         if (ours())
             ::unlinkat(to, target.constData(), AT_REMOVEDIR);
         return ESTALE;
@@ -695,7 +717,7 @@ int moveDirectory(int from, const QByteArray &name, const Stat &expected, int to
     return error;
 }
 
-int moveByLink(int from, const QByteArray &name, const Stat &expected, int to, const QByteArray &target)
+int moveByLink(int from, const QByteArray &name, const Stat &expected, int to, const QByteArray &target, Check check)
 {
     // Flags zero links a symlink itself. Never use a replacing rename for
     // a non-directory, even when the mount cannot create hard links.
@@ -715,7 +737,7 @@ int moveByLink(int from, const QByteArray &name, const Stat &expected, int to, c
         Stat source{};
         if (!matches(to, target, linked)
             || ::fstatat(from, name.constData(), &source, AT_SYMLINK_NOFOLLOW)
-            || !unchanged(expected, source, true))
+            || !unchanged(expected, source, Check::Renamed))
             return;
         // A path-numbering mount can give the new link a different inode.
         // Require the same revision at both names before undoing our link.
@@ -726,11 +748,11 @@ int moveByLink(int from, const QByteArray &name, const Stat &expected, int to, c
     // resulting revision before removing the original name.
     if (!same(expected, linked) || linked.st_nlink != expected.st_nlink + 1)
         return EOPNOTSUPP;
-    if (!unchanged(expected, linked, true))
+    if (!unchanged(expected, linked, afterRename(check)))
         return ESTALE;
     if (::fsync(to))
         return errno;
-    if (!matches(to, target, linked) || !matches(from, name, linked))
+    if (!matches(to, target, linked, check) || !matches(from, name, linked, check))
         return ESTALE;
     if (::unlinkat(from, name.constData(), 0))
         return errno;
@@ -738,21 +760,26 @@ int moveByLink(int from, const QByteArray &name, const Stat &expected, int to, c
     return 0;
 }
 
-} // namespace
-
-int moveExclusive(int from, const QByteArray &name, const Stat &expected, int to, const QByteArray &target)
+int moveCandidate(int from, const QByteArray &name, const Stat &expected, int to, const QByteArray &target, Check check)
 {
-    if (!matches(from, name, expected))
+    if (!matches(from, name, expected, check))
         return ESTALE;
     if (!::renameat2(from, name.constData(), to, target.constData(), RENAME_NOREPLACE))
         return 0;
     if (!flagUnsupported(errno))
         return errno;
-    if (!matches(from, name, expected))
+    if (!matches(from, name, expected, check))
         return ESTALE;
     if (S_ISDIR(expected.st_mode))
-        return moveDirectory(from, name, expected, to, target);
-    return moveByLink(from, name, expected, to, target);
+        return moveDirectory(from, name, expected, to, target, check);
+    return moveByLink(from, name, expected, to, target, check);
+}
+
+} // namespace
+
+int moveExclusive(int from, const QByteArray &name, const Stat &expected, int to, const QByteArray &target)
+{
+    return moveCandidate(from, name, expected, to, target, Check::Exact);
 }
 
 int checkPublication(int stage)
@@ -766,9 +793,10 @@ int checkPublication(int stage)
         if (file.fd < 0 || ::fstat(file.fd, &created))
             return errno;
     }
-    const int error = moveExclusive(stage, probe, created, stage, moved);
+    const auto check = stagingCheck(stage);
+    const int error = moveCandidate(stage, probe, created, stage, moved, check);
     const auto &name = error ? probe : moved;
-    if (!matches(stage, name, created, true))
+    if (!matches(stage, name, created, afterRename(check)))
         return ESTALE;
     if (::unlinkat(stage, name.constData(), 0))
         return errno;
@@ -778,7 +806,7 @@ int checkPublication(int stage)
 namespace {
 
 int replaceViaStage(int from, const QByteArray &name, const Stat &incoming, int to,
-                    const QByteArray &target, const Stat &existing, Stage &stage)
+                    const QByteArray &target, const Stat &existing, Stage &stage, Check check)
 {
     if (existing.st_dev != incoming.st_dev)
         return EXDEV;
@@ -800,18 +828,18 @@ int replaceViaStage(int from, const QByteArray &name, const Stat &incoming, int 
             return EIO;
         return error;
     };
-    if (!unchanged(existing, saved, true) || !stage.current())
+    if (!unchanged(existing, saved, Check::Renamed) || !stage.current())
         return restore(ESTALE);
     if (::fsync(stage.fd) || ::fsync(to))
         return restore(errno);
     if (!matches(stage.fd, previous, saved) || !stage.current())
         return recoveryRequired;
-    if (const int error = moveExclusive(from, name, incoming, to, target))
+    if (const int error = moveCandidate(from, name, incoming, to, target, check))
         return restore(error);
 
     Stat installed{};
     if (::fstatat(to, target.constData(), &installed, AT_SYMLINK_NOFOLLOW)
-        || !unchanged(incoming, installed, true))
+        || !unchanged(incoming, installed, afterRename(check)))
         return restore(ESTALE);
     if (::fsync(to) || ::fsync(from)) {
         const int error = errno;
@@ -819,7 +847,7 @@ int replaceViaStage(int from, const QByteArray &name, const Stat &incoming, int 
             return recoveryRequired;
         return restore(error);
     }
-    if (!matches(to, target, installed) || !matches(stage.fd, previous, saved)
+    if (!matches(to, target, installed, check) || !matches(stage.fd, previous, saved)
         || ::unlinkat(stage.fd, previous.constData(), 0))
         return recoveryRequired;
     return 0;
@@ -828,9 +856,9 @@ int replaceViaStage(int from, const QByteArray &name, const Stat &incoming, int 
 // Preserve the displaced object until we know it is the exact file approved
 // for replacement. renameat2 changes ctime even when the data is unchanged.
 int publish(int from, const QByteArray &name, const Stat &incoming, int to,
-            const QByteArray &target, const Stat &existing, bool replace, Stage &stage)
+            const QByteArray &target, const Stat &existing, bool replace, Stage &stage, Check check = Check::Exact)
 {
-    if (!matches(from, name, incoming))
+    if (!matches(from, name, incoming, check))
         return ESTALE;
     if (replace && !matches(to, target, existing))
         return ESTALE;
@@ -838,21 +866,21 @@ int publish(int from, const QByteArray &name, const Stat &incoming, int to,
         return ::renameat2(from, name.constData(), to, target.constData(), RENAME_EXCHANGE);
     };
     if (!replace) {
-        if (const int error = moveExclusive(from, name, incoming, to, target))
+        if (const int error = moveCandidate(from, name, incoming, to, target, check))
             return error;
     } else if (exchange()) {
         if (flagUnsupported(errno))
-            return replaceViaStage(from, name, incoming, to, target, existing, stage);
+            return replaceViaStage(from, name, incoming, to, target, existing, stage, check);
         return errno;
     }
-    if (replace && !matches(from, name, existing, true)) {
-        if (matches(to, target, incoming, true) && exchange() == 0)
+    if (replace && !matches(from, name, existing, Check::Renamed)) {
+        if (matches(to, target, incoming, afterRename(check)) && exchange() == 0)
             return ESTALE;
         return -1;
     }
-    if (!matches(to, target, incoming, true) || ::fsync(to) != 0)
+    if (!matches(to, target, incoming, afterRename(check)) || ::fsync(to) != 0)
         return -1;
-    if (replace && (!matches(from, name, existing, true)
+    if (replace && (!matches(from, name, existing, Check::Renamed)
                     || ::unlinkat(from, name.constData(), 0) != 0))
         return -1;
     return 0;
@@ -1002,7 +1030,8 @@ QVariantMap perform(const QVariantMap &task, const Progress &progress, const Che
             return publishError(error);
     }
 
-    Copy copy{progress, end, item.original.st_dev, moving};
+    const auto check = stagingCheck(to.fd);
+    Copy copy{progress, end, item.original.st_dev, moving, check};
     if (!link) {
         if (const int error = copy.scan(from.fd, item))
             return failure(std::max(error, 0));
@@ -1035,7 +1064,7 @@ QVariantMap perform(const QVariantMap &task, const Progress &progress, const Che
     if (!copy.proceed())
         return failure(0);
     if (!stillHere() || !sameTree(from.fd, item.name, item, false)
-        || !sameTree(staging.fd, payload, item, true))
+        || !sameTree(staging.fd, payload, item, true, check))
         return failure(ESTALE);
     if (::fsync(staging.fd) != 0)
         return failure(errno);
@@ -1044,7 +1073,7 @@ QVariantMap perform(const QVariantMap &task, const Progress &progress, const Che
         return failure(0);
     if (!stillHere())
         return failure(ESTALE);
-    const int error = publish(staging.fd, payload, item.staged, to.fd, target, existing, replace, staging);
+    const int error = publish(staging.fd, payload, item.staged, to.fd, target, existing, replace, staging, check);
     if (error == recoveryRequired)
         return recoveryError();
     if (error > 0)
@@ -1065,7 +1094,7 @@ QVariantMap perform(const QVariantMap &task, const Progress &progress, const Che
             ? tr("Some hard links became independent copies. The original folder was kept.")
             : tr("Some hard links became independent copies at the destination."));
     if (moving) {
-        if (!stillHere() || !sameTree(to.fd, target, item, true, true)
+        if (!stillHere() || !sameTree(to.fd, target, item, true, afterRename(check))
             || !sameTree(from.fd, item.name, item, false)
             || !removeTree(from.fd, item.name, item, false, links))
             return done(output, tr("Copied. Some or all of the original remains in the source folder."));

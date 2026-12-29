@@ -16,6 +16,7 @@
 #include <sys/syscall.h>
 #include <sys/vfs.h>
 #include <sys/xattr.h>
+#include <utility>
 #include <unistd.h>
 
 using namespace HyprShelld::Transfers;
@@ -37,6 +38,8 @@ struct Failures {
     bool crossDevice = false;
     int exchange = 0;
     int noReplace = 0;
+    long mountType = 0;
+    bool changedTimes = false, changedProbe = false, changedSize = false, changedId = false;
     bool pathInodes = false, lostSource = false, replaceSource = false;
     bool raceFolder = false;
     int backup = -1, parent = -1;
@@ -100,9 +103,27 @@ extern "C" int linkat(int src, const char *from, int dst, const char *to, int fl
     return result;
 }
 
+extern "C" int fstatfs(int fd, struct statfs *fs) noexcept
+{
+    const int result = ::syscall(SYS_fstatfs, fd, fs);
+    if (!result && faults.mountType)
+        fs->f_type = faults.mountType;
+    return result;
+}
+
 extern "C" int fstatat(int dir, const char *name, struct stat *info, int flags) noexcept
 {
     const int result = ::syscall(SYS_newfstatat, dir, name, info, flags);
+    if (!result && !strcmp(name, "item")) {
+        if (std::exchange(faults.changedId, false))
+            ++info->st_ino;
+        if (std::exchange(faults.changedSize, false))
+            ++info->st_size;
+    }
+    if (!result && faults.changedProbe && (!strcmp(name, ".probe") || !strcmp(name, ".moved"))) {
+        ++info->st_ctim.tv_sec;
+        ++info->st_mtim.tv_sec;
+    }
     if (!result && faults.pathInodes && (!strcmp(name, ".moved") || !strcmp(name, "renamed"))) {
         ++info->st_ino;
         info->st_nlink = 1;
@@ -166,7 +187,14 @@ extern "C" int fsync(int fd)
 
 extern "C" int fstat(int fd, struct stat *info) noexcept
 {
-    return faults.stat && faults.finishing == fd ? refused(faults.stat) : ::syscall(SYS_fstat, fd, info);
+    if (faults.stat && faults.finishing == fd)
+        return refused(faults.stat);
+    const int result = ::syscall(SYS_fstat, fd, info);
+    if (!result && faults.changedTimes && faults.finishing == fd) {
+        --info->st_mtim.tv_sec;
+        --info->st_ctim.tv_sec;
+    }
+    return result;
 }
 
 namespace {
@@ -271,6 +299,79 @@ private slots:
         QCOMPARE(timeCalls, 2);
         QCOMPARE(contents(dir.filePath("out")), QStringList{"source"});
         QCOMPARE(readFile(dir.filePath("out/source/a")), "abc");
+    }
+
+    void stagedShareTimes_data()
+    {
+        QTest::addColumn<long>("mountType");
+        QTest::addColumn<QString>("operation");
+        QTest::addColumn<QString>("change");
+        QTest::addColumn<bool>("allowed");
+        QTest::newRow("probe") << long(CIFS_SUPER_MAGIC) << QString("copy") << QString("probe") << true;
+        QTest::newRow("regular") << long(SMB2_SUPER_MAGIC) << QString("copy") << QString("file") << true;
+        QTest::newRow("tree") << long(SMB2_SUPER_MAGIC) << QString("move") << QString("tree") << true;
+        QTest::newRow("local") << long(TMPFS_MAGIC) << QString("copy") << QString("file") << false;
+        QTest::newRow("different-size") << long(CIFS_SUPER_MAGIC) << QString("move") << QString("size") << false;
+        QTest::newRow("different-inode") << long(SMB2_SUPER_MAGIC) << QString("move") << QString("inode") << false;
+    }
+
+    void stagedShareTimes()
+    {
+        QFETCH(long, mountType);
+        QFETCH(QString, operation);
+        QFETCH(QString, change);
+        QFETCH(bool, allowed);
+        QTemporaryDir dir;
+        const auto original = dir.filePath("source");
+        const auto suffix = change == "tree" ? QString("/child") : QString();
+        QVERIFY(QDir().mkpath(QFileInfo(original + suffix).absolutePath()));
+        QVERIFY(writeFile(original + suffix, "contents"));
+        faults.mountType = mountType;
+        faults.crossDevice = operation == "move";
+        faults.changedProbe = change == "probe";
+        faults.changedTimes = !faults.changedProbe;
+        faults.changedId = change == "inode";
+        faults.changedSize = change == "size";
+        const auto result = perform(request(operation, original, dir.path(), "new"));
+        faults = {};
+        QCOMPARE(result.value("status"), allowed ? "done" : "error");
+        QCOMPARE(QFile::exists(original), !allowed || operation != "move");
+        if (allowed)
+            QCOMPARE(readFile(dir.filePath("new") + suffix), "contents");
+        else
+            QVERIFY(!QFile::exists(dir.filePath("new")));
+    }
+
+    void cifsMoveChecksSourceAndReadback_data()
+    {
+        QTest::addColumn<bool>("editSource");
+        QTest::newRow("source-revision") << true;
+        QTest::newRow("wrong-bytes") << false;
+    }
+
+    void cifsMoveChecksSourceAndReadback()
+    {
+        QFETCH(bool, editSource);
+        QTemporaryDir dir;
+        const auto original = dir.filePath("source");
+        QVERIFY(writeFile(original, "text"));
+        auto task = request("move", original, dir.path(), "new");
+        const auto staged = dir.filePath(".hyprshelld-transfer-" + task["token"].toString() + "/item");
+        faults.mountType = SMB2_SUPER_MAGIC;
+        faults.crossDevice = true;
+        bool changed = false;
+        const auto result = perform(task, [&](qint64 bytes, qint64 total) {
+            if (!changed && total && bytes == total) {
+                const timespec times[]{{1, 0}, {1, 0}};
+                changed = editSource ? !::utimensat(AT_FDCWD, QFile::encodeName(original), times, 0)
+                                     : writeFile(staged, "oops");
+            }
+            return true;
+        });
+        QVERIFY(changed);
+        QCOMPARE(result.value("status"), "error");
+        QCOMPARE(readFile(original), "text");
+        QCOMPARE(contents(dir.path()), QStringList{"source"});
     }
 
     void serverDuplicateAndMove()
