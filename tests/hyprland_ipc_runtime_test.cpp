@@ -1315,6 +1315,36 @@ private slots:
         QVERIFY(connected.runtimeIdentity.isEmpty());
     }
 
+    void checkpointFollowsVersionProbeAndPrecedesFirstReload()
+    {
+        for (const auto scenario : {"unresponsive", "refused", "accepted"}) {
+            const bool stalled = QByteArrayView(scenario) == "unresponsive";
+            const bool permitted = QByteArrayView(scenario) == "accepted";
+            FakePeer peer;
+            FakeOptions options;
+            if (stalled) options.delayMilliseconds = 1000;
+            QVERIFY2(peer.start(options), qPrintable(peer.error));
+            auto runtime = peer.runtime(stalled ? 350 : 3000);
+            int recorded = 0;
+            QStringList seen;
+            const auto attempt = runtime->prepare(ActivationRequirement::Reload,
+                RuntimeActivationMode::ManagedReload, {
+                    .record = [&] {
+                        ++recorded;
+                        seen = peer.commands();
+                        return permitted;
+                    },
+                    .discardUnsent = [] { QFAIL("No unconfirmed write expected"); }
+                });
+            QCOMPARE(attempt.success, permitted);
+            QCOMPARE(recorded, stalled ? 0 : 1);
+            if (recorded) QCOMPARE(seen, QStringList{"j/version"});
+            QCOMPARE(peer.commands().contains("reload"), permitted);
+            if (!permitted) QCOMPARE(peer.commands(), QStringList{"j/version"});
+            if (attempt.session) runtime->cancel(*attempt.session);
+        }
+    }
+
     void managedReloadProvesOrderedNonceBoundary_data()
     {
         QTest::addColumn<QByteArray>("cleanErrors");

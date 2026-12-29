@@ -672,6 +672,7 @@ public:
     mutable QVector<ActivationRequirement> capabilityChecks;
     int adoptCalls = 0;
     int activateCalls = 0;
+    bool unavailableBeforeReload = false;
     int rollbackCalls = 0;
     int reconcileCalls = 0;
     int bindCalls = 0;
@@ -754,8 +755,12 @@ public:
         return adoptionResult;
     }
 
-    ActivationResult activate(const ActivationGeneration &prepared) override
+    ActivationResult activate(const ActivationGeneration &prepared, const ReloadCheckpoint &checkpoint = {}) override
     {
+        if (unavailableBeforeReload)
+            return {.success = false, .errorCode = "ReloadFailed", .status = statusValue};
+        if (checkpoint.record && !checkpoint.record())
+            return {.success = false, .errorCode = "PersistenceFailed", .status = statusValue};
         ++activateCalls;
         calls.append(QStringLiteral("activate"));
         statusValue = activationResult.status;
@@ -1009,7 +1014,7 @@ private slots:
         constexpr auto legacy = "hl.bind(\"SUPER + q\", hl.dsp.window.kill(), "
                                 "{description = \"Close the focused window\"})\n";
         for (const auto &scenario : {"shipped", "override", "stored", "staged", "observed",
-                                     "fixed", "invalid", "failed", "previous-failure", "marker-failed"}) {
+                                     "fixed", "invalid", "failed", "previous-failure", "marker-failed", "prepare-failed"}) {
             QTemporaryDir directory;
             QVERIFY(directory.isValid());
             const QString previousNonce(32, QLatin1Char('e'));
@@ -1039,6 +1044,8 @@ private slots:
             ServiceHarness harness(initial, management);
             harness.authority->allowCloseUpdate = name != "previous-failure";
             const bool markerFailed = name == "marker-failed";
+            const bool unavailable = name == "prepare-failed";
+            harness.backend->unavailableBeforeReload = unavailable;
             harness.authority->recordAllowed = !markerFailed;
             if (name != "invalid")
                 harness.backend->sessionResult = {.success = true, .instanceSignature = "current-instance",
@@ -1063,7 +1070,7 @@ private slots:
                 .receipt = {QByteArrayLiteral("shortcut-rollback")},
                 .status = management,
             };
-            if (name == "failed" || markerFailed) {
+            if (name == "failed" || markerFailed || unavailable) {
                 harness.backend->activationResult = {.success = false, .status = management};
                 harness.authority->abortResult = {.success = true, .snapshot = initial};
             }
@@ -1072,7 +1079,7 @@ private slots:
             QTRY_COMPARE(harness.service->sharedSpacingSyncState(), QStringLiteral("override"));
             setSharedBorderOverride(harness, 2);
             QCoreApplication::processEvents();
-            if (name == "invalid" || name == "failed" || name == "previous-failure" || markerFailed)
+            if (name == "invalid" || name == "failed" || name == "previous-failure" || markerFailed || unavailable)
                 QCOMPARE(harness.service->loadState(), QStringLiteral("shortcut-update-failed"));
             if (name == "invalid")
                 QVERIFY(harness.authority->allowCloseUpdate);
@@ -1080,10 +1087,10 @@ private slots:
             QCOMPARE(harness.authority->replaceCalls, 0);
             QCOMPARE(harness.authority->prepareAvailableCalls, observed ? 1 : 0);
             QCOMPARE(harness.authority->prepareApplyCalls,
-                     observed ? 0 : expected + (name == "failed") + markerFailed);
+                     observed ? 0 : expected + (name == "failed") + markerFailed + unavailable);
             QCOMPARE(harness.backend->activateCalls, expected + (name == "failed"));
             QCOMPARE(harness.authority->closeReloadAttempts, harness.backend->activateCalls + markerFailed);
-            QCOMPARE(harness.authority->abortCalls, (name == "failed" || markerFailed) ? 1 : 0);
+            QCOMPARE(harness.authority->abortCalls, (name == "failed" || markerFailed || unavailable) ? 1 : 0);
             QCOMPARE(harness.authority->commitCalls, expected);
             QCOMPARE(harness.service->revision(), initial.revision);
         }

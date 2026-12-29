@@ -360,7 +360,7 @@ ActivationResult DeferredActivationBackend::adopt(
 }
 
 ActivationResult DeferredActivationBackend::activate(
-    const ActivationGeneration &
+    const ActivationGeneration &, const ReloadCheckpoint &
 )
 {
     return unavailableResult(status());
@@ -532,7 +532,8 @@ BackendResult LiveActivationBackend::reconcileStartup(
 ActivationResult LiveActivationBackend::publishAndActivate(
     const ActivationGeneration &prepared,
     const bool adoption,
-    const QStringView expectedEntrypointDigest
+    const QStringView expectedEntrypointDigest,
+    const ReloadCheckpoint &checkpoint
 )
 {
     if (!filesystemBound_ || finalizationFailed_) {
@@ -582,7 +583,7 @@ ActivationResult LiveActivationBackend::publishAndActivate(
     const auto mode = adoption ? RuntimeActivationMode::AdoptionFullReset
                                : RuntimeActivationMode::ManagedReload;
     const auto preparedRuntime = runtime_->prepare(
-        prepared.requirement, mode
+        prepared.requirement, mode, checkpoint
     );
     if (!preparedRuntime.success || !preparedRuntime.session) {
         return activationFailure(
@@ -657,10 +658,10 @@ ActivationResult LiveActivationBackend::adopt(
 }
 
 ActivationResult LiveActivationBackend::activate(
-    const ActivationGeneration &prepared
+    const ActivationGeneration &prepared, const ReloadCheckpoint &checkpoint
 )
 {
-    return publishAndActivate(prepared, false, {});
+    return publishAndActivate(prepared, false, {}, checkpoint);
 }
 
 ActivationResult LiveActivationBackend::rollback(

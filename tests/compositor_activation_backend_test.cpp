@@ -269,10 +269,13 @@ public:
 
     RuntimeSessionResult prepare(
         const ActivationRequirement requirement,
-        const RuntimeActivationMode mode
+        const RuntimeActivationMode mode,
+        const ReloadCheckpoint &checkpoint = {}
     ) override
     {
         ++prepareCalls;
+        if (prepareResult.success && checkpoint.record && !checkpoint.record())
+            return {};
         lastRequirement = requirement;
         lastMode = mode;
         switch (mode) {
@@ -511,6 +514,19 @@ private slots:
         QCOMPARE(harness.publisher->publishCalls, 0);
         QCOMPARE(harness.runtime->proofCalls, 0);
         QCOMPARE(harness.runtime->cancelCalls, 1);
+    }
+
+    void refusedCheckpointPreventsPublication()
+    {
+        LiveHarness harness(managedStatus(QString::fromLatin1(oldGeneration)));
+        QVERIFY(harness.start(QString::fromLatin1(oldGeneration)).success);
+        configureTargetActivation(harness);
+        int records = 0;
+        const auto result = harness.backend->activate(preparedGeneration(),
+            {.record = [&] { ++records; return false; }, .discardUnsent = {}});
+        QVERIFY(!result.success);
+        QCOMPARE(records, 1);
+        QCOMPARE(harness.publisher->publishCalls, 0);
     }
 
     void managedActivationOrdersPublicationAndExactProof()

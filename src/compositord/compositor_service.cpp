@@ -2770,16 +2770,16 @@ CompositorService::Completion CompositorService::completePrepared(
     return completion;
   }
 
-  if (!closeShortcutGeneration.isEmpty()
-      && !authority_->recordCloseShortcutAttempt(closeShortcutGeneration)) {
-    const auto aborted = abortPrepared();
-    completion.errorCode = aborted ? QStringLiteral("PersistenceFailed") : QStringLiteral("ApplyFailed");
-    completion.errorMessage = QStringLiteral("Could not record the automatic shortcut update");
-    return completion;
+  ReloadCheckpoint checkpoint;
+  if (!closeShortcutGeneration.isEmpty()) {
+    checkpoint.record = [this, &closeShortcutGeneration] {
+      return authority_->recordCloseShortcutAttempt(closeShortcutGeneration);
+    };
+    checkpoint.discardUnsent = [this] { authority_->discardUnsentCloseShortcutAttempt(); };
   }
   auto activated =
       adoption ? activationBackend_->adopt(generation, expectedEntrypointDigest)
-               : activationBackend_->activate(generation);
+               : activationBackend_->activate(generation, checkpoint);
   completion.management = activated.status;
   if (!activated.success) {
     if (activated.activationMayHaveOccurred) {

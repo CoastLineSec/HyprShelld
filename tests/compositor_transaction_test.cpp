@@ -851,6 +851,24 @@ private slots:
         QVERIFY(authority->beginCloseShortcutUpdate(generation, QString::fromLatin1(nonceB)));
     }
 
+    void unsentCloseUpdateDoesNotConsumeAttempt()
+    {
+        StoreFixture fixture;
+        auto authority = transaction(fixture.paths);
+        QVERIFY(initializeAppliedDefault(*authority));
+        const auto generation = authority->snapshot().generationDigest;
+        QVERIFY(authority->beginCloseShortcutUpdate(generation, QString::fromLatin1(nonceB)));
+        const auto prepared = authority->prepareApply(0, QString::fromLatin1(nonceB), fixedTime());
+        QVERIFY(prepared.success);
+        QVERIFY(authority->recordCloseShortcutAttempt(generation));
+        authority->discardUnsentCloseShortcutAttempt();
+        QVERIFY(authority->abortApply(prepared.prepared->id).success);
+        authority.reset();
+        authority = transaction(fixture.paths);
+        QVERIFY(authority->initialize().success);
+        QVERIFY(authority->beginCloseShortcutUpdate(generation, QString::fromLatin1(nonceC)));
+    }
+
     void abortedCloseUpdateIsNotRepeatedAndDiscardsOnlyItsOwnGeneration()
     {
         StoreFixture fixture;

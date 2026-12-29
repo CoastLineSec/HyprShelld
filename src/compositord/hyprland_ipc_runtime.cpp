@@ -1402,7 +1402,8 @@ struct HyprlandIpcRuntime::Impl final {
         SocketConnection connection,
         const QByteArrayView request,
         QByteArray &reply,
-        QString &error
+        QString &error,
+        const ReloadCheckpoint &checkpoint = {}
     ) const
     {
         if (request.isEmpty() || request.size() > 256
@@ -1431,7 +1432,16 @@ struct HyprlandIpcRuntime::Impl final {
             }
         });
 
+        if (checkpoint.record && !checkpoint.record()) {
+            error = QStringLiteral("Could not record the automatic shortcut update.");
+            return false;
+        }
         qsizetype written = 0;
+        // Once any bytes have left the process, a missing reply is not
+        // proof that the reload failed to reach the compositor.
+        const auto cleanup = qScopeGuard([&] {
+            if (!written && checkpoint.discardUnsent) checkpoint.discardUnsent();
+        });
         while (written < request.size()) {
             const auto count = ::send(
                 connection.descriptor.get(), request.data() + written,
@@ -1826,7 +1836,8 @@ struct HyprlandIpcRuntime::Impl final {
         Session &session,
         const QByteArrayView command,
         const QByteArrayView nonceEvent,
-        QString &error
+        QString &error,
+        const ReloadCheckpoint &checkpoint = {}
     ) const
     {
         // Open and authenticate the one-shot control connection first. The
@@ -1837,7 +1848,7 @@ struct HyprlandIpcRuntime::Impl final {
 
         QByteArray reply;
         if (!sendRequest(
-                session, std::move(*connection), command, reply, error
+                session, std::move(*connection), command, reply, error, checkpoint
             ) || reply != QByteArrayLiteral("ok")) {
             if (error.isEmpty()) {
                 error = QStringLiteral("Hyprland did not acknowledge the reload exactly.");
@@ -2020,7 +2031,8 @@ ConnectedInputDevicesResult HyprlandIpcRuntime::connectedInputDevices(
 }
 RuntimeSessionResult HyprlandIpcRuntime::prepare(
     const ActivationRequirement requirement,
-    const RuntimeActivationMode mode
+    const RuntimeActivationMode mode,
+    const ReloadCheckpoint &checkpoint
 )
 {
     RuntimeSessionResult result;
@@ -2188,7 +2200,7 @@ RuntimeSessionResult HyprlandIpcRuntime::prepare(
     // A normal reload is a pre-publication barrier. It proves the existing
     // provider is responsive without changing the provider implementation.
     if (!impl_->reloadBarrier(
-            *pending, QByteArrayLiteral("reload"), QByteArrayView(), error
+            *pending, QByteArrayLiteral("reload"), QByteArrayView(), error, checkpoint
         )) {
         result.errorCode = QStringLiteral("ReloadFailed");
         result.errorMessage = std::move(error);

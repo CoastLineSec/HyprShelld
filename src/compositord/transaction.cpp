@@ -1920,6 +1920,14 @@ bool ConfigurationTransaction::recordCloseShortcutAttempt(const QString &generat
   return saved.success;
 }
 
+void ConfigurationTransaction::discardUnsentCloseShortcutAttempt() {
+  if (!impl_->pending || impl_->closeUpdateNonce.isEmpty()
+      || impl_->pending->after.nonce != impl_->closeUpdateNonce)
+    return;
+  if (!impl_->store.remove(StoreFile::CloseShortcutAttempt).success)
+    qWarning() << "Could not clear the unsent shortcut update marker";
+}
+
 void ConfigurationTransaction::observeSessionConfiguration(
     const SessionConfigurationObservation &observation) {
   if (!impl_->initialized || impl_->failed || impl_->pending) return;

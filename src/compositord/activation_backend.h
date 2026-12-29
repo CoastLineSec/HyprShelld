@@ -102,6 +102,13 @@ struct ConnectedInputDevicesResult final {
     std::optional<Hyprland::ConnectedInputDeviceInventory> inventory;
 };
 
+// Only automatic migration needs a durable checkpoint. Both callbacks
+// run synchronously on the first reload, never on queries or rollback.
+struct ReloadCheckpoint {
+    std::function<bool()> record;
+    std::function<void()> discardUnsent;
+};
+
 enum class RuntimeActivationMode {
     ManagedReload,
     AdoptionFullReset,
@@ -138,7 +145,8 @@ public:
     ) const = 0;
     [[nodiscard]] virtual RuntimeSessionResult prepare(
         ActivationRequirement requirement,
-        RuntimeActivationMode mode
+        RuntimeActivationMode mode,
+        const ReloadCheckpoint &checkpoint = {}
     ) = 0;
     // An empty nonce is used only for rollback of a pre-adoption user file;
     // it still requires the native configreloaded event and empty errors.
@@ -313,7 +321,8 @@ public:
         QStringView expectedEntrypointDigest
     ) = 0;
     [[nodiscard]] virtual ActivationResult activate(
-        const ActivationGeneration &prepared
+        const ActivationGeneration &prepared,
+        const ReloadCheckpoint &checkpoint = {}
     ) = 0;
     [[nodiscard]] virtual ActivationResult rollback(
         const ActivationReceipt &receipt
@@ -395,7 +404,8 @@ public:
         QStringView expectedEntrypointDigest
     ) override;
     [[nodiscard]] ActivationResult activate(
-        const ActivationGeneration &prepared
+        const ActivationGeneration &prepared,
+        const ReloadCheckpoint &checkpoint = {}
     ) override;
     [[nodiscard]] ActivationResult rollback(
         const ActivationReceipt &receipt
@@ -478,7 +488,8 @@ public:
     ) const override;
     [[nodiscard]] RuntimeSessionResult prepare(
         ActivationRequirement requirement,
-        RuntimeActivationMode mode
+        RuntimeActivationMode mode,
+        const ReloadCheckpoint &checkpoint = {}
     ) override;
     [[nodiscard]] RuntimeProofResult reloadAndConfirm(
         const RuntimeSession &session,
@@ -530,7 +541,8 @@ public:
         QStringView expectedEntrypointDigest
     ) override;
     [[nodiscard]] ActivationResult activate(
-        const ActivationGeneration &prepared
+        const ActivationGeneration &prepared,
+        const ReloadCheckpoint &checkpoint = {}
     ) override;
     [[nodiscard]] ActivationResult rollback(
         const ActivationReceipt &receipt
@@ -559,7 +571,8 @@ private:
     [[nodiscard]] ActivationResult publishAndActivate(
         const ActivationGeneration &prepared,
         bool adoption,
-        QStringView expectedEntrypointDigest
+        QStringView expectedEntrypointDigest,
+        const ReloadCheckpoint &checkpoint = {}
     );
 
     std::unique_ptr<EntrypointPublisher> publisher_;
