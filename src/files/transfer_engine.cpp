@@ -743,18 +743,15 @@ int moveByLink(int from, const QByteArray &name, const Stat &expected, int to, c
         return errno;
     const auto rollback = [&](int error, bool unlinkAttempted = false) {
         Stat source{};
-        if (unlinkAttempted) {
-            // A lost REMOVE reply can leave a stale dentry pointing at the
-            // still-live inode. Only the server can confirm both links remain.
-            if (!refreshStat(from, name, source) || !same(source, linked)
-                || source.st_nlink != linked.st_nlink)
-                return ESTALE;
-        } else if (::fstatat(from, name.constData(), &source, AT_SYMLINK_NOFOLLOW)) {
+        // A lost REMOVE reply can leave a stale dentry pointing at the
+        // still-live inode. Only the server can confirm both links remain.
+        if (!refreshStat(from, name, source)
+            || (unlinkAttempted && (!same(source, linked) || source.st_nlink != linked.st_nlink)))
             return ESTALE;
-        }
-        // A path-numbering mount can give the new link a different inode.
+        // Before the unlink, path-numbering mounts may show the original
+        // with its pre-link ctime and assign each name a distinct inode.
         if (!unchanged(expected, source, Check::Renamed) || source.st_dev != linked.st_dev
-            || !sameMetadata(source, linked) || !matches(to, target, linked)
+            || !sameMetadata(source, linked, Check::Renamed) || !matches(to, target, linked)
             || ::unlinkat(to, target.constData(), 0))
             return ESTALE;
         return error;

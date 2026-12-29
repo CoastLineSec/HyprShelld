@@ -47,6 +47,9 @@ struct Failures {
     struct statx cached{};
     int forcedError = 0;
     bool reusedInode = false, concealedRemove = false, missingCount = false;
+    bool cacheLink = false, hideCount = false;
+    QByteArray cachedName;
+    struct stat beforeLink{};
     bool raceFolder = false;
     int backup = -1, parent = -1;
     bool syncedBackup = false, syncedParent = false;
@@ -114,6 +117,13 @@ extern "C" int linkat(int src, const char *from, int dst, const char *to, int fl
 {
     if (faults.link)
         return refused(faults.link);
+    if (faults.cacheLink) {
+        if (::syscall(SYS_newfstatat, src, from, &faults.beforeLink, AT_SYMLINK_NOFOLLOW))
+            ::abort();
+        faults.cachedName = from;
+        // Make the server's post-link change time distinct even on fast tmpfs.
+        QTest::qSleep(2);
+    }
     const int result = ::syscall(SYS_linkat, src, from, dst, to, flags);
     if (!result && faults.lostSource && !strcmp(from, "original")) {
         if (::unlinkat(src, from, 0))
@@ -143,6 +153,11 @@ extern "C" int fstatat(int dir, const char *name, struct stat *info, int flags) 
         *info = faults.linked;
         return 0;
     }
+    if (!result && faults.cacheLink && faults.cachedName == name
+        && faults.beforeLink.st_ino == info->st_ino)
+        *info = faults.beforeLink;
+    if (!result && faults.hideCount && S_ISREG(info->st_mode))
+        info->st_nlink = 1;
     if (!result && !strcmp(name, "item")) {
         if (std::exchange(faults.changedId, false))
             ++info->st_ino;
@@ -975,8 +990,13 @@ private slots:
     void pathBasedInodes_data()
     {
         QTest::addColumn<QString>("operation");
-        QTest::newRow("rename") << QString("rename");
-        QTest::newRow("copy") << QString("copy");
+        QTest::addColumn<bool>("cached");
+        QTest::addColumn<bool>("pathNumbered");
+        for (const auto *operation : {"rename", "copy"}) {
+            QTest::newRow(operation) << QString(operation) << false << true;
+            QTest::addRow("cached-ctime-%s", operation) << QString(operation) << true << true;
+            QTest::addRow("cached-inode-%s", operation) << QString(operation) << true << false;
+        }
     }
 
     void pathBasedInodes()
@@ -987,7 +1007,11 @@ private slots:
         const QByteArray data(900000, 'x');
         QVERIFY(writeFile(file, data));
         faults.noReplace = EINVAL;
-        faults.pathInodes = true;
+        QFETCH(bool, cached);
+        QFETCH(bool, pathNumbered);
+        faults.pathInodes = pathNumbered;
+        faults.cacheLink = cached;
+        faults.hideCount = true;
         qint64 bytes = 0;
         auto result = perform(request(operation, file, dir.path(), "renamed"), [&](qint64 n, qint64) {
             bytes = n;
