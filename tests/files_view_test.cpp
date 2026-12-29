@@ -1000,8 +1000,12 @@ private slots:
             QVERIFY(write(folder + "/" + name, "\x89PNG\r\n\x1a\n"));
 
         window->hide();
+        const auto before = engine.rootObjects().size();
+        const auto checkReleased = qScopeGuard([&] { QCOMPARE(engine.rootObjects().size(), before); });
         engine.load(QUrl::fromLocalFile(FILES_MAIN));
+        QCOMPARE(engine.rootObjects().size(), before + 1);
         auto *app = qobject_cast<QQuickWindow *>(engine.rootObjects().last());
+        const auto releaseWindow = qScopeGuard([app] { delete app; });
         QVERIFY(app && QTest::qWaitForWindowExposed(app));
         auto *pane = visibleItem(app->contentItem(), "leftPane");
         QVERIFY(pane);
