@@ -155,7 +155,7 @@ Outlook::~Outlook()
 
 bool Outlook::supportsRain(const QVariantMap &place)
 {
-    return precipitationRegion(canonicalPlace(place));
+    return precipitationRegion(savedPlace(place));
 }
 
 void Outlook::cancel()
@@ -186,7 +186,7 @@ void Outlook::setWatches(const QVariantList &places, bool enabled)
 {
     QMap<QString, Watch> watches;
     for (const auto &entry : places) {
-        const auto place = canonicalPlace(entry.toMap());
+        const auto place = savedPlace(entry.toMap());
         if (place.isEmpty()) continue;
         const auto id = place.value("id").toString();
         auto &watch = watches[id];

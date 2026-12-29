@@ -15,6 +15,8 @@ Use **Refresh** to check again. Weather reuses a recent response during the prov
 
 Use **Settings → Pause updates** in Weather to stop requests. The place, preferences and recent forecast are stored privately under `$XDG_STATE_HOME/hyprshelld/weather` (normally `~/.local/state/hyprshelld/weather`). **Clear cache** removes downloaded forecasts while keeping saved places. Pause first to keep active forecasts from downloading again.
 
+If a city disappears from the offline catalog, Weather keeps its saved location and watches. When it cannot read all your preferences, check the warning and review your places. The next settings change keeps one private copy of the original file, `settings.previous.json`, in the same folder. That copy may contain coordinates. Removing a place deletes the copy.
+
 ## Read the graph
 
 Select a date to explore up to ten local days where available. Choose a measurement, then drag across the graph or use the arrow keys to inspect a forecast period. Read the interval beside the value. Later periods can span several hours. Day summaries may cover only part of the day. The daily range covers only the forecasts available for that date.

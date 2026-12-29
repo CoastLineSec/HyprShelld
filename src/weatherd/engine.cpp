@@ -46,30 +46,50 @@ QVariantList monitored(const QVariantMap &data, const QString &name)
     return list;
 }
 
-QVariantMap validated(const QVariantMap &data)
+QString regionalUnits()
 {
-    const auto place = canonicalPlace(data.value("place").toMap());
-    const auto provider = data.value("provider").toString();
-    const auto units = data.value("units").toString();
-    if (place.isEmpty() || (provider != "met" && provider != "openmeteo") ||
-        (units != "metric" && units != "imperial"))
+    return QLocale().measurementSystem() == QLocale::ImperialUSSystem ? "imperial" : "metric";
+}
+
+bool knownProvider(const QString &provider) { return provider == "met" || provider == "openmeteo"; }
+bool knownUnits(const QString &units) { return units == "metric" || units == "imperial"; }
+
+QVariantMap loadPreferences(const QVariantMap &data, QString &issue)
+{
+    if (data.isEmpty() || !knownProvider(data.value("provider").toString()))
         return {};
+    const auto selected = data.value("place");
+    // The original single-city format has no list.
+    const auto saved = data.contains("places") ? data.value("places").toList() : QVariantList{selected};
     QVariantList places;
-    for (const auto &item : data.value("places").toList()) {
-        const auto candidate = canonicalPlace(item.toMap());
-        if (candidate.isEmpty() || indexOf(places, idOf(candidate)) >= 0 || places.size() >= maximumPlaces)
-            return {};
+    bool dropped = false;
+    for (const auto &item : saved) {
+        if (places.size() >= maximumPlaces) {
+            dropped = true;
+            break;
+        }
+        const auto candidate = savedPlace(item.toMap());
+        if (candidate.isEmpty() || indexOf(places, idOf(candidate)) >= 0) {
+            dropped = true;
+            continue;
+        }
         places.append(candidate);
     }
-    if (indexOf(places, idOf(place)) < 0)
-        places.append(place);
-    if (places.size() > maximumPlaces)
+    if (places.isEmpty())
         return {};
+    const auto index = indexOf(places, idOf(selected));
+    auto units = data.value("units").toString();
+    if (!knownUnits(units)) {
+        units = regionalUnits();
+        issue = Engine::tr("Saved weather units were unavailable. Using regional units.");
+    }
+    if (dropped || index < 0)
+        issue = Engine::tr("A saved place was dropped. Check your places and watches.");
     return {{"alertWatches", watches(data, "alertWatches", places)},
             {"outlookWatches", watches(data, "outlookWatches", places)},
-            {"place", place},
+            {"place", places.at(qMax(index, 0))},
             {"places", places},
-            {"provider", provider},
+            {"provider", data.value("provider")},
             {"units", units},
             {"paused", data.value("paused").toBool()}};
 }
@@ -84,7 +104,11 @@ Engine::Engine(QString directory, QNetworkAccessManager &network)
     connect(&explore_, &Explore::changed, this, &Engine::changed);
     connect(&outlook_, &Outlook::changed, this, &Engine::changed);
     connect(&alerts_, &Alerts::changed, this, &Engine::changed);
-    settings_ = validated(readFile(directory_ + "/settings.json", 65536));
+    bool damaged = false;
+    const auto saved = readFile(directory_ + "/settings.json", 65536, &damaged);
+    settings_ = loadPreferences(saved, settingsIssue_);
+    if (damaged || (!saved.isEmpty() && settings_.isEmpty()))
+        settingsIssue_ = tr("Saved weather settings could not be read. Choose a place to start again.");
     clock_.setInterval(60000);
     connect(&clock_, &QTimer::timeout, this, &Engine::tick);
 }
@@ -134,6 +158,12 @@ void Engine::setPins(const QSet<QString> &pins)
 
 void Engine::reconcile(bool manual)
 {
+    // An unreadable list is not a request to forget watches or their
+    // deduplication state. Leave all caches untouched until explicit setup.
+    if (settings_.isEmpty() && !settingsIssue_.isEmpty()) {
+        emit changed();
+        return;
+    }
     const bool running =
         allowed_ && !settings_.value("paused").toBool() && conditions_.online && !conditions_.sleeping;
     explore_.select(visible_ && allowed_ ? settings_.value("place").toMap() : QVariantMap{},
@@ -180,7 +210,7 @@ bool Engine::clearFiles(const QString &id)
     bool ok = true;
     for (const auto &provider : {"met", "openmeteo"}) {
         const auto file = directory_ + "/" + provider + "-" + id + ".json";
-        if (QFileInfo::exists(file) && !QFile::remove(file))
+        if (QFileInfo(file).isSymLink() || (QFileInfo::exists(file) && !QFile::remove(file)))
             ok = false;
     }
     return ok;
@@ -197,7 +227,7 @@ QVariantMap Engine::snapshot() const
     state.insert(settings_);
     state["configured"] = !settings_.isEmpty();
     if (settings_.isEmpty()) {
-        state["units"] = QLocale().measurementSystem() == QLocale::ImperialUSSystem ? "imperial" : "metric";
+        state["units"] = regionalUnits();
         state["provider"] = "met";
     }
     state["explore"] = explore_.snapshot();
@@ -230,6 +260,8 @@ QVariantMap Engine::snapshot() const
     }
     state["pinned"] = pinned;
     result["state"] = state;
+    if (!settingsIssue_.isEmpty())
+        result["error"] = settingsIssue_;
     return result;
 }
 
@@ -282,15 +314,21 @@ QVariantMap Engine::request(const QVariantMap &op)
     const int index = indexOf(places, id);
     bool manual = false;
     if (action == "configure") {
-        const auto place = canonicalPlace(op.value("place").toMap());
-        if (places.size() >= maximumPlaces && indexOf(places, idOf(place)) < 0)
-            return failure(tr("You can save up to %1 places. Remove a place first.").arg(maximumPlaces));
+        const auto candidate = op.value("place");
+        const auto existing = indexOf(places, idOf(candidate));
+        const auto place = existing >= 0 ? places.at(existing).toMap() : canonicalPlace(candidate.toMap());
+        if (place.isEmpty() || !knownProvider(op.value("provider").toString()) ||
+            !knownUnits(op.value("units").toString()))
+            return failure(tr("Choose a valid city and forecast source."));
+        if (existing < 0) {
+            if (places.size() >= maximumPlaces)
+                return failure(tr("You can save up to %1 places. Remove a place first.").arg(maximumPlaces));
+            places.append(place);
+        }
+        prefs["places"] = places;
         prefs["place"] = place;
         prefs["provider"] = op.value("provider");
         prefs["units"] = op.value("units");
-        prefs = validated(prefs);
-        if (prefs.isEmpty())
-            return failure(tr("Choose a valid city and forecast source."));
         manual = selected != idOf(place) || prefs.value("provider") != settings_.value("provider");
     } else if ((action == "alerts" || action == "outlook") && index >= 0 &&
                op.value("enabled").typeId() == QMetaType::Bool &&
@@ -334,8 +372,11 @@ QVariantMap Engine::request(const QVariantMap &op)
     } else if (action != "clearCache") {
         return failure(tr("Unknown place or weather setting."));
     }
-    if (!saveFile(directory_ + "/settings.json", prefs))
-        return failure(tr("Weather preferences could not be saved."));
+    if (action != "clearCache") {
+        if (!writeSettings(directory_, prefs, !settingsIssue_.isEmpty(), action == "remove" || action == "forget"))
+            return failure(tr("Weather preferences could not be saved."));
+        settingsIssue_.clear();
+    }
     bool ok = true;
     if (action == "clearCache") {
         explore_.clear();
@@ -356,6 +397,8 @@ QVariantMap Engine::request(const QVariantMap &op)
                 ok = false;
         }
     }
+    if (prefs.isEmpty() && (action == "remove" || action == "forget") && !clearForecastFiles(directory_))
+        ok = false;
     settings_ = prefs;
     reconcile(manual);
     if (!ok)

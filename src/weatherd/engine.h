@@ -35,6 +35,7 @@ class Engine final : public QObject
     SyncConditions conditions_;
     QTimer clock_;
     QVariantMap settings_;
+    QString settingsIssue_;
     QHash<QString, Feed *> feeds_;
     QSet<QString> pins_;
     Alerts alerts_;

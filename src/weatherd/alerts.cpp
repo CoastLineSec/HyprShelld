@@ -128,6 +128,7 @@ QString marker(const QString &id, const QVariantMap &item)
 
 bool covered(const QVariantMap &place)
 {
+    if (place.isEmpty()) return false;
     switch (QTimeZone(place.value("zone").toByteArray()).territory()) {
     case QLocale::UnitedStates:
     case QLocale::PuertoRico:
@@ -174,7 +175,7 @@ Alerts::~Alerts()
 
 bool Alerts::supports(const QVariantMap &place)
 {
-    return covered(canonicalPlace(place));
+    return covered(savedPlace(place));
 }
 
 void Alerts::cancel()
@@ -210,7 +211,7 @@ void Alerts::setWatches(const QVariantList &places, bool enabled)
     QMap<QString, Watch> watches;
     for (const auto &value : places) {
         const auto source = value.toMap();
-        const auto place = canonicalPlace(source);
+        const auto place = savedPlace(source);
         if (!covered(place)) continue;
         const auto id = place.value("id").toString();
         auto &watch = watches[id];

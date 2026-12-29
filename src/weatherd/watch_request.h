@@ -44,7 +44,8 @@ inline qint64 retryAfter(QNetworkReply *reply, qint64 now, qint64 next, qint64 n
 inline bool removeWatchFile(const QString &path)
 {
     const QFileInfo file(path);
-    return !QFileInfo(file.absolutePath()).isSymLink() && (!file.exists() || QFile::remove(path));
+    return !QFileInfo(file.absolutePath()).isSymLink() && !file.isSymLink()
+        && (!file.exists() || QFile::remove(path));
 }
 
 } // namespace HyprShelld::Weather

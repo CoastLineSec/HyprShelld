@@ -10,6 +10,7 @@
 #include <QTest>
 
 #include <cstring>
+#include <unistd.h>
 
 namespace {
 
@@ -125,6 +126,178 @@ void writeObject(const QString &path, const QVariantMap &data)
 class WeatherServiceTest final : public QObject {
     Q_OBJECT
 private slots:
+    void savedCitySurvivesCatalogRemoval()
+    {
+        QTemporaryDir dir;
+        Network network;
+        auto city = coordinates(28.5, -81.3);
+        const QString id = "c-0123456789abcdabcdef";
+        city["id"] = id;
+        city["name"] = "Sample";
+        city["label"] = "Sample, Region";
+        city["zone"] = "America/New_York";
+        QVERIFY(canonicalPlace(city).isEmpty());
+        const auto second = coordinates(45, -81.3);
+        auto prefs = configure();
+        prefs["place"] = city;
+        prefs["places"] = QVariantList{city, second};
+        prefs["alertWatches"] = QVariantMap{{id, true}};
+        prefs["outlookWatches"] = QVariantMap{{id, true}};
+        const auto path = dir.filePath("settings.json");
+        writeObject(path, prefs);
+        Engine engine(dir.path(), network);
+        engine.setPins({id});
+        engine.setConditions(online);
+        engine.setAllowed(true);
+        QCOMPARE(state(engine).value("place").toMap(), city);
+        QVERIFY(engine.background() && engine.notifications());
+        for (const auto key : {"alerts", "outlook"}) {
+            const auto watch = state(engine).value(key).toMap();
+            QCOMPARE(watch.value("enabled"), true);
+            QCOMPARE(watch.value("notify"), true);
+        }
+        QVERIFY(network.requests.size() >= 3);
+        QVERIFY(state(engine).value("pinned").toMap().contains(id));
+        QVERIFY(engine.request(configure(47)).value("ok").toBool());
+        auto selection = configure(0, "imperial");
+        selection["place"] = QVariantMap{{"id", id}, {"lat", 0}, {"name", "Changed"}};
+        QVERIFY(engine.request(selection).value("ok").toBool());
+        QCOMPARE(state(engine).value("place").toMap(), city);
+        QCOMPARE(readObject(path).value("alertWatches"), prefs.value("alertWatches"));
+        QCOMPARE(readObject(path).value("outlookWatches"), prefs.value("outlookWatches"));
+        city["id"] = "c-12345678901234567890";
+        selection["place"] = city;
+        QVERIFY(!engine.request(selection).value("ok").toBool());
+    }
+
+    void partialRecoveryKeepsValidPlaces()
+    {
+        QTemporaryDir dir;
+        Network network;
+        const auto path = dir.filePath("settings.json");
+        const auto copy = dir.filePath("settings.previous.json");
+        auto prefs = configure();
+        const auto first = coordinates(45, -81.3);
+        QVariantList list{first, first, 42};
+        const QVariantMap city{{"id", "c-0123456789abcdabcdef"}, {"lat", 28.5}, {"lon", -81.3},
+                               {"name", "Example"}, {"label", "Sample"}, {"zone", "Unknown/Zone"}};
+        for (const auto key : {"id", "lat", "lon", "name", "label"}) {
+            auto bad = city;
+            bad[key] = key == QString("id") ? "c-../../invalid" : "bad\ntext";
+            list.append(bad);
+        }
+        list.append(city);
+        for (int i = 0; i < 15; ++i) list.append(coordinates(i, 0));
+        prefs["places"] = list;
+        prefs["units"] = "unknown";
+        writeObject(path, prefs);
+        Engine engine(dir.path(), network);
+        engine.setAllowed(true);
+        QCOMPARE(state(engine).value("places").toList().size(), 16);
+        QCOMPARE(state(engine).value("place").toMap(), first);
+        QCOMPARE(state(engine).value("places").toList().at(1).toMap().value("zone"), "America/New_York");
+        QCOMPARE(state(engine).value("units").toString(),
+                 QLocale().measurementSystem() == QLocale::ImperialUSSystem ? "imperial" : "metric");
+        QVERIFY(!engine.snapshot().value("error").toString().isEmpty());
+        QVERIFY(!engine.request(configure(45, "unknown")).value("ok").toBool());
+        QVERIFY(engine.request({{"action", "clearCache"}}).value("ok").toBool());
+        QCOMPARE(readObject(path), prefs);
+        QVERIFY(!QFileInfo::exists(copy));
+        QVERIFY(engine.request({{"action", "pause"}, {"paused", true}}).value("ok").toBool());
+        QCOMPARE(readObject(copy), prefs);
+        QVERIFY(engine.request({{"action", "remove"}, {"id", first.value("id")}}).value("ok").toBool());
+        QVERIFY(!QFileInfo::exists(copy));
+    }
+
+    void emptySettingsAreNotDamage()
+    {
+        QTemporaryDir dir;
+        Network network;
+        for (const bool present : {false, true}) {
+            if (present)
+                writeObject(dir.filePath("settings.json"), {});
+            Engine engine(dir.path(), network);
+            engine.setAllowed(true);
+            QCOMPARE(state(engine).value("configured"), false);
+            QVERIFY(engine.snapshot().value("error").toString().isEmpty());
+            QVERIFY(engine.request({{"action", "clearCache"}}).value("ok").toBool());
+            QCOMPARE(QFileInfo::exists(dir.filePath("settings.json")), present);
+            QVERIFY(!QFileInfo::exists(dir.filePath("settings.previous.json")));
+        }
+    }
+
+    void damagedPreferences_data()
+    {
+        QTest::addColumn<QByteArray>("body");
+        QTest::addColumn<bool>("unreadable");
+        QTest::newRow("malformed") << QByteArray("{") << false;
+        QTest::newRow("array") << QByteArray("[]") << false;
+        QTest::newRow("oversize") << QByteArray(65537, 'z') << false;
+        QTest::newRow("no places") << QByteArray(R"({"provider":"met","places":[]})") << false;
+        QTest::newRow("provider") << encode(configure(40, "metric", "other")) << false;
+        QTest::newRow("unreadable") << encode(configure()) << true;
+    }
+
+    void damagedPreferences()
+    {
+        QFETCH(QByteArray, body);
+        QFETCH(bool, unreadable);
+        if (unreadable && geteuid() == 0) QSKIP("A privileged reader bypasses file permissions");
+        QTemporaryDir dir;
+        Network network;
+        const auto copy = dir.filePath("settings.previous.json");
+        writeObject(copy, {{"previous", true}});
+        const auto alerts = dir.filePath("alerts.json");
+        const auto outlook = dir.filePath("outlook.json");
+        const QVariantMap marker{{"marker", 1}};
+        writeObject(alerts, marker);
+        writeObject(outlook, marker);
+        QFile file(dir.filePath("settings.json"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(body), body.size());
+        file.close();
+        if (unreadable) QVERIFY(file.setPermissions({}));
+        Engine engine(dir.path(), network);
+        engine.setConditions(online);
+        engine.setAllowed(true);
+        engine.tick();
+        QCOMPARE(engine.snapshot().value("ok"), true);
+        QCOMPARE(state(engine).value("configured"), false);
+        QVERIFY(!engine.snapshot().value("error").toString().isEmpty());
+        QVERIFY(network.requests.isEmpty());
+        QCOMPARE(readObject(alerts), marker);
+        QCOMPARE(readObject(outlook), marker);
+        QVERIFY(engine.request(configure(47)).value("ok").toBool());
+        QCOMPARE(state(engine).value("configured"), true);
+        QFile backup(copy);
+        QVERIFY(backup.open(QIODevice::ReadOnly));
+        QCOMPARE(backup.readAll(), body);
+        QVERIFY(!(backup.permissions() & (QFile::ReadGroup | QFile::ReadOther)));
+        const auto orphan = dir.filePath("openmeteo-p-01234567890123456789.json");
+        const auto unrelated = dir.filePath("met-mine.json");
+        writeObject(orphan, marker);
+        writeObject(unrelated, marker);
+        QVERIFY(engine.request(forget).value("ok").toBool());
+        QVERIFY(!QFileInfo::exists(copy));
+        QVERIFY(!QFileInfo::exists(orphan));
+        QCOMPARE(readObject(unrelated), marker);
+    }
+
+    void preserveOriginalOnFailedRecovery()
+    {
+        QTemporaryDir dir;
+        Network network;
+        const auto path = dir.filePath("settings.json");
+        const auto initial = configure(40, "metric", "other");
+        writeObject(path, initial);
+        QVERIFY(QDir().mkdir(dir.filePath("settings.previous.json")));
+        Engine engine(dir.path(), network);
+        engine.setAllowed(true);
+        QCOMPARE(engine.request(configure()).value("ok"), false);
+        QCOMPARE(readObject(path), initial);
+        QVERIFY(network.requests.isEmpty());
+    }
+
     void onlyRequestsSelectedPlace()
     {
         QTemporaryDir dir;

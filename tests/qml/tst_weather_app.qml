@@ -609,9 +609,16 @@ TestCase {
         tryVerify(() => win.app.setup);
     }
 
-    function test_setupAndSaveFailure() {
+    function test_setupAndSaveFailure_data() {
+        return [{tag: "first-run", error: ""}, {tag: "unreadable", error: "Saved settings unavailable."}];
+    }
+
+    function test_setupAndSaveFailure(data) {
         const win = open();
+        win.service.error = data.error;
         win.service.state = {configured: false};
+        if (data.error)
+            compare(item(win, "Problem").text, data.error);
         const query = item(win, "City");
         verify(!item(win, "Apply").enabled);
         query.forceActiveFocus();

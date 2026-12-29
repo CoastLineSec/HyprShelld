@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <libintl.h>
+#include <sys/stat.h>
 
 namespace HyprShelld::Weather {
 namespace {
@@ -143,9 +144,11 @@ void readArea(QXmlStreamReader &xml, QList<City> &cities, const Name &country = 
                    rounded(lat), rounded(lon)});
 }
 
+constexpr auto catalogPath = "/usr/share/gweather-locations/Locations.xml";
+
 QList<City> readCatalog()
 {
-    QFile file("/usr/share/gweather-locations/Locations.xml");
+    QFile file(catalogPath);
     if (!file.open(QIODevice::ReadOnly) || file.size() > 8 * 1024 * 1024)
         return {};
     QXmlStreamReader xml(&file);
@@ -159,7 +162,19 @@ QList<City> readCatalog()
 
 const QList<City> &catalog()
 {
-    static const auto cities = readCatalog();
+    // Reload after a package replacement, retaining the last good catalog
+    // across missing files and interrupted updates.
+    static thread_local QList<City> cities;
+    static thread_local struct stat last {};
+    struct stat info {};
+    if (::stat(catalogPath, &info) == 0 && S_ISREG(info.st_mode)
+        && (info.st_dev != last.st_dev || info.st_ino != last.st_ino || info.st_size != last.st_size
+            || info.st_ctim.tv_sec != last.st_ctim.tv_sec || info.st_ctim.tv_nsec != last.st_ctim.tv_nsec)) {
+        auto updated = readCatalog();
+        if (!updated.isEmpty())
+            cities.swap(updated);
+        last = info;
+    }
     return cities;
 }
 
@@ -200,7 +215,7 @@ QVariantMap coordinates(double latitude, double longitude)
     return makePlace("p-" + placeId(label), label, label, latitude, longitude);
 }
 
-QVariantMap canonicalPlace(const QVariantMap &place)
+static QVariantMap resolvePlace(const QVariantMap &place, bool saved)
 {
     const auto id = place.value("id").toString();
     const auto number = [](const QVariant &n) {
@@ -217,12 +232,34 @@ QVariantMap canonicalPlace(const QVariantMap &place)
         const auto result = coordinates(lat, lon);
         return result.value("id") == id ? result : QVariantMap{};
     }
-    if (id.startsWith("c-")) {
-        for (const auto &city : catalog())
-            if (city.id == id && city.latitude == lat && city.longitude == lon)
-                return placeFor(city);
-    }
-    return {};
+    if (!id.startsWith("c-") || id.size() != 22)
+        return {};
+    for (const auto &city : catalog())
+        if (city.id == id && (saved || (city.latitude == lat && city.longitude == lon)))
+            return placeFor(city);
+    if (!saved || std::ranges::any_of(id.sliced(2), [](QChar c) {
+            return !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f');
+        }))
+        return {};
+    const auto plain = [](const QVariant &value) {
+        const auto text = value.toString();
+        return value.typeId() == QMetaType::QString && text.size() <= 256 && !text.trimmed().isEmpty()
+            && std::ranges::none_of(text, [](QChar c) { return c.category() == QChar::Other_Control; });
+    };
+    if (!plain(place.value("name")) || !plain(place.value("label")))
+        return {};
+    return makePlace(id, place.value("name").toString(), place.value("label").toString(),
+                     lat, lon, place.value("zone").toString());
+}
+
+QVariantMap canonicalPlace(const QVariantMap &place)
+{
+    return resolvePlace(place, false);
+}
+
+QVariantMap savedPlace(const QVariantMap &place)
+{
+    return resolvePlace(place, true);
 }
 
 } // namespace HyprShelld::Weather
