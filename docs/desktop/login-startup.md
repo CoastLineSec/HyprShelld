@@ -35,11 +35,15 @@ known failure or an unconfirmed start. If that separate status check is
 unavailable or times out, login remains usable without the message. An absent
 message is not proof that the desktop started successfully.
 
-If the graphical greeter cannot load, three quick startup failures return
-tty1 to the system's text login prompt. Sign in with your usual local
-account and check `journalctl -b -u hyprshelld-login.service`. If a shared
-library is missing, [rebuild the matching packages](../setup/packages.md#update).
-This fallback leaves your display manager selection unchanged.
+If the greeter compositor crashes, greetd gets a chance to bring back
+the login screen. After three failed starts in 30 seconds,
+`hyprshelld-login-console.service` offers the system's text login on tty1
+when the terminal is free. A running login manager keeps its terminal.
+Sign in with your usual local account and check
+`journalctl -b -u hyprshelld-login.service`. If a shared library is missing,
+[rebuild the matching packages](../setup/packages.md#update). The fallback
+leaves your display manager selection unchanged. The graphical login can
+start again on the next boot after repair.
 
 ## Start with a fresh configuration
 
@@ -54,7 +58,9 @@ On upgrade, HyprShelld refreshes the old **Super+Q** default in a current
 managed configuration. Saved shortcut overrides take precedence. If the
 private starter is still an exact copy of the previous version, login keeps
 the original beside it as `.hyprland.lua.before-graceful-close` and updates
-the binding. In an edited personal Lua configuration, check your own
+the binding. To restore that exact starter, move the backup over
+`hyprland.lua` and keep the adjacent `.hyprland.lua.graceful-close-done`
+marker. In an edited personal Lua configuration, check your own
 **Super+Q** binding. Use `hl.dsp.window.close()` for a normal close.
 
 To let Settings manage Hyprland, review [Take control](../displays.md#before-the-first-change-take-control)

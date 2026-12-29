@@ -132,6 +132,8 @@ def main():
     check("Operation = Install" not in hook and "Operation = Upgrade" not in hook, "install/upgrade hook unexpectedly mutates login")
     activation = text("usr/share/dbus-1/system-services/org.hyprshelld.Login1.service")
     check("Exec=/usr/lib/hyprshelld/hyprshelld-login-system-helper" in activation and "User=root" in activation, "D-Bus activation prefix/identity mismatch")
+    check("/usr/bin/agetty" in text("usr/lib/systemd/system/hyprshelld-login-console.service"),
+          "missing independent text login recovery")
     helper_unit = text("usr/lib/systemd/system/hyprshelld-login-system.service")
     for required in ("AmbientCapabilities=CAP_SETUID", "NoNewPrivileges=yes",
                      "ProtectHome=yes", "ProtectSystem=strict", "MemoryMax=512M"):
@@ -161,7 +163,7 @@ def main():
             fixture_file(name, contents)
             for command in re.findall(r"^Exec\w*=([^\n]+)", contents, re.MULTILINE):
                 program = command.split()[0].lstrip("-+!:@")
-                check(program in ("/usr/bin/greetd", "/usr/bin/setpriv") or program.lstrip("/") in base or program.lstrip("/") in login,
+                check(program in ("/usr/bin/greetd", "/usr/bin/setpriv", "/usr/bin/agetty") or program.lstrip("/") in base or program.lstrip("/") in login,
                       f"unit executable is absent from packages/dependencies: {program}")
                 fixture_file(program.lstrip("/"), "#!/bin/sh\nexit 0\n", True)
         fixture_file("usr/bin/true", "#!/bin/sh\nexit 0\n", True)

@@ -1,0 +1,17 @@
+[Unit]
+Description=HyprShelld recovery login on an unoccupied tty1
+After=systemd-user-sessions.service
+ConditionPathExists=/dev/tty1
+
+[Service]
+# Acquire the controlling terminal before running agetty. An existing
+# controller yields 208/STDIN. Never hang up, reset or steal a busy VT.
+Type=exec
+StandardInput=tty-fail
+StandardOutput=tty
+TTYPath=/dev/tty1
+UtmpIdentifier=tty1
+ExecStart=/usr/bin/agetty --noclear - ${TERM}
+Restart=always
+RestartPreventExitStatus=208
+RestartSec=1s

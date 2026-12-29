@@ -419,8 +419,35 @@ class ArchPackageContract(unittest.TestCase):
             "/usr/lib/hyprshelld/login-prepare-vt",
         ])
         for setting in ("StartLimitIntervalSec=30s", "StartLimitBurst=3", "Restart=always",
-                        "RestartSec=1s", "RestartMode=direct", "OnFailure=getty@tty1.service"):
+                        "RestartSec=1s", "RestartMode=direct", "OnFailure=hyprshelld-login-console.service"):
             self.assertIn(setting, unit.splitlines())
+
+    def test_console_login_never_displaces_an_existing_tty_owner(self):
+        login = (ROOT / "data/login/hyprshelld-login.service").read_text().splitlines()
+        self.assertNotIn("OnFailure=getty@tty1.service", login)
+        # Starting a regular getty stops every manager that conflicts with
+        # it. Open the VT only when it has no controlling session instead.
+        fallback = (ROOT / "data/login/hyprshelld-login-console.service").read_text().splitlines()
+        for line in ("StandardInput=tty-fail", "TTYPath=/dev/tty1", "RestartPreventExitStatus=208"):
+            self.assertIn(line, fallback)
+        self.assertTrue(any(line.startswith("ExecStart=/usr/bin/agetty ") for line in fallback))
+        self.assertFalse(any(line.startswith(("Conflicts=", "TTYVHangup=", "TTYVTDisallocate=", "TTYReset="))
+                             for line in fallback))
+        self.assertFalse(any("hyprshelld-login-console" in line and line.startswith("Conflicts=")
+                             for line in login))
+
+    def test_greeter_propagates_compositor_failure_to_greetd(self):
+        script = (ROOT / "data/login/login-greeter-session").read_text()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, status in (("Hyprland", 42), ("start-hyprland", 0)):
+                fixture = root / name
+                fixture.write_text(f"#!/usr/bin/bash\nexit {status}\n")
+                fixture.chmod(0o700)
+                script = script.replace("/usr/bin/" + name, f'"$1/{name}"')
+            result = subprocess.run(["/usr/bin/bash", "-c", script, "--", str(root)], env={}, timeout=5)
+            self.assertEqual(result.returncode, 42)
+        self.assertIn("disable_watchdog_warning = true", (ROOT / "data/login/greeter.lua").read_text())
 
     def test_login_waits_for_previous_tty_owner_cleanup(self):
         unit = (ROOT / "data/login/hyprshelld-login.service").read_text()

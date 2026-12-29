@@ -15,6 +15,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <sys/file.h>
 #include <sys/prctl.h>
 #include <sys/signalfd.h>
 #include <sys/socket.h>
@@ -430,6 +431,20 @@ bool matchesStarter(int dir, const char* name, std::string_view expected) {
         && std::string_view(bytes.data(), expected.size()) == expected;
 }
 
+bool publishStarter(int dir, const char* name, std::string_view contents) {
+    Token id{};
+    if (!randomToken(id)) return false;
+    const auto temporary = ".hyprland.lua.start-" + tokenHex(id);
+    Fd file(openat(dir, temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600));
+    if (!file) return false;
+    if ((!contents.empty() && write(file.n, contents.data(), contents.size()) != ssize_t(contents.size()))
+        || fsync(file.n) != 0 || renameat2(dir, temporary.c_str(), dir, name, RENAME_NOREPLACE) != 0) {
+        unlinkat(dir, temporary.c_str(), 0);
+        return false;
+    }
+    return fsync(dir) == 0;
+}
+
 // A new session needs an editable entrypoint. An upgrade only owns an exact,
 // private, unmodified copy of the previous starter, never a custom Lua file.
 void installStarter(const std::string& configRoot, std::string_view contents, std::string_view previous = {}) {
@@ -437,23 +452,52 @@ void installStarter(const std::string& configRoot, std::string_view contents, st
     auto root = openDirectoryPath(configRoot, !upgrade);
     if (!root || !owned(root.n, S_IFDIR, 0700, false)) return;
     auto dir = directory(root.n, "hypr", !upgrade, false);
-    if (!dir || (upgrade && !matchesStarter(dir.n, "hyprland.lua", previous))) return;
-
-    const auto temporary = upgrade ? ".hyprland.lua.before-graceful-close"
-                                   : ".hyprland.lua.start-" + std::to_string(getpid());
-    Fd file(openat(dir.n, temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600));
-    if (!file) return;
-    if (write(file.n, contents.data(), contents.size()) != ssize_t(contents.size()) || fsync(file.n) != 0
-        || renameat2(dir.n, temporary.c_str(), dir.n, "hyprland.lua", upgrade ? RENAME_EXCHANGE : RENAME_NOREPLACE) != 0) {
-        unlinkat(dir.n, temporary.c_str(), 0);
+    if (!dir) return;
+    constexpr auto main = "hyprland.lua";
+    if (!upgrade) {
+        publishStarter(dir.n, main, contents);
         return;
     }
-    // Keep the original as a private backup. If an editor won the race,
-    // undo the exchange while our own replacement is still in place.
-    if (upgrade && !matchesStarter(dir.n, temporary.c_str(), previous)
-        && matchesStarter(dir.n, "hyprland.lua", contents))
-        renameat2(dir.n, temporary.c_str(), dir.n, "hyprland.lua", RENAME_EXCHANGE);
-    fsync(dir.n);
+
+    constexpr auto backup = ".hyprland.lua.before-graceful-close";
+    constexpr auto pending = ".hyprland.lua.graceful-close-pending";
+    constexpr auto done = ".hyprland.lua.graceful-close-done";
+    if (flock(dir.n, LOCK_EX | LOCK_NB) != 0) return;
+    struct stat st{};
+    if (matchesStarter(dir.n, main, previous)) {
+        if (fstatat(dir.n, done, &st, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT) return;
+        if (fstatat(dir.n, backup, &st, AT_SYMLINK_NOFOLLOW) == 0) {
+            // Older builds staged the replacement under the backup name.
+            // Rescue only those known incomplete states, never an unrelated file.
+            constexpr auto leftover = ".hyprland.lua.graceful-close-interrupted";
+            if ((!matchesStarter(dir.n, backup, {}) && !matchesStarter(dir.n, backup, contents))
+                || renameat2(dir.n, backup, dir.n, leftover, RENAME_NOREPLACE) != 0) return;
+        } else if (errno != ENOENT) return;
+
+        // The pending file contains the replacement before the atomic exchange
+        // and the original afterwards. Both states can resume on the next login.
+        if (!matchesStarter(dir.n, pending, contents) && !publishStarter(dir.n, pending, contents)) return;
+        if (renameat2(dir.n, pending, dir.n, main, RENAME_EXCHANGE) != 0) return;
+        if (!matchesStarter(dir.n, pending, previous)) {
+            if (matchesStarter(dir.n, main, contents))
+                renameat2(dir.n, pending, dir.n, main, RENAME_EXCHANGE);
+            fsync(dir.n);
+            return;
+        }
+    } else if (!matchesStarter(dir.n, main, contents)) {
+        return;
+    } else if (!matchesStarter(dir.n, pending, previous)) {
+        // A prior build may already have completed the exchange without a marker.
+        if (fstatat(dir.n, done, &st, AT_SYMLINK_NOFOLLOW) != 0 && errno == ENOENT
+            && matchesStarter(dir.n, backup, previous))
+            publishStarter(dir.n, done, {});
+        return;
+    }
+
+    // Persist completion before exposing the backup. Moving it over the
+    // starter is then a lasting choice even after an interrupted upgrade.
+    if (fsync(dir.n) != 0 || (!matchesStarter(dir.n, done, {}) && !publishStarter(dir.n, done, {}))) return;
+    if (renameat2(dir.n, pending, dir.n, backup, RENAME_NOREPLACE) == 0) fsync(dir.n);
 }
 
 std::string selectedConfig(const std::string& configRoot, const char* starter = HSD_SESSION_CONFIG) {
@@ -478,7 +522,8 @@ std::string selectedConfig(const std::string& configRoot, const char* starter = 
         if (offset != std::string::npos) {
             auto previous = contents;
             previous.replace(offset, close.size(), "hl.dsp.window.kill()");
-            if (st.st_size == ssize_t(previous.size())) installStarter(configRoot, contents, previous);
+            if (st.st_size == ssize_t(previous.size()) || st.st_size == ssize_t(contents.size()))
+                installStarter(configRoot, contents, previous);
         }
     }
     Fd file(open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK));

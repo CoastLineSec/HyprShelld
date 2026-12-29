@@ -92,7 +92,8 @@ if(HYPRSHELLD_BUILD_LOGIN)
     install(PROGRAMS login/login-greeter-session login/login-run-greeter login/login-prepare-vt
         login/login-desktop-prepare login/login-desktop-cleanup login/login-start-shell
         DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/hyprshelld" COMPONENT Login EXCLUDE_FROM_ALL)
-    install(FILES login/hyprshelld-login.service login/hyprshelld-login-status.socket login/hyprshelld-login-status@.service
+    install(FILES login/hyprshelld-login.service login/hyprshelld-login-console.service
+        login/hyprshelld-login-status.socket login/hyprshelld-login-status@.service
         DESTINATION "${CMAKE_INSTALL_LIBDIR}/systemd/system" COMPONENT Login EXCLUDE_FROM_ALL)
     install(FILES login/hyprshelld-login.desktop
         DESTINATION "${CMAKE_INSTALL_DATADIR}/wayland-sessions" COMPONENT Login EXCLUDE_FROM_ALL)

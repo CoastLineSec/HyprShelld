@@ -4,4 +4,6 @@ export PATH=/usr/local/bin:/usr/bin
 export XDG_CURRENT_DESKTOP=Hyprland
 export XDG_SESSION_DESKTOP=Hyprland
 export XDG_SESSION_TYPE=wayland
-exec /usr/bin/start-hyprland --path /usr/bin/Hyprland -- --config /usr/share/hyprshelld/login/greeter.lua
+# Safe-mode watchdog restarts can discard the greeter configuration.
+# Let greetd see compositor exits so systemd can restore a login prompt.
+exec /usr/bin/Hyprland --config /usr/share/hyprshelld/login/greeter.lua

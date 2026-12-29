@@ -49,7 +49,46 @@ void starterUpgradeFixture() {
     const auto backup = root + "/hypr/.hyprland.lua.before-graceful-close";
     check(contents(backup) == original && selectedConfig(root, starter.c_str()) == main && contents(main) == shipped,
           "keep the previous starter and avoid repeat publication");
-    fs::remove(backup);
+    fs::rename(backup, main);
+    check(selectedConfig(root, starter.c_str()) == main && contents(main) == original && !fs::exists(backup),
+          "moving the backup over the starter is a persistent user choice");
+
+    for (const std::string& bytes : {std::string{}, shipped}) {
+        Temporary interrupted;
+        const auto config = interrupted.path + "/.config";
+        const auto entry = config + "/hypr/hyprland.lua";
+        const auto copy = config + "/hypr/.hyprland.lua.before-graceful-close";
+        installStarter(config, original);
+        writeFixture(copy, bytes);
+        check(selectedConfig(config, starter.c_str()) == entry && contents(entry) == shipped
+              && contents(copy) == original, "recover incomplete legacy backup publication");
+    }
+
+    for (bool exchanged : {false, true}) {
+        Temporary interrupted;
+        const auto config = interrupted.path + "/.config";
+        const auto entry = config + "/hypr/hyprland.lua";
+        const auto pending = config + "/hypr/.hyprland.lua.graceful-close-pending";
+        const auto copy = config + "/hypr/.hyprland.lua.before-graceful-close";
+        installStarter(config, exchanged ? shipped : original);
+        writeFixture(pending, exchanged ? original : shipped);
+        check(selectedConfig(config, starter.c_str()) == entry && contents(entry) == shipped
+              && contents(copy) == original && !fs::exists(pending), "resume either side of the starter exchange");
+        fs::rename(copy, entry);
+        check(selectedConfig(config, starter.c_str()) == entry && contents(entry) == original,
+              "restored backup after interruption stays restored");
+    }
+
+    const auto marker = root + "/hypr/.hyprland.lua.graceful-close-done";
+    fs::remove(marker);
+    writeFixture(main, shipped);
+    writeFixture(backup, original);
+    check(selectedConfig(root, starter.c_str()) == main && contents(main) == shipped && contents(backup) == original,
+          "recognize a previous build's completed migration");
+    fs::rename(backup, main);
+    check(selectedConfig(root, starter.c_str()) == main && contents(main) == original && !fs::exists(backup),
+          "honor moving a previous build's backup after upgrading");
+    fs::remove(marker);
     auto customized = original;
     customized.replace(customized.find("SUPER + q"), sizeof("SUPER + q") - 1, "SUPER + z");
     writeFixture(main, customized);

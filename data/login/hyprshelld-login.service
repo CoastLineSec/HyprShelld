@@ -6,8 +6,9 @@ Wants=hyprshelld-login-status.socket
 Conflicts=getty@tty1.service
 StartLimitIntervalSec=30s
 StartLimitBurst=3
-# Leave console login available on the same VT once retries are exhausted.
-OnFailure=getty@tty1.service
+# The ordinary getty conflicts with other display managers. A failed
+# attempt beside a working login must never enqueue a stop for its owner.
+OnFailure=hyprshelld-login-console.service
 
 [Service]
 Type=simple

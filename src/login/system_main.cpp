@@ -67,7 +67,8 @@ int main(int argc, char **argv) {
     SystemPaths paths;
     const auto data = QString::fromLatin1(HYPRSHELLD_LOGIN_DATA_DIRECTORY);
     const auto libexec = QString::fromLatin1(HYPRSHELLD_LOGIN_LIBEXEC_DIRECTORY);
-    paths.requiredExecutables = {QStringLiteral("/usr/bin/greetd"), QStringLiteral("/usr/bin/start-hyprland"),
+    paths.requiredExecutables = {QStringLiteral("/usr/bin/greetd"), QStringLiteral("/usr/bin/agetty"),
+        QStringLiteral("/usr/bin/start-hyprland"),
         QStringLiteral("/usr/bin/Hyprland"), QStringLiteral("/usr/bin/hyprctl"), libexec + QStringLiteral("/hyprshelld-hyprlogin"),
         libexec + QStringLiteral("/login-desktop-session"), libexec + QStringLiteral("/hyprshelld-login-prepare"),
         libexec + QStringLiteral("/login-greeter-session"), libexec + QStringLiteral("/login-run-greeter"),
@@ -78,6 +79,7 @@ int main(int argc, char **argv) {
         libexec + QStringLiteral("/hyprshelld-lock-control")};
     paths.requiredFiles = {data + QStringLiteral("/greetd.toml"), data + QStringLiteral("/greeter.lua"), data + QStringLiteral("/desktop.lua"),
         data + QStringLiteral("/hyprlogin-fallback.conf"),
+        QStringLiteral("/usr/lib/systemd/system/hyprshelld-login-console.service"),
         QStringLiteral("/usr/lib/systemd/system/hyprshelld-login-status.socket"),
         QStringLiteral("/usr/lib/systemd/system/hyprshelld-login-status@.service"),
         QStringLiteral("/usr/lib/systemd/system/hyprshelld-login-system.service"),
