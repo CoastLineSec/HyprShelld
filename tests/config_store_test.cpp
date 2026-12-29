@@ -14,6 +14,7 @@
 #include <QtTest>
 
 #include <algorithm>
+#include <unistd.h>
 
 using HyprShelld::ConfigPaths;
 using HyprShelld::ConfigRecoveryState;
@@ -58,6 +59,14 @@ QByteArray readFile(const QString &path) {
     return {};
   }
   return file.readAll();
+}
+
+QStringList backups(const QString &path) {
+  QStringList result;
+  for (const auto &file : QFileInfo(path).absoluteDir().entryInfoList(
+           {"settings.damaged-*.json"}, QDir::Files | QDir::NoSymLinks, QDir::Name))
+    result.append(file.absoluteFilePath());
+  return result;
 }
 
 bool writeFile(const QString &path, const QByteArray &data) {
@@ -3781,6 +3790,145 @@ private slots:
     QCOMPARE(readFile(paths.recoveryFile), retiredRecovery);
   }
 
+  void damagedSnapshotsArePreservedBeforeReset() {
+    QTemporaryDir directory;
+    const auto paths = pathsFor(directory.path());
+    const auto bad = [](quint64 revision) {
+      return QByteArray("{\"formatVersion\":17,\"revision\":\"") +
+             QByteArray::number(revision) + "\",\"barHeight\":6}\n";
+    };
+    const auto first = bad(9007199254740993ULL);
+    const auto last = bad(9007199254740995ULL);
+    QVERIFY(writeFile(paths.activeFile, first));
+    QVERIFY(writeFile(paths.recoveryFile, last));
+    const ConfigStore store(paths);
+    const auto loaded = store.load([](QString &error) -> std::optional<bool> {
+      error = "Modern settings must not consult the legacy component file";
+      return {};
+    });
+    QVERIFY2(loaded.success, qPrintable(loaded.error));
+    QCOMPARE(loaded.recoveryState, ConfigRecoveryState::Defaulted);
+    QCOMPARE(loaded.state.revision, 9007199254740996ULL);
+    QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
+    QCOMPARE(store.load().state, loaded.state);
+    for (const auto &path : {paths.activeFile, paths.recoveryFile}) {
+      const auto copies = backups(path);
+      QCOMPARE(copies.size(), 1);
+      QCOMPARE(readFile(copies.first()), path == paths.activeFile ? first : last);
+      const auto permissions = QFileInfo(copies.first()).permissions();
+      QVERIFY(permissions & QFile::ReadOwner);
+      QVERIFY(permissions & QFile::WriteOwner);
+      QVERIFY(!(permissions & (QFile::ReadGroup | QFile::ReadOther)));
+    }
+    auto next = loaded.state;
+    ++next.revision;
+    QString error;
+    QVERIFY2(store.persist(loaded.state, next, {}, error), qPrintable(error));
+  }
+
+  void recoveryRetainsBytesBesideConfiguredPath() {
+    QTemporaryDir directory;
+    const auto paths = pathsFor(directory.path());
+    const ConfigStore store(paths);
+    QVERIFY(store.load().success);
+    const auto other = directory.filePath("other/target.json");
+    const QByteArray damaged("not\0json", 8);
+    QVERIFY(writeFile(other, damaged));
+    QVERIFY(QFile::remove(paths.activeFile));
+    QVERIFY(QFile::link(other, paths.activeFile));
+    const auto loaded = store.load();
+    QVERIFY2(loaded.success, qPrintable(loaded.error));
+    QCOMPARE(loaded.recoveryState, ConfigRecoveryState::Recovered);
+    QVERIFY(QFileInfo(paths.activeFile).isSymLink());
+    QCOMPARE(readFile(other), readFile(paths.recoveryFile));
+    const auto copies = backups(paths.activeFile);
+    QCOMPARE(copies.size(), 1);
+    QCOMPARE(readFile(copies.first()), damaged);
+    QVERIFY(backups(other).isEmpty());
+    QVERIFY(backups(paths.recoveryFile).isEmpty());
+  }
+
+  void recoveryDeduplicatesAndPrunesPrivateBackups() {
+    QTemporaryDir directory;
+    const auto paths = pathsFor(directory.path());
+    const ConfigStore store(paths);
+    const auto unrelated = paths.activeFile + ".bak";
+    QVERIFY(writeFile(unrelated, "leave this alone"));
+    for (int index = 0; index < 8; ++index) {
+      const auto bytes = "invalid " + QByteArray::number(index);
+      QVERIFY(writeFile(paths.activeFile, bytes));
+      QVERIFY(writeFile(paths.recoveryFile, bytes));
+      QVERIFY(store.load().success);
+      QVERIFY(backups(paths.recoveryFile).isEmpty());
+      QCOMPARE(backups(paths.activeFile).size(), std::min(index + 1, 5));
+      QList<QByteArray> kept;
+      for (const auto &file : backups(paths.activeFile))
+        kept.append(readFile(file));
+      for (int i = std::max(0, index - 4); i <= index; ++i)
+        QVERIFY(kept.contains("invalid " + QByteArray::number(i)));
+    }
+    QCOMPARE(readFile(unrelated), "leave this alone");
+    const auto before = backups(paths.activeFile);
+    QVERIFY(writeFile(paths.recoveryFile, readFile(before.first())));
+    QVERIFY(QFile::remove(paths.activeFile));
+    QVERIFY(store.load().success);
+    QCOMPARE(backups(paths.activeFile), before);
+    QVERIFY(backups(paths.recoveryFile).isEmpty());
+  }
+
+  void readOnlyGoodRecoveryDoesNotPreventActiveRepair() {
+    QTemporaryDir directory;
+    const auto paths = pathsFor(directory.path());
+    const ConfigStore store(paths);
+    QVERIFY(store.load().success);
+    const auto original = readFile(paths.recoveryFile);
+    const auto folder = QFileInfo(paths.recoveryFile).absolutePath();
+    QVERIFY(QFile::setPermissions(folder, QFile::ReadOwner | QFile::ExeOwner));
+    QVERIFY(writeFile(paths.activeFile, "damaged"));
+    const auto loaded = store.load();
+    QVERIFY(QFile::setPermissions(folder, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+    QVERIFY2(loaded.success, qPrintable(loaded.error));
+    QCOMPARE(loaded.recoveryState, ConfigRecoveryState::Recovered);
+    QCOMPARE(readFile(paths.activeFile), original);
+    QCOMPARE(readFile(paths.recoveryFile), original);
+    QVERIFY(backups(paths.recoveryFile).isEmpty());
+    QCOMPARE(backups(paths.activeFile).size(), 1);
+  }
+
+  void backupRefusalDoesNotOverwriteEitherSnapshot() {
+    if (geteuid() == 0) QSKIP("A privileged writer bypasses directory permissions");
+    QTemporaryDir directory;
+    const auto paths = pathsFor(directory.path());
+    QVERIFY(writeFile(paths.activeFile, "first"));
+    QVERIFY(writeFile(paths.recoveryFile, "second"));
+    const auto folder = QFileInfo(paths.recoveryFile).absolutePath();
+    QVERIFY(QFile::setPermissions(folder, QFile::ReadOwner | QFile::ExeOwner));
+    for (int i = 0; i < 2; ++i) {
+      const auto result = ConfigStore(paths).load();
+      QVERIFY(!result.success);
+      QVERIFY(!result.error.isEmpty());
+      QCOMPARE(readFile(paths.activeFile), "first");
+      QCOMPARE(readFile(paths.recoveryFile), "second");
+      QCOMPARE(backups(paths.activeFile).size(), 1);
+    }
+    QVERIFY(QFile::setPermissions(folder, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+    QVERIFY(ConfigStore(paths).load().success);
+    QCOMPARE(backups(paths.activeFile).size(), 1);
+    QCOMPARE(backups(paths.recoveryFile).size(), 1);
+  }
+
+  void exhaustedDamagedRevisionNeverWraps() {
+    QTemporaryDir directory;
+    const auto paths = pathsFor(directory.path());
+    const QByteArray bytes(R"({"formatVersion":1,"revision":"18446744073709551615","barHeight":1})");
+    QVERIFY(writeFile(paths.activeFile, bytes));
+    const auto result = ConfigStore(paths).load();
+    QVERIFY(!result.success);
+    QVERIFY(!result.error.isEmpty());
+    QCOMPARE(readFile(paths.activeFile), bytes);
+    QVERIFY(!QFileInfo::exists(paths.recoveryFile));
+  }
+
   void replacesDamagedCoreStateWithDefaults() {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
@@ -3851,7 +3999,9 @@ private slots:
       const auto loaded = ConfigStore(paths).load();
       QVERIFY2(loaded.success, qPrintable(loaded.error));
       QCOMPARE(loaded.recoveryState, ConfigRecoveryState::Defaulted);
-      QCOMPARE(loaded.state, freshState());
+      auto expected = freshState();
+      expected.revision = 1;
+      QCOMPARE(loaded.state, expected);
     }
   }
 
@@ -3994,7 +4144,9 @@ private slots:
       const auto loaded = ConfigStore(paths).load();
       QVERIFY2(loaded.success, qPrintable(loaded.error));
       QCOMPARE(loaded.recoveryState, ConfigRecoveryState::Defaulted);
-      QCOMPARE(loaded.state, freshState());
+      auto expected = freshState();
+      expected.revision = 1;
+      QCOMPARE(loaded.state, expected);
     }
   }
 
@@ -4249,7 +4401,10 @@ private slots:
 
     const auto loaded = ConfigStore(paths).load();
     QVERIFY2(loaded.success, qPrintable(loaded.error));
-    QCOMPARE(loaded.state, freshState());
+    auto expected = freshState();
+    if (QJsonDocument::fromJson(data).object().value("revision") == "0")
+      expected.revision = 1;
+    QCOMPARE(loaded.state, expected);
     QCOMPARE(loaded.recoveryState, ConfigRecoveryState::Defaulted);
   }
 
@@ -4263,6 +4418,9 @@ private slots:
     QVERIFY2(loaded.success, qPrintable(loaded.error));
     QCOMPARE(loaded.recoveryState, ConfigRecoveryState::Defaulted);
     QCOMPARE(loaded.state, freshState());
+    const auto copies = backups(paths.activeFile);
+    QCOMPARE(copies.size(), 1);
+    QCOMPARE(readFile(copies.first()), QByteArray(3 * 1024 * 1024 + 1, 'x'));
   }
 
   void failedWritePreservesActiveState() {

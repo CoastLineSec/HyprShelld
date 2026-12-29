@@ -6,6 +6,8 @@
 #include "config/search_settings.h"
 #include "config/time_preferences.h"
 
+#include <QCryptographicHash>
+#include <QDateTime>
 #include <QDebug>
 #include <QDir>
 #include <QFile>
@@ -13,11 +15,18 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
+#include <QSet>
 #include <QSaveFile>
+#include <QTemporaryFile>
 #include <QStandardPaths>
 
 #include <algorithm>
 #include <cmath>
+#include <fcntl.h>
+#include <limits>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <utility>
 
 namespace HyprShelld {
@@ -640,12 +649,157 @@ bool parseSearchFilesystem(const QJsonValue &value,
   return true;
 }
 
-ReadResult readSnapshot(const QString &path) {
+// Keep exactly the bytes that went through validation. Oversized inputs are
+// rejected before parsing, so keep their open descriptor for bounded copying.
+struct SnapshotInput {
+  QFile file;
+  QByteArray bytes;
+  QJsonObject object;
+  bool oversized = false;
+
+  std::optional<quint64> revision() const {
+    quint64 value;
+    if (parseRevision(object.value("revision").toString(), value))
+      return value;
+    return {};
+  }
+
+  bool hasSeparateTimeChoice() const {
+    return object.value("formatVersion").toInteger(-1) >= lockLoginFormatVersion;
+  }
+};
+
+bool syncFolder(const QString &folder) {
+  const int fd = ::open(QFile::encodeName(folder).constData(), O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return false;
+  const bool synced = ::fsync(fd) == 0;
+  ::close(fd);
+  return synced;
+}
+
+QByteArray fileDigest(QFile &file) {
+  QCryptographicHash hash(QCryptographicHash::Sha256);
+  if (!file.seek(0) || !hash.addData(&file) || file.error() != QFile::NoError)
+    return {};
+  return hash.result().toHex();
+}
+
+// Only consider this writer's private, content-matching files. A manually
+// changed backup or a similarly named user file never enters the prune set.
+QByteArray backupDigest(const QFileInfo &info, timespec *modified = nullptr) {
+  static const QRegularExpression name(
+      R"(\Asettings\.damaged-[0-9]{8}T[0-9]{9}Z-([a-f0-9]{64})\.json\z)");
+  const auto match = name.match(info.fileName());
+  struct stat metadata {};
+  if (!match.hasMatch() || ::lstat(QFile::encodeName(info.absoluteFilePath()).constData(), &metadata) != 0 ||
+      !S_ISREG(metadata.st_mode) || metadata.st_nlink != 1 || metadata.st_uid != ::geteuid() ||
+      (metadata.st_mode & 07777) != 0600)
+    return {};
+  QFile file(info.absoluteFilePath());
+  const auto digest = match.captured(1).toLatin1();
+  if (!file.open(QFile::ReadOnly) || fileDigest(file) != digest)
+    return {};
+  if (modified) *modified = metadata.st_mtim;
+  return digest;
+}
+
+bool writeBackup(SnapshotInput &input, const QString &path, const QByteArray &digest) {
+  const auto folder = QFileInfo(path).absolutePath();
+  QTemporaryFile staged(folder + "/.configd-backup-XXXXXX");
+  if (!staged.open() || ::fchmod(staged.handle(), 0600) != 0)
+    return false;
+  if (input.oversized) {
+    if (!input.file.seek(0)) return false;
+    while (!input.file.atEnd()) {
+      const auto chunk = input.file.read(64 * 1024);
+      if (chunk.isEmpty() || staged.write(chunk) != chunk.size())
+        return false;
+    }
+    if (input.file.error() != QFile::NoError || fileDigest(staged) != digest)
+      return false;
+  } else if (staged.write(input.bytes) != input.bytes.size()) {
+    return false;
+  }
+  if (!staged.flush() || ::fsync(staged.handle()) != 0 || !staged.rename(path))
+    return false;
+  staged.setAutoRemove(false);
+  return true;
+}
+
+bool preserveDamage(const ConfigPaths &paths, const QList<SnapshotInput *> &damaged) {
+  const QSet<QString> folders{QFileInfo(paths.activeFile).absolutePath(),
+                              QFileInfo(paths.recoveryFile).absolutePath()};
+  const QSet<QString> targets{QFileInfo(paths.activeFile).canonicalFilePath(),
+                              QFileInfo(paths.recoveryFile).canonicalFilePath()};
+  QMap<QByteArray, QString> copies;
+  QMap<QString, QStringList> newest;
+  QMap<QString, timespec> modified;
+  for (const auto &folder : folders) {
+    const auto files = QDir(folder).entryInfoList({"settings.damaged-*.json"},
+                                                  QDir::Files | QDir::NoSymLinks, QDir::Time);
+    for (const auto &file : files) {
+      if (targets.contains(file.canonicalFilePath())) continue;
+      timespec time {};
+      const auto digest = backupDigest(file, &time);
+      if (digest.isEmpty()) continue;
+      modified[file.absoluteFilePath()] = time;
+      newest[folder].append(file.absoluteFilePath());
+      if (!copies.contains(digest))
+        copies[digest] = file.absoluteFilePath();
+    }
+    // Consecutive repairs can finish in the same millisecond.
+    std::ranges::sort(newest[folder], [&](const QString &a, const QString &b) {
+      const auto left = modified.value(a);
+      const auto right = modified.value(b);
+      return left.tv_sec == right.tv_sec ? left.tv_nsec > right.tv_nsec : left.tv_sec > right.tv_sec;
+    });
+  }
+
+  QSet<QString> keep;
+  for (auto *source : damaged) {
+    const auto digest = source->oversized
+        ? fileDigest(source->file)
+        : QCryptographicHash::hash(source->bytes, QCryptographicHash::Sha256).toHex();
+    if (digest.isEmpty()) return false;
+    if (!copies.contains(digest)) {
+      const auto folder = QFileInfo(source->file.fileName()).absolutePath();
+      const auto stamp = QDateTime::currentDateTimeUtc().toString("yyyyMMdd'T'hhmmsszzz'Z'");
+      const auto path = folder + "/settings.damaged-" + stamp + "-" + QString::fromLatin1(digest) + ".json";
+      if (!writeBackup(*source, path, digest))
+        return false;
+      copies[digest] = path;
+      newest[folder].prepend(path);
+    }
+    const auto copy = copies.value(digest);
+    // A previous attempt can have failed at the directory sync, even
+    // though the renamed backup is still visible to this process.
+    if (!keep.contains(copy) && !syncFolder(QFileInfo(copy).absolutePath()))
+      return false;
+    keep.insert(copy);
+  }
+
+  // Pin all originals involved in this reset, even after a clock change.
+  for (const auto &[folder, files] : newest.asKeyValueRange()) {
+    auto excess = files.size() - 5;
+    for (auto it = files.crbegin(); excess > 0 && it != files.crend(); ++it) {
+      if (keep.contains(*it)) continue;
+      if (backupDigest(QFileInfo(*it)).isEmpty() || !QFile::remove(*it))
+        return false;
+      --excess;
+    }
+    if (files.size() > 5 && !syncFolder(folder))
+      return false;
+  }
+  return true;
+}
+
+ReadResult readSnapshot(const QString &path, SnapshotInput &input) {
   if (!QFileInfo::exists(path)) {
     return {};
   }
 
-  QFile file(path);
+  auto &file = input.file;
+  file.setFileName(path);
   if (!file.open(QIODevice::ReadOnly)) {
     return {
         .status = FileStatus::Unreadable,
@@ -656,6 +810,7 @@ ReadResult readSnapshot(const QString &path) {
 
   const auto size = file.size();
   if (size < 0 || size > maximumSnapshotBytes) {
+    input.oversized = true;
     return {
         .status = FileStatus::Damaged,
         .error = QStringLiteral("Configuration exceeds the size limit in %1")
@@ -663,8 +818,10 @@ ReadResult readSnapshot(const QString &path) {
     };
   }
 
-  const auto bytes = file.read(maximumSnapshotBytes + 1);
+  input.bytes = file.read(maximumSnapshotBytes + 1);
+  const auto &bytes = input.bytes;
   if (bytes.size() > maximumSnapshotBytes) {
+    input.oversized = true;
     return {
         .status = FileStatus::Damaged,
         .error = QStringLiteral("Configuration exceeds the size limit in %1")
@@ -689,6 +846,7 @@ ReadResult readSnapshot(const QString &path) {
   }
 
   const auto object = document.object();
+  input.object = object;
   const auto versionValue = object.value(QStringLiteral("formatVersion"));
   if (!versionValue.isDouble()) {
     return {
@@ -1313,8 +1471,9 @@ ConfigPaths ConfigPaths::standard() {
 ConfigStore::ConfigStore(ConfigPaths paths) : paths_(std::move(paths)) {}
 
 ConfigLoadResult ConfigStore::load(const LegacyTimeSecondsReader &legacyTimeSecondsReader) const {
-  auto active = readSnapshot(paths_.activeFile);
-  auto recovery = readSnapshot(paths_.recoveryFile);
+  SnapshotInput activeInput, recoveryInput;
+  auto active = readSnapshot(paths_.activeFile, activeInput);
+  auto recovery = readSnapshot(paths_.recoveryFile, recoveryInput);
 
   if (active.status == FileStatus::Unsupported) {
     return {.error = active.error};
@@ -1332,7 +1491,8 @@ ConfigLoadResult ConfigStore::load(const LegacyTimeSecondsReader &legacyTimeSeco
   std::optional<bool> legacyTimeShowSeconds;
   const bool promoteSeconds = active.status == FileStatus::Valid
       ? active.requiresTimeSecondsPromotion
-      : recovery.status == FileStatus::Valid ? recovery.requiresTimeSecondsPromotion : true;
+      : recovery.status == FileStatus::Valid ? recovery.requiresTimeSecondsPromotion
+      : !activeInput.hasSeparateTimeChoice() && !recoveryInput.hasSeparateTimeChoice();
   if (promoteSeconds && legacyTimeSecondsReader) {
     QString error;
     legacyTimeShowSeconds = legacyTimeSecondsReader(error);
@@ -1370,6 +1530,14 @@ ConfigLoadResult ConfigStore::load(const LegacyTimeSecondsReader &legacyTimeSeco
     };
   }
 
+  // A valid active snapshot was handled above. Preserve every damaged
+  // input that recovery will overwrite, before replacing either snapshot.
+  QList<SnapshotInput *> damaged;
+  if (active.status == FileStatus::Damaged) damaged.append(&activeInput);
+  if (recovery.status == FileStatus::Damaged) damaged.append(&recoveryInput);
+  if (!damaged.isEmpty() && !preserveDamage(paths_, damaged))
+    return {.error = QStringLiteral("Cannot preserve damaged configuration")};
+
   if (recovery.status == FileStatus::Valid) {
     QString error;
     const auto repaired =
@@ -1392,6 +1560,13 @@ ConfigLoadResult ConfigStore::load(const LegacyTimeSecondsReader &legacyTimeSeco
   }
 
   ConfigState defaults;
+  for (const auto *source : damaged) {
+    const auto revision = source->revision();
+    if (!revision) continue;
+    if (*revision == std::numeric_limits<quint64>::max())
+      return {.error = QStringLiteral("Cannot advance exhausted configuration revision")};
+    defaults.revision = std::max(defaults.revision, *revision + 1);
+  }
   defaults.timeHourCycle = TimePreferences::systemHourCycle();
   defaults.timeShowSeconds = legacyTimeShowSeconds.value_or(false);
   QString error;

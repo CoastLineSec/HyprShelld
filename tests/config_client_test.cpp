@@ -192,6 +192,33 @@ private slots:
     QCOMPARE(rejected.error().name(), "org.hyprshelld.Config1.Error.TimeFormatSharingUnavailable");
   }
 
+  void damagedResetAdvancesPastRunningClients() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QTRY_VERIFY(client.dockSupported());
+    client.setDockEnabled(true);
+    QTRY_VERIFY(!client.busy() && client.dockEnabled());
+    QCOMPARE(client.revision(), 1ULL);
+    stopService();
+    QTRY_VERIFY(!client.dockSupported());
+    for (const auto *file : {"config/hyprshelld/settings.json",
+                             "state/hyprshelld/settings.last-good.json"}) {
+      QFile snapshot(directory.filePath(file));
+      QVERIFY(snapshot.open(QIODevice::ReadWrite));
+      auto document = QJsonDocument::fromJson(snapshot.readAll()).object();
+      document.insert("barHeight", 1);
+      QVERIFY(snapshot.resize(0));
+      QVERIFY(snapshot.seek(0));
+      const auto damaged = QJsonDocument(document).toJson();
+      QCOMPARE(snapshot.write(damaged), damaged.size());
+    }
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY_WITH_TIMEOUT(client.dockSupported(), 3000);
+    QCOMPARE(client.revision(), 2ULL);
+    QVERIFY(!client.dockEnabled());
+  }
+
   void dockPreferenceDefaultsOffAndSurvivesServiceRestart() {
     QTemporaryDir directory;
     QVERIFY2(startService(directory.path()), qPrintable(processError_));

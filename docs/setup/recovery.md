@@ -35,6 +35,13 @@ choices.
 defaults were written. Other independently stored areas are not reset by that
 message.
 
+Before restoring damaged shell preferences, Configd saves the original bytes
+beside `settings.json`. When both copies are unusable, it also preserves the
+damaged recovery copy beside `settings.last-good.json`. Identical copies share
+a single backup. Look for `settings.damaged-*.json` in the two folders below.
+Each folder keeps up to five private backups. They can contain personal paths
+and preferences. Review them locally before sharing any details.
+
 If either message keeps returning, preserve both the active and recovery files
 before seeking help. Do not delete either as a first step. A newer unsupported
 recovery file can also leave readable active choices read-only.
