@@ -64,6 +64,8 @@ import os, time
 time.sleep(0.25)
 app = Gio.Application(application_id="org.example.Cold", flags=Gio.ApplicationFlags.HANDLES_OPEN)
 def opened(app, files, count, hint):
+    if files[0].get_basename() == "exit.png":
+        os._exit(1)
     with Path(os.environ["XDG_DATA_HOME"], "received").open("a") as record:
         record.write(files[0].get_path())
 app.connect("open", opened)
@@ -116,6 +118,21 @@ app.run(["viewer", "--gapplication-service"])
         QTRY_COMPARE(launched.count(), 1);
         QVERIFY2(launched.first().first().toBool(), qPrintable(opener.error()));
         QCOMPARE(readFile(data + "/received"), image.toUtf8());
+    }
+
+    void disconnectedViewerReportsFailure()
+    {
+        DocumentOpener opener(nullptr, {runner});
+        opener.setEnabled(true);
+        QSignalSpy opened(&opener, &DocumentOpener::opened);
+        QSignalSpy launched(&opener, &DocumentOpener::launchFinished);
+        const auto image = data + "/exit.png";
+        QVERIFY(writeFile(image, "\x89PNG\r\n\x1a\n"));
+        opener.open(image);
+        QTRY_COMPARE_WITH_TIMEOUT(launched.size(), 1, 5000);
+        QVERIFY(!launched.first().first().toBool());
+        QVERIFY(!opener.error().isEmpty());
+        QVERIFY(opened.isEmpty());
     }
 
     void invalidActivationIdKeepsExecScoped()

@@ -13,6 +13,7 @@
 #include <QFutureWatcher>
 #include <QPointer>
 #include <QSet>
+#include <QTimer>
 #include <QtConcurrentRun>
 
 #include <algorithm>
@@ -251,18 +252,27 @@ void DocumentOpener::activateViewer(const QDBusMessage &message, const QString &
 {
     // Keep the sender connected through cold activation even if its
     // window closes. Waiting for a viewer must never occupy a pane.
+    // The bus reports both a disconnected viewer and its own timeout as
+    // NoReply. Own the shorter deadline so these cannot be confused, even
+    // when a coarse bus timer fires early. Never retry an ambiguous open.
+    constexpr int deadlineMs = 25000;
     auto *reply = new QDBusPendingCallWatcher(
-        QDBusConnection::sessionBus().asyncCall(message), QCoreApplication::instance());
+        QDBusConnection::sessionBus().asyncCall(message, deadlineMs + 5000), QCoreApplication::instance());
+    QTimer::singleShot(deadlineMs, Qt::PreciseTimer, reply, [reply, pane = QPointer(this)] {
+        if (reply->isFinished())
+            return;
+        reply->disconnect();
+        reply->deleteLater();
+        if (pane && pane->enabled_)
+            emit pane->launchFinished(true);
+    });
     connect(reply, &QDBusPendingCallWatcher::finished, reply,
             [pane = QPointer(this), path, hold = QEventLoopLocker()](QDBusPendingCallWatcher *call) {
         call->deleteLater();
         if (!pane || !pane->enabled_)
             return;
         const auto error = call->error().type();
-        // No reply is ambiguous. Never encourage a retry, or mark an
-        // unconfirmed open as recent.
-        const bool uncertain = error == QDBusError::NoReply || error == QDBusError::TimedOut
-            || error == QDBusError::Timeout;
+        const bool uncertain = error == QDBusError::TimedOut || error == QDBusError::Timeout;
         if (!call->isError())
             emit pane->opened(path);
         else if (!uncertain) {
