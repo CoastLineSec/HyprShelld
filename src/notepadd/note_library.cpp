@@ -521,7 +521,7 @@ std::optional<NoteLibrary::Note> NoteLibrary::update(const Note &note)
 }
 
 std::optional<NoteLibrary::Note> NoteLibrary::write(Note note, bool creating, bool fromServer,
-                                                    const QByteArray &original)
+                                                    const QByteArray &original, Typing *typing)
 {
     note.title = note.title.trimmed();
     if (!validTitle(note.title)) {
@@ -562,6 +562,7 @@ std::optional<NoteLibrary::Note> NoteLibrary::write(Note note, bool creating, bo
             return {};
         }
     }
+    std::optional<qsizetype> continuation;
     if (localEdit) {
         // A pin or a repeated save changes the revision, but not the content.
         Statement before(db_, "SELECT title<>? OR body<>? FROM notes WHERE id=? AND revision=?"
@@ -575,7 +576,9 @@ std::optional<NoteLibrary::Note> NoteLibrary::write(Note note, bool creating, bo
         const auto status = sqlite3_step(before.sql);
         const bool changed = status == SQLITE_ROW && sqlite3_column_int(before.sql, 0);
         sqlite3_reset(before.sql);
-        if (status != SQLITE_ROW || (changed && !NoteVersions::capture(db_, note.id, note.revision))) {
+        if (changed && typing && typing->revision == note.revision)
+            continuation = NoteVersions::typingContinuation(db_, note, typing->removed);
+        if (status != SQLITE_ROW || (changed && !continuation && !NoteVersions::capture(db_, note.id, note.revision))) {
             transaction.reset();
             if (status == SQLITE_DONE)
                 refresh();
@@ -631,6 +634,8 @@ std::optional<NoteLibrary::Note> NoteLibrary::write(Note note, bool creating, bo
         fail(unavailable());
         return {};
     }
+    if (localEdit && typing)
+        *typing = {revision, continuation.value_or(0)};
     note.revision = revision;
     if (inherit || (fromServer && note.collection.isEmpty()))
         refresh();

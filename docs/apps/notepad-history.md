@@ -44,7 +44,9 @@ before opening history. If a save fails, resolve the conflict first.
    review a version, a change in another window can make it unavailable.
    Reopen the note and check its history again.
 
-Notepadd keeps the previous content whenever a save changes a local
+While you type, Notepadd keeps a version about every five minutes. It also
+keeps the text from before you began editing, the text you explicitly
+save, and versions before larger deletions. History still tracks a local
 note's title, text or pictures. A restore keeps its current pin, folder,
 tags and any retained original Fastmail message. Changing the pin or
 organizing a note alone does not create another version. History stays

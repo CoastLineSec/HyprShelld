@@ -156,6 +156,7 @@ private:
     EditorStatistics statistics_;
     StatisticsPreferences indicators_;
     QSet<TextDocument *> dirtyNotes_;
+    QHash<TextDocument *, NoteLibrary::Typing> typing_;
     AppearancePreferences appearance_;
     CodePreferences code_;
     QTimer idle_, deadline_;

@@ -110,6 +110,11 @@ signals:
     void pendingChange();
 
 private:
+    friend class EditorTabs;
+    struct Typing {
+        QString revision;
+        qsizetype removed = 0;
+    };
     friend class NoteSync;
     friend class NoteBackup;
     friend class NoteHistory;
@@ -151,7 +156,7 @@ private:
     QString writeImages(Note &note, const ImageChange &change);
     QString insertImages(Note &note, const QList<Image> &images);
     std::optional<Note> write(Note note, bool creating, bool fromServer = false,
-                              const QByteArray &original = {});
+                              const QByteArray &original = {}, Typing *typing = nullptr);
 
     sqlite3 *db_ = nullptr;
     QTimer expiry_, historyExpiry_;

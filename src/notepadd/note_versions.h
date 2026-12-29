@@ -21,6 +21,7 @@ bool migrate(sqlite3 *db);
 std::optional<Limits> limits(sqlite3 *db);
 bool configure(sqlite3 *db, const Limits &settings);
 bool prune(sqlite3 *db);
+std::optional<qsizetype> typingContinuation(sqlite3 *db, const NoteLibrary::Note &edit, qsizetype removed);
 bool capture(sqlite3 *db, const QString &id, const QString &revision);
 std::optional<Snapshot> read(sqlite3 *db, const QString &id, const QString &revision);
 std::optional<QVariantList> list(sqlite3 *db, const QString &id);

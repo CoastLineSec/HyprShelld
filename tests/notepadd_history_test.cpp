@@ -32,6 +32,151 @@ private slots:
             QVERIFY(qputenv(name, root.toUtf8()));
     }
 
+    void longAutosavesKeepOtherNotes()
+    {
+        EditorTabs tabs;
+        QVERIFY(tabs.library()->open());
+        const auto other = tabs.library()->create("Small", "Preexisting");
+        QVERIFY(other && tabs.openNote(other->id));
+        tabs.current()->setText("Small edit");
+        QVERIFY(tabs.flushNotes());
+        QString text(2 * 1024 * 1024, 'x');
+        const auto big = tabs.library()->create("Large", text);
+        QVERIFY(big && tabs.openNote(big->id));
+        for (int i = 0; i < 80; ++i) {
+            text[i] = 'a';
+            tabs.current()->setText(text);
+            QVERIFY(tabs.flushRecovery());
+        }
+        QVERIFY(tabs.openNote(other->id));
+        QVERIFY(tabs.history()->open());
+        QCOMPARE(tabs.history()->entries().size(), 1);
+        QCOMPARE(tabs.history()->entries().first().toMap().value("revision"), other->revision);
+    }
+
+    void typingPreservesSessionAndSaveBoundaries()
+    {
+        EditorTabs tabs;
+        QVERIFY(tabs.library()->open());
+        auto &history = *tabs.history();
+        const auto first = tabs.library()->create("Typing", "Before");
+        QVERIFY(first && tabs.openNote(first->id));
+        auto *doc = tabs.current();
+        for (int i = 0; i < 200; ++i) {
+            if (i == 100)
+                QCOMPARE(execute("UPDATE note_versions SET saved_at=saved_at-301000"), SQLITE_OK);
+            doc->setText(doc->text() + "x");
+            QVERIFY(tabs.flushRecovery());
+        }
+        QVERIFY(history.open());
+        QCOMPARE(history.entries().size(), 2);
+        QCOMPARE(history.entries().last().toMap().value("revision"), first->revision);
+        const auto mark = doc->savedNote().revision;
+        QVERIFY(tabs.flushNotes());
+        doc->setText(doc->text() + "!");
+        QVERIFY(tabs.flushRecovery());
+        QVERIFY(history.open());
+        QCOMPARE(history.entries().first().toMap().value("revision"), mark);
+        for (int i = 0; i < 10; ++i) {
+            doc->setText(doc->text() + "z");
+            QVERIFY(tabs.flushNotes());
+            doc->setText(doc->text() + "x");
+            QVERIFY(tabs.flushRecovery());
+        }
+        QVERIFY(history.open());
+        QCOMPARE(history.entries().size(), 13);
+    }
+
+    void typingProtectsRemovedText()
+    {
+        EditorTabs tabs;
+        QVERIFY(tabs.library()->open());
+        auto &history = *tabs.history();
+        const QString original(1500, 'a');
+        const auto first = tabs.library()->create("Deletion", original);
+        QVERIFY(first && tabs.openNote(first->id));
+        auto *doc = tabs.current();
+        for (int i = 0; i < 15; ++i) {
+            doc->setText(doc->text().chopped(40));
+            QVERIFY(tabs.flushRecovery());
+        }
+        QVERIFY(history.open());
+        QCOMPARE(history.entries().size(), 1);
+        const auto paragraph = QString("word ").repeated(60);
+        doc->setText(doc->text() + paragraph);
+        QVERIFY(tabs.flushRecovery());
+        const auto full = doc->savedNote().revision;
+        doc->setText({});
+        QVERIFY(tabs.flushRecovery());
+        QVERIFY(history.open());
+        QCOMPARE(history.entries().first().toMap().value("revision"), full);
+        doc->setText(original + paragraph);
+        QVERIFY(tabs.flushRecovery());
+        for (int i = 0; i < 60; ++i) {
+            doc->setText(doc->text().chopped(5));
+            QVERIFY(tabs.flushRecovery());
+        }
+        QVERIFY(history.open());
+        QCOMPARE(history.entries().size(), 5);
+    }
+
+    void resumedTypingStoresTheOtherTabsText()
+    {
+        EditorTabs first;
+        QVERIFY(first.library()->open());
+        const auto note = first.library()->create("Shared", "Before");
+        QVERIFY(note && first.openNote(note->id));
+        first.current()->setText("Previous session");
+        QVERIFY(first.flushRecovery());
+        const auto previous = first.current()->savedNote().revision;
+        EditorTabs second;
+        QVERIFY(second.library()->open());
+        QVERIFY(second.openNote(note->id));
+        second.current()->setText("Previous session!");
+        QVERIFY(second.flushRecovery());
+        QVERIFY(second.history()->open());
+        QCOMPARE(second.history()->entries().first().toMap().value("revision"), previous);
+        first.current()->setText("Unsaved stale text");
+        QVERIFY(!first.flushRecovery());
+        QVERIFY(first.current()->modified());
+        QCOMPARE(first.current()->text(), "Unsaved stale text");
+    }
+
+    void typingChecksClockRetentionAndFailedWrites()
+    {
+        EditorTabs tabs;
+        QVERIFY(tabs.library()->open());
+        auto &history = *tabs.history();
+        const auto first = tabs.library()->create("Clock", "Old");
+        QVERIFY(first && tabs.openNote(first->id));
+        auto *doc = tabs.current();
+        doc->setText(QString(400, 'y'));
+        QVERIFY(tabs.flushRecovery());
+        QCOMPARE(execute("UPDATE note_versions SET saved_at=saved_at+86400000"), SQLITE_OK);
+        doc->setText(doc->text().chopped(1));
+        QVERIFY(tabs.flushRecovery());
+        QVERIFY(history.open());
+        QCOMPARE(history.entries().size(), 2);
+        QVERIFY(history.configure(false, 30, 128, 100));
+        QVERIFY(history.configure(true, 30, 128, 100));
+        doc->setText(doc->text() + "x");
+        QVERIFY(tabs.flushRecovery());
+        QVERIFY(history.open());
+        QCOMPARE(history.entries().size(), 1);
+        QCOMPARE(execute("CREATE TRIGGER refuse BEFORE UPDATE ON notes BEGIN SELECT RAISE(ABORT,'busy'); END"), SQLITE_OK);
+        doc->setText(doc->text().chopped(10));
+        QVERIFY(!tabs.flushRecovery());
+        QVERIFY(doc->modified());
+        QCOMPARE(execute("DROP TRIGGER refuse"), SQLITE_OK);
+        QVERIFY(tabs.flushNotes());
+        QVERIFY(history.open());
+        QCOMPARE(history.entries().size(), 1);
+        doc->setText("More");
+        QVERIFY(tabs.flushRecovery());
+        QVERIFY(history.open());
+        QCOMPARE(history.entries().size(), 2);
+    }
+
     void currentEditsSurviveOneVersionLimit()
     {
         QString id;

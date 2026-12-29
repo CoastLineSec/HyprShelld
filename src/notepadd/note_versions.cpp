@@ -4,6 +4,8 @@
 
 #include <QDateTime>
 
+#include <algorithm>
+
 namespace HyprShelld::NoteVersions {
 using namespace NoteStorage;
 
@@ -196,6 +198,51 @@ bool prune(sqlite3 *db)
 {
     const auto settings = limits(db);
     return settings && trim(db, *settings);
+}
+
+// Called inside the local edit transaction, only when the exact replaced
+// revision came from an autosave by this tab. Never rely on an in-memory
+// timestamp: history limits or another window can remove the last version.
+std::optional<qsizetype> typingContinuation(sqlite3 *db, const NoteLibrary::Note &edit, qsizetype removed)
+{
+    Statement row(db, R"SQL(
+        SELECT v.saved_at,v.title,v.body,n.body FROM note_versions v JOIN notes n ON n.id=v.note
+        WHERE v.note=? AND n.revision=? AND n.title=? ORDER BY v.seq DESC LIMIT 1
+    )SQL");
+    if (!row.bind(1, edit.id) || !row.bind(2, edit.revision) || !row.bind(3, edit.title)
+        || sqlite3_step(row.sql) != SQLITE_ROW)
+        return {};
+    const auto now = QDateTime::currentMSecsSinceEpoch();
+    const auto saved = sqlite3_column_int64(row.sql, 0);
+    if (saved > now || saved < now - 5 * 60 * 1000)
+        return {};
+    const auto version = row.text(2);
+    const auto previous = row.text(3);
+    if (!validContent(row.text(1), version, sqlite3_column_bytes(row.sql, 2))
+        || !validContent(edit.title, previous, sqlite3_column_bytes(row.sql, 3)))
+        return {};
+
+    const QStringView old(previous), next(edit.text);
+    qsizetype start = 0;
+    while (start < old.size() && start < next.size() && old[start] == next[start])
+        ++start;
+    if (start < old.size() && old[start].isLowSurrogate()) --start;
+    auto end = old.size(), nextEnd = next.size();
+    while (end > start && nextEnd > start && old[end - 1] == next[nextEnd - 1]) {
+        --end;
+        --nextEnd;
+    }
+    if (end < old.size() && old[end].isLowSurrogate()) ++end;
+    const auto piece = old.sliced(start, end - start);
+    // Count Unicode characters, not the two halves of a surrogate pair.
+    const auto characters = [](QStringView text) {
+        return std::count_if(text.begin(), text.end(), [](QChar c) { return !c.isLowSurrogate(); });
+    };
+    const auto count = characters(piece);
+    if (count < 16 || !version.contains(piece))
+        removed += count;
+    const auto limit = previous.size() >= 400 ? 100 : std::clamp<qsizetype>((characters(previous) + 1) / 2, 20, 100);
+    return removed < limit ? std::optional(removed) : std::nullopt;
 }
 
 bool capture(sqlite3 *db, const QString &id, const QString &revision)

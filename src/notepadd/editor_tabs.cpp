@@ -228,6 +228,7 @@ bool EditorTabs::discardRecovery()
     stored_.clear();
     pending_.clear();
     dirtyNotes_.clear();
+    typing_.clear();
     return reportRecovery();
 }
 
@@ -620,8 +621,12 @@ bool EditorTabs::flushNotes(int index, bool retry)
 {
     bool saved = true;
     for (auto *doc : documents_) {
-        if (!dirtyNotes_.contains(doc) || (index >= 0 && doc != documents_.value(index)))
+        if (index >= 0 && doc != documents_.value(index))
             continue;
+        if (!dirtyNotes_.contains(doc)) {
+            if (retry) typing_.remove(doc); // Save marks even an already autosaved revision.
+            continue;
+        }
         // A timer or focus change must not commit an edit while the user
         // is deciding whether to discard it after a failed save.
         if (!retry && !doc->noteError().isEmpty()) {
@@ -630,7 +635,16 @@ bool EditorTabs::flushNotes(int index, bool retry)
         }
         auto note = doc->savedNote();
         note.text = doc->text();
-        if (!writeNote(doc, note)) {
+        auto typing = typing_.value(doc);
+        const auto updated = note.collection.isEmpty()
+            ? library_.write(note, false, false, {}, &typing) : library_.update(note);
+        if (updated) {
+            if (retry || !note.collection.isEmpty())
+                typing_.remove(doc);
+            else
+                typing_.insert(doc, typing);
+            doc->acceptNote(*updated);
+        } else {
             doc->setNoteError(library_.error());
             library_.clearError();
             saved = false;
@@ -807,6 +821,7 @@ bool EditorTabs::closeTab(int index, bool discard)
     beginRemoveRows({}, index, index);
     auto *doc = documents_.takeAt(index);
     dirtyNotes_.remove(doc);
+    typing_.remove(doc);
     if (index < index_ || index_ == rowCount())
         --index_;
     endRemoveRows();
