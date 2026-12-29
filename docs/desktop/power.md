@@ -20,7 +20,13 @@ Power preferences work even when the widget is disabled.
 
 - **Power profile** applies a supported mode across the computer.
 - **Battery health** compares current capacity with the design capacity. **Battery charge limit** uses the charging policy built into each supported battery. The percentage appears if the device reports it.
-- **Low and critical battery notifications** sends one alert for each warning level from UPower during discharge. Charging resets the alerts. Turn the switch off to silence both.
+- **Low and critical battery notifications** sends one alert per level each time your laptop or UPS discharges. Charging resets the alerts. Turn the switch off to silence both.
+
+If another notification provider is running, it displays battery warnings
+using its own timing. Otherwise HyprShelld shows a low warning for 15 seconds.
+A critical warning replaces it and stays until you dismiss it or connect to
+power. If the configuration service restarts, an earlier critical warning
+may need to be dismissed manually. Accepted alerts are not repeated.
 
 ## Keep the desktop awake
 

@@ -86,8 +86,18 @@ Here `notification_bus_address` is the private notification broker, and the
 launching shell's `DBUS_SESSION_BUS_ADDRESS` is the broker that hosts Config1.
 To route system battery warnings to this private renderer, set
 `HYPRSHELLD_NOTIFICATION_BUS_ADDRESS` to the private broker address in configd's
-environment too. By default configd sends warnings to the notification provider
-on the desktop session bus.
+environment too. With this override, all battery warnings stay on the selected broker.
+
+By default, Configd uses another provider already serving the desktop.
+Otherwise it requests the notification unit and sends to the verified
+`org.hyprshelld.Notifications1` owner. After a definite refusal, it can use
+the public owner instead. If delivery still fails, Configd retries after
+2 seconds, increasing the interval up to 60 seconds, or when a provider
+appears. It does not resend an unanswered call while that receiver remains.
+The per-session discharge record suppresses repeat alerts across restarts.
+Run `ctest --test-dir build -V -R '^battery-warnings(-dbus)?$'` to check
+routing, recovery and opt-out on private test buses.
+
 With one broker, `--bus-address` alone serves both purposes. The history and
 lock privacy preferences come from Config1. History defaults off and
 the helper clears its in-memory list if it loses the preference service.

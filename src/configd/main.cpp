@@ -1,3 +1,4 @@
+#include "application/session_bus_peer.h"
 #include "automatic_time_zone.h"
 #include "component_catalog_client.h"
 #include "component_config1_adaptor.h"
@@ -143,10 +144,17 @@ int main(int argc, char *argv[]) {
   }
 
   const auto notificationAddress = qEnvironmentVariable("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS");
-  const auto notifications = notificationAddress.isEmpty() ? connection
-      : QDBusConnection::connectToBus(notificationAddress, QStringLiteral("battery-notifications"));
+  auto notifications = connection;
+  HyprShelld::BatteryWarnings::VerifyOwner verify;
+  if (qEnvironmentVariableIsSet("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS")) {
+    notifications = QDBusConnection::connectToBus(notificationAddress, QStringLiteral("battery-notifications"));
+  } else {
+    verify = [connection](const QString &owner) {
+      return HyprShelld::isSessionBusPeer(connection, owner, "hyprshelld-notificationd.service", CONFIG_NOTIFICATION_PATH);
+    };
+  }
   HyprShelld::BatteryWarnings batteryWarnings(QDBusConnection::systemBus(), notifications,
-                                              HyprShelld::BatteryWarnings::runtimeFile(connection));
+                                              HyprShelld::BatteryWarnings::runtimeFile(connection), std::move(verify));
   QObject::connect(&service, &HyprShelld::ConfigService::batteryWarningsEnabledChanged,
                    &batteryWarnings, &HyprShelld::BatteryWarnings::setEnabled);
   batteryWarnings.setEnabled(service.batteryWarningsEnabled());

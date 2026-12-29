@@ -502,6 +502,38 @@ private slots:
         QCOMPARE(events_.invoked.size(), 1);
     }
 
+    void batteryWarningsRequireConfigd_data()
+    {
+        QTest::addColumn<bool>("verified");
+        QTest::newRow("configd") << true;
+        QTest::newRow("other process") << false;
+    }
+
+    void batteryWarningsRequireConfigd()
+    {
+        using namespace HyprShelld;
+        QFETCH(bool, verified);
+        auto env = environment_;
+        env.remove("HYPRSHELLD_TEST_EMAIL_PID");
+        env.remove("HYPRSHELLD_TEST_CONFIG_PID");
+        env.remove("HYPRSHELLD_TEST_CLOCK_PID");
+        if (verified)
+            env.insert("HYPRSHELLD_TEST_CONFIG_PID", QString::number(QCoreApplication::applicationPid()));
+        daemon_.setProcessEnvironment(env);
+        daemon_.start(program_, {"--shell"});
+        QVERIFY(daemon_.waitForStarted(3000));
+        QTRY_VERIFY(bus_.interface()->isServiceRegistered(BannerProtocol::shellServer).value());
+        auto request = QDBusMessage::createMethodCall(BannerProtocol::shellServer, path, service, "Notify");
+        request << QStringLiteral("HyprShelld") << 0u << QString() << QStringLiteral("Critical battery")
+                << QStringLiteral("Connect power") << QStringList{}
+                << QVariantMap{{"urgency", QVariant::fromValue(quint8(2))}} << 0;
+        const QDBusReply<uint> reply = bus_.call(request);
+        if (verified)
+            QVERIFY(reply.isValid() && reply.value());
+        else
+            QCOMPARE(reply.error().name(), "org.freedesktop.DBus.Error.AccessDenied");
+    }
+
     void shellRulesRemainStrict()
     {
         using namespace HyprShelld;

@@ -11,6 +11,7 @@ const QString powerName = QStringLiteral("org.freedesktop.UPower");
 const QString devicePath = QStringLiteral("/org/freedesktop/UPower/devices/DisplayDevice");
 const QString deviceInterface = QStringLiteral("org.freedesktop.UPower.Device");
 const QString configName = QStringLiteral("org.hyprshelld.Config1");
+const QString shellName = QStringLiteral("org.hyprshelld.Notifications1");
 const QString notifyName = QStringLiteral("org.freedesktop.Notifications");
 const QString notifyPath = QStringLiteral("/org/freedesktop/Notifications");
 
@@ -58,6 +59,19 @@ public slots:
     void CloseNotification(uint) {}
 };
 
+class Manager final : public QObject {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.freedesktop.systemd1.Manager")
+public:
+    QStringList requested;
+public slots:
+    QDBusObjectPath StartUnit(const QString &unit, const QString &mode)
+    {
+        requested << unit + "/" + mode;
+        return QDBusObjectPath("/job/1");
+    }
+};
+
 void stop(QProcess &process)
 {
     if (process.state() == QProcess::NotRunning)
@@ -87,6 +101,8 @@ private slots:
         QVERIFY(privateBus.registerObject(notifyPath, &isolated, QDBusConnection::ExportAllSlots));
         QVERIFY(bus.registerObject(notifyPath, &desktop, QDBusConnection::ExportAllSlots));
         QVERIFY(bus.registerService(notifyName));
+        QVERIFY(bus.registerObject("/org/freedesktop/systemd1", &manager, QDBusConnection::ExportAllSlots));
+        QVERIFY(bus.registerService("org.freedesktop.systemd1"));
         QVERIFY(bus.registerObject(devicePath, &device, QDBusConnection::ExportAllProperties));
         QVERIFY(bus.registerService(powerName));
     }
@@ -95,6 +111,9 @@ private slots:
     {
         stop(configd);
         privateBus.unregisterService(notifyName);
+        bus.unregisterService(shellName);
+        QVERIFY(bus.registerService(notifyName));
+        manager.requested.clear();
         desktop.urgencies.clear();
         isolated.urgencies.clear();
         QVERIFY(device.report(bus, 2, 1, 80));
@@ -137,6 +156,23 @@ private slots:
         QCOMPARE(desktop.urgencies.last().toUInt(), 1U);
     }
 
+    void startsOnlyPrivateServiceAndChecksItsOwner()
+    {
+        QTemporaryDir home(temp.filePath("missing-XXXXXX"));
+        QVERIFY(home.isValid());
+        QVERIFY(bus.unregisterService(notifyName));
+        QVERIFY(start(home.path()));
+        QVERIFY(device.report(bus, 2, 3, 18));
+        QTRY_VERIFY_WITH_TIMEOUT(manager.requested.contains("hyprshelld-notificationd.service/fail"), 1500);
+        // This fixture can own the name but is neither the installed helper nor its unit.
+        QVERIFY(bus.registerService(shellName));
+        QTest::qWait(150);
+        QVERIFY(desktop.urgencies.isEmpty());
+        QVERIFY(bus.registerService(notifyName));
+        QTRY_COMPARE_WITH_TIMEOUT(desktop.urgencies.size(), 1, 1500);
+        QCOMPARE(desktop.urgencies.first().toUInt(), 1U);
+    }
+
     void selectedProviderAndOptOut()
     {
         QTemporaryDir home(temp.filePath("private-XXXXXX"));
@@ -145,6 +181,7 @@ private slots:
         QVERIFY(device.report(bus, 2, 4, 5));
         QTest::qWait(150);
         QVERIFY(desktop.urgencies.isEmpty());
+        QVERIFY(!manager.requested.contains("hyprshelld-notificationd.service/fail"));
         QVERIFY(privateBus.registerService(notifyName));
         QTRY_COMPARE(isolated.urgencies.size(), 1);
         QCOMPARE(isolated.urgencies.first().toUInt(), 2U);
@@ -199,6 +236,7 @@ private:
     QTemporaryDir temp;
     QProcess configd, privateBroker;
     Device device;
+    Manager manager;
     Notifications desktop, isolated;
     QString privateAddress;
     QDBusConnection bus = QDBusConnection::sessionBus();
