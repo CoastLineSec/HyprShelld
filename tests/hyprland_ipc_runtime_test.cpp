@@ -1345,6 +1345,22 @@ private slots:
         }
     }
 
+    void peerGoneBeforeReloadDiscardsCheckpoint()
+    {
+        FakePeer peer;
+        QVERIFY2(peer.start(), qPrintable(peer.error));
+        auto runtime = peer.runtime();
+        int recorded = 0, discarded = 0;
+        const auto attempt = runtime->prepare(ActivationRequirement::Reload,
+            RuntimeActivationMode::ManagedReload, {
+                .record = [&] { ++recorded; peer.stop(); return true; },
+                .discardUnsent = [&] { ++discarded; }
+            });
+        QVERIFY(!attempt.success);
+        QCOMPARE(recorded, 1);
+        QCOMPARE(discarded, 1);
+    }
+
     void managedReloadProvesOrderedNonceBoundary_data()
     {
         QTest::addColumn<QByteArray>("cleanErrors");
