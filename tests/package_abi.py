@@ -12,7 +12,6 @@ PACKAGE_ONLY = {
     "gmp": ("libgmp.so.10",),
     "libcups": ("libcups.so.2",),
     "libdrm": ("libdrm.so.2",),
-    "libical": ("libical.so.4.0", "libical-glib.so.4.0"),
     "md4c": ("libmd4c.so.0",),
     "mesa": ("libgbm.so.1",),
     "qt6-base": ("libQt6Core.so.6", "libQt6DBus.so.6", "libQt6Gui.so.6",
@@ -56,6 +55,12 @@ def verify(libraries, depends, files, *, expanded):
         if name in INTERNAL:
             if not any(Path(path).name == name for path in files):
                 missing.append(f"{name} (internal)")
+        elif name in ("libical.so.4.0", "libical-glib.so.4.0"):
+            # A minor update can remove these files. Require the range both
+            # before packaging and in the split package's final metadata.
+            for bound in ("libical>=4.0", "libical<4.1"):
+                if bound not in depends:
+                    missing.append(f"{name} ({bound})")
         elif name in PROVIDERS:
             if PROVIDERS[name] not in packages:
                 missing.append(f"{name} ({PROVIDERS[name]})")

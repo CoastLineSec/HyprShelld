@@ -33,7 +33,8 @@ depends=(
   'xdg-desktop-portal' 'xdg-desktop-portal-hyprland' 'xdg-desktop-portal-gtk'
   'pipewire' 'pipewire-session-manager' 'grim' 'slurp'
   'cryptsetup>=2.6' 'tpm2-tss' 'libsecret>=0.21' 'openssl>=3.0' 'tzdata' 'polkit' 'libpulse'
-  'evolution-data-server>=3.50' 'libical>=4.0'
+  # Both libical SONAMEs include the minor version and have no Arch .so provides.
+  'evolution-data-server>=3.50' 'libical>=4.0' 'libical<4.1'
   'cairo' 'libdrm' 'libglvnd' 'mesa' 'pam' 'hyprlang>=0.6.0' 'hyprutils>=0.11.0' 'sdbus-cpp>=2.0.0'
 )
 makedepends=('cmake>=3.27' 'ninja' 'gcc' 'pkgconf' 'qt6-shadertools>=6.8'

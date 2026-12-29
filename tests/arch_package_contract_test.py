@@ -285,6 +285,18 @@ class ArchPackageContract(unittest.TestCase):
             self.assertIn("tests/package_abi.py", package)
         self.assertIn("-Wl,--as-needed", recipe)
 
+    def test_libical_minor_abi_requires_both_package_bounds(self):
+        recipe = (ROOT / "packaging/arch/PKGBUILD.in").read_text()
+        runtime = recipe.split("depends=(", 1)[1].split(")", 1)[0].split()
+        bounds = {"libical>=4.0", "libical<4.1"}
+        self.assertTrue(bounds <= {dep.strip("'") for dep in runtime})
+        for name in ("libical.so.4.0", "libical-glib.so.4.0"):
+            for expanded in (False, True):
+                package_abi.verify({(name, 64)}, bounds, set(), expanded=expanded)
+                for deps in ({"libical"}, {"libical>=4.0"}, {"libical<4.1"}, {"libical>=4.0", "libical<5"}):
+                    with self.assertRaises(ValueError):
+                        package_abi.verify({(name, 64)}, deps, set(), expanded=expanded)
+
     def test_archive_requires_exact_abis_and_declared_exceptions(self):
         direct = {("libre2.so.11", 64), ("libQt6Core.so.6", 64)}
         good = {"libre2.so=11-64", "qt6-base>=6.8"}
