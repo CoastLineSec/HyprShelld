@@ -501,13 +501,40 @@ private slots:
         QVERIFY(!attribute(out + "/original", accessAcl).isEmpty());
     }
 
+    void refusedAclClearsInheritedUsers()
+    {
+        QTemporaryDir dir;
+        const auto source = dir.filePath("note");
+        const auto destination = dir.filePath("folder");
+        QVERIFY(writeFile(source, "private"));
+        QVERIFY(QDir().mkpath(destination));
+        auto defaultAccess = restricted;
+        qToLittleEndian<quint16>(7, defaultAccess.data() + 6); // owner rwx
+        qToLittleEndian<quint16>(7, defaultAccess.data() + 14); // named user rwx
+        QVERIFY(attribute(destination, defaultAcl, defaultAccess));
+        auto sourceAccess = restricted;
+        qToLittleEndian<quint16>(4, sourceAccess.data() + 14); // named user r--
+        qToLittleEndian<quint16>(4, sourceAccess.data() + 22); // group r--
+        QVERIFY(attribute(source, accessAcl, sourceAccess));
+        faults.acl = ENOSPC;
+        const auto result = perform(request("copy", source, destination));
+        faults = {};
+        QCOMPARE(result.value("status"), "done");
+        const auto copy = QFile::encodeName(destination + "/note");
+        QCOMPARE(::getxattr(copy, accessAcl, nullptr, 0), -1);
+        QCOMPARE(errno, ENODATA);
+        struct stat info{};
+        QCOMPARE(::stat(copy, &info), 0);
+        QCOMPARE(info.st_mode & 0777, 0644u);
+    }
+
     void refusedTags_data()
     {
         QTest::addColumn<QByteArray>("key");
         QTest::addColumn<int>("readError");
         QTest::addColumn<int>("writeError");
         QTest::addColumn<QString>("expected");
-        for (int error : {EOPNOTSUPP, ENOSYS, EACCES, EPERM, ENOSPC, E2BIG, ERANGE, EDQUOT})
+        for (int error : {EOPNOTSUPP, ENOSYS, EACCES, EPERM, ENOSPC, E2BIG, EFBIG, ERANGE, EDQUOT})
             QTest::addRow("denied-%d", error) << QByteArray(tag) << 0 << error << QString("retained");
         QTest::newRow("unreadable") << QByteArray(tag) << EACCES << 0 << QString("retained");
         QTest::newRow("read-failed") << QByteArray(tag) << EIO << 0 << QString("error");

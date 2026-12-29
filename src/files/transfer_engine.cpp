@@ -279,7 +279,7 @@ bool metadataRefused(int error)
 bool attributeRefused(int error)
 {
     return metadataRefused(error) || error == ENOSPC || error == EDQUOT
-        || error == E2BIG || error == ERANGE || error == ENODATA || error == EINVAL;
+        || error == E2BIG || error == EFBIG || error == ERANGE || error == ENODATA || error == EINVAL;
 }
 
 // In an extended access ACL the group mode bits describe the mask, not
