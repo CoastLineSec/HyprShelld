@@ -1,0 +1,30 @@
+#!/usr/bin/bash
+set -euo pipefail
+
+# tty-fail has acquired tty1, but a graphical manager can run without
+# owning a controlling terminal. Check both the alias and getty conflicts.
+terminal_available() {
+    local conflicts states state
+    local -a units
+    conflicts=$(/usr/bin/systemctl show --value --property=ConflictedBy,Conflicts getty@tty1.service) || return 1
+    read -r -a units <<< "${conflicts//$'\n'/ }"
+    states=$(/usr/bin/systemctl show --value --property=ActiveState,Job -- display-manager.service "${units[@]}") || return 1
+    [[ -n $states ]] || return 1
+    while read -r state; do
+        # Job is empty unless a transaction for this unit is queued.
+        case $state in
+            inactive|failed|'') ;;
+            *) return 1 ;;
+        esac
+    done <<< "$states"
+}
+
+terminal_available || exit 0
+/usr/bin/systemctl --no-block --job-mode=fail start getty@tty1.service
+# Permit an explicit retry after repair without waiting out the burst limit.
+/usr/bin/systemctl reset-failed hyprshelld-login.service
+# Both starts can queue while the units are inactive. Before= holds them
+# behind this handoff so a newly queued manager can still take precedence.
+if ! terminal_available; then
+    exec /usr/bin/systemctl --no-block stop getty@tty1.service
+fi

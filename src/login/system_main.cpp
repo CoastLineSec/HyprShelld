@@ -72,6 +72,7 @@ int main(int argc, char **argv) {
         QStringLiteral("/usr/bin/Hyprland"), QStringLiteral("/usr/bin/hyprctl"), libexec + QStringLiteral("/hyprshelld-hyprlogin"),
         libexec + QStringLiteral("/login-desktop-session"), libexec + QStringLiteral("/hyprshelld-login-prepare"),
         libexec + QStringLiteral("/login-greeter-session"), libexec + QStringLiteral("/login-run-greeter"),
+        libexec + QStringLiteral("/login-recover-vt"),
         libexec + QStringLiteral("/login-prepare-vt"), libexec + QStringLiteral("/login-desktop-prepare"),
         libexec + QStringLiteral("/login-desktop-cleanup"), libexec + QStringLiteral("/login-start-shell"),
         libexec + QStringLiteral("/hyprshelld-login-status"),

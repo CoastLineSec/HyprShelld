@@ -89,7 +89,7 @@ if(HYPRSHELLD_BUILD_LOGIN)
         DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/dbus" COMPONENT Login EXCLUDE_FROM_ALL)
     install(FILES login/greetd.toml login/greeter.lua login/desktop.lua login/hyprlogin-fallback.conf
         DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/login" COMPONENT Login EXCLUDE_FROM_ALL)
-    install(PROGRAMS login/login-greeter-session login/login-run-greeter login/login-prepare-vt
+    install(PROGRAMS login/login-greeter-session login/login-run-greeter login/login-prepare-vt login/login-recover-vt
         login/login-desktop-prepare login/login-desktop-cleanup login/login-start-shell
         DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/hyprshelld" COMPONENT Login EXCLUDE_FROM_ALL)
     install(FILES login/hyprshelld-login.service login/hyprshelld-login-console.service

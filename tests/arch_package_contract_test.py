@@ -430,23 +430,64 @@ class ArchPackageContract(unittest.TestCase):
             "/usr/lib/hyprshelld/hyprshelld-hyprlogin --hsd-login-version",
             "/usr/lib/hyprshelld/login-prepare-vt",
         ])
-        for setting in ("StartLimitIntervalSec=30s", "StartLimitBurst=3", "Restart=always",
+        for setting in ("StartLimitIntervalSec=120s", "StartLimitBurst=3", "Restart=always",
                         "RestartSec=1s", "RestartMode=direct", "OnFailure=hyprshelld-login-console.service"):
             self.assertIn(setting, unit.splitlines())
 
     def test_console_login_never_displaces_an_existing_tty_owner(self):
         login = (ROOT / "data/login/hyprshelld-login.service").read_text().splitlines()
         self.assertNotIn("OnFailure=getty@tty1.service", login)
-        # Starting a regular getty stops every manager that conflicts with
-        # it. Open the VT only when it has no controlling session instead.
         fallback = (ROOT / "data/login/hyprshelld-login-console.service").read_text().splitlines()
-        for line in ("StandardInput=tty-fail", "TTYPath=/dev/tty1", "RestartPreventExitStatus=208"):
+        for line in ("StandardInput=tty-fail", "TTYPath=/dev/tty1", "Type=oneshot",
+                     "ExecStart=/usr/lib/hyprshelld/login-recover-vt"):
             self.assertIn(line, fallback)
-        self.assertTrue(any(line.startswith("ExecStart=/usr/bin/agetty ") for line in fallback))
         self.assertFalse(any(line.startswith(("Conflicts=", "TTYVHangup=", "TTYVTDisallocate=", "TTYReset="))
                              for line in fallback))
-        self.assertFalse(any("hyprshelld-login-console" in line and line.startswith("Conflicts=")
-                             for line in login))
+        self.assertTrue(any(line.startswith("Before=") and "getty@tty1.service" in line
+                            and "display-manager.service" in line for line in fallback))
+
+    def test_console_hands_off_to_system_getty_only_without_a_manager(self):
+        # No second reader should outlive a new manager. The system getty
+        # supplies normal VT reset, signal disposition and manager conflicts.
+        source = (ROOT / "data/login/login-recover-vt").read_text()
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory) / "systemctl"
+            fixture.write_text("""#!/usr/bin/bash
+case "$1" in
+    show)
+        if [[ $* == *ConflictedBy* && $* == *getty@tty1.service* ]]; then
+            echo other.service
+        elif [[ $* == *ActiveState* && $* == *other.service* && $* == *display-manager.service* ]]; then
+            [[ $STATE != unknown ]] || exit 1
+            echo inactive
+            if [[ $STATE == queued ]]; then
+                echo inactive
+                if [[ -e $FIXTURE.started && $* == *Job* ]]; then echo 73; fi
+            else
+                echo "$STATE"
+            fi
+        else exit 2;fi ;;
+    reset-failed|--no-block)
+        if [[ $* == *"start getty"* ]]; then : > "$FIXTURE.started"; fi
+        echo "$*" ;;
+    *) exit 3 ;;
+esac
+""")
+            fixture.chmod(0o700)
+            script = source.replace("/usr/bin/systemctl", '"$FIXTURE"')
+            for state in ("active", "activating", "reloading", "unknown", "queued", "failed", "inactive"):
+                with self.subTest(state=state):
+                    fixture.with_suffix(".started").unlink(missing_ok=True)
+                    result = subprocess.run(["/usr/bin/bash", "-c", script], capture_output=True,
+                                            text=True, env={"STATE": state, "FIXTURE": str(fixture),
+                                                            "PATH": directory}, timeout=5)
+                    if state in ("failed", "inactive", "queued"):
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertIn("reset-failed hyprshelld-login.service", result.stdout)
+                        self.assertIn("--no-block --job-mode=fail start getty@tty1.service", result.stdout)
+                        self.assertEqual("--no-block stop getty@tty1.service" in result.stdout, state == "queued")
+                    else:
+                        self.assertEqual(result.stdout, "")
 
     def test_greeter_propagates_compositor_failure_to_greetd(self):
         script = (ROOT / "data/login/login-greeter-session").read_text()

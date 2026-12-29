@@ -36,14 +36,17 @@ unavailable or times out, login remains usable without the message. An absent
 message is not proof that the desktop started successfully.
 
 If the greeter compositor crashes, greetd gets a chance to bring back
-the login screen. After three failed starts in 30 seconds,
-`hyprshelld-login-console.service` offers the system's text login on tty1
-when the terminal is free. A running login manager keeps its terminal.
+the login screen. If a fourth start is needed within two minutes,
+`hyprshelld-login-console.service` checks that tty1 is free and hands it
+to the system's `getty@tty1.service`. A running login manager keeps its
+terminal.
 Sign in with your usual local account and check
 `journalctl -b -u hyprshelld-login.service`. If a shared library is missing,
 [rebuild the matching packages](../setup/packages.md#update). The fallback
-leaves your display manager selection unchanged. The graphical login can
-start again on the next boot after repair.
+leaves your display manager selection unchanged. After the repair, sign
+out of the recovery console. From a different terminal, an administrator
+can start `hyprshelld-login.service` again without rebooting. Starting a
+login manager on tty1 ends the text login there.
 
 ## Start with a fresh configuration
 

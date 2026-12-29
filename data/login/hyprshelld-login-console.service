@@ -1,17 +1,14 @@
 [Unit]
-Description=HyprShelld recovery login on an unoccupied tty1
+Description=Check tty1 before handing login to the system getty
 After=systemd-user-sessions.service
+# Keep a new manager and getty behind the ownership check. The helper
+# queues the handoff without blocking on this ordering dependency.
+Before=display-manager.service greetd.service getty@tty1.service
 ConditionPathExists=/dev/tty1
 
 [Service]
-# Acquire the controlling terminal before running agetty. An existing
-# controller yields 208/STDIN. Never hang up, reset or steal a busy VT.
-Type=exec
+Type=oneshot
+# Never reset, hang up or steal another session's terminal.
 StandardInput=tty-fail
-StandardOutput=tty
 TTYPath=/dev/tty1
-UtmpIdentifier=tty1
-ExecStart=/usr/bin/agetty --noclear - ${TERM}
-Restart=always
-RestartPreventExitStatus=208
-RestartSec=1s
+ExecStart=/usr/lib/hyprshelld/login-recover-vt
