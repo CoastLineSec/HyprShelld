@@ -50,10 +50,70 @@ struct Fixture {
 
 } // namespace
 
+namespace {
+std::atomic_bool lostDirectoryReply, lostUnlinkReply;
+}
+
+extern "C" int renameat(int from, const char *source, int to, const char *target) noexcept
+{
+    const int result = ::syscall(SYS_renameat, from, source, to, target);
+    if (!result && !strcmp(source, "report") && lostDirectoryReply.exchange(false)) {
+        errno = EIO;
+        return -1;
+    }
+    return result;
+}
+
+extern "C" int unlinkat(int dir, const char *name, int flags) noexcept
+{
+    const int result = ::syscall(SYS_unlinkat, dir, name, flags);
+    if (!result && !strcmp(name, "report") && lostUnlinkReply.exchange(false)) {
+        errno = EIO;
+        return -1;
+    }
+    return result;
+}
+
 class FileRecoveryTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void lostTrashReply_data()
+    {
+        QTest::addColumn<QString>("operation");
+        for (const auto *operation : {"rename", "unlink", "folder"})
+            QTest::newRow(operation) << QString::fromLatin1(operation);
+    }
+
+    void lostTrashReply()
+    {
+        QFETCH(QString, operation);
+        Fixture f;
+        const bool folder = operation == "folder";
+        const auto child = folder ? "/child" : "";
+        if (folder)
+            QVERIFY(QDir().mkdir(f.name));
+        QVERIFY(writeFile(f.name + child));
+        {
+            NoReplaceUnavailable fixture;
+            NoReplaceUnavailable::active = operation != "rename";
+            NoReplaceUnavailable::loseRenameReply = operation == "rename";
+            lostDirectoryReply = folder;
+            lostUnlinkReply = operation == "unlink";
+            f.recovery.trash({describe(f.name)});
+            QTRY_VERIFY(!f.recovery.busy());
+        }
+        QVERIFY(!QFile::exists(f.name));
+        const auto stored = f.bin + "/files/report";
+        QCOMPARE(readFile(stored + child), "original");
+        QVERIFY(QFile::exists(f.bin + "/info/report.trashinfo"));
+        QVERIFY(f.recovery.error().contains(stored));
+        QVERIFY(!f.id().isEmpty());
+        f.recovery.restore(f.id());
+        QTRY_VERIFY(!f.recovery.busy());
+        QCOMPARE(readFile(f.name + child), "original");
+    }
+
     void trashWithoutFlags()
     {
         NoReplaceUnavailable fixture;

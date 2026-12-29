@@ -507,6 +507,15 @@ QString handleSource(const QVariantMap &source, bool erase, Result &result, Stat
     if (!inspect(from.fd, name, current) || revision(current) != revision(s))
         return issue();
     if (const int error = Transfers::moveExclusive(from.fd, name, current, bin.files.fd, key)) {
+        // A lost reply can mean the move succeeded. Keep the recovery
+        // record unless the server confirms nothing arrived.
+        Stat location{};
+        if (Transfers::refreshStat(bin.files.fd, key, location) || errno != ENOENT
+            || !Transfers::refreshStat(from.fd, name, location) || !sameObject(current, location)) {
+            rollback.dismiss();
+            return FileRecovery::tr("The move could not be confirmed. Check %1 and Trash at %2.")
+                .arg(original, QDir(root).filePath("files/" + QFile::decodeName(key)));
+        }
         if (error == EOPNOTSUPP)
             return FileRecovery::tr("This location does not support moving this item to Trash.");
         return unavailable();

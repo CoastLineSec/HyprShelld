@@ -848,11 +848,7 @@ int replaceViaStage(int from, const QByteArray &name, const Stat &incoming, int 
     if (const int error = stage.ensure())
         return error;
     const QByteArray previous("previous");
-    if (const int error = moveExclusive(to, target, existing, stage.fd, previous))
-        return error;
-    Stat saved{};
-    if (::fstatat(stage.fd, previous.constData(), &saved, AT_SYMLINK_NOFOLLOW))
-        return recoveryRequired;
+    const int moveError = moveExclusive(to, target, existing, stage.fd, previous);
 
     // If a third party has claimed the name, keep both files and direct
     // the user to the recorded folder. Never replace that third party.
@@ -860,13 +856,26 @@ int replaceViaStage(int from, const QByteArray &name, const Stat &incoming, int 
         // A writer may still hold the old file open. Restore its latest
         // revision only while the original folder and inode are intact.
         Stat latest{};
-        if (!stage.current() || ::fstatat(stage.fd, previous.constData(), &latest, AT_SYMLINK_NOFOLLOW)
-            || !same(existing, latest) || moveExclusive(stage.fd, previous, latest, to, target))
+        if (!stage.current())
+            return recoveryRequired;
+        if (!refreshStat(stage.fd, previous, latest)) {
+            // A failed move can be a lost reply. Report the original error
+            // alone only when the old file is still in its original place.
+            if (moveError && errno == ENOENT && refreshStat(to, target, latest) && same(existing, latest))
+                return moveError;
+            return recoveryRequired;
+        }
+        if (!same(existing, latest) || moveExclusive(stage.fd, previous, latest, to, target))
             return recoveryRequired;
         if (::fsync(to) || ::fsync(stage.fd))
             return EIO;
         return error;
     };
+    if (moveError)
+        return restore(moveError);
+    Stat saved{};
+    if (::fstatat(stage.fd, previous.constData(), &saved, AT_SYMLINK_NOFOLLOW))
+        return recoveryRequired;
     if (!unchanged(existing, saved, Check::Renamed) || !stage.current())
         return restore(ESTALE);
     if (::fsync(stage.fd) || ::fsync(to))

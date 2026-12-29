@@ -10,6 +10,7 @@
 namespace {
 struct NoReplaceUnavailable {
     static inline std::atomic_bool active{false};
+    static inline std::atomic_bool loseRenameReply{false};
     NoReplaceUnavailable() { active = true; }
     ~NoReplaceUnavailable() { active = false; }
 };
@@ -21,5 +22,10 @@ extern "C" int renameat2(int src, const char *from, int dst, const char *to, uns
         errno = EOPNOTSUPP;
         return -1;
     }
-    return ::syscall(SYS_renameat2, src, from, dst, to, flags);
+    const int result = ::syscall(SYS_renameat2, src, from, dst, to, flags);
+    if (!result && NoReplaceUnavailable::loseRenameReply.exchange(false)) {
+        errno = EIO;
+        return -1;
+    }
+    return result;
 }

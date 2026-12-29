@@ -50,6 +50,7 @@ struct Failures {
     bool cacheLink = false, hideCount = false;
     QByteArray cachedName;
     struct stat beforeLink{};
+    bool loseSetAsideReply = false, newOwner = false;
     bool raceFolder = false;
     int backup = -1, parent = -1;
     bool syncedBackup = false, syncedParent = false;
@@ -83,6 +84,18 @@ int refused(int error)
     errno = error;
     return -1;
 }
+int lostSetAsideReply()
+{
+    faults.loseSetAsideReply = false;
+    if (faults.newOwner) {
+        const int fd = ::openat(faults.parent, "target", O_CREAT | O_EXCL | O_WRONLY, 0600);
+        if (fd < 0 || ::write(fd, "third", 5) != 5)
+            ::abort();
+        ::close(fd);
+    }
+    return refused(EIO);
+}
+
 } // namespace
 
 extern "C" int fchmod(int fd, mode_t mode) noexcept
@@ -237,11 +250,19 @@ extern "C" int renameat2(int src, const char *from, int dst, const char *to, uns
             ::mkdirat(dst, to, 0700);
         return refused(faults.noReplace);
     }
-    return ::syscall(SYS_renameat2, src, from, dst, to, flags);
+    const int result = ::syscall(SYS_renameat2, src, from, dst, to, flags);
+    if (!result && faults.loseSetAsideReply && !strcmp(to, "previous"))
+        return lostSetAsideReply();
+    return result;
 }
 
 extern "C" int unlinkat(int dir, const char *name, int flags) noexcept
 {
+    if (faults.loseSetAsideReply && !strcmp(name, "target") && dir == faults.parent) {
+        if (::syscall(SYS_unlinkat, dir, name, flags))
+            ::abort();
+        return lostSetAsideReply();
+    }
     if (faults.loseUnlinkReply && !strcmp(name, "original")) {
         if (::syscall(SYS_newfstatat, dir, name, &faults.linked, AT_SYMLINK_NOFOLLOW)
             || ::syscall(SYS_statx, dir, name, AT_SYMLINK_NOFOLLOW, STATX_BASIC_STATS, &faults.cached)
@@ -778,6 +799,47 @@ private slots:
         QVERIFY(text.contains("Replacement completed"));
         QVERIFY(text.contains(stage));
         QCOMPARE(text.contains("/previous"), protectedFile);
+    }
+
+    void interruptedSetAside_data()
+    {
+        QTest::addColumn<bool>("link");
+        QTest::addColumn<bool>("taken");
+        for (const auto link : {false, true}) {
+            QTest::addRow("restore-link-%d", link) << link << false;
+            QTest::addRow("taken-link-%d", link) << link << true;
+        }
+    }
+
+    void interruptedSetAside()
+    {
+        QFETCH(bool, link);
+        QFETCH(bool, taken);
+        QTemporaryDir dir;
+        const auto source = dir.filePath("original");
+        const auto target = dir.filePath("target");
+        QVERIFY(writeFile(source, "incoming"));
+        QVERIFY(writeFile(target, "old"));
+        auto task = request("move", source, dir.path(), "target");
+        const auto stage = dir.filePath(".hyprshelld-transfer-" + task["token"].toString());
+        task["decision"] = "replace";
+        task["conflictIdentity"] = describe(target).value("identity");
+        faults.exchange = EOPNOTSUPP;
+        faults.noReplace = link ? EINVAL : 0;
+        faults.loseSetAsideReply = true;
+        faults.newOwner = taken;
+        const auto result = perform(task);
+        QVERIFY(!faults.loseSetAsideReply);
+        QCOMPARE(result.value("status"), "error");
+        QCOMPARE(readFile(source), "incoming");
+        if (taken) {
+            QCOMPARE(readFile(target), "third");
+            QCOMPARE(readFile(stage + "/previous"), "old");
+            QVERIFY(result.value("message").toString().contains(stage));
+        } else {
+            QCOMPARE(readFile(target), "old");
+            QVERIFY(!QFile::exists(stage));
+        }
     }
 
     void editedReplacement_data()
