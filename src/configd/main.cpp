@@ -146,7 +146,7 @@ int main(int argc, char *argv[]) {
   const auto notificationAddress = qEnvironmentVariable("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS");
   auto notifications = connection;
   HyprShelld::BatteryWarnings::VerifyOwner verify;
-  if (qEnvironmentVariableIsSet("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS")) {
+  if (!notificationAddress.isEmpty()) {
     notifications = QDBusConnection::connectToBus(notificationAddress, QStringLiteral("battery-notifications"));
   } else {
     verify = [connection](const QString &owner) {

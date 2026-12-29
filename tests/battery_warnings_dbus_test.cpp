@@ -156,6 +156,16 @@ private slots:
         QCOMPARE(desktop.urgencies.last().toUInt(), 1U);
     }
 
+    void emptyOverrideUsesDesktop()
+    {
+        QTemporaryDir home(temp.filePath("empty-XXXXXX"));
+        QVERIFY(home.isValid());
+        QVERIFY(start(home.path(), QStringLiteral("")));
+        QVERIFY(device.report(bus, 2, 4, 5));
+        QTRY_COMPARE_WITH_TIMEOUT(desktop.urgencies.size(), 1, 1500);
+        QCOMPARE(desktop.urgencies.first().toUInt(), 2U);
+    }
+
     void startsOnlyPrivateServiceAndChecksItsOwner()
     {
         QTemporaryDir home(temp.filePath("missing-XXXXXX"));
@@ -222,7 +232,7 @@ private:
         env.insert("XDG_STATE_HOME", home + "/state");
         env.insert("XDG_CACHE_HOME", home + "/cache");
         env.insert("DBUS_SYSTEM_BUS_ADDRESS", env.value("DBUS_SESSION_BUS_ADDRESS"));
-        if (address.isEmpty())
+        if (address.isNull())
             env.remove("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS");
         else
             env.insert("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS", address);

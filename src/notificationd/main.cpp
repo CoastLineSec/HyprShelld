@@ -57,7 +57,7 @@ int main(int argc, char **argv)
                      &service, &HyprShelld::NotificationService::setHistoryEnabled);
     preference.watch();
     service.watchRenderer();
-    if (shell && !qEnvironmentVariableIsSet("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS"))
+    if (shell && qEnvironmentVariableIsEmpty("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS"))
         service.watchApplicationProvider();
     return app.exec();
 }

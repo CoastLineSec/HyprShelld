@@ -155,6 +155,23 @@ private slots:
         QVERIFY(starter.starts.isEmpty());
     }
 
+    void zeroIdStillConfirmsExternalDelivery()
+    {
+        const auto file = dir.filePath("accepted");
+        supply.values["WarningLevel"] = 4u;
+        BatteryWarnings warnings(client, client, file);
+        warnings.setEnabled(true);
+        QTRY_COMPARE(first.calls.size(), 1);
+        QVERIFY(firstBus.send(first.calls.first().createReply(0u)));
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(file), 1000);
+        QVERIFY(supply.change(deviceBus, {{"WarningLevel", 5u}}));
+        QTest::qWait(2100);
+        QCOMPARE(first.calls.size(), 1);
+        QVERIFY(supply.change(deviceBus, {{"State", 1u}}));
+        QTRY_VERIFY(!QFileInfo::exists(file));
+        QVERIFY(first.closed.isEmpty());
+    }
+
     void privateRefusalFallsBackOnce()
     {
         QVERIFY(secondBus.registerService(shellService));

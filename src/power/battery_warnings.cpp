@@ -204,7 +204,9 @@ void BatteryWarnings::send(Level level, bool ups, Route route)
         pending_ = false;
         const bool current = owner == (route == Route::Shell ? privateOwner_ : publicOwner_);
         Level fallback = Level::None;
-        if (!reply.isError() && reply.value() != 0) {
+        // An external receiver may acknowledge delivery without returning
+        // a usable ID. Repeating that request could show the alert twice.
+        if (!reply.isError() && (route == Route::Desktop || reply.value() != 0)) {
             if (cycle_ == cycle)
                 setDelivered(level);
             closeWarning();

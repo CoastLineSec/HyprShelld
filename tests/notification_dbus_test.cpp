@@ -687,6 +687,18 @@ private slots:
         QTRY_COMPARE(renderer.activeCount(), 1);
     }
 
+    void emptyOverrideUsesDesktop()
+    {
+        auto env = environment_;
+        env.insert("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS", QStringLiteral(""));
+        daemon_.setProcessEnvironment(env);
+        daemon_.start(program_, {"--shell"});
+        QVERIFY(daemon_.waitForStarted(3000));
+        QTRY_VERIFY(bus_.interface()->isServiceRegistered(HyprShelld::BannerProtocol::shellServer).value());
+        QTRY_VERIFY_WITH_TIMEOUT(bus_.interface()->isServiceRegistered(service).value(), 1500);
+        QVERIFY(notify(0, "Delivered", 0).isValid());
+    }
+
     void alternateBusDoesNotTakeDesktopName()
     {
         using namespace HyprShelld;

@@ -67,7 +67,7 @@ A second connection offers `org.freedesktop.Notifications` when no program
 owns that name or can be activated for it. The service never queues or
 displaces a provider. When the name is released it waits five seconds for
 the previous provider to return. Neither name has a bus activation descriptor.
-Setting `HYPRSHELLD_NOTIFICATION_BUS_ADDRESS` suppresses the public claim.
+A nonempty `HYPRSHELLD_NOTIFICATION_BUS_ADDRESS` suppresses the public claim.
 The legacy `--shell-only` argument keeps just the private endpoint.
 
 In an isolated HyprShelld session, start the
@@ -93,7 +93,8 @@ Otherwise it requests the notification unit and sends to the verified
 `org.hyprshelld.Notifications1` owner. After a definite refusal, it can use
 the public owner instead. If delivery still fails, Configd retries after
 2 seconds, increasing the interval up to 60 seconds, or when a provider
-appears. It does not resend an unanswered call while that receiver remains.
+appears. A successful reply from another provider counts even with ID zero.
+Configd does not resend an unanswered call while that receiver remains.
 The per-session discharge record suppresses repeat alerts across restarts.
 Run `ctest --test-dir build -V -R '^battery-warnings(-dbus)?$'` to check
 routing, recovery and opt-out on private test buses.
