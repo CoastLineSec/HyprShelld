@@ -10,10 +10,53 @@
 #include <csignal>
 #include <linux/magic.h>
 #include <sys/resource.h>
+#include <sys/syscall.h>
 #include <sys/vfs.h>
 #include <unistd.h>
 
 using namespace HyprShelld::Transfers;
+
+// Inject server responses only on the current test thread. The real kernel
+// still performs all other I/O on the temporary source and destination.
+namespace {
+struct Failures {
+    int mode = 0;
+    int times = 0;
+    int timeCalls = 0;
+    int sync = 0;
+    int stat = 0;
+    int finishing = -1;
+};
+thread_local Failures faults;
+
+int refused(int error)
+{
+    errno = error;
+    return -1;
+}
+} // namespace
+
+extern "C" int fchmod(int fd, mode_t mode) noexcept
+{
+    return faults.mode ? refused(faults.mode) : ::syscall(SYS_fchmod, fd, mode);
+}
+
+extern "C" int futimens(int fd, const timespec times[2]) noexcept
+{
+    ++faults.timeCalls;
+    faults.finishing = fd;
+    return faults.times ? refused(faults.times) : ::syscall(SYS_utimensat, fd, nullptr, times, 0);
+}
+
+extern "C" int fsync(int fd)
+{
+    return faults.sync && faults.finishing == fd ? refused(faults.sync) : ::syscall(SYS_fsync, fd);
+}
+
+extern "C" int fstat(int fd, struct stat *info) noexcept
+{
+    return faults.stat && faults.finishing == fd ? refused(faults.stat) : ::syscall(SYS_fstat, fd, info);
+}
 
 namespace {
 
@@ -48,6 +91,84 @@ class TransferEngineTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void cleanup() { faults = {}; }
+
+    void serverMetadata_data()
+    {
+        QTest::addColumn<int>("mode");
+        QTest::addColumn<int>("times");
+        QTest::addColumn<int>("sync");
+        QTest::addColumn<int>("statError");
+        QTest::addColumn<bool>("allowed");
+        for (int error : {EOPNOTSUPP, ENOSYS, EPERM, EACCES, EIO, ENOSPC, EROFS}) {
+            const bool allowed = error != EIO && error != ENOSPC && error != EROFS;
+            QTest::addRow("mode-%d", error) << error << 0 << 0 << 0 << allowed;
+            QTest::addRow("times-%d", error) << 0 << error << 0 << 0 << allowed;
+        }
+        QTest::newRow("both") << EPERM << EACCES << 0 << 0 << true;
+        QTest::newRow("sync") << EPERM << EPERM << EACCES << 0 << false;
+        QTest::newRow("stat") << EPERM << EPERM << 0 << EACCES << false;
+    }
+
+    void serverMetadata()
+    {
+        QFETCH(int, mode);
+        QFETCH(int, times);
+        QFETCH(int, sync);
+        QFETCH(int, statError);
+        QFETCH(bool, allowed);
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath("source"));
+        QVERIFY(QDir(dir.path()).mkdir("out"));
+        QVERIFY(writeFile(dir.filePath("source/a"), "abc"));
+        const auto task = request("copy", dir.filePath("source"), dir.filePath("out"));
+        faults = {mode, times, 0, sync, statError};
+        const auto result = perform(task);
+        const auto timeCalls = faults.timeCalls;
+        faults = {};
+        if (!allowed) {
+            QCOMPARE(result.value("status"), "error");
+            QVERIFY(contents(dir.filePath("out")).isEmpty());
+            return;
+        }
+        QCOMPARE(result.value("status"), "done");
+        QCOMPARE(timeCalls, 2);
+        QCOMPARE(contents(dir.filePath("out")), QStringList{"source"});
+        QCOMPARE(readFile(dir.filePath("out/source/a")), "abc");
+    }
+
+    void serverDuplicateAndMove()
+    {
+        QTemporaryDir dir, target(QDir::current().filePath("files-share-XXXXXX"));
+        QVERIFY(dir.isValid() && target.isValid());
+        const auto file = dir.filePath("report");
+        QVERIFY(writeFile(file, "verified"));
+        faults.mode = EACCES;
+        faults.times = EOPNOTSUPP;
+        const auto duplicate = perform(request("duplicate", file, dir.path()));
+        const auto moved = perform(request("move", file, target.path()));
+        faults = {};
+        QCOMPARE(duplicate.value("status"), "done");
+        QCOMPARE(moved.value("status"), "done");
+        QCOMPARE(readFile(duplicate.value("output").toString()), "verified");
+        QCOMPARE(readFile(target.filePath("report")), "verified");
+        QVERIFY(!QFile::exists(file));
+    }
+
+    void serverCleanupOnCancel()
+    {
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath("source/sub"));
+        QVERIFY(QDir(dir.path()).mkdir("out"));
+        QVERIFY(writeFile(dir.filePath("source/sub/a"), QByteArray(600000, 'x')));
+        const auto task = request("copy", dir.filePath("source"), dir.filePath("out"));
+        faults.mode = EOPNOTSUPP;
+        const auto result = perform(task, [](qint64 done, qint64) { return !done; });
+        faults = {};
+        QCOMPARE(result.value("status"), "cancelled");
+        QVERIFY(contents(dir.filePath("out")).isEmpty());
+    }
+
     void copyAndDuplicate()
     {
         QTemporaryDir dir;

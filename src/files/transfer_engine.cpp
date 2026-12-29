@@ -229,13 +229,18 @@ bool removeTree(int dir, const QByteArray &name, const Item &item, bool staging,
     const Descriptor child(openFolder(dir, name));
     if (child.fd < 0 || ::fstat(child.fd, &info) != 0 || !same(expected, info))
         return false;
-    if (staging && ::fchmod(child.fd, 0700) != 0)
-        return false;
+    if (staging)
+        ::fchmod(child.fd, 0700); // A share may refuse chmod yet allow removal.
     for (const auto &entry : item.children)
         if (!removeTree(child.fd, entry.name, entry, staging, links))
             return false;
     return ::fstatat(dir, name.constData(), &info, AT_SYMLINK_NOFOLLOW) == 0
         && same(expected, info) && ::unlinkat(dir, name.constData(), AT_REMOVEDIR) == 0;
+}
+
+bool metadataRefused(int error)
+{
+    return error == EOPNOTSUPP || error == ENOSYS || error == EPERM || error == EACCES;
 }
 
 // Each top-level copy is published as one object. Scan first so progress
@@ -405,8 +410,11 @@ struct Copy {
     int finish(int fd, Item &item)
     {
         const timespec times[]{item.original.st_atim, item.original.st_mtim};
-        if (::fchmod(fd, item.original.st_mode & 0777) != 0 || ::futimens(fd, times) != 0
-            || ::fsync(fd) != 0 || ::fstat(fd, &item.staged) != 0)
+        if (::fchmod(fd, item.original.st_mode & 0777) && !metadataRefused(errno))
+            return errno;
+        if (::futimens(fd, times) && !metadataRefused(errno))
+            return errno;
+        if (::fsync(fd) != 0 || ::fstat(fd, &item.staged) != 0)
             return errno;
         return 0;
     }

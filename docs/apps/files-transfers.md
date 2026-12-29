@@ -60,6 +60,8 @@ If a transfer was interrupted, check the original and destination before
 choosing **Retry**. Use **Ctrl+H** to check any hidden
 `.hyprshelld-transfer-…` folder mentioned in the message for recovery data.
 Files may leave the original in place if it cannot verify a move.
+Network shares can assign their own permissions and timestamps to copies
+and moves, even when the source has different settings.
 
 When you copy, duplicate or move a folder across filesystems, Files
 preserves hard links between regular files inside that folder, including
