@@ -82,8 +82,19 @@ TestCase {
         verify(!place.blockBody);
         place.panel = Qt.rect(80, 62, 410, 690);
         verify(place.blockBody);
+        verify(place.shieldPanel);
+        place.centerOpen = true;
+        verify(!place.shieldPanel);
+        place.centerOpen = false;
+        place.notification = null;
+        verify(!place.shieldPanel);
+        place.notification = {id: 3, side: "right"};
+        verify(place.shieldPanel);
         place.panel = Qt.rect(0, 0, 0, 0);
         verify(!place.blockBody);
+        verify(place.shieldPanel); // Before the next popout reports its geometry.
+        place.panel = Qt.rect(80, 450, 410, 100);
+        verify(!place.shieldPanel);
     }
 
     function test_promptOnlyDisplacesAnIntersectingCard() {

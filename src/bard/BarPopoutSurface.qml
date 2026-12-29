@@ -11,6 +11,7 @@ PanelWindow { // qmllint disable uncreatable-type
     id: root
 
     required property BarSurface sourceBar
+    required property bool yieldToCard
     required property bool requestedOpen
     required property FrameDockOutputs layers
     required property int dockItemCount
@@ -72,7 +73,9 @@ PanelWindow { // qmllint disable uncreatable-type
     exclusionMode: ExclusionMode.Ignore
     anchors { top: true; left: true; right: true; bottom: true }
     surfaceFormat.opaque: false
-    WlrLayershell.layer: WlrLayer.Overlay
+    // On a cramped display the newer overlay would hide an earlier card
+    // and receive clicks intended for it. Reserve the upper layer for the card.
+    WlrLayershell.layer: root.yieldToCard ? WlrLayer.Top : WlrLayer.Overlay
     WlrLayershell.namespace: "hyprshelld:bar-popout"
     HoverHandler { id: panelHover }
     BarPopoutFocus {

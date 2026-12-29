@@ -33,7 +33,10 @@ require_layer_binding(shell.qml
     "notification: root.bannerNotice"
     "panel: root.bannerHost?.panelBounds"
     "NotificationCorner { id: corner"
+    "yieldToCard: barSurface.outputName === root.bannerOutput && presentation.shieldPanel"
     "placement: presentation")
+require_layer_binding(BarPopoutSurface.qml
+    "WlrLayershell.layer: root.yieldToCard ? WlrLayer.Top : WlrLayer.Overlay")
 require_layer_binding(NotificationCorner.qml
     "readonly property var notice: placement.cornerNotice"
     "visible: permitted && (!!notice || card.progress > 0)"

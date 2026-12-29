@@ -799,6 +799,7 @@ ShellRoot {
                     sourceBar: barSurface
                     layers: root.panelLayers
                     dockItemCount: root.dockApps?.items.length ?? 1
+                    yieldToCard: barSurface.outputName === root.bannerOutput && presentation.shieldPanel
                     requestedOpen: barSurface.popoutOpen
                     onDismissRequested: barSurface.popoutDismissRequested()
                     onClosedCompletely: barSurface.popoutClosedCompletely()

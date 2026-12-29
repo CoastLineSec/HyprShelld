@@ -71,6 +71,10 @@ QtObject {
     }
     readonly property bool blockBody: overlaps(panel, position.x, position.y)
 
+    // Choose the layer before the popout maps. Its geometry becomes
+    // available after mapping, when an overlap can be ruled out.
+    readonly property bool shieldPanel: !!cornerNotice && (!panelOpen || blockBody)
+
     // Reaching for dismiss may itself close the panel. Keep that button
     // still until the current notice goes away or another panel opens.
     function remember() {
