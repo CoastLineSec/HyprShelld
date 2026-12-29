@@ -464,7 +464,9 @@ case "$1" in
         elif [[ $* == *ActiveState* && $* == *other.service* && $* == *display-manager.service* ]]; then
             [[ $STATE != unknown ]] || exit 1
             echo inactive
-            if [[ $STATE == queued ]]; then
+            if [[ $STATE == masked ]]; then
+                echo inactive
+            elif [[ $STATE == queued ]]; then
                 echo inactive
                 if [[ -e $FIXTURE.started && $* == *Job* ]]; then echo 73; fi
             else
@@ -472,20 +474,32 @@ case "$1" in
             fi
         else exit 2;fi ;;
     reset-failed|--no-block)
-        if [[ $* == *"start getty"* ]]; then : > "$FIXTURE.started"; fi
+        if [[ $* == *"start getty"* ]]; then
+            if [[ $STATE == masked ]]; then
+                echo "Unit getty@tty1.service is masked." >&2
+                exit 1
+            fi
+            : > "$FIXTURE.started"
+        fi
         echo "$*" ;;
     *) exit 3 ;;
 esac
 """)
             fixture.chmod(0o700)
             script = source.replace("/usr/bin/systemctl", '"$FIXTURE"')
-            for state in ("active", "activating", "reloading", "unknown", "queued", "failed", "inactive"):
+            for state in ("active", "activating", "reloading", "unknown", "queued", "failed", "inactive", "masked"):
                 with self.subTest(state=state):
                     fixture.with_suffix(".started").unlink(missing_ok=True)
                     result = subprocess.run(["/usr/bin/bash", "-c", script], capture_output=True,
                                             text=True, env={"STATE": state, "FIXTURE": str(fixture),
                                                             "PATH": directory}, timeout=5)
-                    if state in ("failed", "inactive", "queued"):
+                    if state == "masked":
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("Unit getty@tty1.service is masked.", result.stderr)
+                        self.assertIn("Ctrl+Alt+F2", result.stderr)
+                        self.assertIn("text login", result.stderr)
+                        self.assertEqual(result.stdout, "")
+                    elif state in ("failed", "inactive", "queued"):
                         self.assertEqual(result.returncode, 0, result.stderr)
                         self.assertIn("reset-failed hyprshelld-login.service", result.stdout)
                         self.assertIn("--no-block --job-mode=fail start getty@tty1.service", result.stdout)
