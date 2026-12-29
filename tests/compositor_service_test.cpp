@@ -907,6 +907,21 @@ struct ServiceHarness final {
     }
 };
 
+void provideGenerationDirectory(ServiceHarness &harness, const QTemporaryDir &directory)
+{
+    harness.authority->filesystemContextFactory = [&directory] {
+        ActivationFilesystemContext context;
+        const auto path = QFile::encodeName(directory.path());
+        context.stateDirectoryFd = ::open(path.constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        context.configDirectoryFd = ::dup(context.stateDirectoryFd);
+        context.managedDirectoryFd = ::dup(context.stateDirectoryFd);
+        context.generationsDirectoryFd = ::dup(context.stateDirectoryFd);
+        context.stateRoot = context.configRoot = context.managedConfigRoot = directory.path();
+        context.stableEntrypoint = directory.filePath("hyprland.lua");
+        return FilesystemContextResult{.success = true, .context = std::move(context)};
+    };
+}
+
 void setSharedBorderOverride(
     ServiceHarness &harness,
     const quint64 revision = 1
@@ -972,6 +987,74 @@ class CompositorServiceTest final : public QObject
     Q_OBJECT
 
 private slots:
+    void upgradesOnlyUnchangedManagedCloseShortcut()
+    {
+        constexpr auto shipped = "-- Shipped HyprShelld defaults (managed baseline)\n";
+        constexpr auto overrides = "\n-- Persisted user overrides, disabled defaults, and custom shortcuts\n";
+        constexpr auto legacy = "hl.bind(\"SUPER + q\", hl.dsp.window.kill(), "
+                                "{description = \"Close the focused window\"})\n";
+        for (const auto &scenario : {"shipped", "override", "staged", "observed", "fixed"}) {
+            QTemporaryDir directory;
+            QVERIFY(directory.isValid());
+            const QString previousNonce(32, QLatin1Char('e'));
+            const auto name = QByteArray(scenario);
+            const bool observed = name == "observed";
+            const QString selectedNonce(64, QLatin1Char('d'));
+            const auto modules = directory.filePath((observed ? selectedNonce : previousNonce) + "/modules");
+            QVERIFY(QDir().mkpath(modules));
+            auto bindings = name == "override"
+                ? QByteArray(shipped) + overrides + legacy
+                : QByteArray(shipped) + legacy + overrides;
+            if (name == "fixed") bindings.replace("window.kill()", "window.close()");
+            QVERIFY(writeFile(modules + "/70-keybinds.lua", bindings));
+
+            auto initial = committedSnapshot(5, dirtySnapshot().desiredState);
+            auto management = managedStatus();
+            management.managedNonce = previousNonce;
+            initial.generationDigest = management.managedGeneration;
+            initial.sessionConfigurationState = "verified-reload";
+            if (observed || name == "staged") {
+                initial.stagedRevision = initial.revision;
+                initial.stagedGenerationDigest = QString(64, QLatin1Char('b'));
+                initial.sessionConfigurationState = observed ? "observed-at-startup" : "staged";
+            }
+            ServiceHarness harness(initial, management);
+            if (observed)
+                harness.backend->sessionResult = {.success = true, .instanceSignature = "current-instance",
+                                                  .selectedNonce = selectedNonce, .loadedAtStartup = true};
+            provideGenerationDirectory(harness, directory);
+            harness.authority->prepareApplyResult = {
+                .success = true, .snapshot = initial, .prepared = preparedGeneration()
+            };
+            auto current = initial;
+            current.generationDigest = QString::fromLatin1(generationId);
+            current.sessionConfigurationState = "verified-reload";
+            current.stagedRevision = 0;
+            current.stagedGenerationDigest.clear();
+            harness.authority->commitResult = {.success = true, .snapshot = current};
+            management.managedNonce = activationNonce;
+            harness.backend->activationResult = {
+                .success = true,
+                .activationMayHaveOccurred = true,
+                .generation = current.generationDigest,
+                .confirmedRequirement = ActivationRequirement::Reload,
+                .receipt = {QByteArrayLiteral("shortcut-rollback")},
+                .status = management,
+            };
+
+            setSharedBorderOverride(harness);
+            QTRY_COMPARE(harness.service->sharedSpacingSyncState(), QStringLiteral("override"));
+            setSharedBorderOverride(harness, 2);
+            QCoreApplication::processEvents();
+            const auto expected = name == "shipped" || observed ? 1 : 0;
+            QCOMPARE(harness.authority->replaceCalls, 0);
+            QCOMPARE(harness.authority->prepareAvailableCalls, observed ? 1 : 0);
+            QCOMPARE(harness.backend->activateCalls, expected);
+            QCOMPARE(harness.authority->commitCalls, expected);
+            QCOMPARE(harness.service->revision(), initial.revision);
+        }
+    }
+
     void wallpaperRulesCapabilityRequiresCurrentOwnedGenerationBytes()
     {
         auto initial = dirtySnapshot();
@@ -984,17 +1067,7 @@ private slots:
         QVERIFY(directory.isValid());
         const auto modules = directory.filePath(QString(activationNonce) + "/modules");
         QVERIFY(QDir().mkpath(modules));
-        harness.authority->filesystemContextFactory = [&directory] {
-            ActivationFilesystemContext context;
-            const auto path = QFile::encodeName(directory.path());
-            context.stateDirectoryFd = ::open(path.constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-            context.configDirectoryFd = ::dup(context.stateDirectoryFd);
-            context.managedDirectoryFd = ::dup(context.stateDirectoryFd);
-            context.generationsDirectoryFd = ::dup(context.stateDirectoryFd);
-            context.stateRoot = context.configRoot = context.managedConfigRoot = directory.path();
-            context.stableEntrypoint = directory.filePath("hyprland.lua");
-            return FilesystemContextResult{.success = true, .context = std::move(context)};
-        };
+        provideGenerationDirectory(harness, directory);
         const auto path = modules + "/60-rules.lua";
         QVERIFY(writeFile(path, "-- Old generation without wallpaper rules\n"));
         QVERIFY(!harness.service->wallpaperTransitionRulesReady());

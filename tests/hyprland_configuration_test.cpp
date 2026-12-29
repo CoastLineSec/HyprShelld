@@ -440,6 +440,13 @@ private slots:
         {QStringLiteral("name"), QStringLiteral("hyprshelld:launcher")},
     };
     QCOMPARE(launcher->arguments, launcherArguments);
+    const auto *close = shippedDefaultKeybindingById(
+        QStringLiteral("hyprshelld.default.window.close")
+    );
+    QVERIFY(close != nullptr);
+    QCOMPARE(close->modifiers, QStringList{QStringLiteral("super")});
+    QCOMPARE(close->key, QStringLiteral("q"));
+    QCOMPARE(close->action, QStringLiteral("window.close"));
     QSet<QString> ids;
     QSet<QString> chords;
     for (const auto &record : defaults) {
@@ -475,7 +482,7 @@ private slots:
             serializedBindings, QCryptographicHash::Sha256
         ).toHex(),
         QByteArrayLiteral(
-            "f860b9c3453fdfa55fe78547e8661319fbe6ce86c05b70919ffd4178db173467"
+            "a65fadd63e35336344d05878279f623902e8efce3c0b7f8b55f67f4f53ca8149"
         )
     );
     const auto reparsed = parseDesiredState(

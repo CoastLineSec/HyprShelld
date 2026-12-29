@@ -47,7 +47,15 @@ The desktop session keeps an existing `~/.config/hypr/hyprland.lua` and its
 relative includes. On an account without that file, HyprShelld creates a
 private starter configuration there. Displays use automatic placement.
 Press **Super+Space** to search for Settings. Use **Super+arrow** to focus
-a window, **Super+1–9** to switch workspaces and **Super+Q** to close a window.
+a window, **Super+1–9** to switch workspaces and **Super+Q** to ask a window
+to close, giving the application a chance to save changes.
+
+On upgrade, HyprShelld refreshes the old **Super+Q** default in a current
+managed configuration. Saved shortcut overrides take precedence. If the
+private starter is still an exact copy of the previous version, login keeps
+the original beside it as `.hyprland.lua.before-graceful-close` and updates
+the binding. In an edited personal Lua configuration, check your own
+**Super+Q** binding. Use `hl.dsp.window.close()` for a normal close.
 
 To let Settings manage Hyprland, review [Take control](../displays.md#before-the-first-change-take-control)
 in **Displays**. The starter stays editable until you choose that option.

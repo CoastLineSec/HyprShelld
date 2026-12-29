@@ -72,7 +72,7 @@ namespace {
     ));
     add(binding(
         QStringLiteral("hyprshelld.default.window.close"), super,
-        QStringLiteral("q"), QStringLiteral("window.kill"), {},
+        QStringLiteral("q"), QStringLiteral("window.close"), {},
         QStringLiteral("Close the focused window")
     ));
     add(binding(

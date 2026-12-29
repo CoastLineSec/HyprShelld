@@ -5,6 +5,7 @@
 #define HSD_SESSION_CLEANUP "/usr/bin/true"
 #include "../src/login/desktop_session.cpp"
 #include <filesystem>
+#include <fstream>
 #include <stdexcept>
 
 namespace {
@@ -26,6 +27,45 @@ struct Temporary {
 void writeFixture(const std::string& path, const std::string& text) {
     Fd file(open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600));
     check(file && write(file.n, text.data(), text.size()) == ssize_t(text.size()), "fixture write");
+}
+void starterUpgradeFixture() {
+    namespace fs = std::filesystem;
+    Temporary temp;
+    const auto root = temp.path + "/.config";
+    const auto main = root + "/hypr/hyprland.lua";
+    const auto starter = fs::path(__FILE__).parent_path().parent_path() / "data/login/desktop.lua";
+    const auto contents = [](const fs::path& path) {
+        std::ifstream file(path);
+        return std::string(std::istreambuf_iterator<char>(file), {});
+    };
+    const auto shipped = contents(starter);
+    check(shipped.contains("hl.bind(\"SUPER + q\", hl.dsp.window.close(), {description = \"Close the focused window\"})")
+          && !shipped.contains("window.kill()"), "starter requests a graceful close");
+    auto original = shipped;
+    original.replace(original.find("window.close()"), sizeof("window.close()") - 1, "window.kill()");
+    installStarter(root, original);
+    check(selectedConfig(root, starter.c_str()) == main && contents(main) == shipped,
+          "unchanged starter receives the graceful-close default");
+    const auto backup = root + "/hypr/.hyprland.lua.before-graceful-close";
+    check(contents(backup) == original && selectedConfig(root, starter.c_str()) == main && contents(main) == shipped,
+          "keep the previous starter and avoid repeat publication");
+    fs::remove(backup);
+    auto customized = original;
+    customized.replace(customized.find("SUPER + q"), sizeof("SUPER + q") - 1, "SUPER + z");
+    writeFixture(main, customized);
+    check(selectedConfig(root, starter.c_str()) == main && contents(main) == customized && !fs::exists(backup),
+          "preserve a user shortcut of the same length");
+    writeFixture(main, original);
+    writeFixture(backup, "unrelated backup");
+    check(selectedConfig(root, starter.c_str()) == main && contents(main) == original
+          && contents(backup) == "unrelated backup", "do not overwrite an existing backup");
+    fs::remove(backup);
+    fs::remove(main);
+    const auto linked = temp.path + "/user.lua";
+    writeFixture(linked, original);
+    fs::create_symlink(linked, main);
+    check(selectedConfig(root, starter.c_str()) == main && fs::is_symlink(main) && contents(linked) == original,
+          "never rewrite linked configuration");
 }
 void configSelectionFixture() {
     namespace fs = std::filesystem;
@@ -230,6 +270,7 @@ int main(int argc, char** argv) {
         check(!Runtime().root, "reject public runtime root");
         chmod(temp.path.c_str(), 0700);
         configSelectionFixture();
+        starterUpgradeFixture();
         std::filesystem::create_directory(temp.path + "/hypr");
         std::string shellInstance;
         check(startShell(Runtime(), process(getpid()), getppid(), shellInstance) == ShellStart::Waiting, "missing native instance waits");

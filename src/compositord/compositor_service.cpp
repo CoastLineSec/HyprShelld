@@ -11,6 +11,7 @@
 #include <QDBusMessage>
 #include <QDBusReply>
 #include <QDateTime>
+#include <QDebug>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -279,37 +280,95 @@ qulonglong CompositorService::stagedRevision() const { return snapshot_.stagedRe
 QString CompositorService::stagedGenerationDigest() const { return snapshot_.stagedGenerationDigest; }
 QString CompositorService::sessionConfigurationState() const { return snapshot_.sessionConfigurationState; }
 
-bool CompositorService::wallpaperTransitionRulesReady() const {
+QByteArray CompositorService::currentManagedModule(
+    const char *name, const QString &observedNonce) const {
   // A software upgrade alone cannot qualify a previously rendered generation.
   // Read only the currently owned generation, through the authority's existing
   // directory descriptors. Never adopt, rewrite or reload for this query.
   if (!authority_ || !snapshot_.available || snapshot_.generationDigest.isEmpty()
-      || snapshot_.sessionConfigurationState != "verified-reload") return false;
+      || snapshot_.sessionConfigurationState != (observedNonce.isEmpty()
+          ? "verified-reload" : "observed-at-startup")) return {};
   const auto management = activationBackend_->status();
   if (management.state != ManagementState::Managed
       || management.managedGeneration != snapshot_.generationDigest
-      || !QRegularExpression("^[a-f0-9]{32}$").match(management.managedNonce).hasMatch()) return false;
+      || !QRegularExpression("^[a-f0-9]{32}$").match(management.managedNonce).hasMatch()) return {};
+  const auto &nonce = observedNonce.isEmpty() ? management.managedNonce : observedNonce;
+  if (!observedNonce.isEmpty() && !QRegularExpression("^[a-f0-9]{64}$").match(nonce).hasMatch())
+    return {};
   auto filesystem = authority_->duplicateActivationFilesystemContext();
-  if (!filesystem.success || !filesystem.context || !filesystem.context->complete()) return false;
+  if (!filesystem.success || !filesystem.context || !filesystem.context->complete()) return {};
   const int generation = ::openat(filesystem.context->generationsDirectoryFd,
-      management.managedNonce.toUtf8().constData(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-  if (generation < 0) return false;
+      nonce.toUtf8().constData(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (generation < 0) return {};
   const int modules = ::openat(generation, "modules", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
   ::close(generation);
-  if (modules < 0) return false;
-  const int descriptor = ::openat(modules, "60-rules.lua", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+  if (modules < 0) return {};
+  const int descriptor = ::openat(modules, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
   ::close(modules);
-  if (descriptor < 0) return false;
+  if (descriptor < 0) return {};
   struct stat info{};
   if (::fstat(descriptor, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size > 1024 * 1024) {
-    ::close(descriptor); return false;
+    ::close(descriptor); return {};
   }
   QFile file;
   if (!file.open(descriptor, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle)) {
-    ::close(descriptor); return false;
+    ::close(descriptor); return {};
   }
   const auto bytes = file.read(1024 * 1024 + 1);
-  return bytes.size() <= 1024 * 1024 && bytes.contains(wallpaperTransitionLayerRules);
+  return bytes.size() == info.st_size ? bytes : QByteArray{};
+}
+
+bool CompositorService::wallpaperTransitionRulesReady() const {
+  return currentManagedModule("60-rules.lua").contains(wallpaperTransitionLayerRules);
+}
+
+void CompositorService::upgradeDefaultCloseShortcut() {
+  // Defaults are rendered into immutable generations and do not appear in
+  // the user's sparse snapshot. A package update alone leaves those bytes
+  // unchanged. Never include the user section, even for an identical chord.
+  const bool observed = snapshot_.sessionConfigurationState == "observed-at-startup";
+  const auto generation = observed ? snapshot_.stagedGenerationDigest : snapshot_.generationDigest;
+  if (generation.isEmpty() || checkedCloseGeneration_ == generation || !snapshot_.writable
+      || (observed ? snapshot_.stagedRevision != snapshot_.revision
+                   : snapshot_.stagedRevision != 0 || snapshot_.sessionConfigurationState != "verified-reload")
+      || !activationBackend_->canSatisfy(ActivationRequirement::Reload)) return;
+
+  // A next-login generation has its own modules. Use it only after the
+  // authority has matched the compositor's startup marker to its journal.
+  SessionConfigurationObservation session;
+  if (observed) {
+    session = activationBackend_->sessionConfiguration();
+    if (!session.success || !session.loadedAtStartup || session.instanceSignature.isEmpty()) return;
+    authority_->observeSessionConfiguration(session);
+    const auto confirmed = authority_->snapshot();
+    if (confirmed != snapshot_) {
+      acceptState(confirmed, activationBackend_->status());
+      return;
+    }
+  }
+  const auto bytes = currentManagedModule("70-keybinds.lua", session.selectedNonce);
+  if (bytes.isEmpty()) return;
+  checkedCloseGeneration_ = generation;
+  const auto defaults = bytes.indexOf("-- Shipped HyprShelld defaults (managed baseline)\n");
+  const auto overrides = bytes.indexOf("\n-- Persisted user overrides, disabled defaults, and custom shortcuts\n");
+  const auto legacy = bytes.indexOf("\nhl.bind(\"SUPER + q\", hl.dsp.window.kill(), "
+                                    "{description = \"Close the focused window\"})\n");
+  if (defaults < 0 || legacy <= defaults || legacy >= overrides) return;
+
+  // Re-render the exact applied revision through the normal checked
+  // transaction. Never rewrite generated Lua or publish a user override.
+  QString error;
+  if (!sharedVisualActivationAllowed(snapshot_.desiredState, error)) return;
+  const auto nonce = activationNonce();
+  const auto now = QDateTime::currentDateTimeUtc();
+  const auto completion = completePrepared(
+      observed ? authority_->prepareAvailableApply(snapshot_.revision, nonce, now, session.instanceSignature)
+               : authority_->prepareApply(snapshot_.revision, nonce, now),
+      false, {}, ActivationRequirement::Reload);
+  if (completion.snapshot.available || completion.snapshot.applyState == QStringLiteral("failed"))
+    acceptState(completion.snapshot, completion.management);
+  if (!completion.success)
+    qWarning() << "Could not refresh the default close shortcut:" << completion.errorCode;
 }
 
 QString CompositorService::displayConfirmationState() const {
@@ -2455,6 +2514,8 @@ void CompositorService::reconcileSharedVisual() {
           projection.revision
       );
     }
+    if (!borderFailed && !spacingFailed && borderVerified && spacingVerified)
+      upgradeDefaultCloseShortcut();
     return;
   }
 

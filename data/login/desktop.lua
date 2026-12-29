@@ -4,7 +4,7 @@ hl.monitor({output = "", mode = "preferred", position = "auto", scale = 1})
 hl.config({misc = {disable_hyprland_logo = true, disable_splash_rendering = true}})
 
 hl.bind("SUPER + space", hl.dsp.global("hyprshelld:launcher"), {description = "Open the application launcher"})
-hl.bind("SUPER + q", hl.dsp.window.kill(), {description = "Close the focused window"})
+hl.bind("SUPER + q", hl.dsp.window.close(), {description = "Close the focused window"})
 hl.bind("SUPER + f", hl.dsp.window.fullscreen({mode = "maximized", action = "toggle"}))
 hl.bind("SUPER + SHIFT + f", hl.dsp.window.fullscreen({mode = "fullscreen", action = "toggle"}))
 hl.bind("SUPER + SHIFT + t", hl.dsp.window.float({action = "toggle"}))

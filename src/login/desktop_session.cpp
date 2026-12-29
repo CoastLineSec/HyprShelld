@@ -412,22 +412,47 @@ ShellStart startShell(const Runtime& runtime, const Process& expected, pid_t wat
     return length > 0 ? ShellStart::Sent : ShellStart::Unconfirmed;
 }
 
-// Give a new session a real, editable entrypoint. Settings can only verify
-// changes in a compositor launched with the user's normal configuration path.
-void installStarter(const std::string& configRoot, std::string_view contents) {
-    auto root = openDirectoryPath(configRoot, true);
-    if (!root || !owned(root.n, S_IFDIR, 0700, false)) return;
-    auto dir = directory(root.n, "hypr", true, false);
-    if (!dir) return;
+std::string starterContents(const char* path) {
+    Fd source(open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW));
+    std::array<char, 16384> bytes{};
+    struct stat st{};
+    if (!source || fstat(source.n, &st) != 0 || !S_ISREG(st.st_mode)
+        || st.st_size <= 0 || st.st_size > ssize_t(bytes.size())
+        || read(source.n, bytes.data(), bytes.size()) != st.st_size) return {};
+    return {bytes.data(), size_t(st.st_size)};
+}
 
-    const auto temporary = ".hyprland.lua.start-" + std::to_string(getpid());
+bool matchesStarter(int dir, const char* name, std::string_view expected) {
+    Fd file(openat(dir, name, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC));
+    std::array<char, 16384> bytes{};
+    return file && owned(file.n, S_IFREG, 0600) && expected.size() < bytes.size()
+        && read(file.n, bytes.data(), bytes.size()) == ssize_t(expected.size())
+        && std::string_view(bytes.data(), expected.size()) == expected;
+}
+
+// A new session needs an editable entrypoint. An upgrade only owns an exact,
+// private, unmodified copy of the previous starter, never a custom Lua file.
+void installStarter(const std::string& configRoot, std::string_view contents, std::string_view previous = {}) {
+    const bool upgrade = !previous.empty();
+    auto root = openDirectoryPath(configRoot, !upgrade);
+    if (!root || !owned(root.n, S_IFDIR, 0700, false)) return;
+    auto dir = directory(root.n, "hypr", !upgrade, false);
+    if (!dir || (upgrade && !matchesStarter(dir.n, "hyprland.lua", previous))) return;
+
+    const auto temporary = upgrade ? ".hyprland.lua.before-graceful-close"
+                                   : ".hyprland.lua.start-" + std::to_string(getpid());
     Fd file(openat(dir.n, temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600));
     if (!file) return;
     if (write(file.n, contents.data(), contents.size()) != ssize_t(contents.size()) || fsync(file.n) != 0
-        || renameat2(dir.n, temporary.c_str(), dir.n, "hyprland.lua", RENAME_NOREPLACE) != 0) {
+        || renameat2(dir.n, temporary.c_str(), dir.n, "hyprland.lua", upgrade ? RENAME_EXCHANGE : RENAME_NOREPLACE) != 0) {
         unlinkat(dir.n, temporary.c_str(), 0);
         return;
     }
+    // Keep the original as a private backup. If an editor won the race,
+    // undo the exchange while our own replacement is still in place.
+    if (upgrade && !matchesStarter(dir.n, temporary.c_str(), previous)
+        && matchesStarter(dir.n, "hyprland.lua", contents))
+        renameat2(dir.n, temporary.c_str(), dir.n, "hyprland.lua", RENAME_EXCHANGE);
     fsync(dir.n);
 }
 
@@ -441,14 +466,20 @@ std::string selectedConfig(const std::string& configRoot, const char* starter = 
     // A broken existing symlink is still user configuration, not absence.
     if (lstat(path.c_str(), &st) != 0) {
         if (errno != ENOENT) return {};
-        Fd source(open(starter, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW));
-        std::array<char, 16384> bytes{};
-        if (!source || fstat(source.n, &st) != 0 || !S_ISREG(st.st_mode)
-            || st.st_size <= 0 || st.st_size > ssize_t(bytes.size())
-            || read(source.n, bytes.data(), bytes.size()) != st.st_size) return {};
-        installStarter(configRoot, {bytes.data(), size_t(st.st_size)});
+        const auto contents = starterContents(starter);
+        if (contents.empty()) return {};
+        installStarter(configRoot, contents);
         // A concurrent creator wins. On a read-only home, keep login usable.
         if (lstat(path.c_str(), &st) != 0) return errno == ENOENT ? starter : std::string{};
+    } else if (S_ISREG(st.st_mode) && st.st_uid == geteuid() && st.st_nlink == 1 && (st.st_mode & 07777) == 0600) {
+        const auto contents = starterContents(starter);
+        constexpr std::string_view close = "hl.dsp.window.close()";
+        const auto offset = contents.find(close);
+        if (offset != std::string::npos) {
+            auto previous = contents;
+            previous.replace(offset, close.size(), "hl.dsp.window.kill()");
+            if (st.st_size == ssize_t(previous.size())) installStarter(configRoot, contents, previous);
+        }
     }
     Fd file(open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK));
     return file && fstat(file.n, &st) == 0 && S_ISREG(st.st_mode) ? path : std::string{};

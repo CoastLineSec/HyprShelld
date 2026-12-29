@@ -188,6 +188,9 @@ private slots:
     void reconcileSharedVisual();
 
 private:
+    [[nodiscard]] QByteArray currentManagedModule(
+        const char *name, const QString &observedNonce = {}) const;
+    void upgradeDefaultCloseShortcut();
     struct Completion final {
         bool success = false;
         QString errorCode;
@@ -362,6 +365,7 @@ private:
     QString failedSharedSpacingError_;
     bool failedGroupsShareOperation_ = false;
     quint64 sharedVisualAuthorityGeneration_ = 0;
+    QString checkedCloseGeneration_;
     bool sharedVisualReconcileScheduled_ = false;
     bool sharedVisualReconcileRunning_ = false;
     bool forceSharedBorderRetry_ = false;

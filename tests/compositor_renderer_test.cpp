@@ -4399,7 +4399,7 @@ assert(merged.persistent == true and merged.default == true)
         );
         const auto keybindsPath = QStringLiteral("modules/70-keybinds.lua");
         const auto baselineStatement = QByteArrayLiteral(
-            "hl.bind(\"SUPER + q\", hl.dsp.window.kill(), "
+            "hl.bind(\"SUPER + q\", hl.dsp.window.close(), "
             "{description = \"Close the focused window\"})"
         );
         const auto replacementStatement = QByteArrayLiteral(
