@@ -1044,7 +1044,8 @@ private slots:
         QVERIFY(viewer.send(receiver.requests[2].createErrorReply(QDBusError::Failed, "Rejected")));
         QTRY_COMPARE(finished.size(), 3);
         QVERIFY(!finished.last().first().toBool());
-        QVERIFY(!handler->error().isEmpty());
+        QVERIFY(handler->error().contains("C.png"));
+        QVERIFY(!handler->error().contains(folder));
         QCOMPARE(receiver.requests.size(), 3);
         QCOMPARE(opened.size(), 1);
     }

@@ -3,6 +3,7 @@
 #include "document_scope.h"
 
 #include <QObject>
+#include <QPointer>
 #include <QSet>
 #include <QVariantList>
 
@@ -49,6 +50,7 @@ private:
     void resetChoice();
 
     DocumentScope scope_;
+    QPointer<DocumentOpener> sharedOpener_;
     QSet<DocumentOpener *> pendingPanes_;
     bool enabled_ = false;
     std::shared_ptr<std::atomic_bool> cancelled_;

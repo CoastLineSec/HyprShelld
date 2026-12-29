@@ -172,6 +172,7 @@ QObject *DocumentOpener::createPane(QObject *owner)
     // Each pane owns its file choice. Only activity and successful opens
     // are shared with the application lifecycle and recent documents.
     auto *pane = new DocumentOpener(owner, scope_);
+    pane->sharedOpener_ = this;
     pane->setEnabled(enabled_);
     connect(this, &DocumentOpener::enabledChanged, pane, &DocumentOpener::setEnabled);
     connect(pane, &DocumentOpener::opened, this, &DocumentOpener::opened);
@@ -267,16 +268,21 @@ void DocumentOpener::activateViewer(const QDBusMessage &message, const QString &
             emit pane->launchFinished(true);
     });
     connect(reply, &QDBusPendingCallWatcher::finished, reply,
-            [pane = QPointer(this), path, hold = QEventLoopLocker()](QDBusPendingCallWatcher *call) {
+            [pane = QPointer(this), shared = sharedOpener_, path, hold = QEventLoopLocker()](QDBusPendingCallWatcher *call) {
         call->deleteLater();
-        if (!pane || !pane->enabled_)
+        if (!pane || !pane->enabled_) {
+            // Successful opens normally reach Recent through the pane. Its
+            // tab may have closed while the application was starting.
+            if (shared && shared->enabled_ && !call->isError())
+                emit shared->opened(path);
             return;
+        }
         const auto error = call->error().type();
         const bool uncertain = error == QDBusError::TimedOut || error == QDBusError::Timeout;
         if (!call->isError())
             emit pane->opened(path);
         else if (!uncertain) {
-            pane->error_ = tr("Could not open this file. Try another application.");
+            pane->error_ = tr("Could not open %1. Try another application.").arg(QFileInfo(path).fileName());
             emit pane->errorChanged();
         }
         emit pane->launchFinished(!call->isError() || uncertain);
