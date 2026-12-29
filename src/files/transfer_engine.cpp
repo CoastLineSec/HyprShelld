@@ -102,10 +102,15 @@ bool equalTime(const timespec &a, const timespec &b)
     return a.tv_sec == b.tv_sec && a.tv_nsec == b.tv_nsec;
 }
 
+bool sameMetadata(const Stat &a, const Stat &b, bool renamed = false)
+{
+    return a.st_size == b.st_size && a.st_mode == b.st_mode
+        && equalTime(a.st_mtim, b.st_mtim) && (renamed || equalTime(a.st_ctim, b.st_ctim));
+}
+
 bool unchanged(const Stat &a, const Stat &b, bool renamed = false)
 {
-    return same(a, b) && a.st_size == b.st_size && a.st_mode == b.st_mode
-        && equalTime(a.st_mtim, b.st_mtim) && (renamed || equalTime(a.st_ctim, b.st_ctim));
+    return same(a, b) && sameMetadata(a, b, renamed);
 }
 
 bool matches(int parent, const QByteArray &name, const Stat &expected, bool renamed = false)
@@ -705,12 +710,23 @@ int moveByLink(int from, const QByteArray &name, const Stat &expected, int to, c
     if (::fstatat(to, target.constData(), &linked, AT_SYMLINK_NOFOLLOW))
         return errno;
     auto rollback = qScopeGuard([&] {
-        if (same(expected, linked) && matches(to, target, linked))
+        // The server may have removed the old name even if unlink
+        // reported an error. Never discard the last confirmed copy.
+        Stat source{};
+        if (!matches(to, target, linked)
+            || ::fstatat(from, name.constData(), &source, AT_SYMLINK_NOFOLLOW)
+            || !unchanged(expected, source, true))
+            return;
+        // A path-numbering mount can give the new link a different inode.
+        // Require the same revision at both names before undoing our link.
+        if (source.st_dev == linked.st_dev && sameMetadata(source, linked))
             ::unlinkat(to, target.constData(), 0);
     });
     // Linking changes ctime and link count on every sibling. Pin the
     // resulting revision before removing the original name.
-    if (linked.st_nlink != expected.st_nlink + 1 || !unchanged(expected, linked, true))
+    if (!same(expected, linked) || linked.st_nlink != expected.st_nlink + 1)
+        return EOPNOTSUPP;
+    if (!unchanged(expected, linked, true))
         return ESTALE;
     if (::fsync(to))
         return errno;

@@ -4,10 +4,25 @@
 
 #include <QDir>
 #include <QFile>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <sys/inotify.h>
 #include <zip.h>
+
+namespace {
+std::atomic_bool refuseLinks{false};
+}
+
+extern "C" int linkat(int src, const char *from, int dst, const char *to, int flags) noexcept
+{
+    if (refuseLinks) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+    return ::syscall(SYS_linkat, src, from, dst, to, flags);
+}
 
 using namespace HyprShelld;
 
@@ -90,6 +105,26 @@ private slots:
         QFile file(path("Unpacked/Card"));
         QVERIFY(file.open(QIODevice::ReadOnly));
         QCOMPARE(file.readAll(), "contents");
+    }
+
+    void noPublicationSupportBeforeReadingZipSources()
+    {
+        const auto name = QStringLiteral("Zip source");
+        QVERIFY(write(name, QByteArray(300000, 'x')));
+        const int watch = ::inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
+        QVERIFY(watch >= 0);
+        const auto close = qScopeGuard([&] { ::close(watch); });
+        QVERIFY(::inotify_add_watch(watch, QFile::encodeName(path(name)), IN_ACCESS) >= 0);
+        NoReplaceUnavailable fixture;
+        refuseLinks = true;
+        const auto reset = qScopeGuard([] { refuseLinks = false; });
+        archive.create({source(name)}, source(), "Unsupported");
+        QTRY_VERIFY(!archive.busy());
+        QVERIFY(archive.error().contains("support"));
+        QVERIFY(!QFile::exists(path("Unsupported.zip")));
+        char events[512];
+        QCOMPARE(::read(watch, events, sizeof(events)), -1);
+        QCOMPARE(errno, EAGAIN);
     }
 
     void rejected_data()

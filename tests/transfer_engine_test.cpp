@@ -37,6 +37,7 @@ struct Failures {
     bool crossDevice = false;
     int exchange = 0;
     int noReplace = 0;
+    bool pathInodes = false, lostSource = false, replaceSource = false;
     bool raceFolder = false;
     int backup = -1, parent = -1;
     bool syncedBackup = false, syncedParent = false;
@@ -83,7 +84,30 @@ extern "C" int fsetxattr(int fd, const char *name, const void *data, size_t size
 
 extern "C" int linkat(int src, const char *from, int dst, const char *to, int flags) noexcept
 {
-    return faults.link ? refused(faults.link) : ::syscall(SYS_linkat, src, from, dst, to, flags);
+    if (faults.link)
+        return refused(faults.link);
+    const int result = ::syscall(SYS_linkat, src, from, dst, to, flags);
+    if (!result && faults.lostSource && !strcmp(from, "original")) {
+        if (::unlinkat(src, from, 0))
+            ::abort();
+        if (faults.replaceSource) {
+            const int fd = ::openat(src, from, O_CREAT | O_EXCL | O_WRONLY, 0600);
+            if (fd < 0 || ::write(fd, "other", 5) != 5)
+                ::abort();
+            ::close(fd);
+        }
+    }
+    return result;
+}
+
+extern "C" int fstatat(int dir, const char *name, struct stat *info, int flags) noexcept
+{
+    const int result = ::syscall(SYS_newfstatat, dir, name, info, flags);
+    if (!result && faults.pathInodes && (!strcmp(name, ".moved") || !strcmp(name, "renamed"))) {
+        ++info->st_ino;
+        info->st_nlink = 1;
+    }
+    return result;
 }
 
 extern "C" int renameat2(int src, const char *from, int dst, const char *to, unsigned flags) noexcept
@@ -598,6 +622,58 @@ private slots:
         QCOMPARE(readFile(dir.filePath("file-copy-renamed")), "new");
         QVERIFY(QFileInfo(dir.filePath("link-copy-renamed")).isSymLink());
         QCOMPARE(perform(request("move", dir.filePath("folder"), dir.filePath("folder/out"))).value("status"), "error");
+    }
+
+    void rollbackPreservesOnlyLink_data()
+    {
+        QTest::addColumn<bool>("reused");
+        QTest::newRow("missing-source") << false;
+        QTest::newRow("different-source") << true;
+    }
+
+    void rollbackPreservesOnlyLink()
+    {
+        QFETCH(bool, reused);
+        QTemporaryDir dir;
+        const auto file = dir.filePath("original");
+        QVERIFY(writeFile(file, "only copy"));
+        faults.noReplace = EINVAL;
+        faults.lostSource = true;
+        faults.replaceSource = reused;
+        auto result = perform(request("rename", file, dir.path(), "renamed"));
+        QCOMPARE(result.value("status"), "error");
+        QCOMPARE(readFile(dir.filePath("renamed")), "only copy");
+        QCOMPARE(QFile::exists(file), reused);
+        if (reused)
+            QCOMPARE(readFile(file), "other");
+    }
+
+    void pathBasedInodes_data()
+    {
+        QTest::addColumn<QString>("operation");
+        QTest::newRow("rename") << QString("rename");
+        QTest::newRow("copy") << QString("copy");
+    }
+
+    void pathBasedInodes()
+    {
+        QFETCH(QString, operation);
+        QTemporaryDir dir;
+        const auto file = dir.filePath("original");
+        const QByteArray data(900000, 'x');
+        QVERIFY(writeFile(file, data));
+        faults.noReplace = EINVAL;
+        faults.pathInodes = true;
+        qint64 bytes = 0;
+        auto result = perform(request(operation, file, dir.path(), "renamed"), [&](qint64 n, qint64) {
+            bytes = n;
+            return true;
+        });
+        QCOMPARE(result.value("status"), "error");
+        QCOMPARE(contents(dir.path()), QStringList{"original"});
+        QCOMPARE(readFile(file), data);
+        QCOMPARE(bytes, 0);
+        QVERIFY(result.value("message").toString().contains("support"));
     }
 
     void noPublicationSupport()
