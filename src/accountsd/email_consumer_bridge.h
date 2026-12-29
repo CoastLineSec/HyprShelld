@@ -59,6 +59,7 @@ EmailRetireResult validateEmailRetireAck(const QVariantMap &ack,
 class EmailConsumerBridge : public QObject {
     Q_OBJECT
 public:
+    using BindingCurrent = std::function<bool(const EmailConsumerBinding &)>;
     using ReconcileCompleted = std::function<void(EmailReconcileResult)>;
     using PauseCompleted = std::function<void(EmailPauseResult)>;
     using RetireCompleted = std::function<void(EmailRetireResult)>;
@@ -70,6 +71,7 @@ public:
                            const EmailConsumerBinding &binding,
                            const QString &providerId,
                            const QString &displayName,
+                           BindingCurrent current,
                            ReconcileCompleted completed) = 0;
     virtual void preparePause(const QString &requestId,
                               const EmailConsumerBinding &binding,
@@ -95,6 +97,7 @@ public:
                    const EmailConsumerBinding &binding,
                    const QString &providerId,
                    const QString &displayName,
+                   BindingCurrent current,
                    ReconcileCompleted completed) override;
     void preparePause(const QString &requestId,
                       const EmailConsumerBinding &binding,

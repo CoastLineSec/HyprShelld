@@ -269,13 +269,19 @@ void DbusEmailConsumerBridge::reconcile(const QString &requestId,
                                         const EmailConsumerBinding &binding,
                                         const QString &providerId,
                                         const QString &displayName,
+                                        BindingCurrent current,
                                         ReconcileCompleted completed)
 {
     resolveOrActivateOwner(
-        [this, requestId, binding, providerId, displayName,
+        [this, requestId, binding, providerId, displayName, current = std::move(current),
          completed = std::move(completed)](const QString &owner) mutable {
             if (owner.isEmpty()) {
                 completed(reconcileFailure(QStringLiteral("emaild-unavailable")));
+                return;
+            }
+            // A grant can change without a new receipt while Emaild activates.
+            if (!current(binding)) {
+                completed(reconcileFailure(QStringLiteral("binding-changed")));
                 return;
             }
             auto message = QDBusMessage::createMethodCall(owner,

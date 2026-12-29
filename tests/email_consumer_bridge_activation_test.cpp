@@ -186,12 +186,14 @@ private slots:
         QVERIFY(owner(connection).isEmpty());
         DbusEmailConsumerBridge bridge(connection);
         const auto value = binding();
+        auto saved = value;
+        const auto current = [&](const EmailConsumerBinding &queued) { return saved == queued; };
 
         auto reconciled = waitFor<EmailReconcileResult>([&](auto done) {
             bridge.reconcile(QStringLiteral(
                 "11111111-1111-4111-8111-111111111111"), value,
                 QStringLiteral("mailbox"), QStringLiteral("Sample mailbox"),
-                std::move(done));
+                current, std::move(done));
         });
         QCOMPARE(reconciled.acknowledged, expected);
         QCOMPARE(reconciled.errorCode,
@@ -199,7 +201,18 @@ private slots:
         if (!expected) return;
 
         QVERIFY(!owner(connection).isEmpty());
+        // Owner resolution is asynchronous even with an already running engine.
+        const auto superseded = waitFor<EmailReconcileResult>([&](auto done) {
+            bridge.reconcile(QStringLiteral(
+                "44444444-4444-4444-8444-444444444444"), value,
+                QStringLiteral("mailbox"), QStringLiteral("Sample mailbox"), current,
+                std::move(done));
+            saved.backgroundEnabled = !value.backgroundEnabled;
+        });
         QVERIFY(stopEndpoint(connection));
+        QVERIFY(!superseded.acknowledged);
+        QCOMPARE(superseded.errorCode, QStringLiteral("binding-changed"));
+        saved = value;
         auto paused = waitFor<EmailPauseResult>([&](auto done) {
             bridge.preparePause(QStringLiteral(
                 "22222222-2222-4222-8222-222222222222"), value, 5,
@@ -221,7 +234,7 @@ private slots:
         // rejected when the well-known owner changes before completion.
         const auto drifted = waitFor<EmailReconcileResult>([&](auto done) {
             bridge.reconcile(driftRequest, value, QStringLiteral("mailbox"),
-                             QStringLiteral("Sample mailbox"), std::move(done));
+                             QStringLiteral("Sample mailbox"), current, std::move(done));
         });
         QVERIFY(!drifted.acknowledged);
         QCOMPARE(drifted.errorCode, QStringLiteral("emaild-unavailable"));

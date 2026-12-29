@@ -18,6 +18,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPointer>
 #include <QRunnable>
 #include <QUuid>
 #include <QRegularExpression>
@@ -1051,8 +1052,12 @@ void AccountsService::reconcileEmailBinding(
             });
         return;
     }
-    emailConsumerBridge_->reconcile(requestId, binding, account->providerId,
-                                    account->displayName, std::move(completed));
+    emailConsumerBridge_->reconcile(requestId, binding, account->providerId, account->displayName,
+        [service = QPointer<AccountsService>(this)](const EmailConsumerBinding &queued) {
+            if (!service) return false;
+            const auto *current = findEmailConsumerBinding(service->saved_, queued.accountId);
+            return current && *current == queued;
+        }, std::move(completed));
 }
 
 QString AccountsService::GetSnapshot() const {

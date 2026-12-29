@@ -251,6 +251,7 @@ public:
     QList<EmailConsumerBinding> retireRequests;
     QList<quint64> retireGenerations;
     bool holdNextReconcile = false;
+    BindingCurrent bindingCurrent;
     ReconcileCompleted pendingReconcile;
     bool reconcileAcknowledged = true;
     bool pauseAcknowledged = true;
@@ -262,7 +263,8 @@ public:
 
     void reconcile(const QString &, const EmailConsumerBinding &binding,
                    const QString &providerId, const QString &displayName,
-                   ReconcileCompleted completed) override {
+                   BindingCurrent current, ReconcileCompleted completed) override {
+        bindingCurrent = std::move(current);
         reconciled.append(binding);
         reconciledProviders.append(providerId);
         reconciledNames.append(displayName);
@@ -714,7 +716,11 @@ private slots:
         };
         for (bool allowed : {true, true, false, false}) {
             const auto count = emailConsumerBridge_->reconciled.size();
+            const auto queued = emailConsumerBridge_->reconciled.last();
+            const auto current = emailConsumerBridge_->bindingCurrent;
+            QVERIFY(current && current(queued));
             grant(allowed);
+            QCOMPARE(current(queued), queued.backgroundEnabled == allowed);
             QCOMPARE(emailConsumerBridge_->reconciled.size(), count + 1);
             for (const auto &binding : {saved(), emailConsumerBridge_->reconciled.last()}) {
                 QCOMPARE(binding.bindingReceipt, initial.bindingReceipt);
