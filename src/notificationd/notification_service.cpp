@@ -12,6 +12,7 @@
 #include <QDBusServiceWatcher>
 #include <QJsonObject>
 #include <QRandomGenerator>
+#include <QSet>
 #include <QTimer>
 #include <QUuid>
 #include <algorithm>
@@ -19,6 +20,10 @@
 
 namespace HyprShelld {
 namespace {
+#ifndef HYPRSHELLD_NOTIFICATION_RECHECK_MS
+#define HYPRSHELLD_NOTIFICATION_RECHECK_MS 45000
+#endif
+
 constexpr qsizetype maxActive = 256;
 constexpr qsizetype maxHistory = 50;
 constexpr qsizetype maxTextUnits = 32 * 1024;
@@ -152,10 +157,17 @@ void NotificationService::watchApplicationProvider()
     claimDelay_->setTimerType(Qt::PreciseTimer);
     claimDelay_->setInterval(5000);
     connect(claimDelay_, &QTimer::timeout, this, &NotificationService::claimApplicationName);
+    // Some brokers silently refresh their activation list. Recheck only
+    // while an installed, stopped provider is keeping the name reserved.
+    activationRecheck_ = new QTimer(this);
+    activationRecheck_->setSingleShot(true);
+    activationRecheck_->setInterval(HYPRSHELLD_NOTIFICATION_RECHECK_MS);
+    connect(activationRecheck_, &QTimer::timeout, this, &NotificationService::claimApplicationName);
     auto *watcher = new QDBusServiceWatcher(BannerProtocol::server, appBus_,
                                             QDBusServiceWatcher::WatchForOwnerChange, this);
     connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this,
             [this](const QString &, const QString &, const QString &owner) {
+        activationRecheck_->stop();
         if (owner.isEmpty())
             claimDelay_->start();
         else
@@ -170,13 +182,16 @@ void NotificationService::claimApplicationName()
 {
     if (claimDelay_->isActive() || !appBus_.isConnected())
         return;
+    activationRecheck_->stop();
     auto *broker = appBus_.interface();
     const auto owned = broker->isServiceRegistered(BannerProtocol::server);
     if (!owned.isValid() || owned.value())
         return;
     const auto available = broker->activatableServiceNames();
-    if (!available.isValid() || available.value().contains(BannerProtocol::server))
+    if (!available.isValid() || available.value().contains(BannerProtocol::server)) {
+        activationRecheck_->start();
         return;
+    }
     const auto path = QStringLiteral("/org/freedesktop/Notifications");
     if (!appBus_.registerObject(path, this, QDBusConnection::ExportScriptableSlots |
                                           QDBusConnection::ExportScriptableSignals))
@@ -252,15 +267,20 @@ void NotificationService::setQuiet(bool enabled)
 
 void NotificationService::watchActionSenders(const QString &newApplication)
 {
-    QStringList senders;
+    QSet<QString> added;
     for (const auto &record : std::as_const(active_)) {
         if (!record.actions.isEmpty())
-            senders.append(record.sender);
+            added.insert(record.sender);
     }
-    senders.removeDuplicates();
-    const bool verify = !newApplication.isEmpty() && !actionSenders_.watchedServices().contains(newApplication);
-    actionSenders_.setWatchedServices(senders);
-    if (!verify)
+    // Replacing the whole list briefly unsubscribes unchanged senders
+    // and can miss an exit while another notice arrives or closes.
+    for (const auto &sender : actionSenders_.watchedServices()) {
+        if (!added.remove(sender))
+            actionSenders_.removeWatchedService(sender);
+    }
+    for (const auto &sender : std::as_const(added))
+        actionSenders_.addWatchedService(sender);
+    if (!added.contains(newApplication))
         return;
     // A fire-and-forget sender can disconnect before the broker sees our
     // subscription. Check once after subscribing, without blocking delivery.

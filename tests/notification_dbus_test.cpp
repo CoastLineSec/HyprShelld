@@ -644,6 +644,66 @@ private slots:
         QCOMPARE(events_.invoked.size(), 2);
     }
 
+    void applicationNamesDoNotSelectShellArtwork()
+    {
+        using namespace HyprShelld;
+        QVERIFY(startServer());
+        qputenv("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS", address_.toUtf8());
+        NotificationBannerClient renderer;
+        renderer.setEnabled(true);
+        QTRY_VERIFY(renderer.available());
+        for (const QString &label : QStringList{"Files", "Emaild"}) {
+            auto args = mailNotice(service).arguments();
+            args[0] = label;
+            const QDBusReply<uint> delivered = call("Notify", args);
+            QVERIFY(delivered.isValid());
+            QTRY_COMPARE(renderer.notificationId(), delivered.value());
+            QCOMPARE(renderer.appName(), label + " (app)");
+            QCOMPARE(field(&renderer, 0, "entryAppName").toString(), renderer.appName());
+        }
+    }
+
+    void unrelatedNoticesDoNotInterruptSenderWatch()
+    {
+        using namespace HyprShelld;
+        QVERIFY(startServer());
+        qputenv("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS", address_.toUtf8());
+        NotificationBannerClient renderer;
+        renderer.setEnabled(true);
+        QTRY_VERIFY(renderer.available());
+
+        // Check for a gap directly on this test's private broker. Timing
+        // a sender exit between two watch updates would make this flaky.
+        QProcess monitor;
+        const auto name = QUuid::createUuid().toString();
+        const auto cleanup = qScopeGuard([&] {
+            stop(monitor);
+            QDBusConnection::disconnectFromBus(name);
+        });
+        monitor.start("dbus-monitor", {"--address", address_,
+            "type='method_call',interface='org.freedesktop.DBus',member='RemoveMatch'"});
+        QVERIFY(monitor.waitForReadyRead(2000));
+        QByteArray rules;
+        {
+            auto other = QDBusConnection::connectToBus(address_, name);
+            QVERIFY(other.isConnected());
+            const QDBusReply<uint> kept = other.call(mailNotice(service));
+            QVERIFY(kept.isValid());
+            QTRY_COMPARE(renderer.notificationId(), kept.value());
+            QVERIFY(!renderer.actionLabels().isEmpty());
+            const QDBusReply<uint> temporary = bus_.call(mailNotice(service));
+            QVERIFY(temporary.isValid());
+            QCOMPARE(call("CloseNotification", {temporary.value()}).type(), QDBusMessage::ReplyMessage);
+            QTRY_COMPARE(renderer.activeCount(), 1);
+            QTRY_VERIFY_WITH_TIMEOUT((rules += monitor.readAllStandardOutput()).contains(
+                "arg0='" + bus_.baseService().toUtf8() + "'"), 1500);
+            QVERIFY(!rules.contains("arg0='" + other.baseService().toUtf8() + "'"));
+        }
+        QDBusConnection::disconnectFromBus(name);
+        QTRY_VERIFY(field(&renderer, 0, "entryActionLabels").toStringList().isEmpty());
+        QCOMPARE(field(&renderer, 0, "entrySummary").toString(), "Three new messages");
+    }
+
     void appExitBeforeReplyLeavesOnlyTheText()
     {
         using namespace HyprShelld;
@@ -700,6 +760,11 @@ private slots:
         QVERIFY(!desktop.isEmpty());
         QVERIFY(desktop != bus_.interface()->serviceOwner(BannerProtocol::shellServer).value());
         QVERIFY(!bus_.registerService(service));
+        using Interface = QDBusConnectionInterface;
+        const auto replacement = bus_.interface()->registerService(service, Interface::ReplaceExistingService);
+        QVERIFY(replacement.isValid());
+        QVERIFY(replacement.value() != Interface::ServiceRegistered);
+        QCOMPARE(bus_.interface()->serviceOwner(service).value(), desktop);
         auto untrusted = QDBusMessage::createMethodCall(service, BannerProtocol::controlPath,
                                                         BannerProtocol::control, BannerProtocol::dismiss);
         untrusted << delivered.value();
@@ -759,6 +824,9 @@ private slots:
         QFile config(qEnvironmentVariable("HYPRSHELLD_TEST_BUS_CONFIG"));
         QVERIFY(config.open(QIODevice::ReadOnly));
         auto cfg = config.readAll();
+        // Model brokers that update their service list without a signal.
+        cfg.replace("</policy>", "<deny receive_interface='org.freedesktop.DBus' "
+                                  "receive_member='ActivatableServicesChanged'/></policy>");
         cfg.replace("</busconfig>", "<servicedir>" + temp.path().toUtf8() + "</servicedir></busconfig>");
         QFile local(temp.filePath("bus.conf"));
         QVERIFY(local.open(QIODevice::WriteOnly));
@@ -771,7 +839,7 @@ private slots:
             stop(broker);
         });
         broker.start("dbus-daemon", {"--nofork", "--print-address=1", "--config-file=" + local.fileName()});
-        QVERIFY(broker.waitForReadyRead(2000));
+        QVERIFY2(broker.waitForReadyRead(2000), broker.readAllStandardError().constData());
         const auto address = broker.readLine().trimmed();
         QVERIFY(address.startsWith("unix:"));
         auto bus = QDBusConnection::connectToBus(QString::fromUtf8(address), "activatable-only");
@@ -785,6 +853,12 @@ private slots:
         QTRY_VERIFY(bus.interface()->isServiceRegistered(BannerProtocol::shellServer).value());
         QVERIFY(QDBusReply<uint>(bus.call(mailNotice(BannerProtocol::shellServer))).isValid());
         QVERIFY(!bus.interface()->isServiceRegistered(service).value());
+        QTest::qWait(650); // More than one fixture recheck interval.
+        QVERIFY(!bus.interface()->isServiceRegistered(service).value());
+        QVERIFY(descriptor.remove());
+        QTRY_VERIFY_WITH_TIMEOUT(!bus.interface()->activatableServiceNames().value().contains(service), 2500);
+        QTRY_VERIFY_WITH_TIMEOUT(bus.interface()->isServiceRegistered(service).value(), 1800);
+        QVERIFY(QDBusReply<uint>(bus.call(mailNotice(service))).isValid());
     }
 
     void shellLockPreviewRequiresConsentAndOmitsActions()

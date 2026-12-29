@@ -90,6 +90,7 @@ private:
     QDBusConnection bus_;
     QDBusConnection configBus_;
     QDBusConnection appBus_;
+    QTimer *activationRecheck_ = nullptr;
     QTimer *claimDelay_ = nullptr;
     bool shellOnly_;
     QDBusServiceWatcher actionSenders_;

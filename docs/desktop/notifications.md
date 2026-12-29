@@ -47,10 +47,13 @@ in history. Emaild alerts never enter session history.
 Open **Settings → Notifications** to see who receives app notifications.
 The shell starts its private service even when the bell is absent. It also
 accepts ordinary app notifications if another provider is neither running
-nor registered for D-Bus activation. After a provider exits, HyprShelld
-waits five seconds before checking again to allow it to restart. If an
-installed provider cannot start, repair that provider or remove its
-activation registration before using HyprShelld for app notifications.
+nor registered for D-Bus activation. If your preferred provider has no
+D-Bus activation file, start it before the shell.
+
+After a provider exits, HyprShelld waits five seconds to allow it to restart.
+If you remove a stopped provider’s activation file, HyprShelld checks again
+within about 45 seconds. If an installed provider cannot start, repair that
+provider or remove its activation registration.
 
 App messages use plain text. Buttons disappear when the sending app exits.
 For a dedicated broker, set `HYPRSHELLD_NOTIFICATION_BUS_ADDRESS`

@@ -1918,6 +1918,7 @@ qt_add_executable(hyprshelld-notification-fixture
     ../src/notificationd/history_preference.cpp ../src/notificationd/history_preference.h
     notification_peer_fixture.cpp)
 target_compile_definitions(hyprshelld-notification-fixture PRIVATE
+    HYPRSHELLD_NOTIFICATION_RECHECK_MS=500
     HYPRSHELLD_LOCK_NOTIFICATION_EXECUTABLE="fixture"
     HYPRSHELLD_CONFIGD_EXECUTABLE="fixture"
     HYPRSHELLD_WEATHERD_EXECUTABLE="fixture"
