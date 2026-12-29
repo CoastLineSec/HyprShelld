@@ -5,6 +5,7 @@
 #include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QtEndian>
 #include <QUuid>
 
 #include <csignal>
@@ -12,6 +13,7 @@
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <sys/vfs.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 using namespace HyprShelld::Transfers;
@@ -26,6 +28,11 @@ struct Failures {
     int sync = 0;
     int stat = 0;
     int finishing = -1;
+    int readTag = 0;
+    int writeTag = 0;
+    int acl = 0;
+    int link = 0;
+    bool crossDevice = false;
 };
 thread_local Failures faults;
 
@@ -48,6 +55,36 @@ extern "C" int futimens(int fd, const timespec times[2]) noexcept
     return faults.times ? refused(faults.times) : ::syscall(SYS_utimensat, fd, nullptr, times, 0);
 }
 
+extern "C" ssize_t fgetxattr(int fd, const char *name, void *data, size_t size) noexcept
+{
+    if (faults.readTag && !strncmp(name, "user.", 5))
+        return refused(faults.readTag);
+    return ::syscall(SYS_fgetxattr, fd, name, data, size);
+}
+
+extern "C" int fsetxattr(int fd, const char *name, const void *data, size_t size, int flags) noexcept
+{
+    if (faults.writeTag && !strncmp(name, "user.", 5))
+        return refused(faults.writeTag);
+    if (faults.acl && !strncmp(name, "system.posix_acl_", 17))
+        return refused(faults.acl);
+    return ::syscall(SYS_fsetxattr, fd, name, data, size, flags);
+}
+
+extern "C" int linkat(int src, const char *from, int dst, const char *to, int flags) noexcept
+{
+    return faults.link ? refused(faults.link) : ::syscall(SYS_linkat, src, from, dst, to, flags);
+}
+
+extern "C" int renameat2(int src, const char *from, int dst, const char *to, unsigned flags) noexcept
+{
+    if (faults.crossDevice) {
+        faults.crossDevice = false;
+        return refused(EXDEV);
+    }
+    return ::syscall(SYS_renameat2, src, from, dst, to, flags);
+}
+
 extern "C" int fsync(int fd)
 {
     return faults.sync && faults.finishing == fd ? refused(faults.sync) : ::syscall(SYS_fsync, fd);
@@ -59,6 +96,31 @@ extern "C" int fstat(int fd, struct stat *info) noexcept
 }
 
 namespace {
+
+const char accessAcl[] = "system.posix_acl_access";
+const char defaultAcl[] = "system.posix_acl_default";
+const char tag[] = "user.xdg.tags";
+// Linux POSIX ACL: owner rw-, named user ---, owning group ---,
+// mask rw-, other r--. The mode alone (0664) does not describe access.
+const auto restricted = [] {
+    auto acl = QByteArray::fromHex("02000000 01000600ffffffff 0200000000000000 "
+                                   "04000000ffffffff 10000600ffffffff 20000400ffffffff");
+    // The build namespace may have only one mapped user.
+    qToLittleEndian<quint32>(::geteuid(), acl.data() + 16);
+    return acl;
+}();
+
+bool attribute(const QString &path, const char *name, const QByteArray &data)
+{
+    return ::setxattr(QFile::encodeName(path).constData(), name, data.constData(), data.size(), 0) == 0;
+}
+
+QByteArray attribute(const QString &path, const char *name)
+{
+    char bytes[256];
+    const auto n = ::getxattr(QFile::encodeName(path).constData(), name, bytes, sizeof(bytes));
+    return n > 0 ? QByteArray(bytes, n) : QByteArray{};
+}
 
 bool writeFile(const QString &path, const QByteArray &data)
 {
@@ -167,6 +229,182 @@ private slots:
         faults = {};
         QCOMPARE(result.value("status"), "cancelled");
         QVERIFY(contents(dir.filePath("out")).isEmpty());
+    }
+
+    void preservesAttributesAndAccess()
+    {
+        QTemporaryDir source, target(QDir::current().filePath("files-meta-XXXXXX"));
+        QVERIFY(source.isValid() && target.isValid());
+        const auto folder = source.filePath("in");
+        const auto file = folder + "/a";
+        QVERIFY(QDir().mkpath(folder));
+        QVERIFY(writeFile(file, "content"));
+        QVERIFY(attribute(folder, tag, "green"));
+        QVERIFY(attribute(folder, defaultAcl, restricted));
+        QVERIFY(attribute(file, tag, "blue"));
+        QVERIFY(attribute(file, accessAcl, restricted));
+        QVERIFY(!::chmod(QFile::encodeName(file).constData(), 0440));
+        const auto expectedAcl = attribute(file, accessAcl);
+        QVERIFY(!expectedAcl.isEmpty());
+        for (const auto *operation : {"copy", "move"}) {
+            const auto result = perform(request(operation, folder, target.path(), operation));
+            QCOMPARE(result.value("status"), "done");
+            const auto output = target.filePath(operation);
+            QCOMPARE(attribute(output, tag), "green");
+            QCOMPARE(attribute(output, defaultAcl), restricted);
+            QCOMPARE(attribute(output + "/a", tag), "blue");
+            QCOMPARE(attribute(output + "/a", accessAcl), expectedAcl);
+            struct stat st{};
+            QCOMPARE(::stat(QFile::encodeName(output + "/a").constData(), &st), 0);
+            QCOMPARE(st.st_mode & 0777, 0440u);
+        }
+        QVERIFY(!QFile::exists(folder));
+    }
+
+    void refusedAclDoesNotGrantMaskedOrNamedAccess()
+    {
+        QTemporaryDir dir;
+        const auto source = dir.filePath("original");
+        QVERIFY(writeFile(source, "text"));
+        QVERIFY(attribute(source, accessAcl, restricted));
+        faults.acl = EOPNOTSUPP;
+        const auto result = perform(request("duplicate", source, dir.path()));
+        faults = {};
+        QCOMPARE(result.value("status"), "done");
+        struct stat st{};
+        QVERIFY(!::stat(QFile::encodeName(result.value("output").toString()).constData(), &st));
+        QCOMPARE(st.st_mode & 0777, 0600u);
+    }
+
+    void aclFallbackHonoursOwningGroupAndMask()
+    {
+        QTemporaryDir dir;
+        const auto source = dir.filePath("original");
+        QVERIFY(writeFile(source, "text"));
+        auto acl = restricted;
+        qToLittleEndian<quint16>(7, acl.data() + 14); // named user
+        qToLittleEndian<quint16>(6, acl.data() + 22); // group
+        qToLittleEndian<quint16>(4, acl.data() + 30); // mask
+        QVERIFY(attribute(source, accessAcl, acl));
+        faults.acl = ENOSPC;
+        const auto result = perform(request("duplicate", source, dir.path()));
+        faults = {};
+        QCOMPARE(result.value("status"), "done");
+        struct stat st{};
+        QVERIFY(!::stat(QFile::encodeName(result.value("output").toString()).constData(), &st));
+        QCOMPARE(st.st_mode & 0777, 0644u);
+        faults.acl = EIO;
+        const auto error = perform(request("duplicate", source, dir.path()));
+        faults = {};
+        QCOMPARE(error.value("status"), "error");
+    }
+
+    void destinationAclInheritedWhenSourceHasNone()
+    {
+        QTemporaryDir dir;
+        const auto source = dir.filePath("original");
+        QVERIFY(writeFile(source, "text"));
+        const auto out = dir.filePath("out");
+        QVERIFY(QDir().mkpath(out));
+        auto inherited = restricted;
+        qToLittleEndian<quint16>(7, inherited.data() + 6); // owner may enter new directories
+        QVERIFY(attribute(out, defaultAcl, inherited));
+        const auto result = perform(request("copy", source, out));
+        QCOMPARE(result.value("status"), "done");
+        QVERIFY(!attribute(out + "/original", accessAcl).isEmpty());
+    }
+
+    void refusedTags_data()
+    {
+        QTest::addColumn<QByteArray>("key");
+        QTest::addColumn<int>("readError");
+        QTest::addColumn<int>("writeError");
+        QTest::addColumn<QString>("expected");
+        for (int error : {EOPNOTSUPP, ENOSYS, EACCES, EPERM, ENOSPC, E2BIG, ERANGE, EDQUOT})
+            QTest::addRow("denied-%d", error) << QByteArray(tag) << 0 << error << QString("retained");
+        QTest::newRow("unreadable") << QByteArray(tag) << EACCES << 0 << QString("retained");
+        QTest::newRow("read-failed") << QByteArray(tag) << EIO << 0 << QString("error");
+        QTest::newRow("write-failed") << QByteArray(tag) << 0 << EIO << QString("error");
+        QTest::newRow("origin") << QByteArray("user.xdg.origin.url") << 0 << EPERM << QString("done");
+        QTest::newRow("referrer") << QByteArray("user.xdg.referrer.url") << EACCES << 0 << QString("done");
+    }
+
+    void refusedTags()
+    {
+        QFETCH(QByteArray, key);
+        QFETCH(int, readError);
+        QFETCH(int, writeError);
+        QFETCH(QString, expected);
+        QTemporaryDir source, target(QDir::current().filePath("files-attr-XXXXXX"));
+        QVERIFY(source.isValid() && target.isValid());
+        const auto file = source.filePath("test");
+        QVERIFY(writeFile(file, "abc"));
+        QVERIFY(attribute(file, key.constData(), "blue"));
+        for (const auto *operation : {"copy", "move"}) {
+            // Exercise the copy-and-remove path even when TMPDIR and the
+            // test suite happen to reside on the same filesystem.
+            faults.crossDevice = QByteArray(operation) == "move";
+            faults.readTag = readError;
+            faults.writeTag = writeError;
+            const auto result = perform(request(operation, file, target.path(), operation));
+            faults = {};
+            QCOMPARE(result.value("status"), expected);
+            QCOMPARE(result.value("message").toString().isEmpty(), expected == "done");
+            QCOMPARE(QFile::exists(target.filePath(operation)), expected != "error");
+            if (expected != "error")
+                QCOMPARE(readFile(target.filePath(operation)), "abc");
+        }
+        QCOMPARE(QFile::exists(file), expected != "done");
+    }
+
+    void reportsSplitLinksAndTagsTogether()
+    {
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkdir("source"));
+        const auto file = dir.filePath("source/a");
+        QVERIFY(writeFile(file, "abc"));
+        QVERIFY(attribute(file, tag, "blue"));
+        QVERIFY(!::link(QFile::encodeName(file).constData(), QFile::encodeName(dir.filePath("source/b")).constData()));
+        faults.link = EPERM;
+        faults.writeTag = ENOSPC;
+        const auto result = perform(request("copy", dir.filePath("source"), dir.path(), "copy"));
+        faults = {};
+        QCOMPARE(result.value("status"), "retained");
+        const auto text = result.value("message").toString();
+        QVERIFY(text.contains("hard links") && text.contains("attributes"));
+    }
+
+    void sparseContentsAndProgress()
+    {
+        QTemporaryDir source, target(QDir::current().filePath("files-sparse-XXXXXX"));
+        QVERIFY(source.isValid() && target.isValid());
+        for (const auto *name : {"data", "empty"}) {
+            QFile file(source.filePath(name));
+            QVERIFY(file.open(QIODevice::ReadWrite));
+            constexpr qint64 size = 8 * 1024 * 1024 + 101;
+            if (QByteArray(name) == "data") {
+                QVERIFY(file.seek(1 << 20));
+                QCOMPARE(file.write("abc"), 3);
+                QVERIFY(file.seek(5 << 20));
+                QCOMPARE(file.write("def"), 3);
+            }
+            QVERIFY(file.resize(size));
+            file.close();
+            const auto data = readFile(file.fileName());
+            const auto task = request("move", file.fileName(), target.path());
+            QCOMPARE(perform(task, [](qint64 n, qint64) { return n == 0; }).value("status"), "cancelled");
+            QVERIFY(contents(target.path()).isEmpty());
+            qint64 last = 0;
+            const auto result = perform(task, [&](qint64 n, qint64) { last = n; return true; });
+            QCOMPARE(result.value("status"), "done");
+            QCOMPARE(last, size);
+            QCOMPARE(readFile(target.filePath(name)), data);
+            QVERIFY(!QFile::exists(file.fileName()));
+            struct stat st{};
+            QVERIFY(!::stat(QFile::encodeName(target.filePath(name)).constData(), &st));
+            QVERIFY(st.st_blocks * 512 < size / 2);
+            QVERIFY(QFile::remove(target.filePath(name)));
+        }
     }
 
     void copyAndDuplicate()

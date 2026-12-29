@@ -8,6 +8,7 @@
 #include <QScopeGuard>
 #include <QSet>
 #include <QUuid>
+#include <QtEndian>
 
 #include <algorithm>
 #include <cerrno>
@@ -16,7 +17,13 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <limits>
+#include <linux/limits.h>
+#include <linux/magic.h>
+#include <linux/posix_acl.h>
+#include <linux/posix_acl_xattr.h>
 #include <sys/stat.h>
+#include <sys/vfs.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 #include <vector>
 
@@ -243,6 +250,69 @@ bool metadataRefused(int error)
     return error == EOPNOTSUPP || error == ENOSYS || error == EPERM || error == EACCES;
 }
 
+bool attributeRefused(int error)
+{
+    return metadataRefused(error) || error == ENOSPC || error == EDQUOT
+        || error == E2BIG || error == ERANGE || error == ENODATA || error == EINVAL;
+}
+
+// In an extended access ACL the group mode bits describe the mask, not
+// the owning group. Removing a named entry must not give its subject more
+// access through either the owning group or "other".
+mode_t withoutAcl(const char *bytes, ssize_t size, mode_t mode)
+{
+    const auto owner = mode & 0700;
+    using Entry = posix_acl_xattr_entry;
+    constexpr auto header = sizeof(posix_acl_xattr_header);
+    if (size < ssize_t(header) || (size - header) % sizeof(Entry)
+        || qFromLittleEndian<quint32>(bytes) != POSIX_ACL_XATTR_VERSION)
+        return owner;
+    unsigned group = 0, mask = 7, named = 7, other = 0;
+    bool hasNames = false;
+    for (size_t i = header; i < size_t(size); i += sizeof(Entry)) {
+        const unsigned rights = qFromLittleEndian<quint16>(bytes + i + offsetof(Entry, e_perm)) & 7;
+        switch (qFromLittleEndian<quint16>(bytes + i + offsetof(Entry, e_tag))) {
+        case ACL_GROUP_OBJ: group = rights; break;
+        case ACL_OTHER: other = rights; break;
+        case ACL_MASK: mask = rights; break;
+        case ACL_GROUP:
+        case ACL_USER: hasNames = true; named &= rights; break;
+        case ACL_USER_OBJ: break;
+        default: return owner;
+        }
+    }
+    if (hasNames)
+        named &= mask;
+    return owner | ((group & mask & named) << 3) | (other & named);
+}
+
+bool supportsHoles(int fd)
+{
+    // An ordinary SEEK_SET succeeds even on fully allocated file systems.
+    // Use bounded writes on unknown mounts instead of one large extension.
+    struct statfs fs{};
+    if (::fstatfs(fd, &fs))
+        return false;
+    switch (fs.f_type) {
+    case EXT4_SUPER_MAGIC:
+    case TMPFS_MAGIC:
+    case XFS_SUPER_MAGIC:
+    case BTRFS_SUPER_MAGIC:
+    case F2FS_SUPER_MAGIC:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool hole(int fd, off_t offset, const char *bytes, ssize_t length)
+{
+    if (!std::all_of(bytes, bytes + length, [](char byte) { return byte == 0; }))
+        return false;
+    const auto next = ::lseek(fd, offset, SEEK_DATA);
+    return next >= offset + length || (next == -1 && errno == ENXIO);
+}
+
 // Each top-level copy is published as one object. Scan first so progress
 // covers whole folders and a failed copy never turns into a partial move.
 struct Copy {
@@ -257,6 +327,8 @@ struct Copy {
     int stagedRoot = -1;
     QHash<ino_t, Item *> firstByInode{};
     bool splitLinks = false;
+    bool lostTags = false;
+    QByteArray names = QByteArray(XATTR_LIST_MAX, Qt::Uninitialized);
 
     bool proceed() const { return !progress || progress(done, total); }
 
@@ -319,11 +391,12 @@ struct Copy {
         if (output.fd < 0 || ::fstat(output.fd, &item.staged) != 0)
             return errno;
 
+        const bool sparse = item.original.st_blocks < (item.original.st_size / 512) && supportsHoles(output.fd);
         qint64 offset = 0;
         while (true) {
             if (!proceed())
                 return -1;
-            const auto n = ::read(input.fd, buffer.data(), buffer.size());
+            const auto n = ::pread(input.fd, buffer.data(), buffer.size(), offset);
             if (n < 0) {
                 if (errno == EINTR)
                     continue;
@@ -333,13 +406,18 @@ struct Copy {
                 break;
             if (n > item.original.st_size - offset)
                 return ESTALE;
-            for (ssize_t sent = 0; sent < n;) {
-                const auto written = ::write(output.fd, buffer.constData() + sent, n - sent);
-                if (written < 0 && errno == EINTR)
-                    continue;
-                if (written <= 0)
-                    return written < 0 ? errno : EIO;
-                sent += written;
+            if (sparse && hole(input.fd, offset, buffer.constData(), n)) {
+                if (offset + n == item.original.st_size && ::ftruncate(output.fd, offset + n))
+                    return errno;
+            } else {
+                for (ssize_t sent = 0; sent < n;) {
+                    const auto written = ::pwrite(output.fd, buffer.constData() + sent, n - sent, offset + sent);
+                    if (written < 0 && errno == EINTR)
+                        continue;
+                    if (written <= 0)
+                        return written < 0 ? errno : EIO;
+                    sent += written;
+                }
             }
             offset += n;
             done += n;
@@ -360,7 +438,7 @@ struct Copy {
                 offset += n;
             }
         }
-        if (const int error = finish(output.fd, item))
+        if (const int error = finish(input.fd, output.fd, item))
             return error;
         return item.staged.st_size == item.original.st_size ? 0 : ESTALE;
     }
@@ -407,10 +485,68 @@ struct Copy {
         return 0;
     }
 
-    int finish(int fd, Item &item)
+    int copyTags(int input, int fd)
     {
+        const auto count = ::flistxattr(input, names.data(), names.size());
+        if (count < 0) {
+            if (errno == EOPNOTSUPP || errno == ENOSYS)
+                return 0;
+            if (!attributeRefused(errno))
+                return errno;
+            lostTags = true;
+            return 0;
+        }
+        for (const char *name = names.constData(); name < names.constData() + count; name += strlen(name) + 1) {
+            const QByteArrayView key(name);
+            if (!key.startsWith("user."))
+                continue;
+            const auto length = ::fgetxattr(input, name, buffer.data(), buffer.size());
+            if (length >= 0 && !::fsetxattr(fd, name, buffer.constData(), length, 0))
+                continue;
+            if (!attributeRefused(errno))
+                return errno;
+            if (key != "user.xdg.origin.url" && key != "user.xdg.referrer.url")
+                lostTags = true;
+        }
+        return 0;
+    }
+
+    int copyAcl(int input, int fd, mode_t &mode, bool defaults)
+    {
+        const char *key = defaults ? "system.posix_acl_default" : "system.posix_acl_access";
+        const auto length = ::fgetxattr(input, key, buffer.data(), buffer.size());
+        if (length < 0 && (errno == ENODATA || errno == EOPNOTSUPP || errno == ENOSYS))
+            return 0; // Keep the destination's inheritance when the source has no ACL.
+        if (length >= 0 && !::fsetxattr(fd, key, buffer.constData(), length, 0))
+            return 0;
+        if (!attributeRefused(errno))
+            return errno;
+        if (!defaults) {
+            mode = withoutAcl(buffer.constData(), length, mode);
+            // An inherited named entry could otherwise acquire the group
+            // bits when chmod adjusts the mask.
+            if (::fremovexattr(fd, key) && errno != ENODATA && errno != EOPNOTSUPP && errno != ENOSYS) {
+                if (!attributeRefused(errno))
+                    return errno;
+                mode &= 0700;
+            }
+        }
+        return 0;
+    }
+
+    int finish(int input, int fd, Item &item)
+    {
+        mode_t mode = item.original.st_mode & 0777;
+        if (const int error = copyTags(input, fd))
+            return error;
+        if (const int error = copyAcl(input, fd, mode, false))
+            return error;
+        if (S_ISDIR(item.original.st_mode)) {
+            if (const int error = copyAcl(input, fd, mode, true))
+                return error;
+        }
         const timespec times[]{item.original.st_atim, item.original.st_mtim};
-        if (::fchmod(fd, item.original.st_mode & 0777) && !metadataRefused(errno))
+        if (::fchmod(fd, mode) && !metadataRefused(errno))
             return errno;
         if (::futimens(fd, times) && !metadataRefused(errno))
             return errno;
@@ -464,7 +600,7 @@ struct Copy {
             if (const int error = copy(from.fd, to.fd, child.name, child))
                 return error;
         }
-        return finish(to.fd, item);
+        return finish(from.fd, to.fd, item);
     }
 };
 
@@ -691,6 +827,14 @@ QVariantMap perform(const QVariantMap &task, const Progress &progress, const Che
     published = true;
     if (error < 0)
         return done(output, tr("Check the destination and any recovery data in %1. Original retained.").arg(stagePath));
+    if (copy.lostTags) {
+        QString warning = tr("Some extended attributes could not be copied.");
+        if (copy.splitLinks)
+            warning += ' ' + tr("Some hard links became independent copies.");
+        if (moving)
+            warning += ' ' + tr("The original was kept.");
+        return done(output, warning);
+    }
     if (copy.splitLinks)
         return done(output, moving
             ? tr("Some hard links became independent copies. The original folder was kept.")

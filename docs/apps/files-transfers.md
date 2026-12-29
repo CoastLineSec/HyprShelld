@@ -73,6 +73,16 @@ If the destination cannot create the links, Files warns you in **Transfers**
 and saves independent copies. For a cross-filesystem move it also keeps the
 original folder. Review the copies before removing anything.
 
+Files copies tags and other user attributes, including download addresses,
+to destinations that support them. If tags or other attributes cannot be
+saved, **Transfers** shows a warning and a move keeps the original.
+Missing download origin or referrer addresses alone do not trigger a warning.
+
+Files preserves POSIX access lists where supported and restricts group
+and public permissions when a destination rejects an access list. Sparse
+files keep holes on supported drives. On other drives, a copy can require
+the full file size in free space.
+
 Files keeps transfer records, including paths, in your private state
 directory, normally `~/.local/state/hyprshelld/files/transfers`. It retains
 up to 12 recent completed or cancelled records. Choose **Dismiss** to remove
