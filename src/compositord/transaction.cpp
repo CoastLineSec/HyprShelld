@@ -1106,6 +1106,12 @@ struct ConfigurationTransaction::Impl final {
     return closeProfile.isEmpty() || closeProfile.split('\n').contains(record.generation.toLatin1());
   }
 
+  void tryCheckpointCloseProfile() {
+    QString error;
+    if (!checkpointCloseProfile(error))
+      qWarning() << "Could not record the Super+Q migration. Will retry before saving a matching override.";
+  }
+
   [[nodiscard]] bool checkpointCloseProfile(QString &error) {
     if (!closeProfile.isEmpty() || missing || desired.readOnly) return true;
     // A failed or interrupted refresh can leave an old applied or staged
@@ -1649,8 +1655,7 @@ AuthorityResult ConfigurationTransaction::initialize() {
   impl_->loadCloseProfile();
   if (!impl_->finishResolution(error) || !impl_->reconcilePending(error)
       || !impl_->loadSnapshots(error)
-      || !impl_->loadNextLogin(error)
-      || !impl_->checkpointCloseProfile(error)) {
+      || !impl_->loadNextLogin(error)) {
     impl_->failed = true;
     impl_->loadState = QStringLiteral("unavailable");
     impl_->generations.shutdown();
@@ -1658,6 +1663,7 @@ AuthorityResult ConfigurationTransaction::initialize() {
     impl_->initialized = false;
     return impl_->fail(QStringLiteral("Unavailable"), error);
   }
+  impl_->tryCheckpointCloseProfile();
   return {.success = true, .snapshot = impl_->snapshot()};
 }
 
@@ -1706,11 +1712,11 @@ AuthorityResult ConfigurationTransaction::resolveMissingConfiguration(
       || !save(StoreFile::PreviousActivation, saved.activation)
       || !save(StoreFile::Resolution, saved.decision(restoreLastGood)))
     return impl_->fail(QStringLiteral("PersistenceFailed"), error);
-  if (!impl_->finishResolution(error) || !impl_->loadSnapshots(error)
-      || !impl_->checkpointCloseProfile(error)) {
+  if (!impl_->finishResolution(error) || !impl_->loadSnapshots(error)) {
     impl_->failed = true;
     return impl_->fail(QStringLiteral("RecoveryFailed"), error);
   }
+  impl_->tryCheckpointCloseProfile();
   return {.success = true, .snapshot = impl_->snapshot()};
 }
 
@@ -1846,6 +1852,14 @@ ConfigurationTransaction::replaceSnapshot(const quint64 expectedRevision,
     return impl_->fail(
         QStringLiteral("InvalidSnapshot"), describeErrors(safetyErrors)
     );
+  }
+  // Only an exact copy of the former default could be mistaken for an
+  // unmigrated choice on restart. Other settings can still be saved.
+  if (impl_->closeProfile.isEmpty()) {
+    auto probe = next;
+    QString error;
+    if (removeStoredCloseDefault(probe) && !impl_->checkpointCloseProfile(error))
+      return impl_->fail(QStringLiteral("PersistenceFailed"), error);
   }
   const auto persisted = impl_->store.write(StoreFile::Desired, canonical);
   if (!persisted.success) {

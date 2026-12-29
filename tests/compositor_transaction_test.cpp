@@ -718,6 +718,41 @@ private slots:
         }
     }
 
+    void failedCloseCheckpointStillAllowsSettings()
+    {
+        StoreFixture fixture;
+        bool denied = true;
+        fixture.paths.faultHook = [&](StoreFaultPoint point, StoreFile file) {
+            return denied && file == StoreFile::CloseShortcutProfile
+                && point == StoreFaultPoint::BeforePublishRename;
+        };
+        auto authority = transaction(fixture.paths);
+        QVERIFY(initializeAppliedDefault(*authority));
+        QVERIFY(authority->snapshot().available);
+        // Only the ambiguous old default needs the one-time checkpoint.
+        auto chosen = defaults;
+        auto close = *shippedDefaultKeybindingById(u"hyprshelld.default.window.close");
+        close.action = QStringLiteral("window.kill");
+        close.enabled = false;
+        chosen.bindings = {close};
+        QVERIFY(authority->replaceSnapshot(0, serializeDesiredState(chosen)).success);
+        chosen.revision = 1;
+        chosen.bindings.first().enabled = true;
+        const auto blocked = authority->replaceSnapshot(1, serializeDesiredState(chosen));
+        QVERIFY(!blocked.success);
+        QCOMPARE(blocked.errorCode, QStringLiteral("PersistenceFailed"));
+        QVERIFY(authority->snapshot().available);
+        QCOMPARE(authority->snapshot().revision, quint64{1});
+        denied = false;
+        const auto saved = authority->replaceSnapshot(1, serializeDesiredState(chosen));
+        QVERIFY(saved.success);
+        authority.reset();
+        authority = transaction(fixture.paths);
+        const auto reopened = authority->initialize();
+        QVERIFY(reopened.success);
+        QCOMPARE(reopened.snapshot.desiredState, saved.snapshot.desiredState);
+    }
+
     void explicitCloseOverrideSurvivesRestart_data()
     {
         QTest::addColumn<bool>("legacy");
