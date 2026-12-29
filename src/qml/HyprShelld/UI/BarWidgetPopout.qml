@@ -45,6 +45,9 @@ FocusScope {
     readonly property real progress: motion.progress
     readonly property alias panelItem: panel
     readonly property rect panelRect: Qt.rect(panel.x, panel.y, panel.width, panel.height)
+    // Reserve the final detached position from the first animation frame.
+    readonly property rect detachedRect: Qt.rect(motion.fitX(motion.area, motion.fullWidth),
+        motion.area.y + motion.gap, motion.fullWidth, motion.fullHeight)
     readonly property int shoulderRadius: connectedFrame
         ? Math.min(motion.maxShoulder, Math.floor(panel.height / 2)) : 0
     // FrameOutline owns the connected contour. Detached corners also define the input mask.

@@ -696,6 +696,7 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/bard/BarRevealLease.qml"
         "${PROJECT_SOURCE_DIR}/src/bard/BarStartupReveal.qml"
         "${PROJECT_SOURCE_DIR}/src/bard/BarPopoutFocus.qml"
+        "${PROJECT_SOURCE_DIR}/src/bard/NotificationPlacement.qml"
         "${PROJECT_SOURCE_DIR}/src/bard/NotificationCorner.qml"
         "${PROJECT_SOURCE_DIR}/src/bard/BarPopoutSurface.qml"
         "${PROJECT_SOURCE_DIR}/src/bard/ConnectedFrame.qml"

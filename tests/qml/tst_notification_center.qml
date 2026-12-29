@@ -1,5 +1,6 @@
 import QtQuick
 import QtTest
+import "../../src/bard" as Bard
 import HyprShelld.UI
 
 TestCase {
@@ -16,6 +17,79 @@ TestCase {
         NotificationCard {
             width: 350
             reducedMotion: true
+        }
+    }
+
+    Component {
+        id: layoutFixture
+        Bard.NotificationPlacement {
+            area: Qt.rect(12, 74, 1896, 994)
+            cardSize: Qt.size(364, 152)
+            notification: ({id: 1, side: "right"})
+            enabled: true
+            outputAvailable: true
+        }
+    }
+
+    function test_cornerGatesWithoutABar() {
+        const place = createTemporaryObject(layoutFixture, testCase);
+        verify(place);
+        compare(place.cornerNotice.id, 1);
+        for (const key of ["fullscreen", "centerOpen", "framed"]) {
+            place[key] = true;
+            compare(place.cornerNotice, null);
+            place[key] = false;
+        }
+        place.outputAvailable = false;
+        compare(place.cornerNotice, null);
+        place.outputAvailable = true;
+        place.enabled = false;
+        compare(place.cornerNotice, null);
+    }
+
+    function test_openPanelAndCard_data() {
+        return [
+            {tag: "right", side: "right", panel: Qt.rect(1510, 62, 410, 490), x: 1134},
+            {tag: "left", side: "left", panel: Qt.rect(0, 62, 410, 490), x: 422},
+            {tag: "bottom", side: "right", panel: Qt.rect(1510, 620, 410, 440), x: 1544},
+            {tag: "unrelated", side: "right", panel: Qt.rect(12, 62, 390, 440), x: 1544},
+            {tag: "opposite", side: "right", panel: Qt.rect(380, 62, 1540, 490), x: 12}
+        ];
+    }
+
+    function test_openPanelAndCard(row) {
+        const place = createTemporaryObject(layoutFixture, testCase, {notification: {id: 2, side: row.side}});
+        const normal = place.position.x;
+        place.panel = row.panel;
+        compare(place.position.x, row.x);
+        compare(place.position.y, 74);
+        verify(!place.blockBody);
+        place.panel = Qt.rect(0, 0, 0, 0);
+        compare(place.position.x, row.x);
+        place.notification = {id: 3, side: row.side};
+        compare(place.position.x, normal);
+        place.notification = null;
+        place.panel = row.panel;
+        place.notification = {id: 4, side: row.side};
+        compare(place.position.x, row.x);
+    }
+
+    function test_blockOnlyWhenNoFreeSpace() {
+        const place = createTemporaryObject(layoutFixture, testCase);
+        place.area = Qt.rect(12, 74, 480, 710);
+        place.panel = Qt.rect(80, 62, 410, 440);
+        compare(place.position.y, 514);
+        verify(!place.blockBody);
+        place.panel = Qt.rect(80, 62, 410, 690);
+        verify(place.blockBody);
+        place.panel = Qt.rect(0, 0, 0, 0);
+        verify(!place.blockBody);
+    }
+
+    function test_reservedArtwork() {
+        for (const name of ["Files", "Emaild"]) {
+            verify(ShellTheme.notificationIcon(name).length > 0);
+            compare(ShellTheme.notificationIcon(name + " (app)"), "");
         }
     }
 

@@ -251,6 +251,7 @@ set(required_files
     "${qml_root}/HyprShelld/UI/NetworkTrafficChart.qml"
     "${qml_root}/HyprShelld/UI/NetworkTrafficPanel.qml"
     "${qml_root}/HyprShelld/UI/NetworkSharingQuick.qml"
+    "${data_root}/hyprshelld/bard/NotificationPlacement.qml"
     "${data_root}/hyprshelld/bard/NotificationCorner.qml"
     "${data_root}/hyprshelld/bard/IncomingFirewallPrompt.qml"
     "${data_root}/hyprshelld/bard/IncomingFirewallRequests.qml"

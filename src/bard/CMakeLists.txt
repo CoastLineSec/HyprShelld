@@ -10,6 +10,7 @@ install(
         BarRevealLease.qml
         BarStartupReveal.qml
         BarPopoutFocus.qml
+        NotificationPlacement.qml
         NotificationCorner.qml
         IncomingFirewallPrompt.qml
         IncomingFirewallRequests.qml

@@ -287,7 +287,7 @@ ShellRoot {
     Binding {
         target: NotificationBannerClient
         property: "enabled"
-        value: root.desktopVisible && ConfigClient.available
+        value: presentation.enabled
     }
 
     readonly property FrameDockOutputs panelLayers: panelLayerLoader.item as FrameDockOutputs
@@ -324,13 +324,24 @@ ShellRoot {
     property string bannerOutput: ""
     property bool bannerFramed: false
     readonly property var bannerScreen: Quickshell.screens.find(s => s.name === bannerOutput) ?? null
-    readonly property BarSurface bannerBar: (bars.instances.find(
-        output => (output as BarOutput)?.sourceBar.outputName === bannerOutput) as BarOutput)?.sourceBar ?? null
-    readonly property bool bannerPermitted: desktopVisible && !!bannerScreen
-        && bannerFramed === frameScreens.includes(bannerScreen)
-        && hyprlandWorkspaceSource.coveringModeForOutput(bannerOutput) !== 2
-        && (bannerFramed || !(popoutOpen && popoutSource?.outputName === bannerOutput
-            && popoutKind === BarWidgetPopout.Notifications))
+    readonly property BarOutput bannerHost: bars.instances.find(
+        output => (output as BarOutput)?.sourceBar.outputName === bannerOutput) as BarOutput
+    readonly property BarSurface bannerBar: bannerHost?.sourceBar ?? null
+    readonly property bool bannerPermitted: presentation.permitted
+
+    NotificationPlacement {
+        id: presentation
+        enabled: root.desktopVisible && ConfigClient.available
+        outputAvailable: !!root.bannerScreen && root.bannerFramed === root.frameScreens.includes(root.bannerScreen)
+        fullscreen: hyprlandWorkspaceSource.coveringModeForOutput(root.bannerOutput) === 2
+        framed: root.bannerFramed
+        centerOpen: root.popoutOpen && root.popoutSource?.outputName === root.bannerOutput
+            && root.popoutKind === BarWidgetPopout.Notifications
+        notification: root.bannerNotice
+        panel: root.bannerHost?.panelBounds ?? Qt.rect(0, 0, 0, 0)
+        area: corner.area
+        cardSize: corner.cardSize
+    }
     readonly property var frameNotice: bannerFramed && bannerPermitted ? bannerNotice : null
 
     function withdrawBanner() {
@@ -376,7 +387,7 @@ ShellRoot {
         id: corner
         output: root.bannerScreen ?? Quickshell.screens[0] ?? null
         permitted: !root.bannerFramed && root.bannerPermitted
-        notice: !root.bannerFramed ? root.bannerNotice : null
+        placement: presentation
         bar: root.bannerBar
         firewallSpace: root.bannerOutput === firewallPrompt.outputName ? firewallPrompt.occupiedHeight : 0
     }
@@ -703,6 +714,8 @@ ShellRoot {
         readonly property bool hasPrivacyIndicator: barSurface.hasPrivacyIndicator
         readonly property bool hasUsbCameraCheck: barSurface.hasUsbCameraCheck
         readonly property BarSurface sourceBar: barSurface
+        readonly property rect panelBounds: (standalonePanel.item as BarPopoutSurface)?.occupiedBounds
+            ?? Qt.rect(0, 0, 0, 0)
 
         BarSurface {
             id: barSurface
@@ -777,6 +790,7 @@ ShellRoot {
                     root.clearPopout();
             }
             LazyLoader {
+                id: standalonePanel
                 active: barSurface.popoutActive && !barSurface.connectedFrameEnabled
                 BarPopoutSurface {
                     sourceBar: barSurface

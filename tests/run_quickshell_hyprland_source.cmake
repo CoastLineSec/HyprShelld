@@ -11,6 +11,37 @@ foreach(required_variable
     endif()
 endforeach()
 
+# Offscreen Quickshell has no layer-shell backend. The notification center
+# tests execute NotificationPlacement and the real button geometry. Check
+# the remaining native bindings here so that disconnecting them also fails.
+function(require_layer_binding file)
+    file(READ "${BARD_SOURCE_DIR}/${file}" content)
+    string(REGEX REPLACE "[ \t\r\n]+" " " content "${content}")
+    foreach(binding IN LISTS ARGN)
+        string(FIND "${content}" "${binding}" found)
+        if(found LESS 0)
+            message(FATAL_ERROR "Missing notification surface binding in ${file}: ${binding}")
+        endif()
+    endforeach()
+endfunction()
+
+require_layer_binding(shell.qml
+    "target: NotificationBannerClient property: \"enabled\" value: presentation.enabled }"
+    "enabled: root.desktopVisible && ConfigClient.available outputAvailable:"
+    "fullscreen: hyprlandWorkspaceSource.coveringModeForOutput(root.bannerOutput) === 2"
+    "centerOpen: root.popoutOpen && root.popoutSource?.outputName === root.bannerOutput && root.popoutKind === BarWidgetPopout.Notifications"
+    "notification: root.bannerNotice"
+    "panel: root.bannerHost?.panelBounds"
+    "NotificationCorner { id: corner"
+    "placement: presentation")
+require_layer_binding(NotificationCorner.qml
+    "readonly property var notice: placement.cornerNotice"
+    "visible: permitted && (!!notice || card.progress > 0)"
+    "notice: root.permitted ? root.notice : null"
+    "WlrLayershell.keyboardFocus: WlrKeyboardFocus.None"
+    "mask: Region { ButtonRegion { bounds: root.placement.blockBody ? Qt.rect(0, 0, card.width, card.height) : Qt.rect(0, 0, 0, 0)"
+    "ButtonRegion { bounds: card.actionRect(0) }")
+
 get_filename_component(test_root_name "${TEST_ROOT}" NAME)
 get_filename_component(test_root_parent "${TEST_ROOT}" DIRECTORY)
 if(NOT test_root_name STREQUAL ".hws"

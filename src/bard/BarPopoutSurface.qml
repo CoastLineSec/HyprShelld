@@ -14,6 +14,8 @@ PanelWindow { // qmllint disable uncreatable-type
     required property bool requestedOpen
     required property FrameDockOutputs layers
     required property int dockItemCount
+    readonly property rect occupiedBounds: FrameGeometry.screenRect(sourceBar.edge,
+        popout.detachedRect, width, height)
     readonly property string dockEdge: ConfigClient.standaloneDockEdge
     readonly property DockGeometry dockGeometry: DockGeometry {
         iconSize: ConfigClient.dockIconSize
