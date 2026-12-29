@@ -8,6 +8,10 @@ Row {
 
     required property string token
     required property list<string> labels
+    property bool banner: withDismiss
+    readonly property alias dismissButton: dismiss
+    readonly property int actionWidth: Math.max(0, Math.floor((width - (withDismiss ? dismiss.width + spacing : 0)
+        - (labels.length - 1) * spacing) / Math.max(1, labels.length)))
     property bool withDismiss: false
     property Item previousFocus: null
     property Item nextFocus: null
@@ -17,7 +21,7 @@ Row {
 
     height: 28
     spacing: 4
-    visible: !!token && labels.length > 0
+    visible: !!token && (withDismiss || labels.length > 0)
     enabled: visible && width > 0
 
     Repeater {
@@ -30,11 +34,10 @@ Row {
             required property int index
             property string pressedToken: ""
             objectName: "notificationAction-" + index
-            width: Math.max(0, Math.floor((root.width - (root.withDismiss ? dismiss.width + root.spacing : 0)
-                - (buttons.count - 1) * root.spacing) / Math.max(1, buttons.count)))
+            width: root.actionWidth
             height: root.height
             padding: 0
-            focusPolicy: root.withDismiss ? Qt.NoFocus : Qt.TabFocus
+            focusPolicy: root.banner ? Qt.NoFocus : Qt.TabFocus
             text: root.labels[index] ?? ""
             hoverEnabled: true
             Accessible.name: text

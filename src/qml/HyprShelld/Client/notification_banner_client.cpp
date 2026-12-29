@@ -5,12 +5,17 @@
 #include <QDBusConnectionInterface>
 #include <QDBusPendingCall>
 #include <QDBusServiceWatcher>
+#include <algorithm>
+#include <utility>
 #include <QUuid>
 
 namespace HyprShelld {
 
 NotificationBannerClient::NotificationBannerClient(QObject *parent) : NotificationItemModel(parent), history_(this)
 {
+    expiry_.setSingleShot(true);
+    expiry_.setTimerType(Qt::PreciseTimer);
+    connect(&expiry_, &QTimer::timeout, this, &NotificationBannerClient::withdrawBanner);
     connect(this, &QAbstractItemModel::rowsInserted, this, &NotificationBannerClient::activeCountChanged);
     connect(this, &QAbstractItemModel::rowsRemoved, this, &NotificationBannerClient::activeCountChanged);
     connect(this, &QAbstractItemModel::modelReset, this, &NotificationBannerClient::activeCountChanged);
@@ -41,6 +46,8 @@ NotificationBannerClient::NotificationBannerClient(QObject *parent) : Notificati
     // Subscribe before acquiring the renderer name so its first snapshot cannot be missed.
     subscribed_ = bus_.connect(server, BannerProtocol::path, BannerProtocol::renderer,
                       BannerProtocol::changed, this, SLOT(receive(uint,QString,QString,QString,QDBusMessage)))
+        && bus_.connect(server, BannerProtocol::path, BannerProtocol::renderer,
+                        BannerProtocol::delivery, this, SLOT(receiveDelivery(uint,QString,bool,bool,QDBusMessage)))
         && bus_.connect(server, BannerProtocol::path, BannerProtocol::renderer,
                         BannerProtocol::itemChanged, this, SLOT(receiveItem(uint,QString,QString,QString,QDBusMessage)))
         && bus_.connect(server, BannerProtocol::path, BannerProtocol::renderer,
@@ -96,6 +103,13 @@ NotificationBannerClient::~NotificationBannerClient()
         bus_.unregisterService(BannerProtocol::renderer);
     if (!bus_.name().isEmpty())
         QDBusConnection::disconnectFromBus(bus_.name());
+}
+
+void NotificationBannerClient::receiveDelivery(quint32 id, const QString &version, bool critical,
+                                               bool fresh, const QDBusMessage &message)
+{
+    if (available_ && fromServer(message) && id && !QUuid::fromString(version).isNull())
+        pending_ = {id, version, critical, fresh};
 }
 
 void NotificationBannerClient::receive(quint32 id, const QString &app, const QString &summary,
@@ -179,10 +193,33 @@ QString NotificationBannerClient::keyForId(quint32 id) const
     return owner_ + QLatin1Char('/') + QString::number(id);
 }
 
+void NotificationBannerClient::finishBanner(const QString &method, quint32 id, const QString &version)
+{
+    if (!available_ || !ownsRenderer_ || !id || version.isEmpty())
+        return;
+    auto request = QDBusMessage::createMethodCall(owner_, BannerProtocol::controlPath,
+                                                  BannerProtocol::control, method);
+    request.setAutoStartService(false);
+    request << id << version;
+    bus_.asyncCall(request);
+}
+
+void NotificationBannerClient::withdrawBanner()
+{
+    if (!id_)
+        return;
+    finishBanner(BannerProtocol::releaseBanner, id_, version_);
+    update(0, {}, {}, {});
+}
+
 void NotificationBannerClient::dismissBanner(const QString &token)
 {
-    if (!token.isEmpty() && actionToken_ == token)
-        dismissNotification(keyForId(id_));
+    if (token.isEmpty())
+        return;
+    if (token == version_)
+        finishBanner(BannerProtocol::dismissVersion, id_, version_);
+    else if (version_.isEmpty() && actionToken_ == token)
+        dismissNotification(keyForId(id_)); // Older daemon with actionable items only.
 }
 
 void NotificationBannerClient::dismissNotification(const QString &entryKey)
@@ -369,8 +406,37 @@ void NotificationBannerClient::update(quint32 id, const QString &app, const QStr
 {
     const auto *record = entry(id);
     const auto token = record ? record->token : QString{};
-    if (id_ == id && app_ == app && summary_ == summary && body_ == body && actionToken_ == token)
+    // Metadata precedes the existing BannerChanged signal. A renderer
+    // connected to an older daemon can still display that signal alone.
+    const auto delivery = std::exchange(pending_, Delivery{});
+    const bool tagged = id && delivery.id == id;
+    const bool fresh = tagged ? delivery.fresh : id != id_;
+    if (tagged && !fresh && id != id_) {
+        // A replacement raced a withdrawal. Never bring the card back.
+        finishBanner(BannerProtocol::releaseBanner, id, delivery.version);
         return;
+    }
+    const bool textChanged = app_ != app || summary_ != summary || body_ != body;
+    const bool critical = tagged && delivery.critical;
+    if (!id || critical) {
+        expiry_.stop();
+    } else if (fresh || textChanged || critical_) {
+        // Action and progress refreshes with identical text buy no extra time.
+        const auto elapsed = fresh ? 0 : opened_.elapsed();
+        if (elapsed >= 60000) {
+            finishBanner(BannerProtocol::releaseBanner, id, delivery.version);
+            update(0, {}, {}, {});
+            return;
+        }
+        expiry_.start(int(std::min<qint64>(15000, 60000 - elapsed)));
+    }
+    if (fresh && id)
+        opened_.start();
+    const auto version = tagged ? delivery.version : QString{};
+    if (id_ == id && !textChanged && actionToken_ == token && version_ == version && critical_ == critical)
+        return;
+    version_ = version;
+    critical_ = critical;
     actionToken_ = token;
     actionLabels_ = record ? record->labels : QStringList{};
     id_ = id;

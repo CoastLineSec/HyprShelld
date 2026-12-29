@@ -19,12 +19,23 @@ frame, the bell’s region determines where the panel joins and retracts. In
 **Center**, it joins the bar edge. In **Start** or **End**, it also joins the
 adjacent frame edge. On a side bar, Start is at the top and End is at the
 bottom. A new banner at the same corner sits against the open panel.
-When the focused display uses the standalone layout,
-incoming notifications appear in the center without opening a banner on another
-display. Moving the frame to another monitor withdraws its visible banner.
+Moving the frame to another monitor withdraws its visible banner.
+
+Without the connected frame, a new notification slides into the top corner
+of the focused display on the bell’s side. A centered or missing bell uses
+the right corner. The card also works when the bar is hidden or assigned to
+another display. Only its buttons accept clicks. Typing stays in the active
+window. A fullscreen window or an open notification center on that display
+suppresses the card.
+
+Both presentations hide after 15 seconds without a text change, or after
+one minute of updates. This leaves the item in the center until it expires
+or is closed. Updates do not bring a hidden card back. Critical banners stay
+until closed or replaced by a newer critical banner. Press **×** to dismiss
+the notification itself. Locking hides the banner without replaying it later.
 
 Emaild alerts can offer **Open**, **Mark read** and **Archive** in the center
-and on connected-frame banners. Group labels indicate when an action applies
+and on banners. Group labels indicate when an action applies
 to all messages in that alert. Press the arrow keys in the center to choose an
 item, then Tab to its actions and Enter to activate one. Press Delete or click
 × to dismiss the alert without changing the messages. On very narrow banners,

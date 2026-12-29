@@ -26,13 +26,16 @@ Item {
     property string summary: ""
     property string body: ""
     property string actionToken: ""
+    property string dismissToken: actionToken
     property list<string> actionLabels: []
     signal actionRequested(string token, int index)
     signal dismissRequested(string token)
     readonly property bool actionable: !!actionToken && actionLabels.length > 0
     readonly property bool showActions: actionable && upright.planeItem.height >= 76 && upright.planeItem.width >= 210
+    readonly property bool dismissOnly: !actionable && !!dismissToken && upright.planeItem.width >= 44
+        && upright.planeItem.height >= 36
     // Only the row of controls is interactive. The rest of the banner remains click-through.
-    readonly property rect actionRect: showActions && requestedOpen && progress === 1
+    readonly property rect actionRect: (showActions || dismissOnly) && requestedOpen && progress === 1
         ? Qt.rect(choices.x, choices.y, choices.width, choices.height) : Qt.rect(0, 0, 0, 0)
     readonly property int noticeWidth: actionable ? FrameGeometry.notificationCenterWidth : FrameGeometry.widgetPanelWidth
     readonly property int noticeHeight: actionable ? 126 : FrameGeometry.widgetPanelHeight
@@ -129,7 +132,7 @@ Item {
             y: Math.max(0, Math.round((textHeight - height) / 2))
             id: details
             x: appMark.visible ? 56 : 12
-            width: Math.max(0, parent.width - 12 - x)
+            width: Math.max(0, parent.width - 12 - x - (root.dismissOnly ? 32 : 0))
             spacing: 2
             opacity: Math.max(0, (motion.progress - 0.45) / 0.55)
 
@@ -174,13 +177,13 @@ Item {
             id: choices
 
             parent: upright.planeItem
-            x: 12
-            y: parent.height - height - 10
-            width: Math.max(0, parent.width - x * 2)
+            x: root.dismissOnly ? parent.width - width - 8 : 12
+            y: root.dismissOnly ? 6 : parent.height - height - 10
+            width: root.dismissOnly ? 28 : Math.max(0, parent.width - 24)
             withDismiss: true
-            token: root.actionToken
+            token: root.dismissOnly ? root.dismissToken : root.actionToken
             labels: root.actionLabels
-            visible: root.showActions
+            visible: root.showActions || root.dismissOnly
             enabled: visible && root.requestedOpen && root.progress === 1
             opacity: details.opacity
             onInvoked: (token, index) => root.actionRequested(token, index)

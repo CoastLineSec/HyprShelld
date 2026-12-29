@@ -107,8 +107,14 @@ public:
     QList<std::pair<uint, uint>> closed;
     QList<std::pair<uint, QString>> invoked;
     int presentationMessages = 0;
+    struct Delivery { uint id; QString version; bool critical; bool fresh; };
+    QList<Delivery> deliveries;
 
 public slots:
+    void delivery(uint id, const QString &version, bool critical, bool fresh)
+    {
+        deliveries.append({id, version, critical, fresh});
+    }
     void receive(uint id, uint reason) { closed.append({id, reason}); }
     void action(uint id, const QString &key) { invoked.append({id, key}); }
     void observeBanner(uint, const QString &, const QString &, const QString &) { ++presentationMessages; }
@@ -579,6 +585,90 @@ private slots:
         QCOMPARE(bus_.call(snapshot).errorName(), "org.freedesktop.DBus.Error.AccessDenied");
     }
 
+    void bannerDeadlineOnlyWithdrawsThePresentation()
+    {
+        using namespace HyprShelld;
+        QVERIFY(startServer());
+        qputenv("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS", address_.toUtf8());
+        NotificationBannerClient renderer;
+        renderer.setEnabled(true);
+        QTRY_VERIFY(renderer.available());
+        const auto id = notify(0, "Saving", 0).value();
+        QVERIFY(id);
+        QTRY_COMPARE(renderer.notificationId(), id);
+        const auto firstVersion = renderer.property("bannerVersion").toString();
+        QVERIFY(!firstVersion.isEmpty());
+        QCOMPARE(notify(id, "Saved", 0).value(), id);
+        QTRY_COMPARE(renderer.summary(), "Saved");
+        QVERIFY(renderer.property("bannerVersion").toString() != firstVersion);
+        renderer.dismissBanner(firstVersion);
+        QTRY_COMPARE_WITH_TIMEOUT(renderer.notificationId(), 0u, 17500);
+        QCOMPARE(renderer.activeCount(), 1);
+        QCOMPARE(notify(id, "New text", 0).value(), id);
+        QTRY_COMPARE(field(&renderer, 0, "entrySummary").toString(), "New text");
+        QCOMPARE(renderer.notificationId(), 0u);
+        const auto critical = notify(0, "Power", 0, {{"urgency", QVariant::fromValue<uchar>(2)}}).value();
+        QTRY_COMPARE(renderer.notificationId(), critical);
+        QVERIFY(renderer.property("critical").toBool());
+        renderer.dismissBanner(renderer.property("bannerVersion").toString());
+        QTRY_COMPARE(renderer.notificationId(), 0u);
+        QCOMPARE(renderer.activeCount(), 1);
+    }
+
+    void bannerVersionsAndPriority()
+    {
+        using namespace HyprShelld;
+        QVERIFY(startServer());
+        CloseEvents renderer;
+        QVERIFY(bus_.connect(service, BannerProtocol::path, BannerProtocol::renderer,
+                             QStringLiteral("BannerDelivery"), &renderer, SLOT(delivery(uint,QString,bool,bool))));
+        QVERIFY(bus_.connect(service, BannerProtocol::path, BannerProtocol::renderer,
+                             BannerProtocol::changed, &renderer, SLOT(observeBanner(uint,QString,QString,QString))));
+        QVERIFY(bus_.registerService(BannerProtocol::renderer));
+        auto control = [&](const QString &method, const QVariantList &args) {
+            auto message = QDBusMessage::createMethodCall(service, BannerProtocol::controlPath,
+                                                         BannerProtocol::control, method);
+            message.setArguments(args);
+            return bus_.call(message).type();
+        };
+        QCOMPARE(control(BannerProtocol::requestSnapshot, {QUuid::createUuid().toString(QUuid::WithoutBraces)}),
+                 QDBusMessage::ReplyMessage);
+        const QVariantMap critical{{"urgency", QVariant::fromValue(quint8(2))}};
+        const auto first = notify(0, "First", 0, critical);
+        QVERIFY(first.isValid());
+        QTRY_COMPARE(renderer.presentationMessages, 1);
+        QCOMPARE(renderer.deliveries.size(), 1);
+        const auto old = renderer.deliveries.first();
+        QVERIFY(!old.version.isEmpty() && old.critical && old.fresh && old.id == first.value());
+        const auto quiet = notify(0, "Wait", 0);
+        QVERIFY(quiet.isValid());
+        const auto second = notify(0, "Second", 0, critical);
+        QVERIFY(second.isValid());
+        QCOMPARE(notify(first.value(), "Old alarm update", 0, critical).value(), first.value());
+        QCOMPARE(notify(second.value(), "Now routine", 0).value(), second.value());
+        QTRY_VERIFY(renderer.presentationMessages >= 3);
+        QCOMPARE(renderer.presentationMessages, 3);
+        QCOMPARE(renderer.deliveries.size(), 3);
+        const auto pressed = renderer.deliveries.at(1);
+        const auto current = renderer.deliveries.last();
+        QVERIFY(pressed.fresh && pressed.critical && pressed.id == second.value());
+        QVERIFY(!current.fresh && !current.critical && current.id == second.value());
+        QVERIFY(pressed.version != current.version);
+        QCOMPARE(control("DismissVersion", {pressed.id, pressed.version}), QDBusMessage::ErrorMessage);
+        QCOMPARE(control("DismissVersion", {current.id, current.version}), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE(events_.closed.size(), 1);
+        QCOMPARE(events_.closed.first(), std::make_pair(second.value(), 2U));
+        const auto hidden = notify(0, "Hidden", 0, critical);
+        QTRY_COMPARE(renderer.deliveries.size(), 4);
+        QCOMPARE(control("ReleaseBanner", {hidden.value(), renderer.deliveries.last().version}),
+                 QDBusMessage::ReplyMessage);
+        QVERIFY(notify(hidden.value(), "Updated", 0, critical).isValid());
+        const auto next = notify(0, "After release", 0);
+        QTRY_COMPARE(renderer.deliveries.size(), 5);
+        QCOMPARE(renderer.deliveries.last().id, next.value());
+        QCOMPARE(events_.closed.size(), 1);
+    }
+
     void rendererTracksCurrentBanner()
     {
         using namespace HyprShelld;
@@ -612,10 +702,11 @@ private slots:
                 QStringLiteral("Changed app"), first.value(), QString(), QStringLiteral("<b>Plain text</b>"),
                 QStringLiteral("Replacement body"), QStringList(), QVariantMap(), 0});
             QVERIFY(replacement.isValid());
-            QTRY_COMPARE(renderer.summary(), QStringLiteral("<b>Plain text</b>"));
-            QCOMPARE(renderer.appName(), QStringLiteral("Changed app"));
-            QCOMPARE(renderer.body(), QStringLiteral("Replacement body"));
-            QCOMPARE(renderer.notificationId(), first.value());
+            // Updating a center row that predates the renderer must never reopen its banner.
+            QTRY_COMPARE(field(&renderer, 0, "entrySummary").toString(), QStringLiteral("<b>Plain text</b>"));
+            QCOMPARE(field(&renderer, 0, "entryAppName").toString(), QStringLiteral("Changed app"));
+            QCOMPARE(field(&renderer, 0, "entryBody").toString(), QStringLiteral("Replacement body"));
+            QCOMPARE(renderer.notificationId(), 0U);
 
             bool acceptedForgedBanner = false;
             connect(&renderer, &NotificationBannerClient::changed, this, [&] {
@@ -654,8 +745,8 @@ private slots:
         QCOMPARE(restarted.notificationId(), 0U);
         const auto expiring = notify(hidden.value(), "Expires", 150);
         QVERIFY(expiring.isValid());
-        QTRY_COMPARE(restarted.summary(), QStringLiteral("Expires"));
-        QTRY_COMPARE(restarted.notificationId(), 0U);
+        QTRY_COMPARE(restarted.activeCount(), 1);
+        QCOMPARE(restarted.notificationId(), 0U);
         QVERIFY(restarted.body().isEmpty());
         QCOMPARE(events_.presentationMessages, 0);
     }

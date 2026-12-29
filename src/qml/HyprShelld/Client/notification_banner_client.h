@@ -3,6 +3,8 @@
 #include <QAbstractListModel>
 #include <QDBusConnection>
 #include <QDBusMessage>
+#include <QElapsedTimer>
+#include <QTimer>
 #include <QtQml/qqmlregistration.h>
 
 namespace HyprShelld {
@@ -56,6 +58,8 @@ class NotificationBannerClient final : public NotificationItemModel {
     Q_PROPERTY(QString appName READ appName NOTIFY changed)
     Q_PROPERTY(QString summary READ summary NOTIFY changed)
     Q_PROPERTY(QString body READ body NOTIFY changed)
+    Q_PROPERTY(QString bannerVersion READ bannerVersion NOTIFY changed)
+    Q_PROPERTY(bool critical READ critical NOTIFY changed)
     Q_PROPERTY(QString actionToken READ actionToken NOTIFY changed)
     Q_PROPERTY(QStringList actionLabels READ actionLabels NOTIFY changed)
 
@@ -70,6 +74,9 @@ public:
     Q_INVOKABLE void clearHistory();
     bool available() const { return available_; }
     Q_INVOKABLE void dismissNotification(const QString &entryKey);
+    Q_INVOKABLE void withdrawBanner();
+    QString bannerVersion() const { return version_; }
+    bool critical() const { return critical_; }
     Q_INVOKABLE void dismissBanner(const QString &token);
     Q_INVOKABLE void invokeAction(const QString &token, int index);
 
@@ -91,6 +98,8 @@ signals:
     void availableChanged();
 
 private slots:
+    void receiveDelivery(quint32 id, const QString &version, bool critical, bool fresh,
+                         const QDBusMessage &message);
     void receive(quint32 id, const QString &app, const QString &summary, const QString &body,
                  const QDBusMessage &message);
     void receiveItem(quint32 id, const QString &app, const QString &summary, const QString &body,
@@ -115,7 +124,20 @@ private:
     bool accepts(const QDBusMessage &message) const;
     QString keyForId(quint32 id) const;
     void clearEntries();
+    struct Delivery {
+        quint32 id = 0;
+        QString version;
+        bool critical = false;
+        bool fresh = false;
+    };
+    void finishBanner(const QString &method, quint32 id, const QString &version);
     void update(quint32 id, const QString &app, const QString &summary, const QString &body);
+    Delivery pending_;
+    QString version_;
+    bool critical_ = false;
+    QTimer expiry_;
+    QElapsedTimer opened_;
+
     QDBusConnection bus_{QString()};
     QString owner_;
     bool shellOnly_ = false;

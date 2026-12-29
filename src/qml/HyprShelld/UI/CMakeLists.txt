@@ -87,6 +87,7 @@ qt_add_qml_module(
         DockGeometry.qml
         FrameGeometry.qml
         EdgePlane.qml
+        NotificationCard.qml
         FrameNotificationBanner.qml
         FrameOutline.qml
         FrameOutlinePath.js

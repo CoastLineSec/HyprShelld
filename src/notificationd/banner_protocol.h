@@ -20,6 +20,9 @@ inline const QString shellServer = QStringLiteral("org.hyprshelld.Notifications1
 inline const QString server = QStringLiteral("org.freedesktop.Notifications");
 inline const QString renderer = QStringLiteral("org.hyprshelld.NotificationRenderer1");
 inline const QString path = QStringLiteral("/org/hyprshelld/NotificationRenderer1");
+inline const QString delivery = QStringLiteral("BannerDelivery");
+inline const QString releaseBanner = QStringLiteral("ReleaseBanner");
+inline const QString dismissVersion = QStringLiteral("DismissVersion");
 inline const QString changed = QStringLiteral("BannerChanged");
 
 inline const QString itemChanged = QStringLiteral("ActiveItemChanged");

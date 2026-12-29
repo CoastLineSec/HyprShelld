@@ -100,7 +100,7 @@ ShellRoot {
         }
     }
 
-    IncomingFirewallPrompt { desktopVisible: root.desktopVisible }
+    IncomingFirewallPrompt { id: firewallPrompt; desktopVisible: root.desktopVisible }
 
     property ShellScreen overviewScreen: null
 
@@ -287,8 +287,7 @@ ShellRoot {
     Binding {
         target: NotificationBannerClient
         property: "enabled"
-        value: root.desktopVisible && ConfigClient.available && root.barScreens.length > 0 && (root.frameScreens.length > 0
-            || bars.instances.some(output => (output as BarOutput)?.hasNotificationsWidget))
+        value: root.desktopVisible && ConfigClient.available
     }
 
     readonly property FrameDockOutputs panelLayers: panelLayerLoader.item as FrameDockOutputs
@@ -319,42 +318,67 @@ ShellRoot {
     onPopoutTriggerChanged: { if (!popoutTrigger && popoutSource) clearPopout(); }
     property bool popoutOpen: false
 
-    property double bannerId: 0
+    property var bannerNotice: null
+    // Retain the original output through closing motion, including when
+    // the focused display changes while an application updates its text.
     property string bannerOutput: ""
-    property string bannerSide: "right"
-    property var frameNotice: null
+    property bool bannerFramed: false
+    readonly property var bannerScreen: Quickshell.screens.find(s => s.name === bannerOutput) ?? null
+    readonly property BarSurface bannerBar: (bars.instances.find(
+        output => (output as BarOutput)?.sourceBar.outputName === bannerOutput) as BarOutput)?.sourceBar ?? null
+    readonly property bool bannerPermitted: desktopVisible && !!bannerScreen
+        && bannerFramed === frameScreens.includes(bannerScreen)
+        && hyprlandWorkspaceSource.coveringModeForOutput(bannerOutput) !== 2
+        && (bannerFramed || !(popoutOpen && popoutSource?.outputName === bannerOutput
+            && popoutKind === BarWidgetPopout.Notifications))
+    readonly property var frameNotice: bannerFramed && bannerPermitted ? bannerNotice : null
+
+    function withdrawBanner() {
+        bannerNotice = null;
+        NotificationBannerClient.withdrawBanner();
+    }
 
     function updateBanner() {
         const id = NotificationBannerClient.notificationId;
         if (!desktopVisible || !id) {
-            bannerId = 0;
-            bannerOutput = "";
-            frameNotice = null;
+            bannerNotice = null;
             return;
         }
-        if (id !== bannerId) {
+        const fresh = id !== bannerNotice?.id;
+        if (fresh) {
+            bannerNotice = null;
             const focused = Hyprland.focusedMonitor?.name ?? "";
-            const delivery = Quickshell.screens.some(screen => screen.name === focused)
-                ? focused : (frameScreens[0]?.name ?? "");
-            bannerOutput = frameScreens.some(screen => screen.name === delivery) ? delivery : "";
-            bannerId = id;
-            bannerSide = popoutSource?.outputName === bannerOutput
-                && popoutPlacement === "left" ? "left" : "right";
+            const output = Quickshell.screens.find(s => s.name === focused) ?? Quickshell.screens[0];
+            bannerOutput = output?.name ?? "";
+            bannerFramed = frameScreens.includes(output);
         }
-        if (!bannerOutput || !frameScreens.some(screen => screen.name === bannerOutput)) {
-            // A replacement cannot move or revive a banner whose frame was withdrawn.
-            bannerOutput = "";
-            frameNotice = null;
+        if (!bannerPermitted) {
+            withdrawBanner();
             return;
         }
-        frameNotice = { output: bannerOutput, side: bannerSide,
-            appName: NotificationBannerClient.appName, summary: NotificationBannerClient.summary, body: NotificationBannerClient.body,
+        const side = !fresh ? bannerNotice.side : !bannerFramed ? corner.cornerFor(bannerBar)
+            : popoutSource?.outputName === bannerOutput && popoutPlacement === "left" ? "left" : "right";
+        bannerNotice = { id, output: bannerOutput, side,
+            appName: NotificationBannerClient.appName, summary: NotificationBannerClient.summary,
+            body: NotificationBannerClient.body, critical: NotificationBannerClient.critical,
+            version: NotificationBannerClient.bannerVersion || NotificationBannerClient.actionToken,
             token: NotificationBannerClient.actionToken, actions: NotificationBannerClient.actionLabels };
     }
+
+    onBannerPermittedChanged: { if (!bannerPermitted && bannerNotice) withdrawBanner(); }
 
     Connections {
         target: NotificationBannerClient
         function onChanged() { root.updateBanner(); }
+    }
+
+    NotificationCorner {
+        id: corner
+        output: root.bannerScreen ?? Quickshell.screens[0] ?? null
+        permitted: !root.bannerFramed && root.bannerPermitted
+        notice: !root.bannerFramed ? root.bannerNotice : null
+        bar: root.bannerBar
+        firewallSpace: root.bannerOutput === firewallPrompt.outputName ? firewallPrompt.occupiedHeight : 0
     }
 
     function togglePopout(source: BarSurface, trigger: Item, placement: string, kind: int) {
@@ -645,7 +669,6 @@ ShellRoot {
         reconcileFailureNoticeScreen();
         Qt.callLater(root.authorizeRuntimePlan);
     }
-    onFrameScreensChanged: root.updateBanner()
 
     Connections {
         target: Quickshell
@@ -679,7 +702,7 @@ ShellRoot {
         readonly property bool hasTrayWidget: barSurface.hasTrayWidget
         readonly property bool hasPrivacyIndicator: barSurface.hasPrivacyIndicator
         readonly property bool hasUsbCameraCheck: barSurface.hasUsbCameraCheck
-        readonly property bool hasNotificationsWidget: barSurface.hasNotificationsWidget
+        readonly property BarSurface sourceBar: barSurface
 
         BarSurface {
             id: barSurface

@@ -12,10 +12,13 @@ import HyprShelld.UI
 Scope {
     id: root
     required property bool desktopVisible
+    readonly property int occupiedHeight: prompt.item?.visible ? prompt.item.height + 12 : 0
+    readonly property string outputName: prompt.item?.screen?.name ?? ""
     IncomingFirewallClient { id: firewallService; passive: true; active: root.desktopVisible }
     IncomingFirewallRequests { id: requests; provider: firewallService; desktopVisible: root.desktopVisible }
 
     LazyLoader {
+        id: prompt
         active: requests.canPresent && requests.presented.length > 0 && Quickshell.screens.length > 0
         PanelWindow {
             id: panel

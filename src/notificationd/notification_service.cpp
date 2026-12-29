@@ -140,6 +140,8 @@ bool NotificationService::isRenderer(const QString &sender) const
 
 void NotificationService::setRenderer(const QString &owner)
 {
+    if (owner != rendererOwner_)
+        bannerId_ = 0;
     rendererOwner_ = isRenderer(owner) ? owner : QString{};
 }
 
@@ -154,6 +156,7 @@ void NotificationService::watchRenderer()
 
 void NotificationService::sendSnapshot(const QString &subscription, const QString &renderer)
 {
+    bannerId_ = 0;
     rendererOwner_ = renderer;
     // The ordered snapshot restores center entries. Only a subsequent Notify can present a banner.
     sendToRenderer(BannerProtocol::snapshotStarted, {subscription});
@@ -308,6 +311,30 @@ void NotificationCenterControl::Dismiss(quint32 id)
         sendErrorReply(QDBusError::InvalidArgs, QStringLiteral("Unknown notification ID."));
 }
 
+void NotificationCenterControl::DismissVersion(quint32 id, const QString &version)
+{
+    if (authorizedRenderer() && !service_.finishBanner(id, version, true))
+        sendErrorReply(QDBusError::InvalidArgs, QStringLiteral("The notification changed."));
+}
+
+void NotificationCenterControl::ReleaseBanner(quint32 id, const QString &version)
+{
+    if (authorizedRenderer())
+        service_.finishBanner(id, version, false);
+}
+
+bool NotificationService::finishBanner(quint32 id, const QString &version, bool dismissNotice)
+{
+    const auto item = active_.constFind(id);
+    if (item == active_.cend() || bannerId_ != id || version != item->version)
+        return false;
+    if (dismissNotice)
+        return dismiss(id);
+    // The surface was withdrawn (e.g. fullscreen). Only relinquish the banner slot.
+    bannerId_ = 0;
+    return true;
+}
+
 bool NotificationService::dismiss(quint32 id)
 {
     return close(id, CloseReason::Dismissed);
@@ -393,7 +420,8 @@ quint32 NotificationService::Notify(const QString &app_name, quint32 replaces_id
     }
     quint32 id = replaces_id;
     auto record = active_.find(id);
-    if (id == 0) {
+    const bool fresh = id == 0;
+    if (fresh) {
         if (active_.size() >= maxActive) {
             sendErrorReply(QDBusError::LimitsExceeded, QStringLiteral("Too many active notifications."));
             return 0;
@@ -423,7 +451,8 @@ quint32 NotificationService::Notify(const QString &app_name, quint32 replaces_id
     const bool watchChanged = record->actions.isEmpty() != actions.isEmpty();
     record->sender = sender;
     record->actions = actions;
-    record->token = actions.isEmpty() ? QString{} : QUuid::createUuid().toString(QUuid::WithoutBraces);
+    record->version = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    record->token = actions.isEmpty() ? QString{} : record->version;
     if (watchChanged)
         watchActionSenders();
     record->text = {app_name, summary, body};
@@ -438,11 +467,17 @@ quint32 NotificationService::Notify(const QString &app_name, quint32 replaces_id
         record->timer->start(expire_timeout == -1 ? defaultTimeoutMs : expire_timeout);
     sendItem(BannerProtocol::itemChanged, id);
     const auto urgency = hints.value("urgency");
-    const bool exempt = (urgency.typeId() == QMetaType::UChar && urgency.toUInt() == 2)
-        || (!clockOwner_.isEmpty() && sender == clockOwner_);
-    if (!quiet_ || exempt) {
+    record->critical = urgency.typeId() == QMetaType::UChar && urgency.toUInt() == 2;
+    const bool exempt = record->critical || (!clockOwner_.isEmpty() && sender == clockOwner_);
+    // A replacement can change its own visible card, but never reopen a withdrawn
+    // one or take the slot back from a newer notice.
+    const auto current = active_.constFind(bannerId_);
+    if (!rendererOwner_.isEmpty() && (!quiet_ || exempt) &&
+        (bannerId_ == id || (fresh && (record->critical || current == active_.cend() || !current->critical)))) {
         bannerId_ = id;
         bannerExempt_ = exempt;
+        // Old renderers keep receiving BannerChanged with its original signature.
+        sendToRenderer(BannerProtocol::delivery, {id, record->version, record->critical, fresh});
         sendItem(BannerProtocol::changed, id);
     } else if (bannerId_ == id) {
         // A replacement may lower the urgency of an existing banner.

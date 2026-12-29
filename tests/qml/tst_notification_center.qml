@@ -11,6 +11,80 @@ TestCase {
     width: 720
     height: 520
 
+    Component {
+        id: fixtureCard
+        NotificationCard {
+            width: 350
+            reducedMotion: true
+        }
+    }
+
+    function test_cornerDelivery() {
+        const card = createTemporaryObject(fixtureCard, testCase);
+        verify(card);
+        const bell = {componentId: "io.github.coastlinesec.hyprshelld.notifications"};
+        compare(card.corner("top", [bell], [], []), "left");
+        compare(card.corner("bottom", [], [], [bell]), "right");
+        compare(card.corner("top", [], [bell], []), "right");
+        compare(card.corner("left", [], [], [bell]), "left");
+        compare(card.corner("right", [bell], [], []), "right");
+        compare(card.corner("left", [], [], []), "right");
+        let closed = [], invoked = [];
+        card.dismissRequested.connect(token => closed.push(token));
+        card.actionRequested.connect((token, index) => invoked.push([token, index]));
+        const plain = {version: "one", appName: "Files", summary: "<b>Done</b>", body: "Word ".repeat(180), actions: []};
+        card.notice = plain;
+        compare(card.progress, 1);
+        compare(findChild(card, "cardSummary").textFormat, Text.PlainText);
+        const text = findChild(card, "cardBody");
+        compare(text.maximumLineCount, 2);
+        tryVerify(() => text.truncated);
+        const close = card.dismissButton;
+        verify(close.visible);
+        compare(close.focusPolicy, Qt.NoFocus);
+        mousePress(close);
+        card.notice = Object.assign({}, plain, {version: "two", token: "two", actions: ["Open", "Ignore"]});
+        mouseRelease(close);
+        compare(closed.length, 0);
+        mouseClick(close);
+        compare(closed, ["two"]);
+        const first = findChild(card, "notificationAction-0");
+        const second = findChild(card, "notificationAction-1");
+        tryVerify(() => second.x > first.x);
+        for (const [i, button] of [first, second].entries()) {
+            const origin = button.mapToItem(card, 0, 0);
+            compare(card.actionRect(i), Qt.rect(origin.x, origin.y, button.width, button.height));
+        }
+        compare(card.actionRect(2).width, 0);
+        verify(first.visible);
+        compare(first.focusPolicy, Qt.NoFocus);
+        mouseClick(first);
+        compare(invoked, [["two", 0]]);
+        mousePress(first);
+        card.notice = Object.assign({}, card.notice, {version: "three", token: "three", critical: true});
+        mouseRelease(first);
+        compare(invoked.length, 1);
+        card.notice = null;
+        compare(card.progress, 0);
+        verify(!card.visible);
+    }
+
+    function test_versionedPlainFrameDismiss() {
+        const banner = createTemporaryObject(fixtureBanner, testCase, {dismissToken: "first"});
+        verify(banner);
+        const close = findChild(banner, "dismissBanner");
+        verify(close.visible);
+        compare(banner.actionRect.width, close.width);
+        let closed = [];
+        banner.dismissRequested.connect(token => closed.push(token));
+        mousePress(close);
+        banner.dismissToken = "second";
+        mouseRelease(close);
+        compare(closed, []);
+        mouseClick(close);
+        compare(closed, ["second"]);
+    }
+
     Component { id: fixtureModel; ListModel {} }
     Component { id: fixtureCenter; NotificationCenter { width: 352; height: 220 } }
     Component { id: fixtureButton; NotificationButton {} }

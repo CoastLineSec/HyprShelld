@@ -178,6 +178,7 @@ Scope {
                     appName = root.notice.appName;
                     summary = root.notice.summary;
                     body = root.notice.body;
+                    dismissToken = root.notice.version ?? "";
                     actionToken = root.notice.token ?? "";
                     actionLabels = root.notice.actions ?? [];
                     attachment = root.notice.side;
@@ -185,6 +186,7 @@ Scope {
                     appName = "";
                     summary = "";
                     body = "";
+                    dismissToken = "";
                     actionToken = "";
                     actionLabels = [];
                 }

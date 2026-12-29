@@ -25,6 +25,7 @@ public:
     void watchRenderer();
     void sendSnapshot(const QString &subscription, const QString &renderer);
     bool dismiss(quint32 id);
+    bool finishBanner(quint32 id, const QString &version, bool dismissNotice);
     void setHistoryEnabled(bool enabled);
     void clearHistory();
 
@@ -59,6 +60,8 @@ private:
         QString sender;
         QStringList actions;
         QString token;
+        QString version;
+        bool critical = false;
     };
     struct ExpiredNotification {
         quint32 id;
@@ -105,6 +108,8 @@ public:
 
 public Q_SLOTS:
     Q_SCRIPTABLE void Dismiss(quint32 id);
+    Q_SCRIPTABLE void DismissVersion(quint32 id, const QString &version);
+    Q_SCRIPTABLE void ReleaseBanner(quint32 id, const QString &version);
     Q_SCRIPTABLE void InvokeAction(quint32 id, const QString &token, quint32 index);
     Q_SCRIPTABLE void ClearHistory();
     Q_SCRIPTABLE QStringList GetLockPreview();
