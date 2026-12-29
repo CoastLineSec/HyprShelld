@@ -1018,6 +1018,13 @@ GenerationResult GenerationStore::initialize()
     return {.success = true};
 }
 
+bool GenerationStore::discardAborted(const QString &nonce, const QString &id)
+{
+    const auto checked = verify(nonce);
+    return checked.success && checked.generation && checked.generation->id == id
+        && directoryStillNamed() && cleanupStaging(generationsDirectoryFd_, nonce.toLatin1());
+}
+
 QString GenerationStore::directoryForNonce(const QString &nonce) const
 {
     return QDir(store_.paths().generationsPath()).filePath(nonce);

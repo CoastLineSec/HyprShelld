@@ -57,6 +57,9 @@ public:
         quint64 expectedRevision, const QString &activationNonce,
         const QDateTime &createdAtUtc, const QString &instanceSignature
     ) override;
+    [[nodiscard]] bool beginCloseShortcutUpdate(
+        const QString &generation, const QString &nonce
+    ) override;
     void observeSessionConfiguration(
         const SessionConfigurationObservation &observation
     ) override;

@@ -1300,7 +1300,11 @@ re-enter either retry path.
 
 `LoadState` is one of `normal`, `recovered`, `defaulted`, `unsupported`, or
 `unavailable`. The current Compositor1 runtime also reports `missing-generation`
-when it needs a recovery choice. `ApplyState` is one of `unavailable`, `inactive`, `current`,
+when it needs a recovery choice. A `shortcut-update-failed` warning means the
+inherited Super+Q shortcut could not be refreshed automatically. The installed
+binding may still force quit applications. The warning leaves editing available
+and clears after a successful apply of the corrected generation.
+`ApplyState` is one of `unavailable`, `inactive`, `current`,
 `retained`, or `failed`; in-progress staging is never published. An
 `AppliedRevision` of zero is interpreted only with `ApplyState` and
 `GenerationDigest`, because revision zero may itself be active. Unknown future

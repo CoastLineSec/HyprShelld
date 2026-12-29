@@ -25,6 +25,7 @@
 #include <memory>
 #include <functional>
 #include <tuple>
+#include <utility>
 
 using namespace HyprShelld::Compositor;
 using namespace HyprShelld::Hyprland;
@@ -442,6 +443,12 @@ public:
     int initializeCalls = 0;
     int replaceCalls = 0;
     int prepareApplyCalls = 0;
+    bool allowCloseUpdate = true;
+
+    bool beginCloseShortcutUpdate(const QString &, const QString &) override
+    {
+        return std::exchange(allowCloseUpdate, false);
+    }
     int prepareAvailableCalls = 0;
     QString availableInstance;
     int prepareRecoveryCalls = 0;
@@ -993,7 +1000,8 @@ private slots:
         constexpr auto overrides = "\n-- Persisted user overrides, disabled defaults, and custom shortcuts\n";
         constexpr auto legacy = "hl.bind(\"SUPER + q\", hl.dsp.window.kill(), "
                                 "{description = \"Close the focused window\"})\n";
-        for (const auto &scenario : {"shipped", "override", "staged", "observed", "fixed"}) {
+        for (const auto &scenario : {"shipped", "override", "stored", "staged", "observed",
+                                     "fixed", "invalid", "failed", "previous-failure"}) {
             QTemporaryDir directory;
             QVERIFY(directory.isValid());
             const QString previousNonce(32, QLatin1Char('e'));
@@ -1002,7 +1010,8 @@ private slots:
             const QString selectedNonce(64, QLatin1Char('d'));
             const auto modules = directory.filePath((observed ? selectedNonce : previousNonce) + "/modules");
             QVERIFY(QDir().mkpath(modules));
-            auto bindings = name == "override"
+            // "override" models a changed ID with identical Lua output.
+            auto bindings = name == "override" || name == "stored"
                 ? QByteArray(shipped) + overrides + legacy
                 : QByteArray(shipped) + legacy + overrides;
             if (name == "fixed") bindings.replace("window.kill()", "window.close()");
@@ -1012,6 +1021,7 @@ private slots:
             auto management = managedStatus();
             management.managedNonce = previousNonce;
             initial.generationDigest = management.managedGeneration;
+            initial.storedLegacyCloseDefault = name == "stored";
             initial.sessionConfigurationState = "verified-reload";
             if (observed || name == "staged") {
                 initial.stagedRevision = initial.revision;
@@ -1019,7 +1029,8 @@ private slots:
                 initial.sessionConfigurationState = observed ? "observed-at-startup" : "staged";
             }
             ServiceHarness harness(initial, management);
-            if (observed)
+            harness.authority->allowCloseUpdate = name != "previous-failure";
+            if (name != "invalid")
                 harness.backend->sessionResult = {.success = true, .instanceSignature = "current-instance",
                                                   .selectedNonce = selectedNonce, .loadedAtStartup = true};
             provideGenerationDirectory(harness, directory);
@@ -1028,6 +1039,7 @@ private slots:
             };
             auto current = initial;
             current.generationDigest = QString::fromLatin1(generationId);
+            current.storedLegacyCloseDefault = false;
             current.sessionConfigurationState = "verified-reload";
             current.stagedRevision = 0;
             current.stagedGenerationDigest.clear();
@@ -1041,15 +1053,23 @@ private slots:
                 .receipt = {QByteArrayLiteral("shortcut-rollback")},
                 .status = management,
             };
+            if (name == "failed") {
+                harness.backend->activationResult = {.success = false, .status = management};
+                harness.authority->abortResult = {.success = true, .snapshot = initial};
+            }
 
             setSharedBorderOverride(harness);
             QTRY_COMPARE(harness.service->sharedSpacingSyncState(), QStringLiteral("override"));
             setSharedBorderOverride(harness, 2);
             QCoreApplication::processEvents();
-            const auto expected = name == "shipped" || observed ? 1 : 0;
+            if (name == "invalid" || name == "failed" || name == "previous-failure")
+                QCOMPARE(harness.service->loadState(), QStringLiteral("shortcut-update-failed"));
+            const auto expected = name == "shipped" || name == "stored" || observed ? 1 : 0;
             QCOMPARE(harness.authority->replaceCalls, 0);
             QCOMPARE(harness.authority->prepareAvailableCalls, observed ? 1 : 0);
-            QCOMPARE(harness.backend->activateCalls, expected);
+            QCOMPARE(harness.authority->prepareApplyCalls,
+                     observed ? 0 : expected + (name == "failed"));
+            QCOMPARE(harness.backend->activateCalls, expected + (name == "failed"));
             QCOMPARE(harness.authority->commitCalls, expected);
             QCOMPARE(harness.service->revision(), initial.revision);
         }

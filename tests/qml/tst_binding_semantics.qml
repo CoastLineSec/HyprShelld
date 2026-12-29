@@ -71,6 +71,26 @@ TestCase {
         compare(window.saveSpy.count, 0);
     }
 
+    function test_closeShortcutUpdateWarningPreservesOtherErrorsAndControls() {
+        const window = createTemporaryObject(fixture, this);
+        const page = window.page;
+        configure(page, [], []);
+        page.shortcutUpdateFailed = true;
+        const status = findChild(page, "bindingsStatusMessage");
+        verify(status.visible && status.text.includes("Super+Q"));
+        verify(status.text.includes("force quit"));
+        verify(findChild(page, "addBindingButton").enabled);
+        page.sessionConfigurationState = "observed-at-startup";
+        verify(status.text.includes("Super+Q"));
+        page.sharedErrorMessage = "Another shortcut error";
+        compare(status.text, page.sharedErrorMessage);
+        page.sharedErrorMessage = "";
+        page.sessionConfigurationState = "verified-reload";
+        page.shortcutUpdateFailed = false;
+        compare(status.text, "");
+        compare(window.saveSpy.count, 0);
+    }
+
     function test_addBrightnessKeysEditsTheDraftOnce() {
         const window = createTemporaryObject(fixture, this);
         const page = window.page;

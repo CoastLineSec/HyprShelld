@@ -366,6 +366,7 @@ private:
     bool failedGroupsShareOperation_ = false;
     quint64 sharedVisualAuthorityGeneration_ = 0;
     QString checkedCloseGeneration_;
+    QString failedCloseGeneration_;
     bool sharedVisualReconcileScheduled_ = false;
     bool sharedVisualReconcileRunning_ = false;
     bool forceSharedBorderRetry_ = false;

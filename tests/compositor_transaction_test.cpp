@@ -12,6 +12,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <algorithm>
 #include <cerrno>
 #include <limits>
 
@@ -675,6 +676,80 @@ private slots:
         QVERIFY2(parsedDefaults, qPrintable(describeErrors(parsedDefaults.errors)));
         defaults = *parsedDefaults.value;
         QVERIFY(fixedTime().isValid());
+    }
+
+    void onlyIdenticalStoredCloseDefaultReturnsToShippedLayer()
+    {
+        for (const auto &variant : {QByteArray("default"), QByteArray("id"),
+                                   QByteArray("chord"), QByteArray("label"),
+                                   QByteArray("option"), QByteArray("disabled")}) {
+            StoreFixture fixture;
+            auto state = defaults;
+            state.bindings = shippedDefaultKeybindings();
+            const auto close = std::find_if(state.bindings.begin(), state.bindings.end(),
+                [](const auto &item) { return item.id == "hyprshelld.default.window.close"; });
+            QVERIFY(close != state.bindings.end());
+            auto &binding = *close;
+            binding.action = QStringLiteral("window.kill");
+            if (variant == "id") binding.id = QStringLiteral("custom-close");
+            if (variant == "chord") {
+                binding.key = QStringLiteral("F12");
+                const auto chord = normalizeBindingChord(binding.modifiers, binding.key);
+                QVERIFY(chord);
+                binding.normalizedChord = *chord.value;
+            }
+            if (variant == "label") binding.description = QStringLiteral("Force quit");
+            if (variant == "disabled") binding.enabled = false;
+            if (variant == "option") binding.options.release = true;
+            QVERIFY2(installAppliedState(fixture, state, QString::fromLatin1(nonceA)), variant.constData());
+            const auto original = serializeDesiredState(state);
+            if (variant == "default") state.bindings.erase(close);
+            const auto expected = serializeDesiredState(state);
+            for (int attempt = 0; attempt < 2; ++attempt) {
+                const auto opened = transaction(fixture.paths)->initialize();
+                QVERIFY2(opened.success, qPrintable(opened.errorMessage));
+                QCOMPARE(opened.snapshot.applyState, QStringLiteral("current"));
+                QCOMPARE(opened.snapshot.desiredState, expected);
+                QCOMPARE(opened.snapshot.appliedDesiredState, expected);
+                QCOMPARE(opened.snapshot.storedLegacyCloseDefault, variant == "default");
+                QCOMPARE(readBytes(fixture.paths.desiredPath()), expected);
+                QCOMPARE(readBytes(fixture.paths.lastGoodPath()), original);
+            }
+        }
+    }
+
+    void abortedCloseUpdateIsNotRepeatedAndDiscardsOnlyItsOwnGeneration()
+    {
+        StoreFixture fixture;
+        const auto marker = fixture.paths.stateRoot + "/close-shortcut.pending";
+        auto authority = transaction(fixture.paths);
+        QVERIFY(initializeAppliedDefault(*authority));
+        QVERIFY(!QFileInfo::exists(marker));
+        const auto current = authority->snapshot().generationDigest;
+        QVERIFY(authority->beginCloseShortcutUpdate(current, QString::fromLatin1(nonceB)));
+        QCOMPARE(readBytes(marker), current.toLatin1());
+        const auto prepared = authority->prepareApply(0, QString::fromLatin1(nonceB), fixedTime());
+        QVERIFY(prepared.success);
+        const auto directory = prepared.prepared->directory;
+        QVERIFY(QFileInfo::exists(directory));
+        QVERIFY(authority->abortApply(prepared.prepared->id).success);
+        QVERIFY(!QFileInfo::exists(directory));
+        authority.reset();
+
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            auto next = transaction(fixture.paths);
+            QVERIFY(next->initialize().success);
+            QVERIFY(next->verifyGeneration(QString::fromLatin1(nonceA)).success);
+            QVERIFY(!next->beginCloseShortcutUpdate(current, QString::fromLatin1(nonceC)));
+            QCOMPARE(QDir(fixture.paths.generationsPath()).entryList(QDir::Dirs | QDir::NoDotAndDotDot).size(), 1);
+        }
+        // An explicit Apply is never blocked by the automatic retry guard.
+        authority = transaction(fixture.paths);
+        QVERIFY(authority->initialize().success);
+        const auto retry = authority->prepareApply(0, QString::fromLatin1(nonceD), fixedTime());
+        QVERIFY(retry.success);
+        QVERIFY(authority->commitApply(retry.prepared->id).success);
+        QVERIFY(!QFileInfo::exists(marker));
     }
 
     void upgradeTo057PreservesEarlierGenerationAndReopens()

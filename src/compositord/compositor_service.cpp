@@ -244,7 +244,14 @@ qulonglong CompositorService::revision() const {
   return snapshot_.available ? snapshot_.revision : 0;
 }
 
-QString CompositorService::loadState() const { return snapshot_.loadState; }
+QString CompositorService::loadState() const {
+  const auto &current = snapshot_.sessionConfigurationState == "observed-at-startup"
+      ? snapshot_.stagedGenerationDigest : snapshot_.generationDigest;
+  if (snapshot_.available && snapshot_.writable && !failedCloseGeneration_.isEmpty()
+      && failedCloseGeneration_ == current)
+    return QStringLiteral("shortcut-update-failed");
+  return snapshot_.loadState;
+}
 
 QString CompositorService::managementState() const {
   return managementStateName(management_.state);
@@ -323,12 +330,13 @@ bool CompositorService::wallpaperTransitionRulesReady() const {
 }
 
 void CompositorService::upgradeDefaultCloseShortcut() {
-  // Defaults are rendered into immutable generations and do not appear in
-  // the user's sparse snapshot. A package update alone leaves those bytes
-  // unchanged. Never include the user section, even for an identical chord.
+  // Defaults are rendered into immutable generations. An old editor also
+  // wrote unchanged defaults as overrides. Require exact record provenance
+  // from the verified authority before treating such a line as inherited.
   const bool observed = snapshot_.sessionConfigurationState == "observed-at-startup";
   const auto generation = observed ? snapshot_.stagedGenerationDigest : snapshot_.generationDigest;
   if (generation.isEmpty() || checkedCloseGeneration_ == generation || !snapshot_.writable
+      || snapshot_.applyState != QStringLiteral("current")
       || (observed ? snapshot_.stagedRevision != snapshot_.revision
                    : snapshot_.stagedRevision != 0 || snapshot_.sessionConfigurationState != "verified-reload")
       || !activationBackend_->canSatisfy(ActivationRequirement::Reload)) return;
@@ -353,13 +361,27 @@ void CompositorService::upgradeDefaultCloseShortcut() {
   const auto overrides = bytes.indexOf("\n-- Persisted user overrides, disabled defaults, and custom shortcuts\n");
   const auto legacy = bytes.indexOf("\nhl.bind(\"SUPER + q\", hl.dsp.window.kill(), "
                                     "{description = \"Close the focused window\"})\n");
-  if (defaults < 0 || legacy <= defaults || legacy >= overrides) return;
+  if (defaults < 0 || overrides <= defaults || legacy <= defaults
+      || (legacy >= overrides && !snapshot_.storedLegacyCloseDefault)) return;
 
   // Re-render the exact applied revision through the normal checked
   // transaction. Never rewrite generated Lua or publish a user override.
   QString error;
   if (!sharedVisualActivationAllowed(snapshot_.desiredState, error)) return;
+  const auto failed = [this, &generation](const QString &code) {
+    failedCloseGeneration_ = generation;
+    publishProperties({{QStringLiteral("LoadState"), loadState()}});
+    qWarning() << "Could not refresh the default close shortcut:" << code;
+  };
   const auto nonce = activationNonce();
+  if (!authority_->beginCloseShortcutUpdate(generation, nonce))
+    return failed(QStringLiteral("UpdateAlreadyAttemptedOrUnavailable"));
+  // Check configuration errors before publishing any files or reloading.
+  // The startup path already performed the same authenticated check above.
+  if (!observed) {
+    session = activationBackend_->sessionConfiguration();
+    if (!session.success) return failed(session.errorCode);
+  }
   const auto now = QDateTime::currentDateTimeUtc();
   const auto completion = completePrepared(
       observed ? authority_->prepareAvailableApply(snapshot_.revision, nonce, now, session.instanceSignature)
@@ -368,7 +390,7 @@ void CompositorService::upgradeDefaultCloseShortcut() {
   if (completion.snapshot.available || completion.snapshot.applyState == QStringLiteral("failed"))
     acceptState(completion.snapshot, completion.management);
   if (!completion.success)
-    qWarning() << "Could not refresh the default close shortcut:" << completion.errorCode;
+    failed(completion.errorCode);
 }
 
 QString CompositorService::displayConfirmationState() const {
@@ -2920,9 +2942,7 @@ void CompositorService::acceptState(const AuthoritySnapshot &next,
     insert(QStringLiteral("Revision"),
            QVariant::fromValue<qulonglong>(nextRevision));
   }
-  if (next.loadState != snapshot_.loadState) {
-    insert(QStringLiteral("LoadState"), next.loadState);
-  }
+  const auto previousLoadState = loadState();
   if (next.catalogDigest != snapshot_.catalogDigest) {
     insert(QStringLiteral("CatalogDigest"), next.catalogDigest);
   }
@@ -2970,6 +2990,8 @@ void CompositorService::acceptState(const AuthoritySnapshot &next,
   snapshot_ = next;
   if (unsupportedRuntime_) snapshot_.writable = false;
   management_ = boundManagement;
+  if (loadState() != previousLoadState)
+    insert(QStringLiteral("LoadState"), loadState());
   publishProperties(changed);
   scheduleSharedVisualReconcile();
 }

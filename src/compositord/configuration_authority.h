@@ -110,6 +110,10 @@ struct AuthoritySnapshot final {
   QString stagedGenerationDigest;
   QString sessionConfigurationState = QStringLiteral("unavailable");
 
+  // Internal provenance only. An equivalent Lua line cannot prove that a
+  // persisted binding still had the shipped ID, flags and other metadata.
+  bool storedLegacyCloseDefault = false;
+
   friend bool operator==(const AuthoritySnapshot &,
                          const AuthoritySnapshot &) = default;
 };
@@ -201,6 +205,9 @@ public:
       Q_UNUSED(instanceSignature)
       return prepareApply(expectedRevision, activationNonce, createdAtUtc);
   }
+  // Persist the one automatic attempt before invoking the activation backend.
+  [[nodiscard]] virtual bool beginCloseShortcutUpdate(
+      const QString &, const QString &) { return false; }
   virtual void observeSessionConfiguration(
       const SessionConfigurationObservation &observation)
   {

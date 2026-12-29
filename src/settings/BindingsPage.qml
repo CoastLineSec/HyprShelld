@@ -32,6 +32,7 @@ Page {
     property var submaps: []
     property var bindingActions: []
     property string bindingsErrorName: ""
+    property bool shortcutUpdateFailed: false
     property string bindingsErrorMessage: ""
     property string sharedErrorName: ""
     property string sharedErrorMessage: ""
@@ -826,6 +827,8 @@ Page {
             return qsTr("Save or discard your shortcut draft before retrying apply or restoring the last working configuration.");
         if (root.desiredStaged)
             return qsTr("Reloadable changes are verified. The saved shortcuts are staged for your next sign-in and are not active in this session.");
+        if (root.shortcutUpdateFailed && root.applyState === "current")
+            return root.sharedErrorMessage || qsTr("The Super+Q update failed. This shortcut may still force quit applications. Resolve any Hyprland configuration errors, then save and apply a shortcut change.");
         if (root.sessionConfigurationState === "observed-at-startup" && root.applyState === "current")
             return qsTr("The saved configuration was observed at compositor startup and verified.");
         if (root.applyState !== "current") {

@@ -3330,6 +3330,7 @@ ApplicationWindow {
                         submaps: CompositorClient.submaps
                         bindingActions: CompositorClient.bindingActions
                         bindingsErrorName: CompositorClient.bindingsErrorName
+                        shortcutUpdateFailed: CompositorClient.loadState === "shortcut-update-failed"
                         bindingsErrorMessage: CompositorClient.bindingsErrorMessage
                         sharedErrorName: root.bindingsCompositorError(CompositorClient.lastErrorOperation) ? CompositorClient.lastErrorName : ""
                         sharedErrorMessage: root.bindingsCompositorError(CompositorClient.lastErrorOperation) ? CompositorClient.lastErrorMessage : ""

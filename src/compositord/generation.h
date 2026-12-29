@@ -56,6 +56,7 @@ public:
         const RenderedGeneration &rendered
     );
     [[nodiscard]] GenerationResult verify(const QString &nonce) const;
+    [[nodiscard]] bool discardAborted(const QString &nonce, const QString &id);
     [[nodiscard]] int directoryFd() const { return generationsDirectoryFd_; }
     [[nodiscard]] bool absentAfterReset(const QString &nonce) const;
     [[nodiscard]] bool directoryStillNamed() const;

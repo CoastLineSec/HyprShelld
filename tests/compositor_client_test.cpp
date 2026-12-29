@@ -1070,6 +1070,7 @@ public:
     [[nodiscard]] qulonglong revision() const { return authorityRevision_; }
     [[nodiscard]] QString loadState() const
     {
+        if (shortcutUpdateFailed_) return QStringLiteral("shortcut-update-failed");
         return missingGeneration_ ? QStringLiteral("missing-generation") : QStringLiteral("normal");
     }
     [[nodiscard]] QString managementState() const
@@ -1207,6 +1208,7 @@ public:
     void reset()
     {
         running_ = false;
+        shortcutUpdateFailed_ = false;
         missingGeneration_ = false;
         resolveRequests_.clear();
         managementState_ = QStringLiteral("managed");
@@ -1332,6 +1334,8 @@ public:
     {
         connectedDisplaysFail_ = fail;
     }
+
+    void setShortcutUpdateFailed() { shortcutUpdateFailed_ = true; }
 
     void setMissingGeneration()
     {
@@ -2078,6 +2082,7 @@ private:
 
     QDBusConnection connection_;
     bool missingGeneration_ = false;
+    bool shortcutUpdateFailed_ = false;
     QList<bool> resolveRequests_;
     QString managementState_;
     QString confirmationState_;
@@ -10024,6 +10029,17 @@ private slots:
             observedErrors.constLast(),
             QStringList({QString{}, QString{}, QString{}})
         );
+    }
+
+    void shortcutUpdateWarningKeepsSettingsWritable()
+    {
+        service_.setShortcutUpdateFailed();
+        QVERIFY(service_.start());
+        HyprShelld::CompositorClient client(bus_, nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+        QCOMPARE(client.loadState(), QStringLiteral("shortcut-update-failed"));
+        QVERIFY(client.writable());
+        QCOMPARE(client.managementState(), QStringLiteral("managed"));
     }
 
     void resolvesMissingConfiguration_data()

@@ -2583,6 +2583,7 @@ bool CompositorClient::applyProperties(
             QStringLiteral("normal"), QStringLiteral("recovered"),
             QStringLiteral("defaulted"), QStringLiteral("unsupported"),
             QStringLiteral("unavailable"), QStringLiteral("missing-generation"),
+            QStringLiteral("shortcut-update-failed"),
         }.contains(nextLoadState)
         || !QStringList{
             QStringLiteral("unmanaged"), QStringLiteral("managed"),

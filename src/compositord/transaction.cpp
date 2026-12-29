@@ -6,7 +6,9 @@
 #include "hyprland/json_support.h"
 
 #include <QCryptographicHash>
+#include <QDebug>
 #include <QFile>
+#include <QScopeGuard>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSet>
@@ -257,17 +259,31 @@ parseCompatibleDesiredState(
   };
 }
 
+// Older Shortcuts editors materialized the entire shipped layer on Save.
+// Only the exact old record is inherited. A changed ID, enabled flag, chord,
+// description or any other field still belongs to the user.
+bool removeStoredCloseDefault(DesiredState &state) {
+  if (state.readOnly || state.bindings.isEmpty()) return false;
+  const auto *shipped = Hyprland::shippedDefaultKeybindingById(
+      u"hyprshelld.default.window.close");
+  if (!shipped) return false;
+  auto previous = *shipped;
+  previous.action = QStringLiteral("window.kill");
+  return state.bindings.removeOne(previous);
+}
+
 [[nodiscard]] std::optional<DesiredState> currentAuthorityState(
     const CompatibleDesiredState &stored,
     const Hyprland::Catalog &catalog,
     const Hyprland::ActionCatalog &actions
 ) {
-  if (!stored.previousRelease && !stored.preSharedSpacingAuthority
+  auto current = stored.state;
+  if (!removeStoredCloseDefault(current)
+      && !stored.previousRelease && !stored.preSharedSpacingAuthority
       && !stored.preDeviceQuarantineAuthority
       && !stored.preBindingsQuarantineAuthority) {
-    return stored.state;
+    return current;
   }
-  auto current = stored.state;
   if (stored.previousRelease) {
     current.targetHyprland = Hyprland::toString(catalog.hyprland.reviewedVersion);
     current.compatibility = Hyprland::CompatibilityDecision::Exact;
@@ -660,6 +676,8 @@ struct ConfigurationTransaction::Impl final {
   };
   std::optional<MissingConfiguration> missing;
   bool desiredSemanticallyMatchesApplied = false;
+  bool appliedStoredCloseDefault = false;
+  QString closeUpdateNonce;
 
   Impl(StorePaths storePaths, Hyprland::Catalog scalarCatalog,
        Hyprland::ActionCatalog actionCatalog)
@@ -688,6 +706,9 @@ struct ConfigurationTransaction::Impl final {
                                             : appliedState ? &*appliedState : nullptr;
     if (sessionState) {
       result.appliedDesiredState = Hyprland::serializeDesiredState(*sessionState);
+      result.storedLegacyCloseDefault = observedState && nextLogin
+          ? observedState->bindings.size() != nextLogin->state.bindings.size()
+          : appliedStoredCloseDefault;
     }
     result.revision = desired.revision;
     result.catalogDigest = desired.catalogDigest;
@@ -1209,7 +1230,8 @@ struct ConfigurationTransaction::Impl final {
     const auto migrateDesiredAuthority =
         parsedDesired->previousRelease || parsedDesired->preSharedSpacingAuthority
         || parsedDesired->preDeviceQuarantineAuthority
-        || parsedDesired->preBindingsQuarantineAuthority;
+        || parsedDesired->preBindingsQuarantineAuthority
+        || desired.bindings.size() != parsedDesired->state.bindings.size();
     if (!migrateDesiredAuthority && desiredBytes != desiredRead.bytes) {
       error = QStringLiteral("The desired snapshot is not canonical");
       return false;
@@ -1279,6 +1301,7 @@ struct ConfigurationTransaction::Impl final {
     }
     applied = *parsedActivation;
     appliedState = *currentApplied;
+    appliedStoredCloseDefault = appliedState->bindings.size() != parsedLast->state.bindings.size();
     lastGoodBytes = lastGoodRead.bytes;
     desiredSemanticallyMatchesApplied =
         applied->revision == desired.revision && *appliedState == desired;
@@ -1337,6 +1360,13 @@ struct ConfigurationTransaction::Impl final {
     if (!published.success || !published.generation) {
       return fail(QStringLiteral("VerificationFailed"), published.errorMessage);
     }
+    // A failed one-shot update must not accumulate orphan generations.
+    // Never prune anything referenced by a pending or ambiguous decision.
+    auto cleanup = qScopeGuard([&] {
+      if (nonce == closeUpdateNonce && !failed && !pending
+          && !generations.discardAborted(nonce, published.generation->id))
+        qWarning() << "Could not remove the unprepared shortcut generation";
+    });
     PendingRecord transaction{
         .kind = kind,
         .phase = PendingPhase::Prepared,
@@ -1806,6 +1836,24 @@ ConfigurationTransaction::prepareAvailableApply(
   return impl_->prepareAvailable(expectedRevision, nonce, createdAt, instanceSignature);
 }
 
+bool ConfigurationTransaction::beginCloseShortcutUpdate(
+    const QString &generation, const QString &nonce) {
+  const auto current = impl_->snapshot();
+  const auto selected = impl_->observedState ? current.stagedGenerationDigest
+                                             : current.generationDigest;
+  if (!current.writable || current.applyState != QStringLiteral("current")
+      || generation.isEmpty() || selected != generation || nonce.isEmpty())
+    return false;
+  const auto previous = impl_->store.read(StoreFile::CloseShortcutAttempt);
+  if (previous.status != StoreReadStatus::Missing
+      && (!previous.present() || previous.bytes == generation.toLatin1()))
+    return false;
+  if (!impl_->store.write(StoreFile::CloseShortcutAttempt, generation.toLatin1()).success)
+    return false;
+  impl_->closeUpdateNonce = nonce;
+  return true;
+}
+
 void ConfigurationTransaction::observeSessionConfiguration(
     const SessionConfigurationObservation &observation) {
   if (!impl_->initialized || impl_->failed || impl_->pending) return;
@@ -1818,6 +1866,7 @@ void ConfigurationTransaction::observeSessionConfiguration(
   QString error;
   if (!impl_->crossCheckNextLogin(*impl_->nextLogin, error)) return;
   impl_->observedState = impl_->nextLogin->state;
+  removeStoredCloseDefault(*impl_->observedState);
   impl_->observedInstance = observation.instanceSignature;
 }
 
@@ -1946,6 +1995,10 @@ ConfigurationTransaction::commitApply(const QString &generation) {
   }
   impl_->applied = committed.after;
   impl_->appliedState = committed.candidate;
+  impl_->appliedStoredCloseDefault = false;
+  impl_->closeUpdateNonce.clear();
+  if (!impl_->store.remove(StoreFile::CloseShortcutAttempt).success)
+    qWarning() << "Could not clear the shortcut update marker";
   impl_->lastGoodBytes = committed.candidateBytes;
   impl_->nextLogin = committed.nextLogin;
   impl_->observedState.reset();
@@ -1988,7 +2041,13 @@ ConfigurationTransaction::abortApply(const QString &generation) {
     return impl_->fail(QStringLiteral("PersistenceFailed"),
                        removed.errorMessage);
   }
+  const auto nonce = impl_->pending->after.nonce;
   impl_->pending.reset();
+  if (nonce == impl_->closeUpdateNonce) {
+    impl_->closeUpdateNonce.clear();
+    if (!impl_->generations.discardAborted(nonce, generation))
+      qWarning() << "Could not remove the aborted shortcut generation";
+  }
   return {.success = true, .snapshot = impl_->snapshot()};
 }
 

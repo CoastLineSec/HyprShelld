@@ -1,8 +1,9 @@
 # Hyprland keybinding layers
 
 HyprShelld ships a managed baseline of 65 typed Hyprland shortcuts adapted from
-the 117-row Legacy HyprGlassShell (HGS) keybinding receipt. Sixty-four are exact
-portable native-dispatcher ports. The additional **Super+Space** shortcut adapts
+the 117-row Legacy HyprGlassShell (HGS) keybinding receipt. Sixty-three carry
+over the original behavior. **Super+Q** requests a graceful window close.
+The additional **Super+Space** shortcut adapts
 Legacy ordinal 2 to Hyprland's native `global` dispatcher and the current
 default Searchd interface; it does not execute a process or retain the Legacy
 IPC command. The baseline contains no shell command or active-layout-specific
@@ -23,9 +24,15 @@ records in the user layer. The two brightness keys target
 `hyprshelld:brightness-up` and `hyprshelld:brightness-down`. The five
 [media keys](../../docs/keyboard-shortcuts.md#use-the-media-keys) target
 Bard’s shared MPRIS selection. Both sets use ordinary non-repeating
-shortcuts on the unlocked desktop. Existing snapshots keep their exact user
-layer. The 65 records below remain the compiled baseline used to reproduce
-previously staged generations.
+shortcuts on the unlocked desktop. Existing profiles keep their user choices.
+
+Some earlier Shortcuts editors copied the whole baseline into saved overrides.
+A stored Super+Q record identical in every field to the old default now inherits
+the graceful close action. Any changed field keeps the override, including a
+changed ID, label, chord or enabled flag. For a verified current generation with
+the old default, the service attempts one checked reload. If it fails, Settings
+warns that Super+Q may still force quit applications. Resolve any configuration
+errors and explicitly apply a shortcut change before relying on Super+Q.
 
 First adoption accepts both the original brightness-only set and the current
 seven records for reload. Changes to a saved shortcut set still require a
@@ -37,19 +44,14 @@ The first managed record is:
 | --- | --- | --- |
 | 2, open the application launcher | `SUPER + space` | `hl.dsp.global("hyprshelld:launcher")` |
 
-The remaining exact portable Legacy ordinals are:
-
-The exact Legacy ordinals are:
+The remaining 64 records use these Legacy ordinals in order:
 
 `14; 28–32; 34–49; 52–65; 83–100; 104–112; 117`
 
-That is 64 exact rows: 1 + 5 + 16 + 14 + 18 + 9 + 1. Together with the
-Searchd default-interface shortcut, the managed baseline contains 65 records.
-The exact rows are emitted in Legacy ordinal order after the product shortcut.
-
-The table uses the Legacy Lua spelling so each row can be checked directly
-against the receipt. The managed records preserve the same behavior while
-using the desired-state contract's canonical spellings: lowercase XKB letter
+The table shows the original Lua actions for comparison with the receipt.
+Ordinal 28 is the deliberate exception to preserving behavior. The managed
+binding gives applications a chance to handle unsaved work. The managed
+records use the desired-state contract's canonical spellings, lowercase XKB letter
 keys, title-case arrow keysyms, canonical modifier order, and full direction
 or monitor names such as `left` instead of `l`. The inert Legacy `mouse`
 option on rows 105–106 is not persisted; the `mouse:272` and `mouse:273` key
@@ -58,7 +60,7 @@ tokens carry the behavior.
 | Ordinal | Legacy chord | Legacy native action |
 | ---: | --- | --- |
 | 14 | `SUPER + SHIFT + E` | `hl.dsp.exit()` |
-| 28 | `SUPER + Q` | `hl.dsp.window.kill()` |
+| 28 | `SUPER + Q` | Legacy `hl.dsp.window.kill()` → managed `hl.dsp.window.close()` |
 | 29 | `SUPER + F` | `hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle" })` |
 | 30 | `SUPER + SHIFT + F` | `hl.dsp.window.fullscreen({ mode = "fullscreen", action = "toggle" })` |
 | 31 | `SUPER + SHIFT + T` | `hl.dsp.window.float({ action = "toggle" })` |
@@ -124,9 +126,8 @@ tokens carry the behavior.
 
 ## The 21 blocked native rows
 
-The Legacy receipt contains 85 non-`exec_cmd` rows. The 64 exact rows above are
-portable dispatcher ports. The remaining 21 are intentionally not seeded; a
-nearby action with different behavior is not an acceptable default.
+The Legacy receipt contains 85 non-`exec_cmd` rows. The 64 above correspond
+to managed dispatchers. The remaining 21 are intentionally omitted.
 
 | Legacy ordinals | Count | Why they are blocked |
 | --- | ---: | --- |
@@ -251,7 +252,9 @@ into desired-state JSON and is not independently named in the snapshot digest.
 This implementation therefore relies on one explicit compatibility assumption:
 the current branch is completing renderer v1 before that exact output contract
 is treated as externally shipped. Under that assumption, the baseline may be
-introduced without migrating existing sparse snapshots.
+introduced without migrating existing sparse snapshots. The pre-release
+Super+Q correction keeps renderer v1 and the original receipt. It refreshes
+legacy generated output through the normal activation transaction.
 
 Once released, the ordered 65 records—their stable IDs, chords, actions,
 payloads, and options—are pinned renderer behavior. A later material change
