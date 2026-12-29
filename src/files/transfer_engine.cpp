@@ -654,6 +654,9 @@ struct Stage : Descriptor {
     QByteArray name;
     Stat created{};
 
+    enum class Cleanup { Pending, Removed, Previous, Folder };
+    Cleanup cleanup = Cleanup::Pending;
+
     bool current() const
     {
         Stat info{};
@@ -673,10 +676,16 @@ struct Stage : Descriptor {
         return current() ? 0 : ESTALE;
     }
 
-    ~Stage()
+    void removeIfEmpty()
     {
         if (current())
-            ::unlinkat(parent, name.constData(), AT_REMOVEDIR);
+            cleanup = ::unlinkat(parent, name.constData(), AT_REMOVEDIR) ? Cleanup::Folder : Cleanup::Removed;
+    }
+
+    ~Stage()
+    {
+        if (cleanup == Cleanup::Pending)
+            removeIfEmpty();
     }
 };
 
@@ -847,9 +856,17 @@ int replaceViaStage(int from, const QByteArray &name, const Stat &incoming, int 
             return recoveryRequired;
         return restore(error);
     }
-    if (!matches(to, target, installed, check) || !matches(stage.fd, previous, saved)
-        || ::unlinkat(stage.fd, previous.constData(), 0))
+    if (!matches(to, target, installed, check) || !matches(stage.fd, previous, saved) || !stage.current())
         return recoveryRequired;
+    // The new document is in place. Never clear the old one's protection
+    // or recursively delete a folder that may hold another app's open file.
+    if (::unlinkat(stage.fd, previous.constData(), 0)) {
+        if (!matches(stage.fd, previous, saved))
+            return recoveryRequired;
+        stage.cleanup = Stage::Cleanup::Previous;
+    } else {
+        stage.removeIfEmpty();
+    }
     return 0;
 }
 
@@ -1003,6 +1020,16 @@ QVariantMap perform(const QVariantMap &task, const Progress &progress, const Che
     if (!stillHere())
         return failure(ESTALE);
     Stage staging(to.fd, stage.toLatin1());
+    const auto completed = [&](QString message = {}) {
+        if (staging.cleanup == Stage::Cleanup::Previous || staging.cleanup == Stage::Cleanup::Folder) {
+            if (!message.isEmpty())
+                message += ' ';
+            message += staging.cleanup == Stage::Cleanup::Previous
+                ? tr("Replacement completed. The old file was kept at %1.").arg(stagePath + "/previous")
+                : tr("Replacement completed. The transfer folder remains at %1.").arg(stagePath);
+        }
+        return done(output, message);
+    };
     const auto recoveryError = [&] {
         return QVariantMap{{"status", "error"},
                            {"message", tr("Replacement interrupted. Check the destination and recovery folder %1.").arg(stagePath)}};
@@ -1021,11 +1048,11 @@ QVariantMap perform(const QVariantMap &task, const Progress &progress, const Che
             return recoveryError();
         if (error == 0) {
             if (::fsync(from.fd) != 0)
-                return done(output, tr("Moved. The source folder could not be synchronized."));
-            return done(output);
+                return completed(tr("Moved. The source folder could not be synchronized."));
+            return completed();
         }
         if (error == -1)
-            return done(output, tr("Check both locations. The move could not be confirmed."));
+            return completed(tr("Check both locations. The move could not be confirmed."));
         if (error != EXDEV || operation == "rename")
             return publishError(error);
     }
@@ -1080,28 +1107,28 @@ QVariantMap perform(const QVariantMap &task, const Progress &progress, const Che
         return publishError(error);
     published = true;
     if (error < 0)
-        return done(output, tr("Check the destination and any recovery data in %1. Original retained.").arg(stagePath));
+        return completed(tr("Check the destination and any recovery data in %1. Original retained.").arg(stagePath));
     if (copy.lostTags) {
         QString warning = tr("Some extended attributes could not be copied.");
         if (copy.splitLinks)
             warning += ' ' + tr("Some hard links became independent copies.");
         if (moving)
             warning += ' ' + tr("The original was kept.");
-        return done(output, warning);
+        return completed(warning);
     }
     if (copy.splitLinks)
-        return done(output, moving
+        return completed(moving
             ? tr("Some hard links became independent copies. The original folder was kept.")
             : tr("Some hard links became independent copies at the destination."));
     if (moving) {
         if (!stillHere() || !sameTree(to.fd, target, item, true, afterRename(check))
             || !sameTree(from.fd, item.name, item, false)
             || !removeTree(from.fd, item.name, item, false, links))
-            return done(output, tr("Copied. Some or all of the original remains in the source folder."));
+            return completed(tr("Copied. Some or all of the original remains in the source folder."));
         if (::fsync(from.fd) != 0)
-            return done(output, tr("Copied. The source folder could not be synchronized."));
+            return completed(tr("Copied. The source folder could not be synchronized."));
     }
-    return done(output);
+    return completed();
 }
 
 QString recover(const QVariantMap &task, const QVariantMap &checkpoint)

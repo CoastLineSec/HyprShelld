@@ -62,7 +62,9 @@ choosing **Retry**. Use **Ctrl+H** to check any hidden
 On drives without atomic replacement, the destination name briefly
 disappears while Files keeps the old file as `previous` in that folder.
 If a different item takes the name, Files leaves it alone and reports
-where to recover the old file.
+where to recover the old file. If a share keeps a read-only or open
+file after replacement, **Transfers** identifies the retained file or
+folder. Check it after closing the old document.
 
 Files may leave the original in place if it cannot verify a move.
 Network shares can assign their own permissions and timestamps to copies

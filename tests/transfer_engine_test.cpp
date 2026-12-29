@@ -40,6 +40,7 @@ struct Failures {
     int noReplace = 0;
     long mountType = 0;
     bool changedTimes = false, changedProbe = false, changedSize = false, changedId = false;
+    bool holdPrevious = false, protectPrevious = false;
     bool pathInodes = false, lostSource = false, replaceSource = false;
     bool raceFolder = false;
     int backup = -1, parent = -1;
@@ -171,6 +172,17 @@ extern "C" int renameat2(int src, const char *from, int dst, const char *to, uns
         return refused(faults.noReplace);
     }
     return ::syscall(SYS_renameat2, src, from, dst, to, flags);
+}
+
+extern "C" int unlinkat(int dir, const char *name, int flags) noexcept
+{
+    if (!strcmp(name, "previous") && dir == faults.backup) {
+        if (faults.protectPrevious)
+            return refused(EINVAL);
+        if (faults.holdPrevious)
+            return ::syscall(SYS_renameat, dir, name, dir, ".fuse_hidden");
+    }
+    return ::syscall(SYS_unlinkat, dir, name, flags);
 }
 
 extern "C" int fsync(int fd)
@@ -620,6 +632,48 @@ private slots:
         QCOMPARE(readFile(target), "new");
         QCOMPARE(QFile::exists(source), operation == "copy");
         QCOMPARE(contents(dir.path()).size(), operation == "copy" ? 2 : 1);
+    }
+
+    void retainedReplacement_data()
+    {
+        QTest::addColumn<bool>("protectedFile");
+        QTest::addColumn<QString>("operation");
+        QTest::addColumn<bool>("cross");
+        for (bool protect : {false, true}) {
+            QTest::addRow("copy-protected-%d", protect) << protect << QString("copy") << false;
+            QTest::addRow("move-protected-%d", protect) << protect << QString("move") << false;
+            QTest::addRow("cross-protected-%d", protect) << protect << QString("move") << true;
+        }
+    }
+
+    void retainedReplacement()
+    {
+        QFETCH(bool, protectedFile);
+        QFETCH(QString, operation);
+        QFETCH(bool, cross);
+        QTemporaryDir dir;
+        const auto source = dir.filePath("original");
+        const auto target = dir.filePath("target");
+        QVERIFY(writeFile(source, "incoming"));
+        QVERIFY(writeFile(target, "old"));
+        auto task = request(operation, source, dir.path(), "target");
+        const auto stage = dir.filePath(".hyprshelld-transfer-" + task["token"].toString());
+        task["decision"] = "replace";
+        task["conflictIdentity"] = describe(target).value("identity");
+        faults.exchange = EOPNOTSUPP;
+        faults.crossDevice = cross;
+        faults.holdPrevious = !protectedFile;
+        faults.protectPrevious = protectedFile;
+        const auto result = perform(task);
+        faults = {};
+        QCOMPARE(readFile(target), "incoming");
+        QCOMPARE(readFile(stage + (protectedFile ? "/previous" : "/.fuse_hidden")), "old");
+        QCOMPARE(result.value("status"), "retained");
+        QCOMPARE(QFile::exists(source), operation == "copy");
+        const auto text = result.value("message").toString();
+        QVERIFY(text.contains("Replacement completed"));
+        QVERIFY(text.contains(stage));
+        QCOMPARE(text.contains("/previous"), protectedFile);
     }
 
     void interruptedReplace_data()
