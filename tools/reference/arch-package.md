@@ -51,10 +51,11 @@ The check starts a private D-Bus daemon and sends a notification with libnotifyâ
 supports `--bus-address ADDRESS` on a private broker. That mode accepts
 application notices and exits if the public name is taken. Ordinary notices
 default to five seconds. Critical notices with the default timeout and any
-notice with a zero timeout remain active until closed. Application traffic
+notice with a zero timeout have no expiry timer. Application traffic
 has 256 slots independent of the 256 shell slots. A full application list
-retires its oldest routine entry first. A list containing only critical
-entries cannot take another application notice until one closes.
+expires its oldest routine entry to make room for a new notice. If all
+entries are critical, the oldest critical entry expires instead. Eligible
+expired entries appear in session history when enabled.
 
 The shell target starts `hyprshelld-notificationd.service` with `--shell`.
 It requires the running shell and stops with the target, even without a bell.

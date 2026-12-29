@@ -416,6 +416,41 @@ private slots:
         QCOMPARE(events_.closed.last(), std::make_pair(critical.value(), 3U));
     }
 
+    void criticalCapacityExpiresOnlyApplicationEntries()
+    {
+        using namespace HyprShelld;
+        config_.enabled = true;
+        QVERIFY(config_.publish(bus_));
+        daemon_.start(program_, {"--shell"});
+        QVERIFY(daemon_.waitForStarted(3000));
+        qputenv("HYPRSHELLD_TEST_NOTIFICATION_PID", QByteArray::number(daemon_.processId()));
+        QTRY_VERIFY(bus_.interface()->isServiceRegistered(service).value());
+        NotificationBannerClient renderer;
+        renderer.setEnabled(true);
+        QTRY_VERIFY(renderer.available() && renderer.historyEnabled());
+        const QDBusReply<uint> internal = bus_.call(mailNotice(BannerProtocol::shellServer));
+        QVERIFY(internal.isValid());
+        const QVariantMap critical{{"urgency", QVariant::fromValue(quint8(2))}};
+        const auto first = notify(0, "First alarm", -1, critical);
+        const auto second = notify(0, "Second alarm", -1, critical);
+        QVERIFY(first.isValid() && second.isValid());
+        for (int i = 2; i < 256; ++i)
+            QVERIFY(notify(0, "Active", -1, critical).isValid());
+
+        const auto routine = notify(0, "Routine", 0);
+        QVERIFY(routine.isValid());
+        QTRY_COMPARE(renderer.historyCount(), 1);
+        QCOMPARE(field(renderer.historyEntries(), 0, "entrySummary").toString(), "First alarm");
+        QVERIFY(notify(0, "Alarm", -1, critical).isValid());
+        QVERIFY(notify(0, "More", -1, critical).isValid());
+        QTRY_COMPARE(events_.closed.size(), 3);
+        QCOMPARE(events_.closed.at(0), std::make_pair(first.value(), 1U));
+        QCOMPARE(events_.closed.at(1), std::make_pair(routine.value(), 1U));
+        QCOMPARE(events_.closed.at(2), std::make_pair(second.value(), 1U));
+        QTRY_COMPARE(renderer.activeCount(), 257);
+        QCOMPARE(call("CloseNotification", {internal.value()}).errorName(), "org.freedesktop.DBus.Error.AccessDenied");
+    }
+
     void actionsBoundToDeliveryOwnerAndCurrentRenderer()
     {
         using namespace HyprShelld;

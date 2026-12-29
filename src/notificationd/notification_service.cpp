@@ -542,15 +542,18 @@ bool NotificationService::makeRoom(bool application)
     // Public traffic cannot evict shell alarms or consume their capacity.
     qsizetype count = 0;
     quint32 oldest = 0;
+    quint32 routine = 0;
     for (const auto id : std::as_const(creationOrder_)) {
         const auto item = active_.constFind(id);
         if (item->application != application)
             continue;
         ++count;
-        if (!oldest && !item->critical)
+        if (!oldest)
             oldest = id;
+        if (!routine && !item->critical)
+            routine = id;
     }
-    return count < maxActive || (application && oldest && close(oldest, CloseReason::Expired));
+    return count < maxActive || (application && close(routine ? routine : oldest, CloseReason::Expired));
 }
 
 quint32 NotificationService::Notify(const QString &app_name, quint32 replaces_id, const QString &,
