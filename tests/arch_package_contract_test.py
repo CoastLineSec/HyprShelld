@@ -6,6 +6,8 @@ import tarfile
 import tempfile
 import unittest
 
+import package_abi
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -272,11 +274,27 @@ class ArchPackageContract(unittest.TestCase):
     def test_linked_abis_are_resolved_for_each_split_package(self):
         recipe = (ROOT / "packaging/arch/PKGBUILD.in").read_text()
         base, login = recipe.split("package_hyprshelld-login() {", 1)
-        common = {"libhyprgraphics.so", "libhyprlang.so", "libhyprutils.so", "libsdbus-c++.so"}
-        for package, expected in ((base, common | {"libhyprwire.so"}), (login, common)):
+        common = {"libhyprgraphics.so", "libhyprlang.so", "libhyprutils.so", "libsdbus-c++.so",
+                  "libre2.so", "libstdc++.so", "libgcc_s.so", "libpam.so", "libcairo.so",
+                  "libEGL.so", "libGLESv2.so", "libxkbcommon.so", "libwayland-client.so", "libwayland-egl.so"}
+        for package, expected in ((base, common | {"libhyprwire.so", "libsystemd.so", "libcrypto.so"}), (login, common)):
             # Bare .so entries ask makepkg to read the ELF SONAME at packaging time.
             depends = package.split("depends=(", 1)[1].split(")", 1)[0].split()
-            self.assertEqual({entry.strip("'") for entry in depends if entry.endswith(".so'")}, expected)
+            declared = {entry.strip("'") for entry in depends if entry.endswith(".so'")}
+            self.assertTrue(expected <= declared, expected - declared)
+            self.assertIn("tests/package_abi.py", package)
+        self.assertIn("-Wl,--as-needed", recipe)
+
+    def test_archive_requires_exact_abis_and_declared_exceptions(self):
+        direct = {("libre2.so.11", 64), ("libQt6Core.so.6", 64)}
+        good = {"libre2.so=11-64", "qt6-base>=6.8"}
+        package_abi.verify(direct, good, set(), expanded=True)
+        for deps in ({"re2", "qt6-base"}, {"libre2.so=10-64", "qt6-base"}, {"libre2.so=11-64"}):
+            with self.assertRaises(ValueError):
+                package_abi.verify(direct, deps, set(), expanded=True)
+        for missing in ("libabsl_strings.so.2608.0.0", "libQt6Core.so.7", "libhyprshelld-ui.so"):
+            with self.assertRaises(ValueError):
+                package_abi.verify(direct | {(missing, 64)}, good, set(), expanded=True)
 
     def test_package_runs_shell_protocol_regressions(self):
         recipe = (ROOT / "packaging/arch/PKGBUILD.in").read_text()

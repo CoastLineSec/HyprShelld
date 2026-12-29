@@ -18,7 +18,18 @@ depends=(
   'hypridle>=0.1.8' 'hyprshutdown>=0.1.2' 'hyprpolkitagent>=0.2.0' 'hyprtoolkit>=0.8.0' 'hyprgraphics>=0.8.0'
   # makepkg resolves bare .so names against each package's ELF NEEDED entries.
   # Keep version minima as well as the exact ABIs exported by Arch providers.
-  'libhyprgraphics.so' 'libhyprlang.so' 'libhyprutils.so' 'libhyprwire.so' 'libsdbus-c++.so'
+  'libEGL.so' 'libGLESv2.so' 'libcairo.so' 'libcamel-1.2.so'
+  'libcrypto.so' 'libcryptsetup.so' 'libecal-2.0.so' 'libedataserver-1.2.so'
+  'libenchant-2.so' 'libexiv2.so' 'libfontconfig.so' 'libgcc_s.so'
+  'libgio-2.0.so' 'libglib-2.0.so' 'libgobject-2.0.so' 'libhyprgraphics.so'
+  'libhyprlang.so' 'libhyprutils.so' 'libhyprwire.so' 'libmpfr.so'
+  'libnl-3.so' 'libnl-genl-3.so' 'libpam.so' 'libpango-1.0.so'
+  'libpangocairo-1.0.so' 'libpcre2-16.so' 'libpipewire-0.3.so' 'libpoppler-cpp.so'
+  'libpulse-mainloop-glib.so' 'libpulse.so' 'libre2.so' 'libsdbus-c++.so'
+  'libseccomp.so' 'libsecret-1.so' 'libsqlite3.so' 'libstdc++.so'
+  'libsystemd.so' 'libtss2-esys.so' 'libtss2-mu.so' 'libudev.so'
+  'libwayland-client.so' 'libwayland-egl.so' 'libxkbcommon.so' 'libxkbregistry.so'
+  'libxml2.so' 'libzip.so'
   'xdg-desktop-portal' 'xdg-desktop-portal-hyprland' 'xdg-desktop-portal-gtk'
   'pipewire' 'pipewire-session-manager' 'grim' 'slurp'
   'cryptsetup>=2.6' 'tpm2-tss' 'libsecret>=0.21' 'openssl>=3.0' 'tzdata' 'polkit' 'libpulse'
@@ -64,6 +75,8 @@ optdepends=('geoclue: automatic time zones and solar schedules with location per
   'rclone=1.75.1: qualified experimental iCloud Drive service-validation adapter'
   'wireplumber: lock-screen volume controls for an existing PipeWire session'
   'hyprshelld-login: optional native machine login; explicit administrator enablement')
+# Both split packages run the ELF check even when check() is disabled.
+makedepends+=('python')
 source=('hyprshelld-source.tar.gz'
   'hyprlock-v0.9.6.tar.gz::https://github.com/hyprwm/hyprlock/archive/refs/tags/v0.9.6.tar.gz'
   'hyprlogin-13d6276.tar.gz::https://github.com/AuthenticSm1les/hyprlogin/archive/13d62762dc3be409e935fcb038ba9135b4a2daba.tar.gz')
@@ -83,13 +96,18 @@ prepare() {
 }
 
 build() {
-  cmake -S "$srcdir/hyprlock-0.9.6" -B "$srcdir/native-lock-build" -G Ninja \
+  # pkg-config for RE2 lists its transitive Abseil libraries. Drop unused
+  # links even with a custom makepkg profile or a reused CMake cache.
+  local flags="${LDFLAGS:-} -Wl,--as-needed"
+  local -a linker=("-DCMAKE_EXE_LINKER_FLAGS=$flags" "-DCMAKE_SHARED_LINKER_FLAGS=$flags"
+                   "-DCMAKE_MODULE_LINKER_FLAGS=$flags")
+  cmake -S "$srcdir/hyprlock-0.9.6" -B "$srcdir/native-lock-build" -G Ninja "${linker[@]}" \
     -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_TESTING=ON \
     -DHYPRLOCK_COMMIT=v0.9.6 -DHYPRLOCK_VERSION_COMMIT=v0.9.6 \
     "-DHSD_CONTROL_SOURCE=$srcdir/hyprshelld-source/src/lock_login/native" \
     -DHSD_CONTROL_HELPER=/usr/lib/hyprshelld/hyprshelld-lock-control
   cmake --build "$srcdir/native-lock-build"
-  cmake -S "$srcdir/hyprlogin-13d62762dc3be409e935fcb038ba9135b4a2daba" -B "$srcdir/native-login-build" -G Ninja \
+  cmake -S "$srcdir/hyprlogin-13d62762dc3be409e935fcb038ba9135b4a2daba" -B "$srcdir/native-login-build" -G Ninja "${linker[@]}" \
     -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_TESTING=ON \
     -DHYPRLOGIN_COMMIT=13d62762dc3be409e935fcb038ba9135b4a2daba \
     -DHYPRLOGIN_VERSION_COMMIT=13d62762dc3be409e935fcb038ba9135b4a2daba \
@@ -97,7 +115,7 @@ build() {
     "-DHSD_STARTUP_STATUS_SOURCE_DIR=$srcdir/hyprshelld-source/src/login" \
     -DHSD_CONTROL_HELPER=/usr/lib/hyprshelld/hyprshelld-lock-control
   cmake --build "$srcdir/native-login-build"
-  cmake -S "$srcdir/hyprshelld-source" -B "$srcdir/build" -G Ninja \
+  cmake -S "$srcdir/hyprshelld-source" -B "$srcdir/build" -G Ninja "${linker[@]}" \
     -DCMAKE_BUILD_TYPE=None \
     -DCMAKE_INSTALL_PREFIX=/usr \
     -DCMAKE_INSTALL_LIBDIR=lib \
@@ -123,6 +141,7 @@ check() {
 
 package_hyprshelld() {
   DESTDIR="$pkgdir" cmake --install "$srcdir/build"
+  python3 "$srcdir/hyprshelld-source/tests/package_abi.py" "$pkgdir" "${depends[@]}"
 }
 
 package_hyprshelld-login() {
@@ -130,9 +149,14 @@ package_hyprshelld-login() {
   depends=("hyprshelld=$pkgver-$pkgrel" 'greetd=0.10.3' 'pam' 'pango' 'cairo'
     'libdrm' 'mesa' 'hyprlang>=0.6.0' 'hyprutils>=0.11.0' 'hyprgraphics>=0.1.6'
     'sdbus-cpp>=2.0.0' 'polkit' 'util-linux' 'coreutils'
-    'libhyprgraphics.so' 'libhyprlang.so' 'libhyprutils.so' 'libsdbus-c++.so')
+    'glibc' 'qt6-base>=6.8'
+    'libEGL.so' 'libGLESv2.so' 'libcairo.so' 'libgcc_s.so'
+    'libhyprgraphics.so' 'libhyprlang.so' 'libhyprutils.so' 'libpam.so'
+    'libre2.so' 'libsdbus-c++.so' 'libstdc++.so' 'libwayland-client.so'
+    'libwayland-egl.so' 'libxkbcommon.so')
   optdepends=()
   # Component installation is inert. Enable/restore are separately authorized;
   # the pre-transaction removal hook restores only an unchanged owned alias.
   DESTDIR="$pkgdir" cmake --install "$srcdir/build" --component Login
+  python3 "$srcdir/hyprshelld-source/tests/package_abi.py" "$pkgdir" "${depends[@]}"
 }

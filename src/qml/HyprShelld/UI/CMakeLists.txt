@@ -236,6 +236,12 @@ target_link_libraries(
 )
 target_include_directories(hyprshelld-ui PRIVATE "${PROJECT_SOURCE_DIR}/src")
 
+# The applications import this module from QML, not through C++ calls.
+# Retain its registration even with --as-needed and link-time optimization.
+target_sources(hyprshelld-ui INTERFACE
+    "$<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,EXECUTABLE>:${CMAKE_CURRENT_SOURCE_DIR}/ui_registration.cpp>"
+)
+
 qt_query_qml_module(
     hyprshelld-ui
     PLUGIN_TARGET module_plugin

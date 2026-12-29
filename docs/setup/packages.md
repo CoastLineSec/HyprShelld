@@ -19,8 +19,10 @@ original manifest and backups. Never remove an entire installation prefix.
    If the Files timer was active, resume it with
    `systemctl --user start hyprshelld-filesd.timer`.
 
-Both packages record the shared library versions they link against. If pacman
-reports that a Hyprland library update would break a dependency, rebuild
+Both packages check every directly linked shared library. Where Arch exposes a
+versioned library dependency, the package records that ABI. Other libraries,
+including Qt, depend on their provider packages and may still require a
+rebuild after an update. If pacman reports a library dependency conflict, rebuild
 against the target versions in a matching Arch build environment and include
 the matching packages in the upgrade. Keep dependency checks enabled.
 

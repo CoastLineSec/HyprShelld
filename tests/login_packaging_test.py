@@ -11,7 +11,10 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
+import tarfile
 import tempfile
+
+import package_abi
 
 
 def check(condition, detail):
@@ -42,22 +45,20 @@ def inspect_archive(archive, stage):
         check(row[0] in "-dl", f"unexpected special archive member: {row}")
     metadata = subprocess.check_output(["bsdtar", "-xOf", str(archive), ".PKGINFO"], text=True)
     depends = {line.removeprefix("depend = ") for line in metadata.splitlines() if line.startswith("depend = ")}
-    # Verify makepkg actually expanded each declaration for the corresponding
-    # split package. No packaged binary is executed during inspection.
+    # Read the actual archive, including plugins and non-executable libraries.
     required = set()
-    for path in stage.values():
-        if path.is_symlink() or not os.access(path, os.X_OK):
-            continue
-        with path.open("rb") as binary:
-            header = binary.read(5)
-        if header[:4] != b"\x7fELF":
-            continue
-        bits = {1: 32, 2: 64}[header[4]]
-        dynamic = subprocess.check_output(["readelf", "-d", str(path)], text=True, env={"PATH": "/usr/bin", "LC_ALL": "C"})
-        for name, version in re.findall(r"\(NEEDED\).*?\[(lib(?:hypr[a-z]+|sdbus-c\+\+)\.so)\.([0-9.]+)\]", dynamic):
-            required.add(f"{name}={version}-{bits}")
-    check(required and required <= depends, f"{archive.name} missing ABI dependencies: {sorted(required - depends)}")
-    print(f"PASS archive manifest/ownership: {archive.name} ({len(files)} files, {len(required)} ABI dependencies)")
+    with tempfile.TemporaryDirectory() as directory, tarfile.open(archive, "r|*") as package:
+        binary = Path(directory) / "payload"
+        for entry in package:
+            if not entry.isfile():
+                continue
+            with package.extractfile(entry) as stream:
+                magic = stream.read(4)
+                if magic == b"\x7fELF":
+                    binary.write_bytes(magic + stream.read())
+                    required.update(package_abi.needed(binary, entry.name))
+    package_abi.verify(required, depends, files, expanded=True)
+    print(f"PASS archive manifest/ownership: {archive.name} ({len(files)} files, {len(required)} direct libraries)")
 
 
 def main():
