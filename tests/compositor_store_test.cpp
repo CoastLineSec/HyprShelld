@@ -678,6 +678,14 @@ private slots:
         }
     }
 
+    void startupCleanupRemovesOnlyValidPendingNonceTrees_data()
+    {
+        QTest::addColumn<unsigned>("mode");
+        QTest::newRow("partial") << 0700u;
+        QTest::newRow("sealed-before-rename") << 0500u;
+        QTest::newRow("not-private") << 0750u;
+    }
+
     void startupCleanupRemovesOnlyValidPendingNonceTrees()
     {
         StoreFixture fixture;
@@ -704,8 +712,22 @@ private slots:
         QVERIFY(writeFile(QDir(uppercase).filePath(QStringLiteral("keep")),
                           QByteArrayLiteral("keep")));
 
+        QFETCH(unsigned, mode);
+        const auto modules = QDir(valid).filePath(QStringLiteral("modules"));
+        QVERIFY(makeDirectory(modules));
+        QVERIFY(writeFile(QDir(modules).filePath(QStringLiteral("70-keybinds.lua")),
+                          QByteArrayLiteral("partial")));
+        QVERIFY(::chmod(QFile::encodeName(modules).constData(), 0500) == 0);
+        QVERIFY(::chmod(QFile::encodeName(valid).constData(), mode) == 0);
+
         GenerationStore generations(store);
         const auto initialized = generations.initialize();
+        if (mode == 0750) {
+            QVERIFY(!initialized.success);
+            QCOMPARE(permissions(valid), mode_t(0750));
+            QVERIFY(QFileInfo(modules).isDir());
+            return;
+        }
         QVERIFY2(initialized.success, qPrintable(initialized.errorMessage));
         QVERIFY(!QFileInfo::exists(valid));
         QVERIFY(QFileInfo(arbitrary).isDir());

@@ -198,45 +198,6 @@ GenerationResult failure(QString code, QString message)
     return success;
 }
 
-[[nodiscard]] bool cleanupStagingDirectories(const int generations)
-{
-    const auto duplicate = ::dup(generations);
-    if (duplicate < 0) return false;
-    auto *stream = ::fdopendir(duplicate);
-    if (!stream) {
-        ::close(duplicate);
-        return false;
-    }
-    bool success = true;
-    while (const auto *entry = ::readdir(stream)) {
-        const QByteArray name(entry->d_name);
-        if (!name.startsWith(".pending-")) continue;
-        const auto suffix = QString::fromLatin1(name.sliced(
-            static_cast<qsizetype>(sizeof(".pending-") - 1)
-        ));
-        if (!validNonce(suffix)) continue;
-        const auto child = ::openat(
-            generations, name.constData(),
-            O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
-        );
-        if (child < 0 || !privateDirectory(child, mutableDirectoryMode)
-            || !descriptorStillNamed(generations, name, child)
-            || !removeTreeContents(child)
-            || !descriptorStillNamed(generations, name, child)) {
-            if (child >= 0) ::close(child);
-            success = false;
-            break;
-        }
-        ::close(child);
-        if (::unlinkat(generations, name.constData(), AT_REMOVEDIR) != 0) {
-            success = false;
-            break;
-        }
-    }
-    ::closedir(stream);
-    return success && retryFsync(generations);
-}
-
 [[nodiscard]] bool cleanupStaging(
     const int generations,
     const QByteArray &name
@@ -259,6 +220,34 @@ GenerationResult failure(QString code, QString message)
     if (!removed) return false;
     return ::unlinkat(generations, name.constData(), AT_REMOVEDIR) == 0
         && retryFsync(generations);
+}
+
+[[nodiscard]] bool cleanupStagingDirectories(const int generations)
+{
+    const auto duplicate = ::dup(generations);
+    if (duplicate < 0) return false;
+    auto *stream = ::fdopendir(duplicate);
+    if (!stream) {
+        ::close(duplicate);
+        return false;
+    }
+    bool success = true;
+    while (const auto *entry = ::readdir(stream)) {
+        const QByteArray name(entry->d_name);
+        if (!name.startsWith(".pending-")) continue;
+        const auto suffix = QString::fromLatin1(name.sliced(
+            static_cast<qsizetype>(sizeof(".pending-") - 1)
+        ));
+        if (!validNonce(suffix)) continue;
+        // A crash can leave either the writable tree or the sealed tree
+        // between its final fsync and the atomic publication rename.
+        if (!cleanupStaging(generations, name)) {
+            success = false;
+            break;
+        }
+    }
+    ::closedir(stream);
+    return success && retryFsync(generations);
 }
 
 struct ReadFileResult final {
