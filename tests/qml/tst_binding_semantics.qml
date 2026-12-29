@@ -79,6 +79,8 @@ TestCase {
         const status = findChild(page, "bindingsStatusMessage");
         verify(status.visible && status.text.includes("Super+Q"));
         verify(status.text.includes("force quit"));
+        verify(status.text.includes("retry at sign-in"));
+        verify(status.text.includes("failed reload"));
         verify(findChild(page, "addBindingButton").enabled);
         page.sessionConfigurationState = "observed-at-startup";
         verify(status.text.includes("Super+Q"));

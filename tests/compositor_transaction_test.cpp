@@ -718,6 +718,104 @@ private slots:
         }
     }
 
+    void explicitCloseOverrideSurvivesRestart_data()
+    {
+        QTest::addColumn<bool>("legacy");
+        QTest::addColumn<bool>("stage");
+        QTest::newRow("new-profile") << false << false;
+        QTest::newRow("new-profile-staged") << false << true;
+        QTest::newRow("after-migration") << true << false;
+        QTest::newRow("after-migration-staged") << true << true;
+    }
+
+    void explicitCloseOverrideSurvivesRestart()
+    {
+        QFETCH(bool, legacy);
+        QFETCH(bool, stage);
+        StoreFixture fixture;
+        auto chosen = defaults;
+        const auto *shipped = shippedDefaultKeybindingById(u"hyprshelld.default.window.close");
+        QVERIFY(shipped);
+        auto close = *shipped;
+        close.action = QStringLiteral("window.kill");
+        chosen.bindings = {close};
+        auto authority = transaction(fixture.paths);
+        if (legacy) {
+            QVERIFY(installAppliedState(fixture, chosen, QString::fromLatin1(nonceA)));
+            const auto opened = authority->initialize();
+            QVERIFY(opened.success);
+            QVERIFY(opened.snapshot.storedLegacyCloseDefault);
+            const auto migrated = authority->prepareApply(0, QString::fromLatin1(nonceB), fixedTime());
+            QVERIFY(migrated.success);
+            QVERIFY(authority->commitApply(migrated.prepared->id).success);
+        } else {
+            QVERIFY(initializeAppliedDefault(*authority));
+        }
+        const auto saved = authority->replaceSnapshot(0, serializeDesiredState(chosen));
+        QVERIFY(saved.success);
+        QCOMPARE(saved.snapshot.revision, quint64{1});
+        const auto prepared = stage
+            ? authority->prepareAvailableApply(1, QString::fromLatin1(nonceC), fixedTime(1), "before")
+            : authority->prepareApply(1, QString::fromLatin1(nonceC), fixedTime(1));
+        QVERIFY2(prepared.success, qPrintable(prepared.errorMessage));
+        const auto applied = authority->commitApply(prepared.prepared->id);
+        QVERIFY(applied.success);
+        QString startupNonce;
+        if (stage) {
+            const auto staged = objectFromBytes(readBytes(fixture.paths.stateRoot + "/next-login.json"));
+            startupNonce = staged.value("generation").toObject().value("activationNonce").toString();
+            QVERIFY(!startupNonce.isEmpty());
+        }
+        for (int restart = 0; restart < 2; ++restart) {
+            authority.reset();
+            authority = transaction(fixture.paths);
+            const auto reopened = authority->initialize();
+            QVERIFY2(reopened.success, qPrintable(reopened.errorMessage));
+            if (stage)
+                authority->observeSessionConfiguration({.success = true,
+                    .instanceSignature = "after", .selectedNonce = startupNonce, .loadedAtStartup = true});
+            const auto current = authority->snapshot();
+            QCOMPARE(current.desiredState, saved.snapshot.desiredState);
+            QCOMPARE(current.appliedDesiredState, saved.snapshot.desiredState);
+            QCOMPARE(current.applyState, QStringLiteral("current"));
+            QVERIFY(!current.storedLegacyCloseDefault);
+        }
+    }
+
+    void interruptedClosePreflightDoesNotConsumeReloadAttempt()
+    {
+        StoreFixture fixture;
+        auto authority = transaction(fixture.paths);
+        QVERIFY(initializeAppliedDefault(*authority));
+        const auto generation = authority->snapshot().generationDigest;
+        QVERIFY(authority->beginCloseShortcutUpdate(generation, QString::fromLatin1(nonceB)));
+        authority.reset();
+        authority = transaction(fixture.paths);
+        QVERIFY(authority->initialize().success);
+        QVERIFY(authority->beginCloseShortcutUpdate(generation, QString::fromLatin1(nonceC)));
+        QVERIFY(!authority->prepareApply(1, QString::fromLatin1(nonceC), fixedTime()).success);
+        authority.reset();
+
+        // A failed directory sync can leave a visible marker even though the
+        // backend was never called. It must not disable the next attempt.
+        fixture.paths.faultHook = [](StoreFaultPoint point, StoreFile file) {
+            return file == StoreFile::CloseShortcutAttempt
+                && point == StoreFaultPoint::AfterPublishRenameBeforeDirectorySync;
+        };
+        authority = transaction(fixture.paths);
+        QVERIFY(authority->initialize().success);
+        QVERIFY(authority->beginCloseShortcutUpdate(generation, QString::fromLatin1(nonceD)));
+        const auto prepared = authority->prepareApply(0, QString::fromLatin1(nonceD), fixedTime());
+        QVERIFY(prepared.success);
+        QVERIFY(!authority->recordCloseShortcutAttempt(generation));
+        QVERIFY(authority->abortApply(prepared.prepared->id).success);
+        authority.reset();
+        fixture.paths.faultHook = {};
+        authority = transaction(fixture.paths);
+        QVERIFY(authority->initialize().success);
+        QVERIFY(authority->beginCloseShortcutUpdate(generation, QString::fromLatin1(nonceB)));
+    }
+
     void abortedCloseUpdateIsNotRepeatedAndDiscardsOnlyItsOwnGeneration()
     {
         StoreFixture fixture;
@@ -727,9 +825,13 @@ private slots:
         QVERIFY(!QFileInfo::exists(marker));
         const auto current = authority->snapshot().generationDigest;
         QVERIFY(authority->beginCloseShortcutUpdate(current, QString::fromLatin1(nonceB)));
-        QCOMPARE(readBytes(marker), current.toLatin1());
+        QVERIFY(!QFileInfo::exists(marker));
         const auto prepared = authority->prepareApply(0, QString::fromLatin1(nonceB), fixedTime());
         QVERIFY(prepared.success);
+        QVERIFY(!QFileInfo::exists(marker));
+        QVERIFY(!authority->recordCloseShortcutAttempt(prepared.prepared->id));
+        QVERIFY(authority->recordCloseShortcutAttempt(current));
+        QCOMPARE(readBytes(marker), current.toLatin1());
         const auto directory = prepared.prepared->directory;
         QVERIFY(QFileInfo::exists(directory));
         QVERIFY(authority->abortApply(prepared.prepared->id).success);

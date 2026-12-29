@@ -247,7 +247,8 @@ private:
         AuthorityResult prepared,
         bool adoption,
         const QString &expectedEntrypointDigest = {},
-        std::optional<ActivationRequirement> expectedRequirement = std::nullopt
+        std::optional<ActivationRequirement> expectedRequirement = std::nullopt,
+        const QString &closeShortcutGeneration = {}
     );
     [[nodiscard]] bool hasDisplayConfirmation() const;
     [[nodiscard]] QString callerIdentity() const;

@@ -60,6 +60,7 @@ public:
     [[nodiscard]] bool beginCloseShortcutUpdate(
         const QString &generation, const QString &nonce
     ) override;
+    [[nodiscard]] bool recordCloseShortcutAttempt(const QString &generation) override;
     void observeSessionConfiguration(
         const SessionConfigurationObservation &observation
     ) override;

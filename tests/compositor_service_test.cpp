@@ -449,6 +449,14 @@ public:
     {
         return std::exchange(allowCloseUpdate, false);
     }
+
+    int closeReloadAttempts = 0;
+    bool recordAllowed = true;
+    bool recordCloseShortcutAttempt(const QString &) override
+    {
+        ++closeReloadAttempts;
+        return recordAllowed;
+    }
     int prepareAvailableCalls = 0;
     QString availableInstance;
     int prepareRecoveryCalls = 0;
@@ -1001,7 +1009,7 @@ private slots:
         constexpr auto legacy = "hl.bind(\"SUPER + q\", hl.dsp.window.kill(), "
                                 "{description = \"Close the focused window\"})\n";
         for (const auto &scenario : {"shipped", "override", "stored", "staged", "observed",
-                                     "fixed", "invalid", "failed", "previous-failure"}) {
+                                     "fixed", "invalid", "failed", "previous-failure", "marker-failed"}) {
             QTemporaryDir directory;
             QVERIFY(directory.isValid());
             const QString previousNonce(32, QLatin1Char('e'));
@@ -1030,6 +1038,8 @@ private slots:
             }
             ServiceHarness harness(initial, management);
             harness.authority->allowCloseUpdate = name != "previous-failure";
+            const bool markerFailed = name == "marker-failed";
+            harness.authority->recordAllowed = !markerFailed;
             if (name != "invalid")
                 harness.backend->sessionResult = {.success = true, .instanceSignature = "current-instance",
                                                   .selectedNonce = selectedNonce, .loadedAtStartup = true};
@@ -1053,7 +1063,7 @@ private slots:
                 .receipt = {QByteArrayLiteral("shortcut-rollback")},
                 .status = management,
             };
-            if (name == "failed") {
+            if (name == "failed" || markerFailed) {
                 harness.backend->activationResult = {.success = false, .status = management};
                 harness.authority->abortResult = {.success = true, .snapshot = initial};
             }
@@ -1062,14 +1072,18 @@ private slots:
             QTRY_COMPARE(harness.service->sharedSpacingSyncState(), QStringLiteral("override"));
             setSharedBorderOverride(harness, 2);
             QCoreApplication::processEvents();
-            if (name == "invalid" || name == "failed" || name == "previous-failure")
+            if (name == "invalid" || name == "failed" || name == "previous-failure" || markerFailed)
                 QCOMPARE(harness.service->loadState(), QStringLiteral("shortcut-update-failed"));
+            if (name == "invalid")
+                QVERIFY(harness.authority->allowCloseUpdate);
             const auto expected = name == "shipped" || name == "stored" || observed ? 1 : 0;
             QCOMPARE(harness.authority->replaceCalls, 0);
             QCOMPARE(harness.authority->prepareAvailableCalls, observed ? 1 : 0);
             QCOMPARE(harness.authority->prepareApplyCalls,
-                     observed ? 0 : expected + (name == "failed"));
+                     observed ? 0 : expected + (name == "failed") + markerFailed);
             QCOMPARE(harness.backend->activateCalls, expected + (name == "failed"));
+            QCOMPARE(harness.authority->closeReloadAttempts, harness.backend->activateCalls + markerFailed);
+            QCOMPARE(harness.authority->abortCalls, (name == "failed" || markerFailed) ? 1 : 0);
             QCOMPARE(harness.authority->commitCalls, expected);
             QCOMPARE(harness.service->revision(), initial.revision);
         }

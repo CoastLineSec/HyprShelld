@@ -275,10 +275,11 @@ bool removeStoredCloseDefault(DesiredState &state) {
 [[nodiscard]] std::optional<DesiredState> currentAuthorityState(
     const CompatibleDesiredState &stored,
     const Hyprland::Catalog &catalog,
-    const Hyprland::ActionCatalog &actions
+    const Hyprland::ActionCatalog &actions,
+    const bool checkLegacyClose
 ) {
   auto current = stored.state;
-  if (!removeStoredCloseDefault(current)
+  if (!(checkLegacyClose && removeStoredCloseDefault(current))
       && !stored.previousRelease && !stored.preSharedSpacingAuthority
       && !stored.preDeviceQuarantineAuthority
       && !stored.preBindingsQuarantineAuthority) {
@@ -676,6 +677,10 @@ struct ConfigurationTransaction::Impl final {
   };
   std::optional<MissingConfiguration> missing;
   bool desiredSemanticallyMatchesApplied = false;
+  // Before the first check the old editor's materialized defaults and an
+  // intentional Window Kill override are indistinguishable. Afterwards only
+  // the original immutable generations may retain old default provenance.
+  QByteArray closeProfile;
   bool appliedStoredCloseDefault = false;
   QString closeUpdateNonce;
 
@@ -1085,6 +1090,38 @@ struct ConfigurationTransaction::Impl final {
     return state;
   }
 
+  void loadCloseProfile() {
+    const auto saved = store.read(StoreFile::CloseShortcutProfile);
+    if (saved.status == StoreReadStatus::Missing) return;
+    // A damaged checkpoint is not proof that a saved choice is an old default.
+    if (!saved.present() || !saved.bytes.startsWith("v1\n")) {
+      qWarning() << "Cannot verify the close shortcut checkpoint. Keeping saved overrides.";
+      closeProfile = QByteArrayLiteral("v1\n");
+      return;
+    }
+    closeProfile = saved.bytes;
+  }
+
+  bool legacyCloseGeneration(const AppliedRecord &record) const {
+    return closeProfile.isEmpty() || closeProfile.split('\n').contains(record.generation.toLatin1());
+  }
+
+  [[nodiscard]] bool checkpointCloseProfile(QString &error) {
+    if (!closeProfile.isEmpty() || missing || desired.readOnly) return true;
+    // A failed or interrupted refresh can leave an old applied or staged
+    // snapshot in place. Pin those proofs without rewriting last-good.
+    QByteArray checkpoint("v1\n");
+    if (applied) checkpoint += applied->generation.toLatin1() + '\n';
+    if (nextLogin) checkpoint += nextLogin->generation.generation.toLatin1() + '\n';
+    const auto saved = store.write(StoreFile::CloseShortcutProfile, checkpoint);
+    if (!saved.success) {
+      error = saved.errorMessage;
+      return false;
+    }
+    closeProfile = checkpoint;
+    return true;
+  }
+
   [[nodiscard]] bool canResolve(const AppliedRecord &record) const {
     return validSha256(record.generation) && validSha256(record.snapshotDigest)
         && record.entrypoint == generations.directoryForNonce(record.nonce)
@@ -1107,7 +1144,7 @@ struct ConfigurationTransaction::Impl final {
         || previous->state.revision == std::numeric_limits<quint64>::max())
       return std::nullopt;
 
-    auto chosen = restore ? currentAuthorityState(*last, catalog, actions)
+    auto chosen = restore ? currentAuthorityState(*last, catalog, actions, legacyCloseGeneration(*record))
                           : std::optional<DesiredState>(initialState());
     if (!chosen) return std::nullopt;
     chosen->revision = previous->state.revision + 1;
@@ -1217,7 +1254,7 @@ struct ConfigurationTransaction::Impl final {
       return false;
     }
     const auto currentDesired = currentAuthorityState(
-        *parsedDesired, catalog, actions
+        *parsedDesired, catalog, actions, closeProfile.isEmpty()
     );
     if (!currentDesired) {
       error = QStringLiteral(
@@ -1291,7 +1328,7 @@ struct ConfigurationTransaction::Impl final {
     if (!crossCheckGeneration(proof, error))
       return false;
     const auto currentApplied = currentAuthorityState(
-        *parsedLast, catalog, actions
+        *parsedLast, catalog, actions, legacyCloseGeneration(*parsedActivation)
     );
     if (!currentApplied) {
       error = QStringLiteral(
@@ -1609,9 +1646,11 @@ AuthorityResult ConfigurationTransaction::initialize() {
   impl_->initialized = true;
   impl_->loadState = QStringLiteral("normal");
   QString error;
+  impl_->loadCloseProfile();
   if (!impl_->finishResolution(error) || !impl_->reconcilePending(error)
       || !impl_->loadSnapshots(error)
-      || !impl_->loadNextLogin(error)) {
+      || !impl_->loadNextLogin(error)
+      || !impl_->checkpointCloseProfile(error)) {
     impl_->failed = true;
     impl_->loadState = QStringLiteral("unavailable");
     impl_->generations.shutdown();
@@ -1667,7 +1706,8 @@ AuthorityResult ConfigurationTransaction::resolveMissingConfiguration(
       || !save(StoreFile::PreviousActivation, saved.activation)
       || !save(StoreFile::Resolution, saved.decision(restoreLastGood)))
     return impl_->fail(QStringLiteral("PersistenceFailed"), error);
-  if (!impl_->finishResolution(error) || !impl_->loadSnapshots(error)) {
+  if (!impl_->finishResolution(error) || !impl_->loadSnapshots(error)
+      || !impl_->checkpointCloseProfile(error)) {
     impl_->failed = true;
     return impl_->fail(QStringLiteral("RecoveryFailed"), error);
   }
@@ -1848,10 +1888,22 @@ bool ConfigurationTransaction::beginCloseShortcutUpdate(
   if (previous.status != StoreReadStatus::Missing
       && (!previous.present() || previous.bytes == generation.toLatin1()))
     return false;
-  if (!impl_->store.write(StoreFile::CloseShortcutAttempt, generation.toLatin1()).success)
-    return false;
   impl_->closeUpdateNonce = nonce;
   return true;
+}
+
+bool ConfigurationTransaction::recordCloseShortcutAttempt(const QString &generation) {
+  if (!impl_->pending || impl_->failed || impl_->closeUpdateNonce.isEmpty()
+      || impl_->pending->after.nonce != impl_->closeUpdateNonce)
+    return false;
+  const auto current = impl_->snapshot();
+  const auto &selected = impl_->observedState ? current.stagedGenerationDigest
+                                              : current.generationDigest;
+  if (generation.isEmpty() || generation != selected) return false;
+  const auto saved = impl_->store.write(StoreFile::CloseShortcutAttempt, generation.toLatin1());
+  if (saved.committedButNotDurable && !impl_->store.remove(StoreFile::CloseShortcutAttempt).success)
+    qWarning() << "Could not clear the unconfirmed shortcut update marker";
+  return saved.success;
 }
 
 void ConfigurationTransaction::observeSessionConfiguration(
@@ -1866,7 +1918,8 @@ void ConfigurationTransaction::observeSessionConfiguration(
   QString error;
   if (!impl_->crossCheckNextLogin(*impl_->nextLogin, error)) return;
   impl_->observedState = impl_->nextLogin->state;
-  removeStoredCloseDefault(*impl_->observedState);
+  if (impl_->legacyCloseGeneration(impl_->nextLogin->generation))
+    removeStoredCloseDefault(*impl_->observedState);
   impl_->observedInstance = observation.instanceSignature;
 }
 

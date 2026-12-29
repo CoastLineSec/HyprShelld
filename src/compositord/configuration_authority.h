@@ -205,9 +205,12 @@ public:
       Q_UNUSED(instanceSignature)
       return prepareApply(expectedRevision, activationNonce, createdAtUtc);
   }
-  // Persist the one automatic attempt before invoking the activation backend.
+  // Preflight and candidate preparation may safely be retried. Record the
+  // one automatic reload only when the backend is about to be invoked.
   [[nodiscard]] virtual bool beginCloseShortcutUpdate(
       const QString &, const QString &) { return false; }
+  [[nodiscard]] virtual bool recordCloseShortcutAttempt(
+      const QString &) { return false; }
   virtual void observeSessionConfiguration(
       const SessionConfigurationObservation &observation)
   {

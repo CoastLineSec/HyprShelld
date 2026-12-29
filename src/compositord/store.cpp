@@ -530,6 +530,7 @@ const char *PersistentStore::fileName(const StoreFile file) const
     case StoreFile::Resolution: return "resolution.pending";
     case StoreFile::NextLogin: return "next-login.json";
     case StoreFile::CloseShortcutAttempt: return "close-shortcut.pending";
+    case StoreFile::CloseShortcutProfile: return "close-shortcut.checked";
     }
     return "";
 }

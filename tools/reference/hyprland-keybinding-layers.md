@@ -27,12 +27,17 @@ Bard’s shared MPRIS selection. Both sets use ordinary non-repeating
 shortcuts on the unlocked desktop. Existing profiles keep their user choices.
 
 Some earlier Shortcuts editors copied the whole baseline into saved overrides.
-A stored Super+Q record identical in every field to the old default now inherits
-the graceful close action. Any changed field keeps the override, including a
-changed ID, label, chord or enabled flag. For a verified current generation with
-the old default, the service attempts one checked reload. If it fails, Settings
-warns that Super+Q may still force quit applications. Resolve any configuration
-errors and explicitly apply a shortcut change before relying on Super+Q.
+On the first profile check only, a stored Super+Q record identical in every
+field to the old default inherits the graceful close action. Any changed field
+keeps the override, including a changed ID, label, chord or enabled flag.
+Later saves always take precedence, even if you explicitly choose Window Kill
+with exactly the old defaults.
+
+If the compositor cannot confirm a healthy session, the service checks again
+at the next sign-in. Each legacy generation gets one automatic reload attempt.
+After a failed reload, Settings warns that Super+Q may still force quit
+applications. Resolve any configuration errors and explicitly apply a shortcut
+change before relying on Super+Q.
 
 First adoption accepts both the original brightness-only set and the current
 seven records for reload. Changes to a saved shortcut set still require a

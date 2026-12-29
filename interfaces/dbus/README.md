@@ -1302,8 +1302,10 @@ re-enter either retry path.
 `unavailable`. The current Compositor1 runtime also reports `missing-generation`
 when it needs a recovery choice. A `shortcut-update-failed` warning means the
 inherited Super+Q shortcut could not be refreshed automatically. The installed
-binding may still force quit applications. The warning leaves editing available
-and clears after a successful apply of the corrected generation.
+binding may still force quit applications. A failed preflight is retried at
+the next sign-in. A failed reload requires an explicit apply. The warning
+leaves editing available and clears after a successful apply of the corrected
+generation.
 `ApplyState` is one of `unavailable`, `inactive`, `current`,
 `retained`, or `failed`; in-progress staging is never published. An
 `AppliedRevision` of zero is interpreted only with `ApplyState` and

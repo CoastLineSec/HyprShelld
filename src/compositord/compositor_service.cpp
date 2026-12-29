@@ -373,20 +373,20 @@ void CompositorService::upgradeDefaultCloseShortcut() {
     publishProperties({{QStringLiteral("LoadState"), loadState()}});
     qWarning() << "Could not refresh the default close shortcut:" << code;
   };
-  const auto nonce = activationNonce();
-  if (!authority_->beginCloseShortcutUpdate(generation, nonce))
-    return failed(QStringLiteral("UpdateAlreadyAttemptedOrUnavailable"));
-  // Check configuration errors before publishing any files or reloading.
-  // The startup path already performed the same authenticated check above.
+  // This read-only check may time out at sign-in. A failed preflight must
+  // not consume the one reload attempt. Startup sessions were checked above.
   if (!observed) {
     session = activationBackend_->sessionConfiguration();
     if (!session.success) return failed(session.errorCode);
   }
+  const auto nonce = activationNonce();
+  if (!authority_->beginCloseShortcutUpdate(generation, nonce))
+    return failed(QStringLiteral("UpdateAlreadyAttemptedOrUnavailable"));
   const auto now = QDateTime::currentDateTimeUtc();
   const auto completion = completePrepared(
       observed ? authority_->prepareAvailableApply(snapshot_.revision, nonce, now, session.instanceSignature)
                : authority_->prepareApply(snapshot_.revision, nonce, now),
-      false, {}, ActivationRequirement::Reload);
+      false, {}, ActivationRequirement::Reload, generation);
   if (completion.snapshot.available || completion.snapshot.applyState == QStringLiteral("failed"))
     acceptState(completion.snapshot, completion.management);
   if (!completion.success)
@@ -2655,7 +2655,8 @@ AuthorityResult CompositorService::prepareSessionApply(const quint64 expectedRev
 CompositorService::Completion CompositorService::completePrepared(
     AuthorityResult prepared, const bool adoption,
     const QString &expectedEntrypointDigest,
-    const std::optional<ActivationRequirement> expectedRequirement) {
+    const std::optional<ActivationRequirement> expectedRequirement,
+    const QString &closeShortcutGeneration) {
   auto completion = Completion{
       .success = false,
       .snapshot = prepared.snapshot,
@@ -2769,6 +2770,13 @@ CompositorService::Completion CompositorService::completePrepared(
     return completion;
   }
 
+  if (!closeShortcutGeneration.isEmpty()
+      && !authority_->recordCloseShortcutAttempt(closeShortcutGeneration)) {
+    const auto aborted = abortPrepared();
+    completion.errorCode = aborted ? QStringLiteral("PersistenceFailed") : QStringLiteral("ApplyFailed");
+    completion.errorMessage = QStringLiteral("Could not record the automatic shortcut update");
+    return completion;
+  }
   auto activated =
       adoption ? activationBackend_->adopt(generation, expectedEntrypointDigest)
                : activationBackend_->activate(generation);

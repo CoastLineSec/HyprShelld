@@ -19,6 +19,7 @@ enum class StoreFile {
     Resolution,
     NextLogin,
     CloseShortcutAttempt,
+    CloseShortcutProfile,
 };
 
 enum class StoreFaultPoint {
