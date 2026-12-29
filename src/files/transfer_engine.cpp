@@ -25,6 +25,7 @@
 #include <sys/vfs.h>
 #include <sys/xattr.h>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 namespace HyprShelld::Transfers {
@@ -617,10 +618,102 @@ QVariantMap conflict(const QString &path, const Stat &existing, bool replace)
             {"conflictIdentity", identity(existing)}, {"existing", description(path, existing)}};
 }
 
+// The checkpoint records this sibling before any publication. A same-drive
+// move needs it only if atomic exchange is unavailable. Never recursively
+// remove this directory: it may hold the user's displaced document.
+struct Stage : Descriptor {
+    Stage(int parent, QByteArray name) : Descriptor(-1), parent(parent), name(std::move(name)) {}
+    int parent;
+    QByteArray name;
+    Stat created{};
+
+    bool current() const
+    {
+        Stat info{};
+        return fd >= 0 && !::fstatat(parent, name.constData(), &info, AT_SYMLINK_NOFOLLOW)
+            && same(info, created);
+    }
+
+    int ensure()
+    {
+        if (fd < 0) {
+            if (::mkdirat(parent, name.constData(), 0700))
+                return errno;
+            fd = openFolder(parent, name);
+            if (fd < 0 || ::fstat(fd, &created))
+                return errno;
+        }
+        return current() ? 0 : ESTALE;
+    }
+
+    ~Stage()
+    {
+        if (current())
+            ::unlinkat(parent, name.constData(), AT_REMOVEDIR);
+    }
+};
+
+constexpr int recoveryRequired = -2;
+
+int moveExclusive(int from, const QByteArray &name, const Stat &expected, int to, const QByteArray &target)
+{
+    if (!matches(from, name, expected))
+        return ESTALE;
+    return ::renameat2(from, name.constData(), to, target.constData(), RENAME_NOREPLACE) ? errno : 0;
+}
+
+int replaceViaStage(int from, const QByteArray &name, const Stat &incoming, int to,
+                    const QByteArray &target, const Stat &existing, Stage &stage)
+{
+    if (existing.st_dev != incoming.st_dev)
+        return EXDEV;
+    if (const int error = stage.ensure())
+        return error;
+    const QByteArray previous("previous");
+    if (const int error = moveExclusive(to, target, existing, stage.fd, previous))
+        return error;
+    Stat saved{};
+    if (::fstatat(stage.fd, previous.constData(), &saved, AT_SYMLINK_NOFOLLOW))
+        return recoveryRequired;
+
+    // If a third party has claimed the name, keep both files and direct
+    // the user to the recorded folder. Never replace that third party.
+    const auto restore = [&](int error) {
+        if (moveExclusive(stage.fd, previous, saved, to, target))
+            return recoveryRequired;
+        if (::fsync(to) || ::fsync(stage.fd))
+            return EIO;
+        return error;
+    };
+    if (!unchanged(existing, saved, true) || !stage.current())
+        return restore(ESTALE);
+    if (::fsync(stage.fd) || ::fsync(to))
+        return restore(errno);
+    if (!matches(stage.fd, previous, saved) || !stage.current())
+        return recoveryRequired;
+    if (const int error = moveExclusive(from, name, incoming, to, target))
+        return restore(error);
+
+    Stat installed{};
+    if (::fstatat(to, target.constData(), &installed, AT_SYMLINK_NOFOLLOW)
+        || !unchanged(incoming, installed, true))
+        return restore(ESTALE);
+    if (::fsync(to) || ::fsync(from)) {
+        const int error = errno;
+        if (moveExclusive(to, target, installed, from, name))
+            return recoveryRequired;
+        return restore(error);
+    }
+    if (!matches(to, target, installed) || !matches(stage.fd, previous, saved)
+        || ::unlinkat(stage.fd, previous.constData(), 0))
+        return recoveryRequired;
+    return 0;
+}
+
 // Preserve the displaced object until we know it is the exact file approved
 // for replacement. renameat2 changes ctime even when the data is unchanged.
 int publish(int from, const QByteArray &name, const Stat &incoming, int to,
-            const QByteArray &target, const Stat &existing, bool replace)
+            const QByteArray &target, const Stat &existing, bool replace, Stage &stage)
 {
     if (!matches(from, name, incoming))
         return ESTALE;
@@ -629,10 +722,14 @@ int publish(int from, const QByteArray &name, const Stat &incoming, int to,
     const auto exchange = [&] {
         return ::renameat2(from, name.constData(), to, target.constData(), RENAME_EXCHANGE);
     };
-    const int rc = replace ? exchange()
-        : ::renameat2(from, name.constData(), to, target.constData(), RENAME_NOREPLACE);
-    if (rc != 0)
+    if (!replace) {
+        if (const int error = moveExclusive(from, name, incoming, to, target))
+            return error;
+    } else if (exchange()) {
+        if (errno == ENOSYS || errno == EOPNOTSUPP || errno == EINVAL)
+            return replaceViaStage(from, name, incoming, to, target, existing, stage);
         return errno;
+    }
     if (replace && !matches(from, name, existing, true)) {
         if (matches(to, target, incoming, true) && exchange() == 0)
             return ESTALE;
@@ -762,8 +859,15 @@ QVariantMap perform(const QVariantMap &task, const Progress &progress, const Che
     };
     if (!stillHere())
         return failure(ESTALE);
+    Stage staging(to.fd, stage.toLatin1());
+    const auto recoveryError = [&] {
+        return QVariantMap{{"status", "error"},
+                           {"message", tr("Replacement interrupted. Check the destination and recovery folder %1.").arg(stagePath)}};
+    };
     if (moving) {
-        const int error = publish(from.fd, item.name, item.original, to.fd, target, existing, replace);
+        const int error = publish(from.fd, item.name, item.original, to.fd, target, existing, replace, staging);
+        if (error == recoveryRequired)
+            return recoveryError();
         if (error == 0) {
             if (::fsync(from.fd) != 0)
                 return done(output, tr("Moved. The source folder could not be synchronized."));
@@ -783,22 +887,14 @@ QVariantMap perform(const QVariantMap &task, const Progress &progress, const Che
     if (!stillHere())
         return failure(ESTALE);
 
-    const auto hidden = stage.toLatin1();
-    if (::mkdirat(to.fd, hidden.constData(), 0700) != 0)
-        return failure(errno);
-    const Descriptor staging(openFolder(to.fd, hidden));
-    Stat created{};
-    if (staging.fd < 0 || ::fstat(staging.fd, &created) != 0)
-        return failure(errno);
+    if (const int error = staging.ensure())
+        return failure(error);
     const QByteArray payload("item");
     bool published = false;
     QHash<ino_t, Stat> links;
     auto cleanup = qScopeGuard([&] {
         if (!published)
             removeTree(staging.fd, payload, item, true, links);
-        Stat check{};
-        if (::fstatat(to.fd, hidden.constData(), &check, AT_SYMLINK_NOFOLLOW) == 0 && same(created, check))
-            ::unlinkat(to.fd, hidden.constData(), AT_REMOVEDIR);
     });
 
     if (link) {
@@ -821,7 +917,9 @@ QVariantMap perform(const QVariantMap &task, const Progress &progress, const Che
         return failure(0);
     if (!stillHere())
         return failure(ESTALE);
-    const int error = publish(staging.fd, payload, item.staged, to.fd, target, existing, replace);
+    const int error = publish(staging.fd, payload, item.staged, to.fd, target, existing, replace, staging);
+    if (error == recoveryRequired)
+        return recoveryError();
     if (error > 0)
         return failure(error);
     published = true;

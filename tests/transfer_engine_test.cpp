@@ -9,6 +9,8 @@
 #include <QUuid>
 
 #include <csignal>
+#include <fcntl.h>
+#include <sys/wait.h>
 #include <linux/magic.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
@@ -33,6 +35,12 @@ struct Failures {
     int acl = 0;
     int link = 0;
     bool crossDevice = false;
+    int exchange = 0;
+    int backup = -1, parent = -1;
+    bool syncedBackup = false, syncedParent = false;
+    bool syncBackupError = false;
+    bool failedPublication = false, interloper = false, exitBeforePublish = false, restored = false;
+    void (*onExchange)(const char *, int) = nullptr;
 };
 thread_local Failures faults;
 
@@ -82,11 +90,48 @@ extern "C" int renameat2(int src, const char *from, int dst, const char *to, uns
         faults.crossDevice = false;
         return refused(EXDEV);
     }
+    if (flags == RENAME_EXCHANGE && faults.exchange) {
+        if (faults.onExchange)
+            faults.onExchange(to, dst);
+        return refused(faults.exchange);
+    }
+    if (flags == RENAME_NOREPLACE && !strcmp(to, "previous")) {
+        faults.backup = dst;
+        faults.parent = src;
+    }
+    if (faults.backup >= 0 && dst == faults.parent) {
+        if (!strcmp(from, "previous")) {
+            faults.restored = true;
+        } else {
+            if (faults.exitBeforePublish)
+                ::_exit(42);
+            if (faults.failedPublication)
+                return refused(EIO);
+            if (faults.interloper) {
+                int fd = ::openat(dst, to, O_CREAT | O_EXCL | O_WRONLY, 0600);
+                if (fd >= 0) {
+                    const auto written = ::write(fd, "third", 5);
+                    ::close(fd);
+                    if (written != 5)
+                        return refused(EIO);
+                }
+            }
+        }
+    }
     return ::syscall(SYS_renameat2, src, from, dst, to, flags);
 }
 
 extern "C" int fsync(int fd)
 {
+    if (fd == faults.backup) {
+        if (faults.syncBackupError && !faults.syncedBackup) {
+            faults.syncedBackup = true;
+            return refused(EIO);
+        }
+        faults.syncedBackup = true;
+    }
+    if (fd == faults.parent)
+        faults.syncedParent = true;
     return faults.sync && faults.finishing == fd ? refused(faults.sync) : ::syscall(SYS_fsync, fd);
 }
 
@@ -405,6 +450,104 @@ private slots:
             QVERIFY(st.st_blocks * 512 < size / 2);
             QVERIFY(QFile::remove(target.filePath(name)));
         }
+    }
+
+    void replaceWithoutExchange_data()
+    {
+        QTest::addColumn<QString>("operation");
+        QTest::addColumn<bool>("cross");
+        QTest::addColumn<int>("refusal");
+        for (int e : {EOPNOTSUPP, ENOSYS, EINVAL}) {
+            QTest::addRow("copy-%d", e) << QString("copy") << false << e;
+            QTest::addRow("move-%d", e) << QString("move") << false << e;
+            QTest::addRow("cross-%d", e) << QString("move") << true << e;
+        }
+    }
+
+    void replaceWithoutExchange()
+    {
+        QFETCH(QString, operation);
+        QFETCH(bool, cross);
+        QFETCH(int, refusal);
+        QTemporaryDir dir;
+        const auto source = dir.filePath("source");
+        const auto target = dir.filePath("target");
+        QVERIFY(writeFile(source, "new"));
+        QVERIFY(writeFile(target, "old"));
+        auto task = request(operation, source, dir.path(), "target");
+        task["decision"] = "replace";
+        task["conflictIdentity"] = describe(target).value("identity");
+        faults.exchange = refusal;
+        faults.crossDevice = cross;
+        const auto result = perform(task);
+        QCOMPARE(result.value("status"), "done");
+        QVERIFY(faults.syncedBackup && faults.syncedParent);
+        QCOMPARE(readFile(target), "new");
+        QCOMPARE(QFile::exists(source), operation == "copy");
+        QCOMPARE(contents(dir.path()).size(), operation == "copy" ? 2 : 1);
+    }
+
+    void interruptedReplace_data()
+    {
+        QTest::addColumn<QByteArray>("action");
+        for (const auto *action : {"edited", "publish", "sync", "taken", "crash"})
+            QTest::newRow(action) << QByteArray(action);
+    }
+
+    void interruptedReplace()
+    {
+        QFETCH(QByteArray, action);
+        QTemporaryDir dir;
+        const auto source = dir.filePath("source");
+        const auto target = dir.filePath("target");
+        QVERIFY(writeFile(source, "new"));
+        QVERIFY(writeFile(target, "old"));
+        auto task = request("move", source, dir.path(), "target");
+        task["decision"] = "replace";
+        task["conflictIdentity"] = describe(target).value("identity");
+        faults.exchange = EINVAL;
+        faults.onExchange = action == "edited" ? +[](const char *name, int parent) {
+            const int fd = ::openat(parent, name, O_WRONLY | O_TRUNC);
+            if (fd >= 0) {
+                const auto written = ::write(fd, "changed", 7);
+                ::close(fd);
+                if (written != 7)
+                    faults.failedPublication = true;
+            }
+        } : nullptr;
+        faults.syncBackupError = action == "sync";
+        faults.failedPublication = action == "publish";
+        faults.interloper = action == "taken";
+        const auto stage = dir.filePath(".hyprshelld-transfer-" + task["token"].toString());
+        if (action == "crash") {
+            const auto child = ::fork();
+            if (!child) {
+                faults.exitBeforePublish = true;
+                perform(task);
+                ::_exit(2);
+            }
+            QVERIFY(child > 0);
+            int status{};
+            QCOMPARE(::waitpid(child, &status, 0), child);
+            QVERIFY(WIFEXITED(status) && WEXITSTATUS(status) == 42);
+            QVERIFY(recover(task, {{"stage", stage}}).contains(stage));
+            QCOMPARE(readFile(stage + "/previous"), "old");
+            QVERIFY(!QFile::exists(target));
+        } else {
+            const auto result = perform(task);
+            QCOMPARE(result.value("status"), "error");
+            if (action == "taken") {
+                QVERIFY(result.value("message").toString().contains(stage));
+                QCOMPARE(readFile(target), "third");
+                QCOMPARE(readFile(stage + "/previous"), "old");
+            } else {
+                QCOMPARE(readFile(target), action == "edited" ? "changed" : "old");
+                QVERIFY(!QFile::exists(stage));
+                if (action != "edited")
+                    QVERIFY(faults.restored);
+            }
+        }
+        QCOMPARE(readFile(source), "new");
     }
 
     void copyAndDuplicate()
