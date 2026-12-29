@@ -101,6 +101,8 @@ target_link_libraries(
         Qt6::DBus
         hyprshelld-coordinator-core
         hyprshelld-application-gate
+    PRIVATE
+        PkgConfig::Systemd
 )
 
 qt_add_executable(hyprshelld main.cpp)

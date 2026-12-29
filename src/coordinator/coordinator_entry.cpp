@@ -16,6 +16,8 @@
 #include <QDBusConnection>
 #include <QDebug>
 
+#include <systemd/sd-daemon.h>
+
 #include <cstdlib>
 
 namespace {
@@ -174,10 +176,17 @@ int HyprShelld::runCoordinator(int argc, char **argv, PluginPermissionService::A
                 return;
             }
 
-            // systemd considers the coordinator ready as soon as it owns this name.
+            // Keep readiness at the D-Bus publication boundary. The manager
+            // tracks the process exit independently of name loss on a crash.
             if (!connection.registerService(QString::fromLatin1(coordinatorBusName))) {
                 qCritical().noquote() << QStringLiteral("Cannot register Coordinator1 service: %1")
                                             .arg(connection.lastError().message());
+                application.exit(EXIT_FAILURE);
+                return;
+            }
+
+            if (sd_notify(0, "READY=1") < 0) {
+                qCritical() << "Cannot report coordinator readiness to systemd";
                 application.exit(EXIT_FAILURE);
                 return;
             }

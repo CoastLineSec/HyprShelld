@@ -8,10 +8,13 @@ StartLimitIntervalSec=30s
 StartLimitBurst=5
 
 [Service]
-Type=dbus
-BusName=org.hyprshelld.Coordinator1
+# A disappearing bus name can begin teardown before the crash is reaped.
+# Keep process lifetime and D-Bus readiness separate during direct restarts.
+Type=notify
 ExecStartPre="@CMAKE_INSTALL_FULL_LIBEXECDIR@/hyprshelld/hyprshelld-session-verify"
 ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/hyprshelld
 Slice=session-hyprshelld.slice
-Restart=no
+Restart=on-failure
+RestartMode=direct
+RestartSec=1s
 TimeoutStopSec=5s

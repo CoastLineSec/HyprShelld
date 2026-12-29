@@ -7,6 +7,7 @@
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <QTimer>
 
 #include <functional>
 
@@ -68,6 +69,8 @@ private slots:
 
 private:
     void queueUnitJob(const QString &unitName, const QString &method, JobCallback callback);
+    void refreshMonitoring();
+    void retryMonitoring(const QString &error);
     void subscribe();
     void requestSnapshot();
     void scheduleRefresh();
@@ -83,7 +86,9 @@ private:
     QDBusPendingCallWatcher *subscribeWatcher_ = nullptr;
     QDBusPendingCallWatcher *snapshotWatcher_ = nullptr;
     quint64 changeSerial_ = 0;
-    bool refreshScheduled_ = false;
+    QTimer refreshTimer_;
+    int monitoringFailures_ = 0;
+    bool needsSubscription_ = true;
     bool started_ = false;
     bool stopped_ = false;
 };

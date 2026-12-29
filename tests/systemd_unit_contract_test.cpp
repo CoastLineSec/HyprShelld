@@ -486,8 +486,11 @@ private slots:
         QCOMPARE(coordinator_->words("Unit", "After"), QStringList{"graphical-session.target"});
         QCOMPARE(coordinator_->words("Service", "ExecStartPre"),
                  QStringList{QStringLiteral(HYPRSHELLD_INSTALL_SESSION_VERIFY)});
-        QCOMPARE(coordinator_->words("Service", "Restart"), QStringList{"no"});
-        QVERIFY(coordinator_->words("Service", "RestartMode").isEmpty());
+        QCOMPARE(coordinator_->words("Service", "Restart"), QStringList{"on-failure"});
+        QCOMPARE(coordinator_->words("Service", "RestartMode"), QStringList{"direct"});
+        QCOMPARE(coordinator_->words("Service", "RestartSec"), QStringList{"1s"});
+        QCOMPARE(coordinator_->words("Unit", "StartLimitBurst"), QStringList{"5"});
+        QCOMPARE(coordinator_->words("Unit", "StartLimitIntervalSec"), QStringList{"30s"});
         QVERIFY(!coordinator_->hasSection("Install"));
     }
 
@@ -699,12 +702,9 @@ private slots:
     {
         QCOMPARE(
             coordinator_->values(QStringLiteral("Service"), QStringLiteral("Type")),
-            QStringList{QStringLiteral("dbus")}
+            QStringList{QStringLiteral("notify")}
         );
-        QCOMPARE(
-            coordinator_->values(QStringLiteral("Service"), QStringLiteral("BusName")),
-            QStringList{QStringLiteral("org.hyprshelld.Coordinator1")}
-        );
+        QVERIFY(coordinator_->values("Service", "BusName").isEmpty());
         QCOMPARE(
             coordinator_->words(QStringLiteral("Service"), QStringLiteral("ExecStart")),
             QStringList{QStringLiteral(HYPRSHELLD_INSTALL_COORDINATOR)}

@@ -42,6 +42,12 @@ The coordinator and its shell components stop together. Hyprland, Settings
 and ordinary applications can stay open. An active screen lock, your keyring
 and the login manager are independent.
 
+If the coordinator crashes, systemd retries after one second while the other
+shell components keep running. Five starts are allowed in 30 seconds. If a
+further start is refused, the shell group stops. Once the cause is resolved,
+wait 30 seconds and run `systemctl --user start hyprshelld.service`.
+A deliberate stop never schedules a restart.
+
 Background mail, contacts and [offline file checks](setup/packages.md#stop-before-changing-packages) can continue.
 Online Accounts also runs separately. To stop it, close Settings and run
 `systemctl --user stop hyprshelld-accountsd.service`. This keeps your saved

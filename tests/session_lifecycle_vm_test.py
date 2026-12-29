@@ -8,6 +8,7 @@ with fixture UID/GID 1000 and its systemd runtime at /run/fixture-user. The
 guest's graphical session fixture is test-hyprland-session.target. Its hyprctl
 probe should accept a monitors query for the lifecycle instance.
 
+Coordinator probes must send READY=1 once they own Coordinator1.
 Pass --product-coordinator to test the real ControlComponent D-Bus API. The
 Color1 probe must refuse startup while /run/fixture-user/deny-Color1 exists.
 Pass --product-trayd with --product-coordinator to test the real tray daemon
@@ -46,7 +47,7 @@ BACKENDS = {
     "hyprshelld-colord.service": "Color1",
     AUDIO: "Audio1",
 }
-CHILDREN = (SURFACED, BARD, LAUNCHERD, *BACKENDS)
+CHILDREN = (SURFACED, BARD, LAUNCHERD, *BACKENDS, "hyprshelld-clockd.service", "hyprshelld-weatherd.service")
 SHELL = (COORDINATOR, TARGET, *CHILDREN, *COMPANIONS, DOCK, TRAY)
 RUNTIME = Path("/run/fixture-user")
 DISPLAY = "wayland-8"
@@ -146,7 +147,12 @@ def reported_state(unit):
 
 
 def pids(units):
-    return {unit: main_pid(unit) for unit in units}
+    # Read the whole group in one round trip, including during the 30 s burst test.
+    values = ctl("show", "--property=Id,MainPID", *units).stdout.strip()
+    blocks = [dict(line.split("=", 1) for line in block.splitlines()) for block in values.split("\n\n")]
+    result = {props["Id"]: int(props["MainPID"]) for props in blocks}
+    check("missing unit in PID snapshot", set(result) == set(units))
+    return result
 
 
 def wait_for_shell():
@@ -299,6 +305,33 @@ def exercise(product_coordinator, product_config, product_tray):
             exercise_verified_session(lock_pid, accounts_pid, product_coordinator)
 
 
+def crash_coordinator():
+    ctl("kill", "--kill-whom=main", "--signal=SIGKILL", COORDINATOR)
+
+
+def verify_coordinator_recovery(peers):
+    previous = pids(peers)
+    old_pid = main_pid(COORDINATOR)
+    crash_coordinator()
+    wait_for("the coordinator did not recover",
+             lambda: main_pid(COORDINATOR) not in {0, old_pid} and show(COORDINATOR, "ActiveState") == "active")
+    wait_for_shell()
+    check("coordinator recovery disturbed peers", pids(peers) == previous)
+    announce("the coordinator recovered with a new PID and preserved its peers")
+
+
+def exhaust_coordinator_budget():
+    ctl("reset-failed", COORDINATOR)
+    for _ in range(5):
+        verify_coordinator_recovery((*CHILDREN, *COMPANIONS, LOCK, ACCOUNTS))
+    crash_coordinator()
+    wait_for("the coordinator did not reach its restart limit",
+             lambda: show(COORDINATOR, "Result") == "start-limit-hit")
+    wait_for("restart exhaustion left shell children running", lambda: inactive(*SHELL))
+    assert_stays_stopped(BACKENDS)
+    announce("five starts in thirty seconds exhaust the budget and stop the shell group")
+
+
 def exercise_verified_session(lock_pid, accounts_pid, product_coordinator):
     ctl("start", COORDINATOR)
     if product_coordinator:
@@ -363,13 +396,14 @@ def exercise_verified_session(lock_pid, accounts_pid, product_coordinator):
     call_peer("Config1")
     announce("manual stop of a shell backend is respected while its coordinator remains running")
 
-    ctl("kill", "--kill-whom=main", "--signal=SIGKILL", COORDINATOR)
-    wait_for("the coordinator crash left shell children running", lambda: inactive(*SHELL))
-    assert_stays_stopped(BACKENDS)
-    check("the coordinator crash affected the independent session, lock, or Accounts",
+    verify_coordinator_recovery((*CHILDREN, *COMPANIONS, LOCK, ACCOUNTS))
+    if product_coordinator:
+        verify_coordinator_objects()
+    exhaust_coordinator_budget()
+    check("the restart limit affected the independent session, lock, or Accounts",
           show(GRAPHICAL, "ActiveState") == "active"
           and pids((LOCK, ACCOUNTS)) == {LOCK: lock_pid, ACCOUNTS: accounts_pid})
-    announce("a coordinator crash stops shell units and enabled companions without restarting the shell")
+    ctl("reset-failed")
 
     check("D-Bus unexpectedly activated the coordinator", call_peer("Coordinator1", check=False).returncode != 0)
     ctl("start", SURFACED, BARD, LAUNCHERD, DOCK, TRAY, AUDIO, check=False)
@@ -422,11 +456,11 @@ def exercise_dock_session(lock_pid, accounts_pid):
     check("the dock started with its default preference off", reported_state(DOCK) == "inactive")
     qualify_dock_lifetime()
 
-    ctl("kill", "--kill-whom=main", "--signal=SIGKILL", COORDINATOR)
-    wait_for("killing the coordinator left its dock or other services running", lambda: inactive(*SHELL))
-    check("coordinator death affected independent services", pids((LOCK, ACCOUNTS)) == {LOCK: lock_pid, ACCOUNTS: accounts_pid})
+    verify_coordinator_recovery((*CHILDREN, DOCK, LOCK, ACCOUNTS))
+    check("recovery affected independent services", pids((LOCK, ACCOUNTS)) == {LOCK: lock_pid, ACCOUNTS: accounts_pid})
+    stop_and_wait(COORDINATOR)
     assert_stays_stopped(BACKENDS)
-    announce("coordinator death stops the dock and its peers and preserves independent services")
+    announce("coordinator recovery preserves the dock and deliberate stop ends it")
     ctl("start", DOCK, check=False)
     assert_stays_stopped(BACKENDS)
     announce("direct dock start cannot revive a stopped shell")
@@ -434,7 +468,7 @@ def exercise_dock_session(lock_pid, accounts_pid):
     ctl("start", TARGET)
     wait_for_shell()
     wait_for("fresh shell did not restore the enabled dock", lambda: main_pid(DOCK) > 0)
-    announce("a new shell restores the saved dock choice after coordinator death")
+    announce("a new shell restores the saved dock choice after deliberate stop")
     stop_and_wait(COORDINATOR)
     wait_for("explicit coordinator stop left its dock running", lambda: inactive(*SHELL))
     announce("an intentional coordinator stop releases the dock and the rest of the shell")

@@ -319,6 +319,9 @@ public:
         activeStates_.insert(surfacedUnit, QStringLiteral("active"));
         listRequests_.clear();
         callLog_.clear();
+        failSubscribe = false;
+        loseSnapshot = false;
+        failSnapshots = 0;
         listCallCount_ = 0;
         subscribeCallCount_ = 0;
         raceUnit_.clear();
@@ -399,16 +402,34 @@ public:
         callLog_.clear();
     }
 
+    bool failSubscribe = false;
+    bool loseSnapshot = false;
+    int failSnapshots = 0;
+
 public slots:
     void Subscribe()
     {
         ++subscribeCallCount_;
+        if (failSubscribe) {
+            failSubscribe = false;
+            sendErrorReply(QDBusError::Failed, QStringLiteral("Transient subscription failure"));
+        }
     }
 
     SystemdUnitRecordList ListUnitsByNames(const QStringList &unitNames)
     {
         ++listCallCount_;
         listRequests_.append(unitNames);
+        if (loseSnapshot) {
+            loseSnapshot = false;
+            setDelayedReply(true);
+            return {};
+        }
+        if (failSnapshots > 0) {
+            --failSnapshots;
+            sendErrorReply(QDBusError::Failed, QStringLiteral("Transient snapshot failure"));
+            return {};
+        }
 
         auto records = recordsForNames(unitNames);
         if (!raceUnit_.isEmpty()) {
@@ -665,6 +686,57 @@ private slots:
         const auto names = bus_.interface()->activatableServiceNames();
         QVERIFY2(names.isValid(), qPrintable(names.error().message()));
         QCOMPARE(names.value(), QStringList{QStringLiteral("org.freedesktop.DBus")});
+    }
+
+    void startupRetriesBothMonitoringCalls()
+    {
+        fakeSystemd_.failSubscribe = true;
+        fakeSystemd_.failSnapshots = 1;
+        QVERIFY2(startCoordinator(), qPrintable(processError_));
+        QCOMPARE(fakeSystemd_.subscribeCallCount(), 2);
+        QVERIFY(fakeSystemd_.listCallCount() >= 2);
+    }
+
+    void systemdOwnerChangeRestoresMonitoring()
+    {
+        QVERIFY2(startCoordinator(), qPrintable(processError_));
+        const auto pid = process_.processId();
+        QVERIFY(bus_.unregisterService(systemdBusName));
+        fakeSystemd_.setActiveState(componentdUnit, QStringLiteral("failed"));
+        QVERIFY(bus_.registerService(systemdBusName));
+        QTRY_COMPARE_WITH_TIMEOUT(fakeSystemd_.subscribeCallCount(), 2, 2000);
+        OrgHyprshelldCoordinator1Interface proxy(coordinatorBusName, coordinatorObjectPath, bus_);
+        QTRY_COMPARE(proxy.failedUnits(), QStringList{componentdUnit});
+        QCOMPARE(process_.processId(), pid);
+    }
+
+    void snapshotTimeoutPreservesTheCoordinatorAndRecovers()
+    {
+        QVERIFY2(startCoordinator(), qPrintable(processError_));
+        OrgHyprshelldCoordinator1Interface proxy(coordinatorBusName, coordinatorObjectPath, bus_);
+        const auto pid = process_.processId();
+        fakeSystemd_.loseSnapshot = true;
+        fakeSystemd_.setActiveState(componentdUnit, QStringLiteral("failed"));
+        QTRY_VERIFY(!fakeSystemd_.loseSnapshot);
+        QTRY_COMPARE_WITH_TIMEOUT(proxy.failedUnits(), QStringList{componentdUnit}, 8000);
+        QCOMPARE(process_.processId(), pid);
+        fakeSystemd_.failSnapshots = 2;
+        fakeSystemd_.setActiveState(componentdUnit, QStringLiteral("active"));
+        QTRY_VERIFY(proxy.failedUnits().isEmpty());
+        QCOMPARE(process_.processId(), pid);
+        QVERIFY(fakeSystemd_.callLog().isEmpty());
+    }
+
+    void persistentSnapshotErrorsExhaustTheRetryBudget()
+    {
+        QVERIFY2(startCoordinator(), qPrintable(processError_));
+        const int calls = fakeSystemd_.listCallCount();
+        fakeSystemd_.failSnapshots = 10;
+        fakeSystemd_.setActiveState(componentdUnit, QStringLiteral("failed"));
+        QTRY_COMPARE(process_.state(), QProcess::NotRunning);
+        QCOMPARE(fakeSystemd_.listCallCount() - calls, 3);
+        QCOMPARE(process_.exitStatus(), QProcess::NormalExit);
+        QVERIFY(process_.exitCode() != 0);
     }
 
     void hydrationRacePublishesLatestSnapshotAndExactContract()

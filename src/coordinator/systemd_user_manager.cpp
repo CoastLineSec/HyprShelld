@@ -8,7 +8,7 @@
 #include <QDBusPendingCall>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
-#include <QTimer>
+#include <QDBusServiceWatcher>
 #include <QVariantMap>
 
 #include <utility>
@@ -116,8 +116,18 @@ bool SystemdUserManager::start(QString &error)
         return false;
     }
 
+    refreshTimer_.setSingleShot(true);
+    connect(&refreshTimer_, &QTimer::timeout, this, &SystemdUserManager::refreshMonitoring);
+    auto *manager = new QDBusServiceWatcher(
+        systemdService, connection_, QDBusServiceWatcher::WatchForRegistration, this
+    );
+    connect(manager, &QDBusServiceWatcher::serviceRegistered, this, [this] {
+        // A replacement manager does not inherit our signal subscription.
+        needsSubscription_ = true;
+        scheduleRefresh();
+    });
     started_ = true;
-    subscribe();
+    refreshMonitoring();
     return true;
 }
 
@@ -230,8 +240,31 @@ void SystemdUserManager::unitPropertiesChanged(
     }
 }
 
+void SystemdUserManager::refreshMonitoring()
+{
+    if (stopped_ || subscribeWatcher_ || snapshotWatcher_) {
+        return;
+    }
+    if (needsSubscription_) {
+        subscribe();
+    } else {
+        requestSnapshot();
+    }
+}
+
+void SystemdUserManager::retryMonitoring(const QString &error)
+{
+    // Only monitoring is replayable. Never repeat a user-requested job.
+    if (++monitoringFailures_ >= 3) {
+        fail(error);
+        return;
+    }
+    refreshTimer_.start(monitoringFailures_ == 1 ? 250 : 1000);
+}
+
 void SystemdUserManager::subscribe()
 {
+    needsSubscription_ = false;
     auto message = QDBusMessage::createMethodCall(
         systemdService,
         managerPath,
@@ -239,7 +272,7 @@ void SystemdUserManager::subscribe()
         QStringLiteral("Subscribe")
     );
     subscribeWatcher_ = new QDBusPendingCallWatcher(
-        connection_.asyncCall(message),
+        connection_.asyncCall(message, systemdCallTimeout),
         this
     );
 
@@ -252,14 +285,23 @@ void SystemdUserManager::subscribe()
             subscribeWatcher_ = nullptr;
             watcher->deleteLater();
 
-            if (reply.isError()) {
-                fail(
+            if (needsSubscription_) {
+                // The reply belonged to the previous owner.
+                refreshMonitoring();
+                return;
+            }
+            // A timed-out Subscribe may have succeeded before its reply was lost.
+            if (reply.isError()
+                && reply.error().name() != QStringLiteral("org.freedesktop.systemd1.AlreadySubscribed")) {
+                needsSubscription_ = true;
+                retryMonitoring(
                     QStringLiteral("Cannot subscribe to the systemd user manager: %1: %2")
                         .arg(reply.error().name(), reply.error().message())
                 );
                 return;
             }
 
+            monitoringFailures_ = 0;
             requestSnapshot();
         }
     );
@@ -267,11 +309,6 @@ void SystemdUserManager::subscribe()
 
 void SystemdUserManager::requestSnapshot()
 {
-    refreshScheduled_ = false;
-    if (stopped_ || snapshotWatcher_ != nullptr) {
-        return;
-    }
-
     auto message = QDBusMessage::createMethodCall(
         systemdService,
         managerPath,
@@ -282,7 +319,7 @@ void SystemdUserManager::requestSnapshot()
 
     const auto serial = changeSerial_;
     snapshotWatcher_ = new QDBusPendingCallWatcher(
-        connection_.asyncCall(message),
+        connection_.asyncCall(message, systemdCallTimeout),
         this
     );
     connect(
@@ -302,12 +339,11 @@ void SystemdUserManager::scheduleRefresh()
     }
 
     ++changeSerial_;
-    if (snapshotWatcher_ != nullptr || refreshScheduled_) {
+    if (snapshotWatcher_ || subscribeWatcher_ || refreshTimer_.isActive()) {
         return;
     }
 
-    refreshScheduled_ = true;
-    QTimer::singleShot(0, this, &SystemdUserManager::requestSnapshot);
+    refreshTimer_.start(0);
 }
 
 void SystemdUserManager::snapshotFinished(
@@ -323,8 +359,13 @@ void SystemdUserManager::snapshotFinished(
         return;
     }
 
+    if (needsSubscription_) {
+        refreshMonitoring();
+        return;
+    }
+
     if (reply.isError()) {
-        fail(
+        retryMonitoring(
             QStringLiteral("Cannot read systemd unit state: %1: %2")
                 .arg(reply.error().name(), reply.error().message())
         );
@@ -340,11 +381,11 @@ void SystemdUserManager::snapshotFinished(
     QHash<QString, QString> paths;
     for (const auto &record : reply.value()) {
         if (!CoordinatorPolicy::isKnown(record.name) || states.contains(record.name)) {
-            fail(QStringLiteral("systemd returned an invalid unit snapshot"));
+            retryMonitoring(QStringLiteral("systemd returned an invalid unit snapshot"));
             return;
         }
         if (record.unitPath.path().isEmpty()) {
-            fail(QStringLiteral("systemd returned an empty unit object path"));
+            retryMonitoring(QStringLiteral("systemd returned an empty unit object path"));
             return;
         }
         states.insert(record.name, record.activeState);
@@ -352,7 +393,7 @@ void SystemdUserManager::snapshotFinished(
     }
 
     if (states.size() != CoordinatorPolicy::allowedUnits().size()) {
-        fail(QStringLiteral("systemd returned an incomplete unit snapshot"));
+        retryMonitoring(QStringLiteral("systemd returned an incomplete unit snapshot"));
         return;
     }
 
@@ -363,6 +404,7 @@ void SystemdUserManager::snapshotFinished(
         return;
     }
 
+    monitoringFailures_ = 0;
     if (pathsChanged) {
         requestSnapshot();
         return;
