@@ -19,6 +19,12 @@ previews. They leave attachments on demand and never send messages, mark
 mail as read or verify sending addresses. Use **Sync inbox** for sender
 verification.
 
+Each IMAP folder gets a turn before a busy folder takes another page.
+After a long absence a check can use more data than a single page. Checks
+have a one-minute budget. An interrupted automatic check that made progress
+continues shortly when conditions permit. Alerts group unread arrivals from
+the pages already saved, even if the network drops or the computer sleeps.
+
 - Automatic checks wait for an unmetered connection. Enable **Allow metered or
   unknown networks** for an account if it can use mobile data or the network
   service cannot report cost. This includes systemd-networkd without

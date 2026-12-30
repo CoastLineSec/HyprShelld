@@ -37,16 +37,24 @@ bool SyncSchedule::eligible(const SyncConditions &conditions, bool enabled) cons
 
 qint64 SyncSchedule::dueAt(const SyncConditions &conditions) const {
   // Let startup and any explicit refresh settle before the first check.
-  if (!failures && !lastSyncUtcMs)
+  if (resume || (!failures && !lastSyncUtcMs))
     return startedAt + 5000;
   const int minutes = failures ? std::min(60, 1 << (failures - 1)) : settings.intervalMinutes;
   const int delay = conditions.onBattery ? minutes * 2 : minutes;
   return startedAt + 60000LL * (failures ? std::min(delay, 60) : delay);
 }
 
+void SyncSchedule::continueSoon(qint64 now) {
+  checking = false;
+  startedAt = now;
+  resume = true;
+  failures = 0;
+}
+
 void SyncSchedule::complete(qint64 now, qint64 utcMs, int arrivals, QStringView error) {
   checking = false;
   startedAt = now;
+  resume = false;
   needsAttention = error == u"authentication-rejected" || error == u"tls-error" ||
                    error == u"certificate-changed" || error == u"starttls-unavailable" ||
                    error == u"authentication-method-unavailable" || error == u"access-denied" ||

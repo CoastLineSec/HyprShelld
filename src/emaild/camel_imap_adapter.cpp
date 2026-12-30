@@ -1085,6 +1085,36 @@ struct SentSearch {
   }
 };
 
+// UID numbers are sparse. Ask for matching identifiers before reading a
+// page of headers, bounding both the search reply and the subsequent FETCH.
+struct PageSearch {
+  static constexpr quint64 limit = 65536;
+  quint64 first;
+  quint64 last;
+  bool received = false;
+  QSet<quint64> hits{};
+
+  bool receive(GInputStream *stream, GCancellable *cancel, GError **error) {
+    if (received)
+      return false;
+    received = true;
+    for (;;) {
+      guchar *data = nullptr;
+      guint length = 0;
+      const auto token = imapxApi().streamToken(stream, &data, &length, cancel, error);
+      if (token == '\n')
+        return true;
+      if (token != imapxNumber || !length || length > 10 || *data == '0' ||
+          quint64(hits.size()) >= limit)
+        return false;
+      const auto uid = QByteArrayView(reinterpret_cast<const char *>(data), length).toUInt();
+      if (uid < first || uid > last || hits.contains(uid))
+        return false;
+      hits.insert(uid);
+    }
+  }
+};
+
 template <typename Capture>
 gboolean receiveResponse(CamelIMAPXServer *server, GInputStream *stream,
                          GCancellable *cancel, GError **error) {
@@ -1101,10 +1131,17 @@ gboolean receiveResponse(CamelIMAPXServer *server, GInputStream *stream,
 template <typename Capture>
 bool runCaptured(ImapxApi &api, CamelIMAPXServer *server,
                  CamelIMAPXCommand *command, GCancellable *cancel,
-                 Capture &capture, GError **error) {
+                 Capture &capture, GError **error, bool requireTaggedOk = false) {
   if (!command)
     return false;
-  constexpr bool search = std::is_same_v<Capture, SentSearch>;
+  if (requireTaggedOk &&
+      (!api.tokenise || command->server != server || command->status ||
+       command->job != (std::is_same_v<Capture, PageSearch> ? imapxJobUidSearch : imapxJobRefreshInfo))) {
+    api.commandUnref(command);
+    return false;
+  }
+  constexpr bool search = std::is_same_v<Capture, SentSearch> ||
+                          std::is_same_v<Capture, PageSearch>;
   static const HsdImapxHandler handler{
       search ? "SEARCH" : "FETCH", receiveResponse<Capture>, nullptr, !search};
   g_object_set_data(G_OBJECT(server), responseCaptureKey, &capture);
@@ -1114,8 +1151,10 @@ bool runCaptured(ImapxApi &api, CamelIMAPXServer *server,
                                            cancel, error);
   api.registerHandler(server, handler.response, previous);
   g_object_set_data(G_OBJECT(server), responseCaptureKey, nullptr);
+  const auto accepted = ok && (!requireTaggedOk ||
+      (command->status && command->status->result == api.tokenise("OK", 2)));
   api.commandUnref(command);
-  return ok;
+  return accepted;
 }
 
 template <typename Targets>
@@ -1944,6 +1983,7 @@ struct HeaderCapture {
   QVector<ImapEnvelopeMetadata> messages;
   QSet<quint64> seen;
   const SentRequest *sent;
+  const QList<quint64> *expected = nullptr;
 
   bool receive(GInputStream *stream, GCancellable *cancel, GError **error) {
     ImapEnvelopeMetadata message;
@@ -1996,6 +2036,7 @@ struct HeaderCapture {
     if (!headers)
       return flags && !size && !date; // Unsolicited flags update.
     if (!flags || !date || !size || message.uid < first || message.uid > last ||
+        (expected && !expected->contains(message.uid)) ||
         seen.contains(message.uid) || (sent && !readHeaders(*headers, message, sent)))
       return false;
     seen.insert(message.uid);
@@ -2481,14 +2522,17 @@ ImapSyncResult runSync(const MailEndpoint &endpoint, QByteArrayView password,
   quint64 firstUid = request.firstUid;
   quint64 lastUid = request.firstUid;
   bool pageComplete = false;
-  // A saved cursor applies to exactly one UIDVALIDITY. When caught up,
-  // revisit the most recent window for flag changes and vanished messages.
+  // A backwards cursor or a new UIDVALIDITY needs a fresh head. At the
+  // forward edge keep the cursor and leave flags to the separate refresh.
+  const bool atEnd = request.forward && request.expectedUidValidity == selectedMetadata.uidValidity &&
+                     request.firstUid == uidNext;
+  std::optional<QList<quint64>> requested;
   const bool newest =
       !request.sent &&
       (request.mode == ImapPageMode::Newest ||
        (request.expectedUidValidity &&
         (request.expectedUidValidity != selectedMetadata.uidValidity ||
-         request.firstUid >= uidNext)));
+         (!atEnd && request.firstUid >= uidNext))));
   if (request.sent) {
     firstUid = lastUid = sentUid;
   } else if (newest) {
@@ -2497,6 +2541,36 @@ ImapSyncResult runSync(const MailEndpoint &endpoint, QByteArrayView password,
                    : 1;
     lastUid = uidNext > 1 ? uidNext - 1 : 0;
     pageComplete = firstUid == 1;
+  } else if (request.forward && firstUid < uidNext &&
+             uidNext - firstUid > request.maximumMessages &&
+             selectedMetadata.totalMessages != uidNext - 1) {
+    // A small mailbox can span the whole UID space. Larger ones are
+    // searched in bounded windows, regardless of the size of their gaps.
+    const auto upper = selectedMetadata.totalMessages.value_or(PageSearch::limit + 1)
+                           <= PageSearch::limit
+                       ? uidNext - 1
+                       : std::min(uidNext - 1, firstUid + PageSearch::limit - 1);
+    PageSearch pageSearch{firstUid, upper};
+    auto *command = api.commandNew(capture.server, imapxJobUidSearch,
+                                   "UID SEARCH UID %lld:%lld",
+                                   static_cast<gint64>(firstUid), static_cast<gint64>(upper));
+    rawError = nullptr;
+    const auto ok = runCaptured(api, capture.server, command, cancellable, pageSearch, &rawError, true);
+    error.reset(rawError);
+    if (!ok)
+      return result(mapError(error.get(), endpoint.security, false, false, false));
+    if (!pageSearch.received ||
+        api.mailboxGetUidValidity(selectedMailbox.get()) != selectedMetadata.uidValidity)
+      return result(ImapSyncStatus::MalformedResponse);
+    auto ids = pageSearch.hits.values();
+    std::ranges::sort(ids);
+    lastUid = upper;
+    if (ids.size() > request.maximumMessages) {
+      ids.resize(request.maximumMessages);
+      lastUid = ids.last();
+    }
+    pageComplete = lastUid + 1 == uidNext;
+    requested = std::move(ids);
   } else {
     const auto requestedLast =
         request.firstUid >
@@ -2510,22 +2584,36 @@ ImapSyncResult runSync(const MailEndpoint &endpoint, QByteArrayView password,
   }
 
   HeaderCapture page{firstUid, lastUid, {}, {},
-                     request.sent ? &*request.sent : nullptr};
-  if (lastUid >= firstUid) {
+                     request.sent ? &*request.sent : nullptr,
+                     requested ? &*requested : nullptr};
+  if (lastUid >= firstUid && (!requested || !requested->isEmpty())) {
+    QByteArray selector;
+    if (requested) {
+      for (auto uid : *requested) {
+        if (!selector.isEmpty())
+          selector += ',';
+        selector += QByteArray::number(uid);
+      }
+    } else {
+      selector = QByteArray::number(firstUid) + ':' + QByteArray::number(lastUid);
+    }
     auto *command = api.commandNew(
         capture.server, imapxJobRefreshInfo,
-        "UID FETCH %lld:%lld (UID FLAGS RFC822.SIZE INTERNALDATE "
+        "UID FETCH %t (UID FLAGS RFC822.SIZE INTERNALDATE "
         "BODY.PEEK[HEADER.FIELDS (DATE FROM REPLY-TO TO CC SUBJECT MESSAGE-ID "
-        "REFERENCES IN-REPLY-TO)])",
-        static_cast<gint64>(firstUid), static_cast<gint64>(lastUid));
+        "REFERENCES IN-REPLY-TO)])", selector.constData());
     GError *fetchError = nullptr;
     const auto ok = runCaptured(api, capture.server, command, cancellable, page,
-                                &fetchError);
+                                &fetchError, request.forward);
     error.reset(fetchError);
     if (!ok)
       return result(
           mapError(error.get(), endpoint.security, false, false, false));
   }
+  if (request.forward &&
+      ((requested && page.seen.size() != requested->size()) ||
+       api.mailboxGetUidValidity(selectedMailbox.get()) != selectedMetadata.uidValidity))
+    return result(ImapSyncStatus::MalformedResponse);
   auto &messages = page.messages;
   if (request.sent &&
       (messages.size() != 1 ||
@@ -2671,6 +2759,9 @@ ImapSyncResult CamelImapAdapter::sync(const MailEndpoint &endpoint,
         reinterpret_cast<GDestroyNotify>(g_object_unref));
   }
 
+  const auto timeout = request.forward && !request.sent && request.budgetMs > 0
+                           ? std::min(options_.timeoutMs, request.budgetMs)
+                           : options_.timeoutMs;
   std::mutex timerMutex;
   std::condition_variable timerChanged;
   bool done = false;
@@ -2679,7 +2770,7 @@ ImapSyncResult CamelImapAdapter::sync(const MailEndpoint &endpoint,
   std::thread timer([&, timerCancel] {
     std::unique_lock lock(timerMutex);
     if (!timerChanged.wait_for(
-            lock, std::chrono::milliseconds(options_.timeoutMs),
+            lock, std::chrono::milliseconds(timeout),
             [&] { return done; })) {
       timedOut.store(true, std::memory_order_release);
       g_cancellable_cancel(timerCancel);

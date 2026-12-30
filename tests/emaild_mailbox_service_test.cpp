@@ -181,6 +181,7 @@ private slots:
   void checkingOlderCopiesPreservesTheBody();
   void downloadsRequireAnActiveListedAttachment();
   void lateReadCannotOutliveSelectionOrAuthority();
+  void yieldToForegroundChange();
   void newestReadWaitsForInFlightRefresh();
   void synchronizationIsBoundedAndLifecycleCancellable();
   void replacingAccountDuringRefreshDoesNotInheritOldWork();
@@ -1702,6 +1703,51 @@ void EmaildMailboxServiceTest::lateReadCannotOutliveSelectionOrAuthority() {
     const auto local = storage.readMessage(scope, folder, key);
     QVERIFY(local.ok() && !local.cachedText);
   }
+}
+
+void EmaildMailboxServiceTest::yieldToForegroundChange() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("mail"));
+  QVERIFY(storage.open().ok());
+  const auto profile = binding(QStringLiteral("fixture"));
+  const auto folder = id(), row = id();
+  seed(storage, profile, folder, {envelope(row, 1, 1000)});
+  EmailEngineService service(storage, nullptr, [&](const QString &owner) {
+    return owner == app.baseService();
+  });
+  QVERIFY(engine.registerObject(emailObjectPath, &service, QDBusConnection::ExportAllSlots));
+  EmailEngineService::SyncCompletion refresh;
+  std::shared_ptr<CheckControl> check;
+  int changes = 0;
+  service.setSyncRuntime([&](auto, MailboxTarget target, auto done) {
+    if (target.flags) {
+      ++changes;
+      EmailSyncOutcome result{QStringLiteral("complete"), {}};
+      result.confirmedMessages = target.flags->ids;
+      done(result);
+    } else {
+      check = target.check;
+      refresh = std::move(done);
+    }
+    return true;
+  }, {});
+  QCOMPARE(requestSync(profile).value("state").toString(), u"queued");
+  QVERIFY(check && check->interactive);
+  check->interactive();
+  QTRY_VERIFY(check->ready);
+  auto request = QDBusMessage::createMethodCall(emailBusName, emailObjectPath,
+                                                emailBusName, "SetMessageFlags");
+  request.setArguments({profile.profileId, profile.bindingReceipt, 7ULL, folder,
+                        QStringList{row}, QStringLiteral("star")});
+  QDBusPendingCallWatcher update(app.asyncCall(request, 5000));
+  QTRY_VERIFY(check->yieldRequested.load());
+  QCOMPARE(changes, 0);
+  QVERIFY(!update.isFinished());
+  refresh({QStringLiteral("cancelled"), QStringLiteral("more-mail")});
+  QTRY_VERIFY(update.isFinished());
+  QCOMPARE(changes, 1);
+  QCOMPARE(qdbus_cast<QVariantMap>(update.reply().arguments().value(0)).value("state").toString(),
+           u"complete");
 }
 
 void EmaildMailboxServiceTest::newestReadWaitsForInFlightRefresh() {

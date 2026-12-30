@@ -1,5 +1,8 @@
 #pragma once
 
+#include <atomic>
+#include <memory>
+
 #include "email_storage.h"
 #include "mail_notifications.h"
 
@@ -37,6 +40,7 @@ struct EmailSyncOutcome final {
   QStringList newMessageIds;
   QString previewMessageId;
   QString previewText;
+  bool progressed = false;
   QString linksJson;
 };
 
@@ -62,6 +66,15 @@ struct OrganizationOperation final {
   friend bool operator==(const OrganizationOperation &, const OrganizationOperation &) = default;
 };
 
+// Only the worker reads yieldRequested. Continuations run on the engine
+// thread, after the old job has relinquished its per-account slot.
+struct CheckControl final {
+  std::atomic_bool yieldRequested = false;
+  std::function<void()> interactive;
+  std::function<void()> deferred;
+  bool ready = false;
+};
+
 struct MailboxTarget final {
   QString id = QStringLiteral("inbox");
   bool older = false;
@@ -73,6 +86,7 @@ struct MailboxTarget final {
   std::optional<OrganizationOperation> organization;
   bool background = false;
   bool previewNewest = false;
+  std::shared_ptr<CheckControl> check;
   friend bool operator==(const MailboxTarget &a, const MailboxTarget &b) {
     return a.id == b.id && a.older == b.older && a.read == b.read &&
            a.attachmentId == b.attachmentId && a.submission == b.submission &&
@@ -317,6 +331,9 @@ private:
   std::shared_ptr<SearchRequest> search_;
   QThreadPool searchPool_;
   struct ReadRequest;
+  bool canStartCheck(const QString &id) const;
+  bool foregroundAvailable(const QString &id) const;
+  void afterPage(const QString &id, std::function<void()> start);
   void dispatchRead(const QString &profileId);
   void completeRead(const std::shared_ptr<ReadRequest> &read,
                     EmailSyncOutcome outcome);

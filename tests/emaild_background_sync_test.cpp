@@ -102,6 +102,11 @@ private slots:
     QCOMPARE(check.failures, 0);
     QCOMPARE(check.newMessages, 1);
     QCOMPARE(check.dueAt(online), 900700);
+    check.continueSoon(1000);
+    QCOMPARE(check.dueAt(online), 6000);
+    QCOMPARE(check.lastSyncUtcMs, 88);
+    check.complete(7000, 90, 4, {});
+    QCOMPARE(check.dueAt(online), 907000);
   }
 
   void clientSettingsAndLifecycle() {

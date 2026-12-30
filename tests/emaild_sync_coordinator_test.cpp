@@ -1,3 +1,4 @@
+#include <QElapsedTimer>
 #include "emaild/imap_sync_coordinator.h"
 
 #ifdef signals
@@ -132,6 +133,9 @@ class EmaildSyncCoordinatorTest final : public QObject {
 
 private slots:
   void persistsBoundedNewestMetadataWithoutCredentialMaterial();
+  void catchUp_data();
+  void catchUp();
+  void readTakesPriority();
   void inventoryConflictIsRetryable();
   void resumesFromThePersistedNumericCursor();
   void opaqueMailboxIdentity_data();
@@ -337,7 +341,7 @@ void EmaildSyncCoordinatorTest::backgroundPreviewUsesCurrentConsent() {
   QTRY_VERIFY(result.has_value());
   QCOMPARE(bodies.size(), 2);
   QCOMPARE(result->state, QStringLiteral("cancelled"));
-  QVERIFY(result->newMessageIds.isEmpty());
+  QCOMPARE(result->newMessageIds.size(), 2);
   QVERIFY(result->previewText.isEmpty());
 }
 
@@ -390,7 +394,7 @@ void EmaildSyncCoordinatorTest::backgroundArrivalsSurviveLaterFolderFailure() {
   failure = ImapSyncStatus::Cancelled;
   check();
   QCOMPARE(result->state, QStringLiteral("cancelled"));
-  QVERIFY(result->newMessageIds.isEmpty());
+  QCOMPARE(result->newMessageIds.size(), 1);
 }
 
 void EmaildSyncCoordinatorTest::opaqueMailboxIdentity_data() {
@@ -797,6 +801,157 @@ void EmaildSyncCoordinatorTest::nativeAliasFoldersRefreshTogetherAndSurviveResta
   QVERIFY(!storage.readIdentities(senderScope).available);
   QCOMPARE(folders().size(), 1);
   QVERIFY(!storedBytes(storage.rootPath()).contains(secretSentinel));
+}
+
+void EmaildSyncCoordinatorTest::catchUp_data() {
+  QTest::addColumn<bool>("automatic");
+  QTest::addColumn<int>("stop");
+  QTest::newRow("manual") << false << 0;
+  QTest::newRow("automatic") << true << 0;
+  QTest::newRow("deadline") << true << 1;
+  QTest::newRow("error") << false << 2;
+  QTest::newRow("no-progress") << true << 3;
+}
+
+void EmaildSyncCoordinatorTest::catchUp() {
+  QFETCH(bool, automatic);
+  QFETCH(int, stop);
+  QTemporaryDir temp;
+  EmailStorage storage(temp.filePath("mail"));
+  const auto profile = binding();
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, profile.bindingGeneration};
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  QVERIFY(storage.setSyncSettings(scope, {15, false, false, true}).ok());
+  int calls = 0;
+  bool interrupted = false;
+  ImapSyncCoordinator worker(storage, {
+    .acquireLease = [](auto request, int) { return leaseFor(request); },
+    .sync = [&](const auto &, auto, const ImapPageRequest &request, auto *) {
+      if (++calls == 1)
+        return page(20, 21);
+      const auto first = request.firstUid;
+      const auto end = std::min<quint64>(321, first + 50);
+      if (calls == 4 && stop && !interrupted) {
+        interrupted = true;
+        if (stop == 1)
+          QThread::msleep(350);
+        if (stop == 2)
+          return ImapSyncResult{.status = ImapSyncStatus::TimedOut};
+        if (stop == 3) {
+          auto stalled = page(first, first);
+          stalled.folders = {inbox(321)};
+          stalled.selectedFolder = stalled.folders.first();
+          stalled.messages.clear();
+          return stalled;
+        }
+      }
+      auto result = page(first, end);
+      for (auto uid = first + 1; uid < end; ++uid)
+        result.messages.append(message(uid));
+      result.folders = {inbox(321)};
+      result.selectedFolder = result.folders.first();
+      result.pageComplete = false;
+      return result;
+    }}, {.checkTimeoutMs = stop == 1 ? 300 : 60000});
+  std::optional<EmailSyncOutcome> done;
+  QStringList announced;
+  const auto check = [&] {
+    done.reset();
+    QVERIFY(worker.request(profile, [&](auto result) { done = result; }, {.background = automatic}));
+    QTRY_VERIFY_WITH_TIMEOUT(done.has_value(), 10000);
+    if (automatic)
+      announced.append(done->newMessageIds);
+  };
+  check();
+  QCOMPARE(calls, 1);
+  QVERIFY(announced.isEmpty());
+  check();
+  if (stop) {
+    QCOMPARE(done->state, stop == 2 ? u"degraded" : u"cancelled");
+    if (stop != 2)
+      QCOMPARE(done->errorCode, u"more-mail");
+    QCOMPARE(calls, 4);
+    check();
+  }
+  QCOMPARE(done->state, u"metadata-ready");
+  const auto snapshot = storage.queryImapFolders(scope.profileId, scope.bindingReceipt, scope.generation);
+  QCOMPARE(snapshot.folders.size(), 1);
+  QCOMPARE(snapshot.folders.first().syncCursor, u"321");
+  QCOMPARE(announced.size(), automatic ? 150 : 0);
+  QCOMPARE(announced.removeDuplicates(), 0);
+  QCOMPARE(calls, stop > 1 ? 8 : 7);
+}
+
+void EmaildSyncCoordinatorTest::readTakesPriority() {
+  QTemporaryDir temp;
+  EmailStorage storage(temp.filePath("mail"));
+  const auto profile = binding();
+  const auto reader = binding();
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  QVERIFY(storage.reconcileProfile(reader).ok());
+  std::atomic_int calls = 0;
+  std::atomic_bool release = false;
+  ImapSyncCoordinator worker(storage, {
+    .acquireLease = [](auto request, int) { return leaseFor(request); },
+    .sync = [&](const auto &, auto, const ImapPageRequest &request, auto *) {
+      if (request.body) {
+        auto result = page(1, 2);
+        result.body.state = BodyState::PlainText;
+        result.body.plainText = QStringLiteral("fixture");
+        return result;
+      }
+      if (request.mode != ImapPageMode::StartingAtUid)
+        return page(1, 2);
+      const auto first = request.firstUid;
+      if (++calls == 2) {
+        for (int i = 0; i < 200 && !release; ++i)
+          QThread::msleep(5);
+        QThread::msleep(25);
+      }
+      const auto next = std::min<quint64>(first + 50, 3002);
+      auto result = page(first, next);
+      for (auto uid = first + 1; uid < next; ++uid)
+        result.messages.append(message(uid));
+      result.folders = {inbox(3002)};
+      result.selectedFolder = result.folders.first();
+      return result;
+    }}, {});
+  std::optional<EmailSyncOutcome> done;
+  for (const auto &account : {profile, reader}) {
+    done.reset();
+    QVERIFY(worker.request(account, [&](auto value) { done = value; }));
+    QTRY_VERIFY(done.has_value());
+    QCOMPARE(done->state, u"metadata-ready");
+  }
+  const ProfileScope scope{reader.profileId, reader.bindingReceipt, reader.bindingGeneration};
+  const auto folders = storage.queryImapFolders(scope.profileId, scope.bindingReceipt, scope.generation);
+  QCOMPARE(folders.folders.size(), 1);
+  const auto folder = folders.folders.first().folder.folderId;
+  const auto source = storage.readMessage(scope, folder, EmailStorage::messageIdFor(reader.profileId, folder, 777, 1));
+  QVERIFY(source.ok());
+  done.reset();
+  QVERIFY(worker.request(profile, [&](auto value) { done = value; }));
+  QTRY_COMPARE_WITH_TIMEOUT(calls.load(), 2, 2000);
+  QElapsedTimer timer;
+  timer.start();
+  qint64 latency = -1;
+  QVERIFY(worker.request(reader, [&](auto result) {
+    latency = timer.elapsed();
+    QCOMPARE(result.plainText.size(), 7);
+  }, {.id = folder, .read = source.source}));
+  release = true;
+  QTRY_VERIFY_WITH_TIMEOUT(latency >= 0, 3000);
+  qInfo("LATENCY catchup %lld", static_cast<long long>(latency));
+  QCOMPARE(calls.load(), 2);
+  QVERIFY(done.has_value());
+  QCOMPARE(done->errorCode, u"more-mail");
+  done.reset();
+  QVERIFY(worker.request(profile, [&](auto value) { done = value; }));
+  QTRY_VERIFY_WITH_TIMEOUT(done.has_value(), 30000);
+  QCOMPARE(done->state, u"metadata-ready");
+  QCOMPARE(calls.load(), 60);
 }
 
 void EmaildSyncCoordinatorTest::inventoryConflictIsRetryable() {

@@ -59,7 +59,7 @@ target_link_libraries(hyprshelld-emaild-notifications-test PRIVATE hyprshelld-em
 target_compile_definitions(hyprshelld-emaild-notifications-test PRIVATE
     HYPRSHELLD_TEST_NOTIFICATIOND="$<TARGET_FILE:hyprshelld-notification-fixture>")
 add_dependencies(hyprshelld-emaild-notifications-test hyprshelld-notification-fixture)
-set_tests_properties(emaild-imap-sync PROPERTIES TIMEOUT 150)
+set_tests_properties(emaild-imap-sync PROPERTIES TIMEOUT 270)
 qt_add_dbus_adaptor(email_test_adaptor
     "${PROJECT_SOURCE_DIR}/src/emaild/org.hyprshelld.Email1.xml"
     email_engine_service.h HyprShelld::Emaild::EmailEngineService

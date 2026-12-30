@@ -47,6 +47,11 @@ pages when refreshing the latest headers. If a burst of mail fills the whole
 new page, use **Load older** to fill any gap. Server counts can include
 messages you have yet to load.
 
+An IMAP folder starts with one recent page. Later checks work forward in
+batches of up to 50 headers, skipping unused message numbers. You can open
+or change mail during catch-up. If a check runs out of time or yields to
+other work, the next check continues from the last saved page.
+
 If a refresh fails, the last saved page for the folder stays available.
 Check the Email connection in Online Accounts and try the sync again.
 

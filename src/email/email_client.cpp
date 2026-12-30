@@ -1313,6 +1313,14 @@ QString EmailClient::notice() const
     if (isUnified(selectedProfileId_) && selectedProfileId_ != snoozedMailbox
         && syncStates_.values().contains(u"degraded"_s))
         return tr("Some accounts could not sync. Check the affected connections in Online Accounts.");
+    const auto hasState = [&](const QString &state) {
+        return isUnified(selectedProfileId_) ? syncStates_.values().contains(state)
+                                             : syncStates_.value(selectedProfileId_) == state;
+    };
+    if (hasState(u"more-mail"_s))
+        return tr("More mail remains to be fetched. The next check will continue.");
+    if (hasState(u"catching-up"_s))
+        return tr("Checking more mail…");
     return notice_.isEmpty() ? mailboxNotice_ : notice_;
 }
 
@@ -4531,7 +4539,10 @@ bool EmailClient::applyMailbox(const QVariantMap &mailbox, const QString &reques
     folders_ = std::move(folders);
     mailboxNotice_ = state == u"degraded" ? tr("Some mail is unavailable. Previously synced headers are kept.")
         : QString{};
-    if (!unified)
+    // A cache reply can race the page-completion signal. Its ordinary
+    // metadata-ready state does not mean a multi-page check has finished.
+    const auto progress = syncStates_.value(selectedProfileId_);
+    if (!unified && progress != u"more-mail" && progress != u"catching-up")
         syncStates_.insert(selectedProfileId_, state);
     for (auto &entry : profiles_) {
         auto row = entry.toMap();
@@ -4564,6 +4575,8 @@ void EmailClient::updateSyncStatus()
         row[u"syncing"_s] = syncing;
         row[u"statusText"_s] = syncing ? tr("Syncing headers…")
             : isUnified(id) ? QString{}
+            : state == u"more-mail" ? tr("More mail to fetch")
+            : state == u"catching-up" ? tr("Checking more mail…")
             : state == u"metadata-ready" ? tr("Headers available")
             : state == u"degraded" ? tr("Sync needs attention")
             : state == u"cancelled" ? tr("Sync stopped") : tr("Ready to sync");
@@ -4662,7 +4675,11 @@ void EmailClient::mailboxChanged(const QString &profileId, const QString &state,
     const bool valid = validErrorCode(errorCode)
         && ((state == u"synchronizing" || state == u"metadata-ready") ? errorCode.isEmpty()
             : state == u"cancelled" || (state == u"degraded" && !errorCode.isEmpty()));
-    const auto next = valid ? state : u"degraded"_s;
+    // Older clients already accept cancellation with a reason and never
+    // mistake an interrupted catch-up for a failed connection.
+    const bool progress = valid && state == u"cancelled"
+        && (errorCode == u"more-mail" || errorCode == u"catching-up");
+    const auto next = progress ? errorCode : valid ? state : u"degraded"_s;
     syncStates_.insert(profileId, next);
     if (next == u"metadata-ready" || next == u"degraded")
         loadIdentities(mailboxScopes_.value(profileId));
@@ -4689,7 +4706,7 @@ void EmailClient::mailboxChanged(const QString &profileId, const QString &state,
             }
             awaitingOlder_.reset();
             loadMailbox(selectedFolderId_);
-        } else if (next == u"metadata-ready" && !awaitingOlder_) {
+        } else if ((next == u"metadata-ready" || progress) && !awaitingOlder_) {
             loadMailbox(selectedFolderId_);
         }
         if (next == u"degraded" && selectedProfileId_ != snoozedMailbox)

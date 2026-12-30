@@ -199,6 +199,10 @@ struct ImapPageRequest final {
   std::optional<SentRequest> sent;
   std::optional<FlagRequest> flags;
   std::optional<MoveRequest> move;
+  // Only an incremental check may skip empty ranges ahead of its saved
+  // cursor. Older pages and explicit lookups keep their exact bounds.
+  bool forward = false;
+  int budgetMs = 60000;
 };
 
 struct ImapSyncResult final {

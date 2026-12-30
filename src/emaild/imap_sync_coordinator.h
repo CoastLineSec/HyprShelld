@@ -42,6 +42,7 @@ public:
     int workerThreads = 1;
     int leaseTimeoutMs = 3000;
     quint16 pageSize = 50;
+    int checkTimeoutMs = 60000;
   };
 
   explicit ImapSyncCoordinator(EmailStorage &storage,
@@ -88,6 +89,7 @@ private:
   EmailStorage &storage_;
   Runtime runtime_;
   Options options_;
+  std::atomic_int waiting_ = 0;
   QThreadPool workers_;
   QHash<QString, QSharedPointer<GCancellable>> active_;
   bool stopping_ = false;

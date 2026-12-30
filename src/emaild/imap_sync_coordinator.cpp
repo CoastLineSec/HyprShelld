@@ -254,9 +254,11 @@ bool ImapSyncCoordinator::request(EmailProfileBinding binding,
   active_.insert(binding.profileId, cancellation);
   const auto profileId = binding.profileId;
   QPointer<ImapSyncCoordinator> guarded(this);
+  ++waiting_;
   workers_.start(QRunnable::create(
       [this, guarded, binding = std::move(binding), profileId, cancellation,
        target = std::move(target), completion = std::move(completion)]() mutable {
+        --waiting_;
         auto outcome = runSync(binding, target, cancellation.data());
         if (!guarded)
           return;
@@ -273,8 +275,11 @@ bool ImapSyncCoordinator::request(EmailProfileBinding binding,
               guarded->active_.remove(profileId);
               // A background check may be cancelled while fetching a preview
               // or while its completion is waiting on the event loop.
-              if (background && cancelled(cancellation.data()))
-                outcome = cancellationOutcome();
+              if (background && cancelled(cancellation.data())) {
+                auto stopped = cancellationOutcome();
+                stopped.newMessageIds = std::move(outcome.newMessageIds);
+                outcome = std::move(stopped);
+              }
               completion(std::move(outcome));
             },
             Qt::QueuedConnection);
@@ -490,31 +495,53 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
     }
   }
 
-  // The first operation also discovers folders. Include every matching
-  // mailbox once, even when multiple folders share a role or an account's
-  // alias rules route mail to an explicitly included user folder.
-  const QDeadlineTimer deadline(60000);
+  const QDeadlineTimer deadline(std::clamp(options_.checkTimeoutMs, 1, 60000));
   EmailSyncOutcome outcome{QStringLiteral("metadata-ready"), {}};
-  // Earlier folders have already committed their arrival baselines. Keep
-  // those IDs on transient failure, never on cancellation or binding loss.
   const auto partial = [&](EmailSyncOutcome failure) {
     if (cancelled(cancellable))
-      return cancellationOutcome();
-    if (target.background && failure.state == u"degraded")
+      failure = cancellationOutcome();
+    if (target.background && failure.errorCode != u"binding-changed")
       failure.newMessageIds = outcome.newMessageIds;
+    failure.progressed = outcome.progressed;
     return failure;
   };
+  const auto unfinished = [&] {
+    return partial({QStringLiteral("cancelled"), QStringLiteral("more-mail")});
+  };
+  const auto yield = [&] {
+    return waiting_.load() > 0 || (target.check && target.check->yieldRequested);
+  };
+  // Each folder gets a turn before any gets a second page. Freeze each
+  // upper bound at its first SELECT so a busy inbox cannot extend the job.
+  struct Work { QString folder; quint64 until; };
+  bool interactive = false;
+  QList<Work> pending;
   QSet<QString> visited;
   while (true) {
     if (cancelled(cancellable))
-      return cancellationOutcome();
+      return partial(cancellationOutcome());
     auto it = std::find_if(inventory.folders.cbegin(), inventory.folders.cend(),
         [&](const auto &entry) {
           return selected(entry) && !visited.contains(entry.folder.folderId);
         });
-    if (it == inventory.folders.cend() && !visited.isEmpty())
-      break;
-    if (deadline.hasExpired() || visited.size() >= maximumImapFolders)
+    quint64 until = 0;
+    if (it == inventory.folders.cend() && !visited.isEmpty()) {
+      if (pending.isEmpty())
+        break;
+      const auto next = pending.takeFirst();
+      until = next.until;
+      it = std::find_if(inventory.folders.cbegin(), inventory.folders.cend(),
+                        [&](const auto &entry) { return entry.folder.folderId == next.folder && selected(entry); });
+      if (it == inventory.folders.cend())
+        continue;
+    }
+    if (visited.size() == 1 && !interactive && target.check && target.check->interactive) {
+      interactive = true;
+      target.check->interactive();
+    }
+    if (!visited.isEmpty() && (yield() || deadline.hasExpired()))
+      return unfinished();
+    if (!until && visited.size() >= maximumImapFolders)
       return partial({QStringLiteral("degraded"), QStringLiteral("timed-out")});
     if (lease.expiresAtUnixMs <= QDateTime::currentMSecsSinceEpoch())
       return partial({QStringLiteral("degraded"), QStringLiteral("credential-expired")});
@@ -542,13 +569,21 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
       } else if (const auto cursor = parseCursor(it->syncCursor)) {
         page.mode = ImapPageMode::StartingAtUid;
         page.firstUid = *cursor;
+        page.forward = true;
+        page.budgetMs = int(std::max<qint64>(1, deadline.remainingTime()));
       }
     }
     auto result = native
         ? runtime_.apiSync(binding.adapterKind, lease, page, cancellable)
         : runtime_.sync(endpoint, lease.secret.bytes(), page, cancellable);
     if (cancelled(cancellable) || result.status == ImapSyncStatus::Cancelled)
-      return cancellationOutcome();
+      return partial(cancellationOutcome());
+    if (page.forward && result.status == ImapSyncStatus::TimedOut && deadline.hasExpired())
+      return unfinished();
+    if (page.forward && result.status == ImapSyncStatus::Ready && result.selectedFolder &&
+        result.selectedFolder->uidValidity == page.expectedUidValidity &&
+        result.nextFirstUid <= page.firstUid && page.firstUid < result.selectedFolder->uidNext)
+      return unfinished();
     // Even a missing target can return a new inventory. Continue a group
     // after a removed folder, but stop if discovery found no matching role.
     const auto saved = savePage(binding, lease, page, result, forward, native, cancellable,
@@ -556,7 +591,7 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
     if (page.discoverIdentities && (result.status == ImapSyncStatus::Ready ||
                                     result.status == ImapSyncStatus::FolderUnavailable)) {
       if (cancelled(cancellable))
-        return cancellationOutcome();
+        return partial(cancellationOutcome());
       if (!native) {
         // Incoming credentials and the account label confer no authority
         // to send. Only advertise an authenticated outgoing mailbox.
@@ -571,7 +606,7 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
             result.identities = QList<SendingIdentity>{*identity};
         }
         if (cancelled(cancellable))
-          return cancellationOutcome();
+          return partial(cancellationOutcome());
       }
       const bool valid = result.identities && EmailIdentity::valid(*result.identities);
       const auto replaced = storage_.replaceIdentities(
@@ -580,12 +615,23 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
       if (!replaced.ok())
         return partial(checkFailure(replaced, cancellable));
     }
-    if (saved.state != u"metadata-ready" || !group ||
+    if (saved.state != u"metadata-ready" ||
         (result.status == ImapSyncStatus::FolderUnavailable && visited.isEmpty()))
       return partial(saved);
     outcome.newMessageIds.append(saved.newMessageIds);
-    if (result.selectedFolder)
-      visited.insert(folderId(binding.profileId, result.selectedFolder->serverIdentity));
+    if (result.selectedFolder) {
+      const auto id = folderId(binding.profileId, result.selectedFolder->serverIdentity);
+      visited.insert(id);
+      if (page.forward && result.selectedFolder->uidValidity == page.expectedUidValidity) {
+        const auto goal = until ? std::min(until, result.selectedFolder->uidNext)
+                                : result.selectedFolder->uidNext;
+        outcome.progressed |= result.nextFirstUid > page.firstUid;
+        if (result.nextFirstUid < goal)
+          pending.append({id, goal});
+      }
+    }
+    if (!group && pending.isEmpty())
+      break;
     inventory = readFolders();
     if (!inventory.ok())
       return partial(checkFailure(inventory, cancellable));
@@ -593,7 +639,7 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
   // Only the explicit text-preview option can extend a header check. Use
   // the same incoming lease and bounded, non-marking reader for one message.
   // A failed preview still leaves a useful subject and a successful sync.
-  if (target.background && target.previewNewest && !outcome.newMessageIds.isEmpty() &&
+  if (!yield() && target.background && target.previewNewest && !outcome.newMessageIds.isEmpty() &&
       !cancelled(cancellable) && !deadline.hasExpired() &&
       lease.expiresAtUnixMs > QDateTime::currentMSecsSinceEpoch()) {
     const ProfileScope scope{binding.profileId, binding.bindingReceipt, binding.bindingGeneration};
@@ -611,7 +657,7 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
             ? runtime_.apiSync(binding.adapterKind, lease, preview, cancellable)
             : runtime_.sync(endpoint, lease.secret.bytes(), preview, cancellable);
         if (cancelled(cancellable) || reply.status == ImapSyncStatus::Cancelled)
-          return cancellationOutcome();
+          return partial(cancellationOutcome());
         if (reply.status == ImapSyncStatus::Ready &&
             (reply.body.state == BodyState::PlainText || reply.body.state == BodyState::Html)) {
           auto text = std::move(reply.body.plainText);

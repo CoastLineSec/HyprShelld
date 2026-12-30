@@ -46,6 +46,7 @@ COMMAND_LIMITS = {
     "LSUB": 8,
     "STATUS": 32,
     "SELECT": 4,
+    "PAGE_SEARCH": 4,
     "UID_FETCH": 4,
     "STRUCTURE": 1,
     "PEEK": 2,
@@ -411,6 +412,12 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
                     connection_number > 1 else 777)
     active_mailboxes = mailboxes(uid_validity)
     stored = ()
+    hits = []
+    if mode.startswith("sparse"):
+        sparse = tuple(replace(row, uid=uid) for row, uid in zip(
+            MESSAGES, (3, 7, 1000, 800001, 800009)))
+        active_mailboxes = (replace(active_mailboxes[0], messages=sparse, uid_next=900001),
+                            *active_mailboxes[1:])
     if mode.startswith("move"):
         active_mailboxes = audit.folders
         if mode == "move-spam" and connection_number == 1:
@@ -467,6 +474,29 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
             tag, command = parts[0], parts[1].upper()
             argument = parts[2] if len(parts) == 3 else ""
 
+            if (tls_active and authenticated and selected and command == "UID" and
+                    argument.startswith("SEARCH UID ")):
+                query = re.fullmatch(r"SEARCH UID ([0-9]+):([0-9]+)", argument)
+                if not query or not audit.record("PAGE_SEARCH", ":".join(query.groups())):
+                    audit.unsupported("PAGE_SEARCH")
+                    return
+                low, high = map(int, query.groups())
+                if not 1 <= low <= high < selected.uid_next:
+                    audit.unsupported("SEARCH-BOUNDS")
+                    return
+                hits = [row.uid for row in reversed(selected.messages) if low <= row.uid <= high]
+                if mode == "sparse-foreign":
+                    hits.append(low - 1)
+                if mode == "sparse-duplicate":
+                    hits.append(hits[0])
+                if mode == "sparse-stall":
+                    time.sleep(3)
+                    return
+                if mode != "sparse-missing":
+                    send_line(stream, "* SEARCH" + "".join(f" {uid}" for uid in hits))
+                result = "NO" if mode == "sparse-refused" else "OK"
+                send_line(stream, f"{tag} {result} SEARCH completed")
+                continue
             if (sent and tls_active and authenticated and selected and
                     selected.name == "Sent"):
                 if command == "UID" and argument.startswith("SEARCH "):
@@ -659,7 +689,7 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
                     send_line(stream, f"{tag} OK UID FETCH completed")
                     continue
             metadata = re.fullmatch(
-                r"FETCH ([0-9]+):([0-9]+) \(UID FLAGS RFC822\.SIZE INTERNALDATE "
+                r"FETCH ([0-9]+:[0-9]+|[0-9]+(?:,[0-9]+)*) \(UID FLAGS RFC822\.SIZE INTERNALDATE "
                 rf"BODY\.PEEK\[HEADER\.FIELDS \({HEADER_FIELDS}\)\]\)",
                 argument, re.IGNORECASE)
             if ("BODY[" in line.upper() or "BODY.PEEK[" in line.upper()) and not (
@@ -767,15 +797,22 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
                     audit.unsupported("UID")
                     send_line(stream, f"{tag} BAD restricted UID FETCH request")
                     return
-                first_uid, last_uid = int(match.group(1)), int(match.group(2))
-                if (first_uid < 1 or last_uid < first_uid or
-                        last_uid - first_uid + 1 > MAXIMUM_FETCH_WINDOW or
-                        not audit.record("UID_FETCH", f"{first_uid}:{last_uid}")):
+                selector = match.group(1)
+                if ":" in selector:
+                    low, high = map(int, selector.split(":"))
+                    wanted = range(low, high + 1)
+                else:
+                    wanted = list(map(int, selector.split(",")))
+                    if not audit.counts.get("PAGE_SEARCH") or wanted != sorted(hits)[:len(wanted)]:
+                        audit.unsupported("FETCH-UIDS")
+                        return
+                if (not wanted or wanted[0] < 1 or len(wanted) > MAXIMUM_FETCH_WINDOW or
+                        not audit.record("UID_FETCH", selector)):
                     print("VIOLATION imap UNBOUNDED-UID_FETCH", file=sys.stderr,
                           flush=True)
                     send_line(stream, f"{tag} BAD UID window exceeds fixture bound")
                     return
-                if stall:
+                if stall and mode != "sparse-stall":
                     time.sleep(30)
                     return
                 if malformed:
@@ -784,13 +821,16 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
                     continue
                 send_line(stream, r"* 1 FETCH (UID 3 FLAGS (\Seen) MODSEQ (4))")
                 for sequence, message in enumerate(selected.messages, start=1):
-                    if first_uid <= message.uid <= last_uid:
+                    if message.uid in wanted:
+                        if mode == "sparse-short" and message.uid == 1000:
+                            continue
                         if message.uid == 15 and mode == "header-duplicate":
                             message = replace(message, uid=14)
                         if message.uid == 15 and mode == "header-wrong-uid":
                             message = replace(message, uid=42)
                         send_fetch(stream, sequence, message, mode)
-                send_line(stream, f"{tag} OK UID FETCH completed")
+                result = "NO" if mode == "sparse-fetch-refused" and audit.counts.get("PAGE_SEARCH") else "OK"
+                send_line(stream, f"{tag} {result} UID FETCH completed")
             elif command == "NOOP" and not argument and authenticated:
                 if not audit.record("NOOP"):
                     return
@@ -840,6 +880,8 @@ def main() -> None:
     parser.add_argument(
         "mode",
         choices=("implicit", "starttls", "fallback", "trusted-implicit",
+                 "sparse", "sparse-foreign", "sparse-duplicate", "sparse-stall",
+                 "sparse-missing", "sparse-short", "sparse-refused", "sparse-fetch-refused",
                  "reject", "malformed", "stall", "uidvalidity-change",
                  "header-unusual", "flags-unusual",
                  "header-oversized", "header-wrong-uid", "header-duplicate",

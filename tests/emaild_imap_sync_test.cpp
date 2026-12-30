@@ -1141,6 +1141,72 @@ private slots:
     verifySafeAudit(fixture, false);
   }
 
+  void forwardAtEndAvoidsAnotherHeaderRead() {
+    ImapServerFixture fixture(QStringLiteral("implicit"));
+    QVERIFY(fixture.ready());
+    ImapPageRequest page{QStringLiteral("INBOX"), ImapPageMode::StartingAtUid, 16, 2, 777};
+    page.forward = true;
+    const auto output = CamelImapAdapter().sync(pinnedEndpoint(fixture), QByteArray(password), page);
+    QCOMPARE(output.status, ImapSyncStatus::Ready);
+    QCOMPARE(output.firstFetchedUid, 16ULL);
+    QCOMPARE(output.nextFirstUid, 16ULL);
+    QVERIFY(output.pageComplete && output.messages.isEmpty());
+    QVERIFY(output.selectedFolder && output.selectedFolder->uidValidity == 777);
+    QCOMPARE(auditCount(fixture.transcript(), "PAGE_SEARCH"), 0);
+    QCOMPARE(auditCount(fixture.transcript(), "UID_FETCH"), 0);
+    verifySafeAudit(fixture, false);
+  }
+
+  void forwardPagesCrossUidGaps_data() {
+    QTest::addColumn<quint64>("start");
+    QTest::addColumn<quint64>("next");
+    QTest::addColumn<QList<quint64>>("uids");
+    QTest::newRow("more") << 8ULL << 800002ULL << QList<quint64>{1000, 800001};
+    QTest::newRow("last") << 800002ULL << 900001ULL << QList<quint64>{800009};
+    QTest::newRow("empty") << 800010ULL << 900001ULL << QList<quint64>{};
+  }
+
+  void forwardPagesCrossUidGaps() {
+    QFETCH(quint64, start);
+    QFETCH(quint64, next);
+    QFETCH(QList<quint64>, uids);
+    ImapServerFixture fixture(QStringLiteral("sparse"));
+    QVERIFY(fixture.ready());
+    ImapPageRequest page{QStringLiteral("INBOX"), ImapPageMode::StartingAtUid, start, 2, 777};
+    page.forward = true;
+    const auto output = CamelImapAdapter().sync(pinnedEndpoint(fixture), QByteArray(password), page);
+    QCOMPARE(output.status, ImapSyncStatus::Ready);
+    QCOMPARE(output.firstFetchedUid, start);
+    QCOMPARE(output.nextFirstUid, next);
+    QCOMPARE(output.pageComplete, next == output.selectedFolder->uidNext);
+    QCOMPARE(output.messages.size(), uids.size());
+    for (qsizetype i = 0; i < uids.size(); ++i)
+      QCOMPARE(output.messages[i].uid, uids[i]);
+    QCOMPARE(auditCount(fixture.transcript(), "PAGE_SEARCH"), 1);
+    verifySafeAudit(fixture, !uids.isEmpty());
+  }
+
+  void incompleteForwardPagesFail_data() {
+    QTest::addColumn<QString>("mode");
+    for (const auto *kind : {"sparse-missing", "sparse-foreign", "sparse-duplicate",
+                              "sparse-short", "sparse-stall", "sparse-refused", "sparse-fetch-refused"})
+      QTest::newRow(kind) << QString::fromLatin1(kind);
+  }
+
+  void incompleteForwardPagesFail() {
+    QFETCH(QString, mode);
+    ImapServerFixture fixture(mode);
+    QVERIFY(fixture.ready());
+    ImapPageRequest page{QStringLiteral("INBOX"), ImapPageMode::StartingAtUid, 8, 2, 777};
+    page.forward = true;
+    page.budgetMs = mode == u"sparse-stall" ? 900 : 60000;
+    const auto output = CamelImapAdapter().sync(pinnedEndpoint(fixture), QByteArray(password), page);
+    QVERIFY(output.status != ImapSyncStatus::Ready);
+    QCOMPARE(output.status == ImapSyncStatus::TimedOut, mode == u"sparse-stall");
+    QVERIFY(output.messages.isEmpty() && !output.nextFirstUid);
+    verifySafeAudit(fixture, false);
+  }
+
   void numericUidWindowNeverWidensAcrossGaps() {
     ImapServerFixture fixture(QStringLiteral("implicit"));
     QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));

@@ -19,6 +19,8 @@ struct SyncSchedule final {
   [[nodiscard]] QString state(const SyncConditions &conditions, bool enabled) const;
   [[nodiscard]] bool eligible(const SyncConditions &conditions, bool enabled) const;
   [[nodiscard]] qint64 dueAt(const SyncConditions &conditions) const;
+  bool resume = false;
+  void continueSoon(qint64 now);
   void complete(qint64 now, qint64 utcMs, int arrivals, QStringView error);
 };
 
