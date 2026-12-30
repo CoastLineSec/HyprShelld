@@ -377,6 +377,12 @@ private slots:
     QCOMPARE(result.matches.first().matchClass,
              SettingsRouteMatchClass::KeywordExact);
 
+    for (const auto *keyword : {"application themes", "system theme", "desktop preference"}) {
+      result = catalog.query(QString::fromLatin1(keyword), 10);
+      QVERIFY2(!result.matches.isEmpty(), keyword);
+      QCOMPARE(result.matches.first().route.routeId, QStringLiteral("settings.appearance"));
+    }
+
     for (const auto *keyword : {"polkit", "hyprpolkitagent", "authentication agent", "password prompt"}) {
       result = catalog.query(QString::fromLatin1(keyword), 10);
       QVERIFY2(!result.matches.isEmpty(), keyword);

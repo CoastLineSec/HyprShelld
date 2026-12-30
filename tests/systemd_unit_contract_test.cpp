@@ -405,6 +405,9 @@ private slots:
         colord_ = std::make_unique<IniFile>(
             unitDirectory + QStringLiteral("/hyprshelld-colord.service")
         );
+        themed_ = std::make_unique<IniFile>(
+            unitDirectory + QStringLiteral("/hyprshelld-themed.service")
+        );
         bard_ = std::make_unique<IniFile>(
             unitDirectory + QStringLiteral("/hyprshelld-bard.service")
         );
@@ -428,6 +431,7 @@ private slots:
                  compositord_.get(),
                  searchd_.get(),
                  colord_.get(),
+                 themed_.get(),
                  bard_.get(),
                  launcherd_.get(),
                  dockd_.get(),
@@ -452,6 +456,7 @@ private slots:
                 QStringLiteral("hyprshelld-compositord.service"),
                 QStringLiteral("hyprshelld-searchd.service"),
                 QStringLiteral("hyprshelld-colord.service"),
+                QStringLiteral("hyprshelld-themed.service"),
                 QStringLiteral("hyprshelld-audiod.service"),
                 QStringLiteral("hyprshelld-bard.service"),
                 QStringLiteral("hyprshelld-launcherd.service"),
@@ -576,6 +581,7 @@ private slots:
                  compositord_.get(),
                  searchd_.get(),
                  colord_.get(),
+                 themed_.get(),
                  bard_.get(),
                  launcherd_.get(),
                  dockd_.get(),
@@ -779,6 +785,18 @@ private slots:
             colord_->words(QStringLiteral("Service"), QStringLiteral("ExecStart")),
             QStringList{QStringLiteral(HYPRSHELLD_INSTALL_COLORD)}
         );
+        QCOMPARE(
+            themed_->values(QStringLiteral("Service"), QStringLiteral("Type")),
+            QStringList{QStringLiteral("dbus")}
+        );
+        QCOMPARE(
+            themed_->values(QStringLiteral("Service"), QStringLiteral("BusName")),
+            QStringList{QStringLiteral("org.hyprshelld.Theme1")}
+        );
+        QCOMPARE(
+            themed_->words(QStringLiteral("Service"), QStringLiteral("ExecStart")),
+            QStringList{QStringLiteral(HYPRSHELLD_INSTALL_THEMED)}
+        );
 
         QCOMPARE(bard_->values("Service", "Type"), QStringList{"exec"});
         QVERIFY(bard_->values("Service", "BusName").isEmpty());
@@ -829,7 +847,7 @@ private slots:
 
     void restrictedBackendsOnlyUseUnixSockets()
     {
-        for (const auto *service : {colord_.get(), trayd_.get(), audiod_.get()}) {
+        for (const auto *service : {colord_.get(), themed_.get(), trayd_.get(), audiod_.get()}) {
             QCOMPARE(service->values("Service", "NoNewPrivileges"), QStringList{"yes"});
             QCOMPARE(service->values("Service", "SystemCallArchitectures"), QStringList{"native"});
             QCOMPARE(service->words("Service", "RestrictAddressFamilies"), QStringList{"AF_UNIX"});
@@ -846,6 +864,7 @@ private:
     std::unique_ptr<IniFile> compositord_;
     std::unique_ptr<IniFile> searchd_;
     std::unique_ptr<IniFile> colord_;
+    std::unique_ptr<IniFile> themed_;
     std::unique_ptr<IniFile> bard_;
     std::unique_ptr<IniFile> dockd_;
     std::unique_ptr<IniFile> trayd_;

@@ -185,6 +185,7 @@ bool ConfigService::syncHyprlandWindowSpacing() const {
 }
 
 QString ConfigService::appearanceMode() const { return state_.appearanceMode; }
+bool ConfigService::applicationThemesEnabled() const { return state_.applicationThemesEnabled; }
 QString ConfigService::controlStyle() const { return state_.controlStyle; }
 QString ConfigService::mapProvider() const { return state_.mapProvider; }
 
@@ -901,6 +902,17 @@ qulonglong ConfigService::SetAppearanceMode(const QString &mode) {
 
 qulonglong ConfigService::ResetAppearanceMode() {
   return setAppearanceMode(ConfigValues::defaultAppearanceMode);
+}
+
+qulonglong ConfigService::SetApplicationThemesEnabled(const bool enabled,
+                                                     const qulonglong expectedRevision) {
+  if (expectedRevision != state_.revision) {
+    reportError(revisionConflictError, QStringLiteral("Settings changed. Load the saved settings before retrying"));
+    return state_.revision;
+  }
+  auto next = state_;
+  next.applicationThemesEnabled = enabled;
+  return persistSharedPreferences(std::move(next));
 }
 
 qulonglong ConfigService::SetMapProvider(const QString &provider, const qulonglong expectedRevision) {
@@ -2361,6 +2373,8 @@ void ConfigService::publishChange(const ConfigState &previous) const {
   if (state_.appearanceMode != previous.appearanceMode) {
     changed.insert(QStringLiteral("AppearanceMode"), state_.appearanceMode);
   }
+  if (state_.applicationThemesEnabled != previous.applicationThemesEnabled)
+    changed.insert(QStringLiteral("ApplicationThemesEnabled"), state_.applicationThemesEnabled);
   if (state_.mapProvider != previous.mapProvider)
     changed.insert(QStringLiteral("MapProvider"), state_.mapProvider);
   if (state_.controlStyle != previous.controlStyle)

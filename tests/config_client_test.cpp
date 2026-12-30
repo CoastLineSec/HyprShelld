@@ -1631,6 +1631,42 @@ private slots:
     QCOMPARE(client.revisionToken(), QStringLiteral("2"));
   }
 
+  void applicationThemesFollowSavedChangesAndServiceRestarts() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    HyprShelld::ConfigClient settings(bus_, nullptr);
+    HyprShelld::ConfigClient app(bus_, nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(settings.applicationThemesSupported() && app.applicationThemesSupported(), 3000);
+    QVERIFY(!settings.applicationThemesEnabled());
+    QSignalSpy changed(&app, &HyprShelld::ConfigClient::applicationThemesEnabledChanged);
+    QSignalSpy saved(&settings, &HyprShelld::ConfigClient::applicationThemesSaveFinished);
+    settings.setApplicationThemesEnabled(true);
+    QVERIFY(!settings.applicationThemesEnabled());
+    QTRY_COMPARE_WITH_TIMEOUT(saved.count(), 1, 3000);
+    QVERIFY(saved.takeFirst().at(0).toBool());
+    QTRY_VERIFY_WITH_TIMEOUT(app.applicationThemesEnabled(), 3000);
+    QCOMPARE(changed.count(), 1);
+    QCOMPARE(app.revision(), 1ULL);
+
+    stopService();
+    QTRY_VERIFY_WITH_TIMEOUT(!app.available() && !settings.available(), 3000);
+    QVERIFY(!settings.applicationThemesSupported());
+    settings.setApplicationThemesEnabled(false);
+    QCOMPARE(saved.count(), 1);
+    QVERIFY(!saved.takeFirst().at(0).toBool());
+    QCOMPARE(settings.lastErrorOperation(), QStringLiteral("application-themes"));
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY_WITH_TIMEOUT(settings.applicationThemesSupported() && app.applicationThemesSupported(), 3000);
+    QVERIFY(settings.applicationThemesEnabled());
+    QCOMPARE(changed.count(), 1);
+    settings.setApplicationThemesEnabled(false);
+    QTRY_COMPARE_WITH_TIMEOUT(saved.count(), 1, 3000);
+    QVERIFY(saved.takeFirst().at(0).toBool());
+    QTRY_VERIFY_WITH_TIMEOUT(!app.applicationThemesEnabled(), 3000);
+    QCOMPARE(app.revision(), 2ULL);
+    QCOMPARE(changed.count(), 2);
+  }
+
   void mapProviderIsSharedAcrossApplicationsAndSavesReportFailure() {
     QTemporaryDir directory;
     QVERIFY2(startService(directory.path()), qPrintable(processError_));
@@ -1772,7 +1808,8 @@ private slots:
     const QDBusReply<QVariantMap> snapshot = properties.call(QStringLiteral("GetAll"), interfaceName);
     QVERIFY(snapshot.isValid());
     auto oldProperties = snapshot.value();
-    for (const auto &key : {QStringLiteral("MapProvider"), QStringLiteral("ControlStyle"), QStringLiteral("FontFamily"), QStringLiteral("IconTheme"),
+    for (const auto &key : {QStringLiteral("ApplicationThemesEnabled"), QStringLiteral("MapProvider"),
+                           QStringLiteral("ControlStyle"), QStringLiteral("FontFamily"), QStringLiteral("IconTheme"),
                            QStringLiteral("TimeShowSeconds"), QStringLiteral("LockLoginSettingsJson"),
                            QStringLiteral("IdleLockSettingsJson"), QStringLiteral("BarAttachmentMode"),
                            QStringLiteral("DockPinnedDesktopId"), QStringLiteral("DockPinnedDesktopIds"),
@@ -1789,6 +1826,14 @@ private slots:
     HyprShelld::ConfigClient client(bus_, nullptr);
     QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
     QVERIFY(client.timePreferencesSupported());
+    QVERIFY(!client.applicationThemesSupported());
+    QVERIFY(!client.applicationThemesEnabled());
+    QSignalSpy themesSaved(&client, &HyprShelld::ConfigClient::applicationThemesSaveFinished);
+    client.setApplicationThemesEnabled(true);
+    QCOMPARE(themesSaved.count(), 1);
+    QVERIFY(!themesSaved.takeFirst().at(0).toBool());
+    QCOMPARE(client.lastErrorOperation(), QStringLiteral("application-themes"));
+    QVERIFY(!client.applicationThemesEnabled());
     QVERIFY(!client.mapProviderSupported());
     QCOMPARE(client.mapProvider(), QStringLiteral("ask"));
     QSignalSpy saved(&client, &HyprShelld::ConfigClient::mapProviderSaveFinished);
@@ -1837,6 +1882,9 @@ private slots:
 
   void malformedSharedPresentationNeverReplacesClientProjection_data() {
     QTest::addColumn<QVariantMap>("properties");
+    QTest::newRow("themes-no-revision") << QVariantMap{{"ApplicationThemesEnabled", true}};
+    QTest::newRow("themes-wrong-type") << QVariantMap{{"ApplicationThemesEnabled", "true"}, {"Revision", qulonglong(1)}};
+    QTest::newRow("themes-reused-revision") << QVariantMap{{"ApplicationThemesEnabled", true}, {"Revision", qulonglong(0)}};
     QTest::newRow("map-no-revision") << QVariantMap{{"MapProvider", "apple"}};
     QTest::newRow("map-wrong-type") << QVariantMap{{"MapProvider", true}, {"Revision", qulonglong(1)}};
     QTest::newRow("map-invalid-id") << QVariantMap{{"MapProvider", "Apple"}, {"Revision", qulonglong(1)}};
@@ -1956,6 +2004,8 @@ private slots:
     QCOMPARE(client.controlStyle(), QStringLiteral("simple"));
     QCOMPARE(client.mapProvider(), QStringLiteral("ask"));
     QVERIFY(!client.timeShowSeconds());
+    QVERIFY(!client.applicationThemesEnabled());
+    QVERIFY(!client.applicationThemesSupported());
     QCOMPARE(client.dockIconSize(), 48U);
     QCOMPARE(client.standaloneDockEdge(), QStringLiteral("bottom"));
     QCOMPARE(client.lockLoginSettings(), layout);

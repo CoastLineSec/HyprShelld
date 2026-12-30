@@ -124,6 +124,14 @@ directories and D-Bus session, `gsettings-desktop-schemas` and `dconf`.
 Verify the `org.gnome.desktop.interface` key `clock-format` independently
 after opt-in, a format change, an external edit and opt-out.
 
+The `application-themes` check uses Python with PyGObject and dbus-python,
+a temporary GSettings keyfile, the installed desktop schemas and GTK portal
+metadata. It starts isolated portal peers and never writes session preferences.
+For live qualification use a disposable Hyprland session with the GTK Settings
+portal and dconf. Check both the portal color scheme and its change signal
+while switching between Dark and Light. Confirm Automatic with Desktop selected
+only reads the preference, and test restoring both an explicit and an unset key.
+
 Time-zone rules come from `tzdata`. A graphical agent such as `hyprpolkitagent` can
 handle interactive authorization. GeoClue (`geoclue`) is optional for automatic
 time zones and location-based schedules. The [offline boundary data](../data/timezones/README.md)

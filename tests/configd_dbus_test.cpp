@@ -35,7 +35,7 @@
 
 namespace {
 
-constexpr int expectedSnapshotVersion = 44;
+constexpr int expectedSnapshotVersion = 45;
 const QString busName = QStringLiteral("org.hyprshelld.Config1");
 const QString startupBusName = QStringLiteral("org.hyprshelld.Config1.Startup");
 const QString objectPath = QStringLiteral("/org/hyprshelld/Config1");
@@ -839,7 +839,8 @@ private slots:
     QVERIFY(!bytesSeenAtSignal_.isEmpty());
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.size(), 54);
+    QCOMPARE(persisted.size(), 55);
+    QCOMPARE(persisted.value("applicationThemesEnabled"), QJsonValue(false));
     QCOMPARE(persisted.value(QStringLiteral("mapProvider")).toString(), QStringLiteral("ask"));
     QCOMPARE(persisted.value(QStringLiteral("preferredBluetoothAdapter")), QJsonValue(QString()));
     QCOMPARE(persisted.value(QStringLiteral("controlStyle")).toString(), QStringLiteral("simple"));
@@ -1771,6 +1772,9 @@ private slots:
     auto failedStyle = proxy.SetControlStyle(QStringLiteral("fluid"));
     failedStyle.waitForFinished();
 
+    auto failedThemes = proxy.SetApplicationThemesEnabled(true, 0);
+    failedThemes.waitForFinished();
+
     auto failedMap = proxy.SetMapProvider(QStringLiteral("apple"), 0);
     failedMap.waitForFinished();
 
@@ -1810,6 +1814,9 @@ private slots:
     QCOMPARE(failedStyle.error().name(),
              QStringLiteral("org.hyprshelld.Config1.Error.PersistenceFailed"));
     QCOMPARE(proxy.controlStyle(), QStringLiteral("simple"));
+    QVERIFY(failedThemes.isError());
+    QCOMPARE(failedThemes.error().name(), QStringLiteral("org.hyprshelld.Config1.Error.PersistenceFailed"));
+    QVERIFY(!proxy.applicationThemesEnabled());
     QVERIFY(failedMap.isError());
     QCOMPARE(failedMap.error().name(), QStringLiteral("org.hyprshelld.Config1.Error.PersistenceFailed"));
     QCOMPARE(proxy.mapProvider(), QStringLiteral("ask"));
@@ -2264,6 +2271,43 @@ private slots:
     }
     QTest::qWait(50);
     QCOMPARE(signalCount_, 3);
+  }
+
+  void applicationThemesPublishOnlyPersistedRevisionedChanges() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QVERIFY(connectPropertiesSignal());
+    OrgHyprshelldConfig1Interface proxy(busName, objectPath, bus_);
+    QVERIFY(!proxy.applicationThemesEnabled());
+    const auto original = QJsonDocument::fromJson(readFile(activeFile_)).object();
+    qulonglong revision = 0;
+    for (const bool enabled : {true, false}) {
+      auto change = proxy.SetApplicationThemesEnabled(enabled, revision);
+      change.waitForFinished();
+      QVERIFY2(!change.isError(), qPrintable(change.error().message()));
+      ++revision;
+      QCOMPARE(change.value(), revision);
+      QTRY_COMPARE_WITH_TIMEOUT(signalCount_, static_cast<int>(revision), 1000);
+      QCOMPARE(lastChanged_, (QVariantMap{{"ApplicationThemesEnabled", enabled}, {"Revision", revision}}));
+      QVERIFY(lastInvalidated_.isEmpty());
+      auto expected = original;
+      expected.insert("applicationThemesEnabled", enabled);
+      expected.insert("revision", QString::number(revision));
+      QCOMPARE(QJsonDocument::fromJson(bytesSeenAtSignal_).object(), expected);
+      QCOMPARE(readFile(recoveryFile_), bytesSeenAtSignal_);
+      auto stale = proxy.SetApplicationThemesEnabled(!enabled, revision - 1);
+      stale.waitForFinished();
+      QVERIFY(stale.isError());
+      QCOMPARE(stale.error().name(), QStringLiteral("org.hyprshelld.Config1.Error.RevisionConflict"));
+      auto unchanged = proxy.SetApplicationThemesEnabled(enabled, revision);
+      unchanged.waitForFinished();
+      QVERIFY(!unchanged.isError());
+      QCOMPARE(unchanged.value(), revision);
+      QCOMPARE(proxy.applicationThemesEnabled(), enabled);
+      QCOMPARE(readFile(activeFile_), bytesSeenAtSignal_);
+    }
+    QTest::qWait(50);
+    QCOMPARE(signalCount_, 2);
   }
 
   void mutatesAppearanceModeWithStrictEnumValidation() {

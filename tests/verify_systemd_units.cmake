@@ -12,6 +12,7 @@ foreach(required IN ITEMS
     USAGE_EXECUTABLE
     AUDIOD_EXECUTABLE
     COLORD_EXECUTABLE
+    THEMED_EXECUTABLE
     ACCOUNTSD_EXECUTABLE
     CALENDARD_EXECUTABLE
     EMAIL_EXECUTABLE
@@ -49,6 +50,7 @@ set(units
     hyprshelld-network-usage-expire.service
     hyprshelld-network-usage-expire.timer
     hyprshelld-colord.service
+    hyprshelld-themed.service
     hyprshelld-accountsd.service
     hyprshelld-calendard.service
     hyprshelld-email.service
@@ -101,6 +103,7 @@ quoted_systemd_argument(searchd "${SEARCHD_EXECUTABLE}")
 quoted_systemd_argument(trayd "${TRAYD_EXECUTABLE}")
 quoted_systemd_argument(audiod "${AUDIOD_EXECUTABLE}")
 quoted_systemd_argument(colord "${COLORD_EXECUTABLE}")
+quoted_systemd_argument(themed "${THEMED_EXECUTABLE}")
 quoted_systemd_argument(accountsd "${ACCOUNTSD_EXECUTABLE}")
 quoted_systemd_argument(calendard "${CALENDARD_EXECUTABLE}")
 quoted_systemd_argument(email "${EMAIL_EXECUTABLE}")
@@ -133,6 +136,7 @@ foreach(service IN ITEMS
     hyprshelld-compositord
     hyprshelld-searchd
     hyprshelld-colord
+    hyprshelld-themed
     hyprshelld-accountsd
     hyprshelld-calendard
     hyprshelld-email
@@ -186,6 +190,9 @@ file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-audiod.service.d/verify.conf"
 )
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-colord.service.d/verify.conf"
     "[Service]\nExecStart=\nExecStart=${colord}\n"
+)
+file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-themed.service.d/verify.conf"
+    "[Service]\nExecStart=\nExecStart=${themed}\n"
 )
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-accountsd.service.d/verify.conf"
     "[Service]\nExecStart=\nExecStart=${accountsd}\n")

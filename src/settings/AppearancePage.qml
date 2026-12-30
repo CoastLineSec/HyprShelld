@@ -2702,6 +2702,21 @@ Page {
                         root.shellAppearanceModeRequested(mode)
                 }
 
+                ThemeClient {
+                    id: applicationThemes
+                    active: root.visible && root.identityConfiguration !== null
+                }
+
+                Loader {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    active: root.identityConfiguration !== null
+                    sourceComponent: ApplicationThemesCard {
+                        configuration: root.identityConfiguration
+                        client: applicationThemes
+                    }
+                }
+
                 Loader {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0

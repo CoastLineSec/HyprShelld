@@ -1,0 +1,21 @@
+[Unit]
+Description=HyprShelld application theme sharing
+PartOf=hyprshelld.target graphical-session.target
+Requisite=graphical-session.target hyprshelld.service
+After=graphical-session.target hyprshelld.service
+StartLimitIntervalSec=30s
+StartLimitBurst=5
+
+[Service]
+Type=dbus
+BusName=org.hyprshelld.Theme1
+ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/hyprshelld-themed
+UMask=0077
+Slice=session-hyprshelld.slice
+NoNewPrivileges=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX
+Restart=always
+RestartMode=direct
+RestartSec=1s
+TimeoutStopSec=5s

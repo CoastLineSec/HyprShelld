@@ -36,7 +36,8 @@ constexpr auto batteryWarningsFormatVersion = 41;
 constexpr auto bluetoothAdapterFormatVersion = 42;
 constexpr auto sunsetRoutineFormatVersion = 43;
 constexpr auto mapProviderFormatVersion = 44;
-constexpr auto formatVersion = mapProviderFormatVersion;
+constexpr auto applicationThemesFormatVersion = 45;
+constexpr auto formatVersion = applicationThemesFormatVersion;
 constexpr auto trayFormatVersion = 40;
 constexpr auto controlStyleFormatVersion = 39;
 constexpr auto timeFormatSharingFormatVersion = 38;
@@ -295,6 +296,7 @@ QByteArray serialize(
   object.insert(QStringLiteral("syncHyprlandWindowSpacing"),
                 state.syncHyprlandWindowSpacing);
   object.insert(QStringLiteral("appearanceMode"), state.appearanceMode);
+  object.insert(QStringLiteral("applicationThemesEnabled"), state.applicationThemesEnabled);
   object.insert(QStringLiteral("controlStyle"), state.controlStyle);
   object.insert(QStringLiteral("mapProvider"), state.mapProvider);
   object.insert(QStringLiteral("timeHourCycle"), state.timeHourCycle);
@@ -890,7 +892,7 @@ ReadResult readSnapshot(const QString &path, SnapshotInput &input) {
       version != timeFormatSharingFormatVersion && version != controlStyleFormatVersion &&
       version != trayFormatVersion && version != batteryWarningsFormatVersion &&
       version != bluetoothAdapterFormatVersion && version != sunsetRoutineFormatVersion &&
-      version != mapProviderFormatVersion) {
+      version != mapProviderFormatVersion && version != applicationThemesFormatVersion) {
     return {
         .status = FileStatus::Damaged,
         .error = QStringLiteral("Invalid format version in %1").arg(path),
@@ -1215,6 +1217,14 @@ ReadResult readSnapshot(const QString &path, SnapshotInput &input) {
     state.appearanceMode = appearanceModeValue.toString();
   }
 
+  if (version >= applicationThemesFormatVersion) {
+    const auto enabled = object.value(QStringLiteral("applicationThemesEnabled"));
+    if (!enabled.isBool()) {
+      return {.status = FileStatus::Damaged,
+              .error = QStringLiteral("Invalid application themes preference in %1").arg(path)};
+    }
+    state.applicationThemesEnabled = enabled.toBool();
+  }
   if (version >= mapProviderFormatVersion) {
     const auto provider = object.value(QStringLiteral("mapProvider"));
     if (!provider.isString() || !ConfigValues::isValidMapProvider(provider.toString()))

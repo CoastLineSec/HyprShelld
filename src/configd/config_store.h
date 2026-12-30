@@ -111,6 +111,7 @@ struct ConfigState final {
   bool syncHyprlandWindowSpacing =
       ConfigValues::defaultSyncHyprlandWindowSpacing;
   QString appearanceMode = ConfigValues::defaultAppearanceMode;
+  bool applicationThemesEnabled = false;
   QString controlStyle = ConfigValues::defaultControlStyle;
   QString mapProvider = ConfigValues::defaultMapProvider;
   // Older snapshots used a fixed twelve-hour presentation.

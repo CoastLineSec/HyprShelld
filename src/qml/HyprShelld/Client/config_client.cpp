@@ -329,6 +329,8 @@ bool ConfigClient::syncHyprlandWindowSpacing() const {
 }
 
 QString ConfigClient::appearanceMode() const { return appearanceMode_; }
+bool ConfigClient::applicationThemesEnabled() const { return applicationThemesEnabled_; }
+bool ConfigClient::applicationThemesSupported() const { return available_ && applicationThemesSupported_; }
 QString ConfigClient::controlStyle() const { return controlStyle_; }
 QString ConfigClient::mapProvider() const { return mapProvider_; }
 bool ConfigClient::controlStyleSupported() const { return available_ && controlStyleSupported_; }
@@ -1011,6 +1013,17 @@ void ConfigClient::setAppearanceMode(const QString &mode) {
 void ConfigClient::resetAppearanceMode() {
   beginMutation(interface_->ResetAppearanceMode(),
                 QStringLiteral("appearance-mode"));
+}
+
+void ConfigClient::setApplicationThemesEnabled(bool enabled) {
+  if (!applicationThemesSupported()) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
+             tr("Application themes are unavailable"), QStringLiteral("application-themes"));
+    emit applicationThemesSaveFinished(false);
+    return;
+  }
+  beginMutation(interface_->SetApplicationThemesEnabled(enabled, revision_),
+                QStringLiteral("application-themes"));
 }
 
 void ConfigClient::setMapProvider(const QString &provider) {
@@ -1976,6 +1989,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
        properties.contains(QStringLiteral("BarAttachmentMode")) ||
        sharedBorderSupplied || sharedSpacingSupplied ||
        properties.contains(QStringLiteral("AppearanceMode")) ||
+       properties.contains(QStringLiteral("ApplicationThemesEnabled")) ||
        properties.contains(QStringLiteral("ControlStyle")) ||
        properties.contains(QStringLiteral("MapProvider")) ||
        *appearanceAutomationSupplied || *nightLightSupplied ||
@@ -2413,6 +2427,18 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   auto nextShellOuterSpacing = shellOuterSpacing_;
   auto nextSyncHyprlandWindowSpacing = syncHyprlandWindowSpacing_;
   auto nextAppearanceMode = appearanceMode_;
+  bool nextApplicationThemesEnabled = applicationThemesEnabled_;
+  bool nextApplicationThemesSupported = applicationThemesSupported_;
+  const auto themes = properties.constFind(QStringLiteral("ApplicationThemesEnabled"));
+  if (themes != properties.cend()) {
+    if (themes->metaType().id() != QMetaType::Bool || (!requireComplete && !applicationThemesSupported_))
+      return false;
+    nextApplicationThemesEnabled = themes->toBool();
+    nextApplicationThemesSupported = true;
+  } else if (requireComplete) {
+    nextApplicationThemesEnabled = false;
+    nextApplicationThemesSupported = false;
+  }
   auto nextControlStyle = controlStyle_;
   bool nextControlStyleSupported = controlStyleSupported_;
   const auto style = properties.constFind(QStringLiteral("ControlStyle"));
@@ -2997,6 +3023,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
       nextShellOuterSpacing != shellOuterSpacing_ ||
       nextSyncHyprlandWindowSpacing != syncHyprlandWindowSpacing_;
   const auto appearanceModeChanged = nextAppearanceMode != appearanceMode_;
+  const bool themesChanged = nextApplicationThemesEnabled != applicationThemesEnabled_;
+  const bool themesSupportChanged = nextApplicationThemesSupported != applicationThemesSupported_;
   const bool styleChanged = nextControlStyle != controlStyle_;
   const bool mapChoiceChanged = nextMapProvider != mapProvider_;
   const bool styleSupportChanged = nextControlStyleSupported != controlStyleSupported_;
@@ -3110,6 +3138,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
          (connectedFrameOutputSupported_ && nextConnectedFrameOutputSupported && frameOutputChanged) ||
          (barAttachmentModeSupported_ && nextBarAttachmentModeSupported && attachmentChanged) ||
          appearanceModeChanged || appearanceAutomationChanged ||
+         (applicationThemesSupported_ && nextApplicationThemesSupported && themesChanged) ||
          (controlStyleSupported_ && nextControlStyleSupported && styleChanged) ||
          (mapProviderSupported_ && nextMapProviderSupported && mapChoiceChanged) ||
          nightLightChanged || launcherFavoritesChanged ||
@@ -3201,6 +3230,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   shellOuterSpacing_ = nextShellOuterSpacing;
   syncHyprlandWindowSpacing_ = nextSyncHyprlandWindowSpacing;
   appearanceMode_ = nextAppearanceMode;
+  applicationThemesEnabled_ = nextApplicationThemesEnabled;
+  applicationThemesSupported_ = nextApplicationThemesSupported;
   controlStyle_ = nextControlStyle;
   mapProvider_ = nextMapProvider;
   controlStyleSupported_ = nextControlStyleSupported;
@@ -3337,6 +3368,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   if (appearanceModeChanged) {
     emit this->appearanceModeChanged();
   }
+  if (themesChanged) emit applicationThemesEnabledChanged();
+  if (themesSupportChanged && available_) emit applicationThemesSupportedChanged();
   if (styleChanged) emit controlStyleChanged();
   if (mapChoiceChanged) emit mapProviderChanged();
   if (styleSupportChanged && available_) emit controlStyleSupportedChanged();
@@ -3413,7 +3446,8 @@ void ConfigClient::beginMutation(const QDBusPendingCall &call,
             const auto thicknessMutation = operation == QStringLiteral("frame-rail-thickness");
             const auto radiusMutation = operation == QStringLiteral("frame-inner-radius");
             const auto mapMutation = operation == QStringLiteral("map-provider");
-            const auto ownerChanged = (mapMutation || operation == QStringLiteral("control-style") ||
+            const auto themesMutation = operation == QStringLiteral("application-themes");
+            const auto ownerChanged = (themesMutation || mapMutation || operation == QStringLiteral("control-style") ||
                                        operation == QStringLiteral("night-light") ||
                                        operation == trayOperation ||
                                        radiusMutation || thicknessMutation || connectedFrameMutation ||
@@ -3434,7 +3468,7 @@ void ConfigClient::beginMutation(const QDBusPendingCall &call,
               if (error.type() == QDBusError::ServiceUnknown) {
                 setAvailable(false);
               }
-              if (mapMutation || timeMutation || operation == trayOperation)
+              if (themesMutation || mapMutation || timeMutation || operation == trayOperation)
                 refresh();
             } else if (!available_) {
               refresh();
@@ -3444,6 +3478,8 @@ void ConfigClient::beginMutation(const QDBusPendingCall &call,
             if (!busy()) {
               emit busyChanged();
             }
+            if (themesMutation)
+              emit applicationThemesSaveFinished(!ownerChanged && !reply.isError());
             if (mapMutation)
               emit mapProviderSaveFinished(!ownerChanged && !reply.isError());
             if (wallpaperMutation) {
@@ -3489,6 +3525,7 @@ void ConfigClient::setAvailable(bool available) {
   if (timePreferencesSupported_ || timeShowSecondsSupported_)
     emit timePreferencesChanged();
   if (sharedTypographySupported_) emit sharedTypographyChanged();
+  if (applicationThemesSupported_) emit applicationThemesSupportedChanged();
   if (controlStyleSupported_) emit controlStyleSupportedChanged();
   if (mapProviderSupported_) emit mapProviderSupportedChanged();
   if (lockLoginSettingsSupported_) emit lockLoginSettingsChanged();

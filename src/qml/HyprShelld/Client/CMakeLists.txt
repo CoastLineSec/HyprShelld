@@ -212,6 +212,8 @@ qt_add_qml_module(
         time_format_sharing.h
         hyprtoolkit_client.cpp
         hyprtoolkit_client.h
+        theme_client.cpp
+        theme_client.h
         system_time_zone.cpp
         system_time_zone.h
         time_zone_catalog.cpp

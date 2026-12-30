@@ -169,6 +169,7 @@ qt_add_qml_module(
         SettingsToggleRow.qml
         ShellHealthWarning.qml
         ShellServicesDialog.qml
+        ApplicationThemesCard.qml
         ThemeAutomationCard.qml
         ThemeModeSelector.qml
         ClockSyncCard.qml

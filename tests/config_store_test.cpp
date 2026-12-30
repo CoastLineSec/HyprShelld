@@ -29,7 +29,7 @@ using HyprShelld::SearchFilesystemRoots;
 
 namespace {
 
-constexpr int currentConfigFormatVersion = 44;
+constexpr int currentConfigFormatVersion = 45;
 
 QByteArray futureSnapshot() {
   const QJsonObject snapshot{
@@ -379,6 +379,67 @@ private slots:
       QCOMPARE(recovered.state, saved);
       QCOMPARE(readFile(paths.activeFile), bytes);
     }
+  }
+
+  void version44PreservesAppearanceWithApplicationThemesDisabled() {
+    QTemporaryDir directory;
+    const auto paths = pathsFor(directory.path());
+    const ConfigStore store(paths);
+    auto original = store.load();
+    QVERIFY(original.success);
+    auto old = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
+    old.insert("formatVersion", 44);
+    old.remove("applicationThemesEnabled");
+    old.insert("appearanceMode", "light");
+    old.insert("mapProvider", "apple");
+    old.insert("revision", "9007199254740993");
+    QVERIFY(writeFile(paths.activeFile, QJsonDocument(old).toJson()));
+    QVERIFY(writeFile(paths.recoveryFile, QJsonDocument(old).toJson()));
+
+    const auto migrated = store.load();
+    QVERIFY2(migrated.success, qPrintable(migrated.error));
+    original.state.appearanceMode = QStringLiteral("light");
+    original.state.mapProvider = QStringLiteral("apple");
+    original.state.revision = 9007199254740993ULL;
+    QCOMPARE(migrated.state, original.state);
+    const auto current = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
+    QCOMPARE(current.value("applicationThemesEnabled"), QJsonValue(false));
+    QCOMPARE(current.value("formatVersion").toInt(), currentConfigFormatVersion);
+    QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
+  }
+
+  void applicationThemesRequireSavedBooleanConsent() {
+    QTemporaryDir directory;
+    const auto paths = pathsFor(directory.path());
+    const ConfigStore store(paths);
+    const auto initial = store.load();
+    QVERIFY(initial.success);
+    QVERIFY(!initial.state.applicationThemesEnabled);
+    auto saved = initial.state;
+    saved.applicationThemesEnabled = true;
+    ++saved.revision;
+    QString error;
+    QVERIFY2(store.persist(initial.state, saved, std::nullopt, error), qPrintable(error));
+    QCOMPARE(store.load().state, saved);
+    const auto bytes = readFile(paths.activeFile);
+    auto profile = QJsonDocument::fromJson(bytes).object();
+    QCOMPARE(profile.value("applicationThemesEnabled"), QJsonValue(true));
+    for (const auto &value : {QJsonValue("true"), QJsonValue(1), QJsonValue(QJsonValue::Undefined)}) {
+      profile.insert("applicationThemesEnabled", value);
+      QVERIFY(writeFile(paths.activeFile, QJsonDocument(profile).toJson()));
+      const auto recovered = store.load();
+      QVERIFY2(recovered.success, qPrintable(recovered.error));
+      QCOMPARE(recovered.recoveryState, ConfigRecoveryState::Recovered);
+      QCOMPARE(recovered.state, saved);
+      QCOMPARE(readFile(paths.activeFile), bytes);
+    }
+    const auto damaged = QJsonDocument(profile).toJson();
+    QVERIFY(writeFile(paths.activeFile, damaged));
+    QVERIFY(writeFile(paths.recoveryFile, damaged));
+    const auto reset = store.load();
+    QVERIFY2(reset.success, qPrintable(reset.error));
+    QCOMPARE(reset.recoveryState, ConfigRecoveryState::Defaulted);
+    QVERIFY(!reset.state.applicationThemesEnabled);
   }
 
   void version43StartsWithNoChosenMapProvider() {
@@ -2628,7 +2689,8 @@ private slots:
 
     const auto object =
         QJsonDocument::fromJson(readFile(paths.activeFile)).object();
-    QCOMPARE(object.size(), 54);
+    QCOMPARE(object.size(), 55);
+    QCOMPARE(object.value("applicationThemesEnabled"), QJsonValue(false));
     QCOMPARE(object.value(QStringLiteral("mapProvider")).toString(), QStringLiteral("ask"));
     QCOMPARE(object.value(QStringLiteral("controlStyle")).toString(), QStringLiteral("simple"));
     QCOMPARE(object.value(QStringLiteral("automaticTimeZone")), QJsonValue(false));

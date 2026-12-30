@@ -347,6 +347,11 @@
         value="true"/>
     </property>
 
+    <!-- Opt in to sharing the saved appearance with applications. Off by default. -->
+    <property name="ApplicationThemesEnabled" type="b" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+
     <!-- Shell and application controls use simple (default), fluid, structured, or precise. -->
     <property name="ControlStyle" type="s" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
@@ -814,6 +819,13 @@
     </method>
 
     <method name="ResetAppearanceMode">
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+
+    <!-- Errors: RevisionConflict or PersistenceFailed. -->
+    <method name="SetApplicationThemesEnabled">
+      <arg name="enabled" type="b" direction="in"/>
+      <arg name="expectedRevision" type="t" direction="in"/>
       <arg name="revision" type="t" direction="out"/>
     </method>
 

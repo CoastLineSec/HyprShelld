@@ -33,6 +33,7 @@ set(
     hyprshelld-network-usage.service.in
     hyprshelld-searchd.service.in
     hyprshelld-colord.service.in
+    hyprshelld-themed.service.in
     hyprshelld-audiod.service.in
     hyprshelld-accountsd.service.in
     hyprshelld-calendard.service.in
@@ -233,6 +234,7 @@ install(
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.UnitConverter1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Search1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Color1.xml"
+        "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Theme1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Audio1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Microphone1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Tray1.xml"

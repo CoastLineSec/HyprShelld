@@ -107,6 +107,8 @@ class ConfigClient final : public QObject {
                  NOTIFY sharedSpacingChanged)
   Q_PROPERTY(
       QString appearanceMode READ appearanceMode NOTIFY appearanceModeChanged)
+  Q_PROPERTY(bool applicationThemesEnabled READ applicationThemesEnabled NOTIFY applicationThemesEnabledChanged)
+  Q_PROPERTY(bool applicationThemesSupported READ applicationThemesSupported NOTIFY applicationThemesSupportedChanged)
   Q_PROPERTY(QString controlStyle READ controlStyle NOTIFY controlStyleChanged)
   Q_PROPERTY(QString mapProvider READ mapProvider NOTIFY mapProviderChanged)
   Q_PROPERTY(bool controlStyleSupported READ controlStyleSupported NOTIFY controlStyleSupportedChanged)
@@ -367,6 +369,8 @@ public:
   [[nodiscard]] uint shellOuterSpacing() const;
   [[nodiscard]] bool syncHyprlandWindowSpacing() const;
   [[nodiscard]] QString appearanceMode() const;
+  [[nodiscard]] bool applicationThemesEnabled() const;
+  [[nodiscard]] bool applicationThemesSupported() const;
   [[nodiscard]] QString controlStyle() const;
   [[nodiscard]] QString mapProvider() const;
   [[nodiscard]] bool controlStyleSupported() const;
@@ -532,6 +536,7 @@ public:
   Q_INVOKABLE void resetSharedSpacing();
   Q_INVOKABLE void setAppearanceMode(const QString &mode);
   Q_INVOKABLE void resetAppearanceMode();
+  Q_INVOKABLE void setApplicationThemesEnabled(bool enabled);
   Q_INVOKABLE void setControlStyle(const QString &style);
   Q_INVOKABLE void resetControlStyle();
   Q_INVOKABLE void setMapProvider(const QString &provider);
@@ -640,6 +645,9 @@ signals:
   void sharedBorderChanged();
   void sharedSpacingChanged();
   void appearanceModeChanged();
+  void applicationThemesEnabledChanged();
+  void applicationThemesSupportedChanged();
+  void applicationThemesSaveFinished(bool ok);
   void controlStyleChanged();
   void mapProviderChanged();
   void controlStyleSupportedChanged();
@@ -775,6 +783,8 @@ private:
   uint shellOuterSpacing_ = 0;
   bool syncHyprlandWindowSpacing_ = true;
   QString appearanceMode_;
+  bool applicationThemesEnabled_ = false;
+  bool applicationThemesSupported_ = false;
   QString controlStyle_;
   QString mapProvider_;
   bool controlStyleSupported_ = false;

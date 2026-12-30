@@ -66,6 +66,7 @@ class ConfigService final : public QObject, protected QDBusContext {
   Q_PROPERTY(uint ShellOuterSpacing READ shellOuterSpacing)
   Q_PROPERTY(bool SyncHyprlandWindowSpacing READ syncHyprlandWindowSpacing)
   Q_PROPERTY(QString AppearanceMode READ appearanceMode)
+  Q_PROPERTY(bool ApplicationThemesEnabled READ applicationThemesEnabled)
   Q_PROPERTY(QString ControlStyle READ controlStyle)
   Q_PROPERTY(QString MapProvider READ mapProvider)
   Q_PROPERTY(QString TimeHourCycle READ timeHourCycle)
@@ -203,6 +204,7 @@ public:
   [[nodiscard]] uint shellOuterSpacing() const;
   [[nodiscard]] bool syncHyprlandWindowSpacing() const;
   [[nodiscard]] QString appearanceMode() const;
+  [[nodiscard]] bool applicationThemesEnabled() const;
   [[nodiscard]] QString controlStyle() const;
   [[nodiscard]] QString mapProvider() const;
   [[nodiscard]] QString timeHourCycle() const;
@@ -346,6 +348,7 @@ public slots:
   qulonglong ResetSharedSpacing();
   qulonglong SetAppearanceMode(const QString &mode);
   qulonglong ResetAppearanceMode();
+  qulonglong SetApplicationThemesEnabled(bool enabled, qulonglong expectedRevision);
   qulonglong SetControlStyle(const QString &style);
   qulonglong ResetControlStyle();
   qulonglong SetMapProvider(const QString &provider, qulonglong expectedRevision);

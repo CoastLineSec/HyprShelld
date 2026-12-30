@@ -628,6 +628,7 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/settings/ThemeModeSelector.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/ControlStylePicker.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/HyprtoolkitCard.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/ApplicationThemesCard.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/WindowsLayoutPage.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/WorkspaceRuleEditor.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/WorkspaceRuleSummaryList.qml"
@@ -2091,6 +2092,13 @@ add_test(NAME color-client COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     -- "$<TARGET_FILE:hyprshelld-color-client-test>")
 set_tests_properties(color-client PROPERTIES TIMEOUT 35)
 
+qt_add_executable(hyprshelld-theme-client-test theme_client_test.cpp)
+target_link_libraries(hyprshelld-theme-client-test PRIVATE hyprshelld-client Qt6::Test)
+add_test(NAME theme-client COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- "$<TARGET_FILE:hyprshelld-theme-client-test>")
+set_tests_properties(theme-client PROPERTIES TIMEOUT 30)
+
 qt_add_executable(hyprshelld-colord-dbus-test colord_dbus_test.cpp)
 target_link_libraries(hyprshelld-colord-dbus-test PRIVATE hyprshelld-colord-core Qt6::Test)
 target_compile_definitions(hyprshelld-colord-dbus-test PRIVATE COLORD_EXECUTABLE="$<TARGET_FILE:hyprshelld-colord>")
@@ -2099,6 +2107,12 @@ add_test(NAME colord-dbus COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
     -- "$<TARGET_FILE:hyprshelld-colord-dbus-test>")
 set_tests_properties(colord-dbus PROPERTIES TIMEOUT 35)
+
+add_test(NAME application-themes COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/application_themes_test.py"
+    "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "$<TARGET_FILE:hyprshelld-configd>" "$<TARGET_FILE:hyprshelld-themed>")
+set_tests_properties(application-themes PROPERTIES TIMEOUT 55)
 
 qt_add_executable(hyprshelld-hyprtoolkit-sync-test hyprtoolkit_sync_test.cpp)
 target_link_libraries(hyprshelld-hyprtoolkit-sync-test PRIVATE
@@ -3209,7 +3223,7 @@ set_tests_properties(
 
 # Keep the generic Basic style in coverage: its larger controls exposed real
 # minimum-window layout loops and clicks outside the scroll viewport.
-foreach(page IN ITEMS display_arrangement display_snapping displays_monitor_fields desktop_preview desktop_bar locations keyboard_layout_catalog keyboard_layout_preview keyboard_layouts keyboard_layout_widget scratch_pad privacy_indicator_widget weather_widget weather_app calculator_app calculator_history calculator_converter calculator_programmer clock_app clock_bar clock_focus clock_world clock_stopwatch clock_alarms weather_map keep_awake_widget night_light_widget system_monitor_widget active_window_widget active_window_panel media_widget bluetooth_widget authentication screen_sharing power_widget power_settings overview_grid control_center bar_popout_focus bar_settings_launch bar_surface_styles bar_widget_styles bar_panel_styles notification_center audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_traffic network_sharing network_ip_page network_credentials storage_credentials file_preferences firewall_settings incoming_firewall system_tray color_palette control_style_picker control_styles settings_styles settings_controls settings_dialogs settings_dropdowns settings_focus settings_numbers settings_selectors hyprtoolkit_card launcher_settings_page settings_page gesture_editor_geometry keyboard_journey structured_settings binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts contact_accounts calendard email email_recipients email_attachment_reminder calendar_views calendar_editor)
+foreach(page IN ITEMS display_arrangement display_snapping displays_monitor_fields desktop_preview desktop_bar locations keyboard_layout_catalog keyboard_layout_preview keyboard_layouts keyboard_layout_widget scratch_pad privacy_indicator_widget weather_widget weather_app calculator_app calculator_history calculator_converter calculator_programmer clock_app clock_bar clock_focus clock_world clock_stopwatch clock_alarms weather_map keep_awake_widget night_light_widget system_monitor_widget active_window_widget active_window_panel media_widget bluetooth_widget authentication screen_sharing power_widget power_settings overview_grid control_center bar_popout_focus bar_settings_launch bar_surface_styles bar_widget_styles bar_panel_styles notification_center audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_traffic network_sharing network_ip_page network_credentials storage_credentials file_preferences firewall_settings incoming_firewall system_tray color_palette control_style_picker control_styles settings_styles settings_controls settings_dialogs settings_dropdowns settings_focus settings_numbers settings_selectors hyprtoolkit_card application_themes launcher_settings_page settings_page gesture_editor_geometry keyboard_journey structured_settings binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts contact_accounts calendard email email_recipients email_attachment_reminder calendar_views calendar_editor)
     string(REPLACE "_" "-" test_page "${page}")
     add_test(
         NAME "qml-${test_page}-basic"
@@ -3442,6 +3456,7 @@ target_compile_definitions(
         HYPRSHELLD_INSTALL_COMPOSITORD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-compositord"
         HYPRSHELLD_INSTALL_SEARCHD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-searchd"
         HYPRSHELLD_INSTALL_COLORD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-colord"
+        HYPRSHELLD_INSTALL_THEMED="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-themed"
         HYPRSHELLD_INSTALL_ACCOUNTSD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-accountsd"
         HYPRSHELLD_INSTALL_EMAIL="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-email"
         HYPRSHELLD_INSTALL_EMAILD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-emaild"
@@ -3502,6 +3517,7 @@ add_test(
         "-DTRAYD_EXECUTABLE=$<TARGET_FILE:hyprshelld-trayd>"
         "-DAUDIOD_EXECUTABLE=$<TARGET_FILE:hyprshelld-audiod>"
         "-DCOLORD_EXECUTABLE=$<TARGET_FILE:hyprshelld-colord>"
+        "-DTHEMED_EXECUTABLE=$<TARGET_FILE:hyprshelld-themed>"
         "-DACCOUNTSD_EXECUTABLE=$<TARGET_FILE:hyprshelld-accountsd>"
         "-DCALENDARD_EXECUTABLE=$<TARGET_FILE:hyprshelld-calendard>"
         "-DEMAIL_EXECUTABLE=$<TARGET_FILE:hyprshelld-email>"

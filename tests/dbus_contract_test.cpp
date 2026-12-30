@@ -562,6 +562,9 @@ private slots:
             QStringLiteral("property=AppearanceMode:s:read"),
             QStringLiteral("annotation=property:AppearanceMode:org.freedesktop."
                            "DBus.Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=ApplicationThemesEnabled:b:read"),
+            QStringLiteral("annotation=property:ApplicationThemesEnabled:org.freedesktop."
+                           "DBus.Property.EmitsChangedSignal:true"),
             QStringLiteral("property=ControlStyle:s:read"),
             QStringLiteral("annotation=property:ControlStyle:org.freedesktop."
                            "DBus.Property.EmitsChangedSignal:true"),
@@ -924,6 +927,10 @@ private slots:
             QStringLiteral("arg=method:SetAppearanceMode:revision:t:out"),
             QStringLiteral("method=ResetAppearanceMode"),
             QStringLiteral("arg=method:ResetAppearanceMode:revision:t:out"),
+            QStringLiteral("method=SetApplicationThemesEnabled"),
+            QStringLiteral("arg=method:SetApplicationThemesEnabled:enabled:b:in"),
+            QStringLiteral("arg=method:SetApplicationThemesEnabled:expectedRevision:t:in"),
+            QStringLiteral("arg=method:SetApplicationThemesEnabled:revision:t:out"),
             QStringLiteral("method=SetControlStyle"),
             QStringLiteral("arg=method:SetControlStyle:style:s:in"),
             QStringLiteral("arg=method:SetControlStyle:revision:t:out"),

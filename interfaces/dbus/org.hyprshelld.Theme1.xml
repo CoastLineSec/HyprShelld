@@ -1,0 +1,18 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "https://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<node name="/org/hyprshelld/Theme1">
+  <interface name="org.hyprshelld.Theme1">
+    <!-- enabled, canRetry and canRestore are booleans. desktop distinguishes
+         light, dark, none and unknown. status and message explain the result. -->
+    <method name="GetStatus">
+      <arg name="status" type="a{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
+    <!-- Retry explicitly accepts the current desktop value as a new baseline.
+         Restore is guarded by disabled sharing and an unchanged owned value.
+         Both operations report their outcome via GetStatus. -->
+    <method name="Retry"/>
+    <method name="Restore"/>
+    <signal name="StatusChanged"/>
+  </interface>
+</node>

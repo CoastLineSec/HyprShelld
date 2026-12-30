@@ -20,6 +20,18 @@ Open **Bar & dock → Frame settings** to adjust the frame. Use **Alt+Left** to 
 
 The desktop miniatures represent window borders, gaps and opacity with sample windows. Widget symbols occupy their configured regions without starting the widgets. Shadows and blur are approximations. The interactive layout and widget demonstrations use example activity so you can explore behavior without opening your own windows or messages.
 
+## Share light and dark mode with applications
+
+Open **Settings → Appearance → All appearance settings**. Under **Application themes**, turn on **Share the shell’s color mode**. Sharing is off by default.
+
+- Choose **Light** or **Dark** to share that preference. With **Automatic**, a custom schedule or Night Light shares the mode when the schedule is ready. Previews and fallback colors stay in the shell.
+- **Automatic · Desktop** always follows the desktop. If the desktop has **No preference**, the shell falls back to Dark and an application may choose Light. Select a fixed mode or a schedule to let the shell make the choice.
+- In Chromium, select **Device** under **Appearance**. A manual browser choice or a website’s own theme can still take priority.
+
+Check **Desktop preference** and the sync status. Sharing needs a writable color scheme from `gsettings-desktop-schemas` and a working GTK Settings portal on Hyprland. On Arch, use `dconf` for persistent user settings. Sharing leaves portal routing, browser profiles and Hyprland dialogs alone.
+
+If you change the desktop preference elsewhere, sharing pauses. Choose **Use shell mode** to resume with that preference as the new recovery point. Turning sharing off leaves the current desktop setting in place. **Restore preference** returns to the previous value, including an unset preference, while the last value written by the shell remains unchanged.
+
 ## Choose a control style
 
 Open **All appearance settings**. Select a preview under **Control style** or use the arrow keys while a preview has focus.
