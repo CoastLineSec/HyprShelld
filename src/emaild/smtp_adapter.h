@@ -19,6 +19,7 @@ public:
   struct Timeouts {
     int inactivityMs = 20000;
     int acceptanceMs = 120000;
+    int uploadInactivityMs = 45000;
   };
 
   [[nodiscard]] static SubmissionOutcome submitWithTimeouts(

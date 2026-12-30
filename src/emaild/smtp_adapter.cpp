@@ -65,7 +65,7 @@ public:
     QObject::connect(&socket_, &QSslSocket::bytesWritten, &loop_, &QEventLoop::quit);
     QObject::connect(&socket_, &QSslSocket::encryptedBytesWritten, &loop_, [this](qint64 n) {
       if (n > 0) {
-        idle_.setRemainingTime(timeouts_.inactivityMs);
+        idle_.setRemainingTime(idleLimitMs_);
         loop_.quit();
       }
     });
@@ -225,14 +225,16 @@ private:
   template <typename Done>
   bool wait(Done done, bool finalAnswer = false, bool uploading = false) {
     int previous = 0;
-    idle_.setRemainingTime(timeouts_.inactivityMs);
+    // TLS writes and a shrinking kernel queue restart the same phase's timer.
+    idleLimitMs_ = uploading ? timeouts_.uploadInactivityMs : timeouts_.inactivityMs;
+    idle_.setRemainingTime(idleLimitMs_);
     while (!done()) {
       // A full TCP send queue can be draining for seconds without a
       // writable signal. Only count a measured reduction as progress.
       int queued = 0;
       if (uploading && ioctl(socket_.socketDescriptor(), SIOCOUTQ, &queued) == 0) {
         if (queued < previous)
-          idle_.setRemainingTime(timeouts_.inactivityMs);
+          idle_.setRemainingTime(idleLimitMs_);
         previous = queued;
       }
       if (stopped() || (!finalAnswer && idle_.hasExpired()) ||
@@ -314,6 +316,7 @@ private:
   GCancellable *cancel_;
   QDeadlineTimer deadline_;
   SmtpAdapter::Timeouts timeouts_;
+  int idleLimitMs_ = timeouts_.inactivityMs;
   QDeadlineTimer idle_;
   QSslSocket socket_;
   QTimer tick_;

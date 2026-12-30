@@ -138,6 +138,9 @@ def deliver(conn, stream, mode, record):
         if len(message) >= threshold:
             if mode == "slow-queue":
                 time.sleep(0.080)
+            elif mode == "burst-body":
+                time.sleep(1.25)
+                mode = "after-burst"
             elif mode == "slow-body":
                 time.sleep(0.015)
             elif mode == "drop-body":
@@ -189,7 +192,7 @@ def deliver(conn, stream, mode, record):
 
 
 def serve(conn, tls, mode, record):
-    if mode in ("drop-body", "stall-body", "slow-body", "slow-queue") or mode.startswith("early-"):
+    if mode in ("drop-body", "stall-body", "slow-body", "burst-body", "slow-queue") or mode.startswith("early-"):
         conn.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 128 * 1024)
     conn.settimeout(10)
     audit("CONNECT")
@@ -213,7 +216,7 @@ def main():
         "implicit", "starttls", "trusted-implicit", "login", "auth-reject",
         "no-tls", "no-auth-after", "malformed", "small", "no-utf8", "no-8bit", "utf8",
         "blind", "mixed", "rcpt-fail", "partial", "data-temp", "bad-data", "final-temp",
-        "slow-body", "drop-body", "stall-body", "slow-queue", "early-452", "early-552",
+        "slow-body", "burst-body", "drop-body", "stall-body", "slow-queue", "early-452", "early-552",
         "early-250", "late-final", "no-final",
         "final-reject", "drop-final", "drop-quit", "stall"))
     parser.add_argument("openssl")

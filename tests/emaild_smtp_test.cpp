@@ -230,6 +230,8 @@ private slots:
     QTest::addColumn<QString>("mode");
     QTest::addColumn<Outcome>("expected");
     QTest::addColumn<bool>("marker");
+    QTest::newRow("silent-before-data") << u"stall"_s << Outcome::TemporaryFailure << false;
+    QTest::newRow("burst-progress") << u"burst-body"_s << Outcome::Accepted << true;
     QTest::newRow("queue-progress") << u"slow-queue"_s << Outcome::Accepted << true;
     QTest::newRow("progress") << u"slow-body"_s << Outcome::Accepted << true;
     QTest::newRow("drop-before") << u"drop-body"_s << Outcome::TemporaryFailure << false;
@@ -264,10 +266,18 @@ private slots:
     };
     QElapsedTimer elapsed;
     elapsed.start();
+    QCOMPARE(SmtpAdapter::Timeouts{}.uploadInactivityMs, 45000);
     const auto outcome = SmtpAdapter::submitWithTimeouts(
-        server.endpoint, password, message, checkpoint, cancel, {600, 2000});
-    QCOMPARE(calls, 1);
+        server.endpoint, password, message, checkpoint, cancel, {600, 2000, 1800});
+    const auto duration = elapsed.elapsed();
+    QCOMPARE(calls, mode == u"stall" ? 0 : 1);
     QCOMPARE(outcome, expected);
+    if (mode == u"stall")
+      QVERIFY(duration >= 500 && duration < 1500);
+    if (mode == u"stall-body") {
+      // The server closes after 4 s. We must stop on our own upload timer.
+      QVERIFY(duration >= 1500 && duration < 3300);
+    }
     if (mode == u"slow-body" || mode == u"late-final")
       QVERIFY(elapsed.elapsed() > 600);
     const auto audit = server.audit();
