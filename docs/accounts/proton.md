@@ -8,9 +8,15 @@ connections. HyprShelld doesn't install, update or sign out either companion.
 ## Connect Proton Mail Bridge
 
 Use the [official Linux Bridge](https://proton.me/support/bridge-for-linux)
-on an eligible plan. HyprShelld checks for **3.26.0 or 3.27.0** at
+on an eligible plan. The version check permits final releases from
+**3.26.0** up to, but excluding, **4.0.0** at
 `/usr/lib/protonmail/bridge/bridge`. On Arch, the `protonmail-bridge`
 GUI provides the sign-in and certificate export controls.
+
+The version check alone does not establish compatibility. Both encrypted
+mail connections must pass verification. Older HyprShelld builds can reject
+the entire account file after a newer Bridge version is saved. Keep a
+backup before downgrading HyprShelld.
 
 1. Sign in to Bridge and leave it running. Select the mailbox and note
    its Bridge username, generated password, IMAP and SMTP ports and

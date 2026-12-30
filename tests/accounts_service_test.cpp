@@ -3477,7 +3477,10 @@ private slots:
 
         const int callsBeforeRestart = vault_->calls.load();
         service_.reset();
-        createService(bridgePath, {});
+        const auto upgradedPath = writeCompanionExecutable(companionDirectory_->path(),
+            QStringLiteral("protonmail-bridge-core"), bridgeScript(logPath, "3.27.3"));
+        QVERIFY(!upgradedPath.isEmpty());
+        createService(upgradedPath, {});
         QCOMPARE(vault_->calls.load(), callsBeforeRestart);
         QCOMPARE(accounts().size(), 1);
         QSignalSpy checked(service_.get(), &AccountsService::operationCompleted);
@@ -3485,7 +3488,25 @@ private slots:
         QTRY_COMPARE(checked.size(), 1);
         QCOMPARE(checked[0][2].toString(), QString());
         QCOMPARE(mailBackend_->count(), 4);
-        QCOMPARE(AccountStore(path_).load().snapshot.accounts.size(), 1);
+        const auto upgraded = AccountStore(path_).load();
+        QCOMPARE(upgraded.status, StoreStatus::Ready);
+        QCOMPARE(upgraded.snapshot.accounts.size(), 1);
+        const auto *refreshed = findEmailConnection(upgraded.snapshot, account.id);
+        QVERIFY(refreshed && refreshed->companion);
+        QCOMPARE(refreshed->companion->version, QStringLiteral("3.27.3"));
+
+        QVERIFY(service_->BeginProtonBridgeEmail(requestId(), account.id, mailbox, password,
+            1143, QStringLiteral("implicit-tls"), 1025,
+            QStringLiteral("starttls-required"), fingerprint));
+        QTRY_COMPARE(checked.size(), 2);
+        QCOMPARE(checked[1][2].toString(), QString());
+        QCOMPARE(mailBackend_->count(), 6);
+        const auto reconnected = AccountStore(path_).load();
+        QCOMPARE(reconnected.status, StoreStatus::Ready);
+        QCOMPARE(reconnected.snapshot.accounts.size(), 1);
+        const auto *linked = findEmailConnection(reconnected.snapshot, account.id);
+        QVERIFY(linked && linked->companion);
+        QCOMPARE(linked->companion->version, QStringLiteral("3.27.3"));
 
         QSignalSpy disconnected(service_.get(), &AccountsService::operationCompleted);
         const auto commandsBeforeDisconnect = commandLog(logPath);
@@ -3496,7 +3517,7 @@ private slots:
         QCOMPARE(vault_->size(), 0);
         QCOMPARE(commandLog(logPath), commandsBeforeDisconnect);
         const auto commands = commandLog(logPath);
-        QCOMPARE(commands, QStringList({QStringLiteral("--version"), QStringLiteral("--version")}));
+        QCOMPARE(commands, QStringList({"--version", "--version", "--version"}));
         QVERIFY(!containsSessionMutation(commands));
     }
 
@@ -3531,7 +3552,7 @@ private slots:
         path_ = directory_.filePath(requestId() + QStringLiteral("/accounts.json"));
         const auto errorLog = companionDirectory_->filePath(QStringLiteral("bridge-error.log"));
         const auto unsupportedBridge = writeCompanionExecutable(companionDirectory_->path(),
-            QStringLiteral("protonmail-bridge-core"), bridgeScript(errorLog, QByteArray("3.28.0")));
+            QStringLiteral("protonmail-bridge-core"), bridgeScript(errorLog, QByteArray("4.0.0")));
         QVERIFY(!unsupportedBridge.isEmpty());
         createService(unsupportedBridge, {});
         const int vaultCalls = vault_->calls.load();

@@ -50,6 +50,9 @@ class ProtonBridgeCompanionTest final : public QObject {
     {
         QTest::addColumn<QString>("version");
         QTest::newRow("arch-local") << QStringLiteral("3.26.0");
+        QTest::newRow("patch-release") << QStringLiteral("3.27.3");
+        QTest::newRow("later-minor") << QStringLiteral("3.28.0");
+        QTest::newRow("three-digit-minor") << QStringLiteral("3.100.1");
         QTest::newRow("arch-current") << QStringLiteral("3.27.0");
     }
 
@@ -162,7 +165,11 @@ class ProtonBridgeCompanionTest final : public QObject {
     {
         QTest::addColumn<QByteArray>("output");
         QTest::addColumn<ProtonBridgeCompanionError>("expected");
-        QTest::newRow("unsupported") << QByteArray("Proton Mail Bridge 3.28.0\\n")
+        QTest::newRow("older") << QByteArray("Proton Mail Bridge 3.25.99\\n")
+                               << ProtonBridgeCompanionError::UnsupportedVersion;
+        QTest::newRow("candidate") << QByteArray("Proton Mail Bridge 3.27.3-rc1\\n")
+                                   << ProtonBridgeCompanionError::MalformedVersion;
+        QTest::newRow("unsupported") << QByteArray("Proton Mail Bridge 4.0.0\\n")
                                      << ProtonBridgeCompanionError::UnsupportedVersion;
         QTest::newRow("prefix") << QByteArray("Bridge 3.27.0\\n") << ProtonBridgeCompanionError::MalformedVersion;
         QTest::newRow("suffix") << QByteArray("Proton Mail Bridge 3.27.0 extra\\n")

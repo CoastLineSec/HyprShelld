@@ -88,7 +88,7 @@ class OnlineAccountsCoverage(unittest.TestCase):
             "Version 11",
             "service-model versions 1–6",
             "jwt-cpp 0.7.2",
-            "3.26.0 or 3.27.0",
+            "final versions from 3.26.0 to below 4.0.0",
             "`proton-drive`, version 0.8.0",
             "exactly version 1.75.1",
             "Emaild access is a distinct versioned, receipt-qualified binding",

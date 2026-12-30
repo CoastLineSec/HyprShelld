@@ -25,7 +25,7 @@ registration, or production credential was used for this record.
 | TLS and token crypto | OpenSSL 3.0 or newer; bundled jwt-cpp 0.7.2 | OpenSSL 3.6.4; jwt-cpp 0.7.2 |
 | Mail protocols | Evolution Data Server Camel 3.50 or newer | 3.60.2 |
 | Connected CalDAV consumer | Evolution Data Server 3.50 or newer with the qualified HyprShelld credential-module contract; libical 4.0 or newer | EDS/libecal 3.60.2; opt-in connected tests passed against the qualified private build |
-| Proton Mail companion | `/usr/lib/protonmail/bridge/bridge`, version 3.26.0 or 3.27.0 | Controlled executable fixture only |
+| Proton Mail companion | `/usr/lib/protonmail/bridge/bridge`, final versions from 3.26.0 to below 4.0.0 | Controlled executable fixture only |
 | Proton Drive companion | trusted `proton-drive`, version 0.8.0 | Controlled executable fixture only |
 | Experimental iCloud Drive adapter | trusted `/usr/bin/rclone`, exactly version 1.75.1 | Controlled executable fixture only |
 
@@ -226,7 +226,7 @@ and Custom/WebDAV roots.
 
 | Field | Qualified behavior |
 | --- | --- |
-| Dependency / protocol | Trusted canonical Bridge executable at version 3.26.0 or 3.27.0; production Camel IMAP/SMTP |
+| Dependency / protocol | Trusted canonical Bridge executable at final versions from 3.26.0 to below 4.0.0; production Camel IMAP/SMTP |
 | Operations | Executable/version qualification and one authentication check per local mail endpoint |
 | Credential owner / type | Bridge owns the cloud session. HyprShelld retains only the Bridge-generated local mail password and exact certificate pin. |
 | Endpoint trust | Numeric `127.0.0.1` only, mandatory TLS/STARTTLS, and exact SHA-256 self-signed certificate pin |

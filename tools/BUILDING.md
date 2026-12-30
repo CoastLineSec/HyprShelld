@@ -263,7 +263,7 @@ Proton companion integrations do not use OAuth registration in HyprShelld.
 They attach to sessions created and owned by the separately installed official
 applications:
 
-- Proton Mail accepts only Bridge **3.26.0** or **3.27.0** at the fixed canonical
+- Proton Mail checks for final Bridge releases **3.26.0 to below 4.0.0** at the fixed canonical
   path `/usr/lib/protonmail/bridge/bridge`. The Arch optional dependency remains
   the `protonmail-bridge` GUI package because users need its sign-in and
   certificate-export interface; it supplies the core through its packaged

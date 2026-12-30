@@ -1,4 +1,5 @@
 #include "proton_bridge_companion.h"
+#include "companion_version.h"
 
 #include <QDir>
 #include <QFile>
@@ -20,27 +21,6 @@ namespace {
 constexpr int qualificationTimeoutMs = 2000;
 constexpr qsizetype maximumStandardOutput = 256;
 constexpr qsizetype maximumStandardError = 4096;
-
-bool numericVersion(const QString &version)
-{
-    const auto parts = version.split(QLatin1Char('.'));
-    if (parts.size() != 3)
-        return false;
-    for (const auto &part : parts) {
-        if (part.isEmpty() || (part.size() > 1 && part.startsWith(QLatin1Char('0'))))
-            return false;
-        for (const auto character : part) {
-            if (!character.isDigit())
-                return false;
-        }
-    }
-    return true;
-}
-
-bool supportedVersion(const QString &version)
-{
-    return version == QStringLiteral("3.26.0") || version == QStringLiteral("3.27.0");
-}
 
 bool safeOwner(uid_t owner, uid_t expectedOwnerUid)
 {
@@ -258,11 +238,12 @@ void ProtonBridgeCompanion::processFinished(int exitCode, int exitStatus)
 
     constexpr qsizetype prefixSize = sizeof("Proton Mail Bridge ") - 1;
     const auto version = QString::fromLatin1(standardOutput_.mid(prefixSize, standardOutput_.size() - prefixSize - 1));
-    if (!numericVersion(version)) {
+    if (!validCompanionVersion(version)) {
         complete(ProtonBridgeCompanionError::MalformedVersion);
         return;
     }
-    if (!supportedVersion(version)) {
+    const auto parts = version.split(QLatin1Char('.'));
+    if (parts[0] != QStringLiteral("3") || parts[1].toInt() < 26) {
         complete(ProtonBridgeCompanionError::UnsupportedVersion);
         return;
     }
