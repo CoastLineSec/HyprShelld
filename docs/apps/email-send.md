@@ -28,9 +28,11 @@ drafts and choose an available address.
 
 After the countdown, you can switch accounts, read and search mail or
 save drafts while a message sends. Mail that needs downloading from the
-same account waits for the send. Use another account for sync and mailbox
-changes in the meantime. Leave Emaild open until the send or status check
-finishes. Its result appears even if you switch folders.
+same account waits for the send. While it waits, you can mark, star, move
+or undo moves for messages from other accounts, even in a combined mailbox.
+If the selection includes the sending account, retry the entire selection
+after the send. Leave Emaild open until the send or status check finishes.
+Its result appears even if you switch folders.
 
 If a send is stopped, rejected or unconfirmed, a warning names the account.
 It stays in the window until that account's Outbox loads and shows the

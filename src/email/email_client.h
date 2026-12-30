@@ -256,6 +256,7 @@ private:
     void dispatchChange();
     void finishChange(bool interrupted);
     void requestMessage(const QString &messageId, bool check);
+    [[nodiscard]] bool readingWaitsForSend() const;
     void startTransfer(const QStringList &ids, bool all);
     QVariantList invitedIdentities(const QString &message, const QVariantMap &options) const;
     ReplyMessage::Result calendarResponse(const QString &scope, const QVariantMap &values) const;

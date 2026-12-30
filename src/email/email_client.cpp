@@ -1951,11 +1951,16 @@ bool EmailClient::calendarEligible(const MessageSource &source) const
     return false;
 }
 
+bool EmailClient::readingWaitsForSend() const
+{
+    return reading_.value(u"state"_s) == u"loading"_s
+        && sendingOn(messageSources_.value(reading_.value(u"messageId"_s).toString()).profile);
+}
+
 QVariantMap EmailClient::reading() const
 {
     auto result = reading_;
-    if (result.value(u"state"_s) == u"loading"_s
-        && sendingOn(messageSources_.value(result.value(u"messageId"_s).toString()).profile))
+    if (readingWaitsForSend())
         result.insert(u"waitingForSend"_s, true);
     if (result.contains(u"attachments"_s) || result.contains(u"calendarSuggestion"_s) || result.contains(u"calendarStatus"_s))
         result.insert(u"calendarEligible"_s, calendarEligible(messageSources_.value(result.value(u"messageId"_s).toString())));
@@ -3409,7 +3414,7 @@ void EmailClient::undoOrganization()
         emit organizationFinished(u"undo"_s, {}, tr("This account is busy sending or checking mail."), false, 0);
         return;
     }
-    if (!canUndoOrganization() || busy() || readCall_ || transferCall_ || !verifyOwner()) {
+    if (!canUndoOrganization() || busy() || (readCall_ && !readingWaitsForSend()) || transferCall_ || !verifyOwner()) {
         emit organizationFinished(u"undo"_s, {}, tr("Undo is unavailable. Check the mailbox."), false, 0);
         return;
     }
@@ -3449,7 +3454,8 @@ void EmailClient::startChange(const QStringList &messageIds, const QString &acti
         else
             emit messageFlagsFinished(action, messageIds, error);
     };
-    if (!available() || selectedProfileId_ == snoozedMailbox || busy() || readCall_ || transferCall_
+    if (!available() || selectedProfileId_ == snoozedMailbox || busy()
+        || (readCall_ && !readingWaitsForSend()) || transferCall_
         || (!organization && !MessageFlagChange::parse(action)) || messageIds.isEmpty()
         || messageIds.size() > mailboxPageSize || !boundedOpaqueIdList(messageIds) || !verifyOwner()) {
         reject();

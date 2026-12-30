@@ -4370,6 +4370,139 @@ private slots:
         QCOMPARE(runtime.submissions.size(), 1);
     }
 
+    void waitingReadAllowsOtherAccountChanges_data()
+    {
+        QTest::addColumn<bool>("overlap");
+        QTest::addColumn<bool>("search");
+        QTest::newRow("move-and-undo") << false << false;
+        QTest::newRow("send-finishes-during-move") << true << false;
+        QTest::newRow("search-move-and-undo") << false << true;
+        QTest::newRow("search-send-finishes-during-move") << true << true;
+    }
+
+    void waitingReadAllowsOtherAccountChanges()
+    {
+        QFETCH(bool, overlap);
+        auto state = imapSnapshot(2);
+        auto options = preferences();
+        options["undoSendSeconds"] = 0;
+        state["preferences"] = options;
+        const auto second = state.value("profiles").toList().last().toMap();
+        const auto other = second.value("profileId").toString();
+        FakeEmailRuntime runtime(state);
+        const auto ids = runtime.populateCombinedPage(second);
+        const QStringList target{ids.last()};
+        const QStringList mixed{ids.last(), ids.first()};
+        runtime.filingFolders = {{profileId, filingChoices()}, {other, filingChoices()}};
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy flags(&client, &EmailClient::messageFlagsFinished);
+        QSignalSpy moves(&client, &EmailClient::organizationFinished);
+        client.start();
+        QTRY_VERIFY(!client.busy() && client.messages().size() == ids.size());
+
+        QFETCH(bool, search);
+        if (search) {
+            for (const auto &value : std::as_const(runtime.combinedMessages)) {
+                auto hit = value.toMap();
+                hit.insert("searchSnippet", "Received");
+                hit.insert("hasAttachments", false);
+                runtime.searchRows.append(hit);
+            }
+            client.searchMessages({{"text", "Received"}});
+            QTRY_VERIFY(!client.busy() && client.messages().size() == ids.size());
+            QVERIFY(client.searchActive());
+        }
+
+        // Undo must refuse the whole previous operation, including the
+        // otherwise available second account, while the first one sends.
+        client.organizeMessages(mixed, "trash", {});
+        QTRY_COMPARE(moves.size(), 1);
+        QVERIFY(client.canUndoOrganization());
+        QCOMPARE(runtime.moves.size(), 2);
+        runtime.moves.clear();
+        moves.clear();
+
+        QString scope;
+        for (const auto &value : client.profiles())
+            if (value.toMap().value("profileId") == profileId)
+                scope = value.toMap().value("draftScope").toString();
+        QVERIFY(!scope.isEmpty());
+        const auto key = client.newDraftId();
+        runtime.delaySave = true;
+        client.requestDraft("sendOutbox", scope, {{"outboxId", key}, {"confirmation", client.newDraftId()}});
+        QTRY_COMPARE(runtime.submissions.size(), 1);
+        const auto delivery = runtime.delayed;
+        runtime.delayReading = true;
+        client.selectMessage(ids.first());
+        QTRY_COMPARE(runtime.bodyRequests.size(), 1);
+        const auto read = runtime.delayed;
+        const auto waiting = [&] {
+            return client.reading().value("waitingForSend").toBool()
+                && client.reading().value("messageId") == ids.first() && runtime.bodyRequests.size() == 1;
+        };
+        QVERIFY(waiting());
+        client.undoOrganization();
+        client.organizeMessages(mixed, "trash", {});
+        client.setMessageFlag(mixed, "star");
+        const auto busy = QStringLiteral("This account is busy sending or checking mail.");
+        QCOMPARE(moves.size(), 2);
+        QCOMPARE(moves.first().at(2).toString(), busy);
+        QCOMPARE(moves.last().at(2).toString(), busy);
+        QCOMPARE(flags.size(), 1);
+        QCOMPARE(flags.first().at(2).toString(), busy);
+        QVERIFY(runtime.flagRequests.isEmpty() && runtime.moves.isEmpty());
+        moves.clear();
+
+        for (const auto &action : {QStringLiteral("star"), QStringLiteral("read")}) {
+            flags.clear();
+            const auto count = runtime.flagRequests.size();
+            client.setMessageFlag(target, action);
+            QTRY_VERIFY(flags.size() == 1 && !client.busy());
+            QVERIFY(flags.first().at(2).toString().isEmpty());
+            QCOMPARE(runtime.flagRequests.size(), count + 1);
+            QCOMPARE(runtime.flagRequests.last().first().toString(), other);
+            QVERIFY(waiting());
+        }
+
+        runtime.delayMove = overlap;
+        client.organizeMessages(target, "trash", {});
+        QTRY_COMPARE(runtime.moves.size(), 1);
+        if (!overlap) {
+            QTRY_COMPARE(moves.size(), 1);
+            QVERIFY(client.canUndoOrganization() && waiting());
+            client.undoOrganization();
+            QTRY_COMPARE(moves.size(), 2);
+            QVERIFY(moves.last().at(2).toString().isEmpty());
+            QCOMPARE(runtime.moves.size(), 2);
+            QCOMPARE(runtime.moves.last().at(5).toString(), "undo");
+        }
+        QVERIFY(waiting());
+        const QVariantMap sent{{"outboxId", key}, {"state", "complete"}};
+        QVERIFY(QDBusConnection::sessionBus().send(delivery.createReply(QVariant(sent))));
+        QTRY_VERIFY(!client.submitting());
+        QVERIFY(!client.reading().value("waitingForSend").toBool());
+        if (overlap) {
+            QVERIFY(client.organizing());
+            const QVariantMap moved{{"state", "complete"}, {"confirmed", target}, {"undoToken", identityId}};
+            QVERIFY(QDBusConnection::sessionBus().send(runtime.delayed.createReply(QVariant(moved))));
+            QTRY_COMPARE(moves.size(), 1);
+            QVERIFY(moves.first().at(2).toString().isEmpty());
+        }
+        // Once the read is actually running, even unrelated changes wait.
+        flags.clear();
+        client.setMessageFlag(target, "unread");
+        QCOMPARE(flags.size(), 1);
+        QVERIFY(!flags.first().at(2).toString().isEmpty());
+        QCOMPARE(runtime.flagRequests.size(), 2);
+        const QVariantMap body{{"version", 1u}, {"profileId", profileId}, {"folderId", inboxId},
+                               {"messageId", ids.first()}, {"state", "loaded"}, {"plainText", "test"}};
+        QVERIFY(QDBusConnection::sessionBus().send(read.createReply(QVariant(body))));
+        QTRY_COMPARE(client.reading().value("state").toString(), "loaded");
+        QCOMPARE(client.reading().value("messageId").toString(), ids.first());
+        QCOMPARE(runtime.bodyRequests.size(), 1);
+    }
+
     void busySenderYieldsToOtherProfilesAndQueuesReads()
     {
         auto state = imapSnapshot(2);
