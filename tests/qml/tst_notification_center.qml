@@ -116,6 +116,52 @@ TestCase {
         compare(place.position.x, row.x);
     }
 
+    function test_closingCardHoldsOnlyItsGeometry_data() {
+        return [
+            {tag: "left", side: "left", x: 12, y: 74},
+            {tag: "panel", side: "right", panel: true, x: 1134, y: 74},
+            {tag: "both-close", side: "right", panel: true, closePanel: true, x: 1134, y: 74},
+            {tag: "prompt", side: "right", prompt: true, x: 1544, y: 258}
+        ];
+    }
+
+    function test_closingCardHoldsOnlyItsGeometry(row) {
+        const place = createTemporaryObject(layoutFixture, testCase);
+        place.cardVisible = true;
+        place.notification = {id: 5, side: row.side};
+        if (row.panel)
+            place.panel = Qt.rect(1510, 62, 410, 490);
+        if (row.prompt)
+            place.firewall = Qt.rect(1498, 74, 410, 172);
+        compare(place.position, Qt.point(row.x, row.y));
+        place.notification = null;
+        if (row.closePanel)
+            place.panel = Qt.rect(0, 0, 0, 0);
+        place.firewall = Qt.rect(0, 0, 0, 0);
+        compare(place.position, Qt.point(row.x, row.y));
+        compare(place.left, row.side === "left");
+        verify(!place.shieldPanel);
+        compare(place.cornerNotice, null);
+        place.panel = Qt.rect(0, 0, 0, 0);
+        place.cardVisible = false;
+        compare(place.position, Qt.point(1544, 74));
+        verify(!place.left);
+    }
+
+    function test_newNoticeDuringClose() {
+        const place = createTemporaryObject(layoutFixture, testCase);
+        place.cardVisible = true;
+        for (const id of [1, 2]) {
+            place.panel = Qt.rect(1510, 62, 410, 490);
+            compare(place.position.x, 1134);
+            place.panel = Qt.rect(0, 0, 0, 0);
+            place.notification = null;
+            compare(place.position.x, 1134);
+            place.notification = {id, side: "right"};
+            compare(place.position.x, 1544);
+        }
+    }
+
     function test_blockOnlyWhenNoFreeSpace() {
         const place = createTemporaryObject(layoutFixture, testCase);
         place.area = Qt.rect(12, 74, 480, 710);

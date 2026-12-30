@@ -11,6 +11,7 @@ QtObject {
     required property rect area
     required property size cardSize
     property bool framed: false
+    property bool cardVisible: false
     property bool fullscreen: false
     property bool centerOpen: false
     property bool panelRequested: true
@@ -36,7 +37,12 @@ QtObject {
     signal workAreaRequested()
     readonly property double cornerId: cornerNotice?.id ?? 0
     onCornerIdChanged: { if (cornerId) workAreaRequested(); }
-    readonly property bool left: notification?.side === "left"
+
+    // Freeze only geometry during the slide out. A replacement, even
+    // with a reused ID, is placed from its own side and current obstacles.
+    property var lastGeometry: null
+    readonly property bool left: cornerNotice ? cornerNotice.side === "left" : cardVisible && !!lastGeometry?.left
+    onCardVisibleChanged: { if (!cardVisible) lastGeometry = null; }
     readonly property real rightX: area.right - cardSize.width
     readonly property real normalX: left ? area.x : rightX
     property var held: null
@@ -52,10 +58,12 @@ QtObject {
     }
 
     readonly property point position: {
+        if (!cornerNotice && cardVisible && lastGeometry)
+            return lastGeometry.position;
         const x = normalX;
         const y = clearPrompt(x, area.y);
         const lastY = area.bottom - cardSize.height;
-        if (!panelOpen && held && held.id === notification?.id
+        if (!panelOpen && held && held.id === cornerNotice?.id
                 && held.x >= area.x && held.x <= rightX) {
             const kept = clearPrompt(held.x, Math.max(area.y, held.y));
             if (kept <= lastY)
@@ -77,7 +85,7 @@ QtObject {
         // No free rectangle. Keep the notice visible and shield the panel.
         return Qt.point(x, y);
     }
-    readonly property bool blockBody: overlaps(panel, position.x, position.y)
+    readonly property bool blockBody: !!cornerNotice && overlaps(panel, position.x, position.y)
 
     // Choose the layer before the popout maps. Its geometry becomes
     // available after mapping, when an overlap can be ruled out.
@@ -86,9 +94,12 @@ QtObject {
     // Reaching for dismiss may itself close the panel. Keep that button
     // still until the current notice goes away or another panel opens.
     function remember() {
-        if (!cornerNotice)
+        if (!cornerNotice) {
             held = null;
-        else if (panelOpen) {
+            return;
+        }
+        lastGeometry = {left: cornerNotice.side === "left", position};
+        if (panelOpen) {
             const x = position.x;
             const y = position.y;
             held = x === normalX && y === clearPrompt(x, area.y) ? null

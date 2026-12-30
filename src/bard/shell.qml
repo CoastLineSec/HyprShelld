@@ -346,6 +346,7 @@ ShellRoot {
             : Qt.rect(0, 0, 0, 0)
         area: corner.area
         cardSize: corner.cardSize
+        cardVisible: corner.visible
         onWorkAreaRequested: Hyprland.refreshMonitors()
     }
     readonly property var frameNotice: bannerFramed && bannerPermitted ? bannerNotice : null

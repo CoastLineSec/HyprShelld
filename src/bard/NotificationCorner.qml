@@ -15,7 +15,7 @@ PanelWindow { // qmllint disable uncreatable-type
     required property bool permitted
     required property BarSurface bar
     readonly property int gap: placement.gap
-    readonly property bool left: card.fromLeft
+    readonly property bool left: placement.left
     // Normal exclusion gives us the compositor's work area. Convert the
     // full-output popout coordinates to margins relative to that area.
     readonly property var reserved: output ? Hyprland.monitorFor(output)?.lastIpcObject?.reserved : null
@@ -89,7 +89,7 @@ PanelWindow { // qmllint disable uncreatable-type
         height: implicitHeight
         notice: root.permitted ? root.notice : null
         reducedMotion: !root.permitted || !ControlMetrics.motionEnabled
-        fromLeft: displayed?.side === "left"
+        fromLeft: root.left
         onActionRequested: (token, index) => NotificationBannerClient.invokeAction(token, index)
         onDismissRequested: token => NotificationBannerClient.dismissBanner(token)
     }
