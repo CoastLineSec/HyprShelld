@@ -1,4 +1,5 @@
 #include "email_credential_lease_server.h"
+#include "shared_runtime_directory.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -85,7 +86,7 @@ bool privateDirectory(const QString &path)
 bool ensurePrivateParent(const QString &path)
 {
     const auto parent = QFileInfo(path).absolutePath();
-    if (privateDirectory(parent))
+    if (ensureSharedRuntimeDirectory(parent) || privateDirectory(parent))
         return true;
     struct stat status {};
     const auto encoded = QFile::encodeName(parent);
@@ -93,7 +94,7 @@ bool ensurePrivateParent(const QString &path)
         return false;
     if (errno != ENOENT || !privateDirectory(QFileInfo(parent).absolutePath()))
         return false;
-    if (::mkdir(encoded.constData(), 0700) != 0)
+    if (::mkdir(encoded.constData(), 0700) != 0 && errno != EEXIST)
         return false;
     return privateDirectory(parent);
 }

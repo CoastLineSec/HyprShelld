@@ -1,4 +1,5 @@
 #include "battery_warnings.h"
+#include "shared_runtime_directory.h"
 #include "notificationd/banner_protocol.h"
 
 #include <QDBusConnectionInterface>
@@ -105,7 +106,8 @@ void BatteryWarnings::setDelivered(Level level)
         QFile::remove(file_);
         return;
     }
-    if (!QDir().mkpath(QFileInfo(file_).absolutePath()))
+    const auto parent = QFileInfo(file_).absolutePath();
+    if (!ensureSharedRuntimeDirectory(parent) && !QDir().mkpath(parent))
         return;
     QSaveFile record(file_);
     const QByteArray value = level == Level::Low ? "low" : "critical";

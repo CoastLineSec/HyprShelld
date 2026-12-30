@@ -2,6 +2,7 @@
 
 #include <QDBusVirtualObject>
 #include <QTemporaryDir>
+#include "shared_runtime_fixture.h"
 #include <QtTest>
 
 using namespace HyprShelld;
@@ -75,6 +76,22 @@ public:
 class BatteryWarningsTest final : public QObject {
     Q_OBJECT
 private slots:
+    void sharedRuntimePrivacy_data() { sharedRuntimePrivacyData(); }
+
+    void sharedRuntimePrivacy()
+    {
+        checkSharedRuntimePrivacy([&](const QTemporaryDir &runtime) {
+            const auto file = BatteryWarnings::runtimeFile(client);
+            QCOMPARE(QFileInfo(file).absolutePath(), runtime.filePath("hyprshelld"));
+            supply.values["WarningLevel"] = 4u;
+            BatteryWarnings warnings(client, client, file);
+            warnings.setEnabled(true);
+            QTRY_COMPARE(first.calls.size(), 1);
+            QVERIFY(firstBus.send(first.calls.first().createReply(0u)));
+            QTRY_VERIFY(QFileInfo::exists(file));
+        });
+    }
+
     void initTestCase()
     {
         QVERIFY(dir.isValid());

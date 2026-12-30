@@ -1,4 +1,5 @@
 #include "component_inspection_sessions.h"
+#include "shared_runtime_directory.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -383,6 +384,7 @@ bool ensurePrivateRoot(const QString &path, UniqueFd &root, QString &error)
         error = QStringLiteral("The inspection spool root is invalid");
         return false;
     }
+    ensureSharedRuntimeDirectory(QFileInfo(path).absolutePath());
     if (!QDir().mkpath(path)) {
         error = QStringLiteral("Cannot create the inspection spool root");
         return false;

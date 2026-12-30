@@ -28,6 +28,7 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QUuid>
+#include "shared_runtime_fixture.h"
 #include <QtTest>
 
 #include <algorithm>
@@ -286,6 +287,17 @@ class ComponentdDbusTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void sharedRuntimePrivacy_data() { sharedRuntimePrivacyData(); }
+
+    void sharedRuntimePrivacy()
+    {
+        checkSharedRuntimePrivacy([&](const QTemporaryDir &runtime) {
+            HyprShelld::ComponentInspectionSessions sessions(runtime.filePath("hyprshelld/component-inspections"),
+                std::make_unique<FakeInspectorLauncher>());
+            QVERIFY(QFileInfo(runtime.filePath("hyprshelld/component-inspections")).isDir());
+        });
+    }
+
     void cleanup()
     {
         stopService();

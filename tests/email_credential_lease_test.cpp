@@ -7,6 +7,7 @@
 #include <QLocalSocket>
 #include <QTemporaryDir>
 #include <QUuid>
+#include "shared_runtime_fixture.h"
 #include <QtTest>
 
 #include <sys/stat.h>
@@ -300,6 +301,55 @@ bool exchange(const QString &socketPath, Lease::Request request, QByteArray &pay
 class EmailCredentialLeaseTest final : public QObject {
     Q_OBJECT
 private slots:
+    void sharedRepairNeverFollowsLinksOrChangesOtherParents()
+    {
+        QTemporaryDir runtime;
+        QVERIFY(runtime.isValid());
+        const auto prior = qgetenv("XDG_RUNTIME_DIR");
+        const auto restore = qScopeGuard([&] {
+            if (prior.isNull()) qunsetenv("XDG_RUNTIME_DIR");
+            else qputenv("XDG_RUNTIME_DIR", prior);
+        });
+        qputenv("XDG_RUNTIME_DIR", QFile::encodeName(runtime.path()));
+        const auto shared = runtime.filePath("hyprshelld");
+        const auto other = runtime.filePath("other");
+        QVERIFY(QDir().mkdir(other));
+        QCOMPARE(::chmod(QFile::encodeName(other), 0755), 0);
+        QVERIFY(QFile::link(other, shared));
+        const auto start = [](const QString &parent) {
+            EmailCredentialLeaseServer server(parent + "/lease.sock",
+                std::make_unique<FakeEvidenceProvider>(), [] { return AccountSnapshot{}; },
+                std::make_shared<FakeVault>());
+            return server.start();
+        };
+        QVERIFY(!start(shared));
+        QVERIFY(!start(other));
+        struct stat st {};
+        QCOMPARE(::lstat(QFile::encodeName(other), &st), 0);
+        QCOMPARE(st.st_mode & 07777, 0755);
+        QVERIFY(QFileInfo(shared).isSymLink());
+        QVERIFY(QFile::remove(shared));
+        QVERIFY(QDir().rename(other, shared));
+        QFile sibling(shared + "/existing");
+        QVERIFY(sibling.open(QIODevice::WriteOnly));
+        QVERIFY(start(shared));
+        QVERIFY(sibling.exists());
+        QCOMPARE(::lstat(QFile::encodeName(shared), &st), 0);
+        QCOMPARE(st.st_mode & 07777, 0700);
+    }
+
+    void sharedRuntimePrivacy_data() { sharedRuntimePrivacyData(); }
+
+    void sharedRuntimePrivacy()
+    {
+        checkSharedRuntimePrivacy([&](const QTemporaryDir &runtime) {
+            EmailCredentialLeaseServer server(runtime.filePath("hyprshelld/lease.sock"),
+                std::make_unique<FakeEvidenceProvider>(), [] { return AccountSnapshot{}; },
+                std::make_shared<FakeVault>());
+            QVERIFY(server.start());
+        });
+    }
+
     void peerEvidenceRejectsEveryIdentityMismatch()
     {
         const auto invocation = QByteArray(Lease::invocationIdSize, 'i');
