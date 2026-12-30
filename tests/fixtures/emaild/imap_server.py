@@ -47,6 +47,7 @@ COMMAND_LIMITS = {
     "STATUS": 32,
     "SELECT": 4,
     "PAGE_SEARCH": 4,
+    "FLAG_REFRESH": 1,
     "UID_FETCH": 4,
     "STRUCTURE": 1,
     "PEEK": 2,
@@ -587,6 +588,37 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
                     receipt = ""
                 send_line(stream, f"{tag} OK {receipt}MOVE completed")
                 continue
+            if (mode.startswith("cached-") and tls_active and authenticated and
+                    selected and selected.name == "INBOX" and command == "UID"):
+                if argument != "FETCH 3,5,14 (UID FLAGS)" or not audit.record("FLAG_REFRESH"):
+                    audit.unsupported("FLAG-REFRESH")
+                    return
+                if mode != "cached-none":
+                    fields = " ".join("kw" + str(i) for i in range(8400))
+                    fields += r" abc ABC \Important $Junk \Seen \Answered \Flagged \Deleted"
+                    send_line(stream, f"* 1 FETCH (FLAGS ({fields}) UID 3)")
+                    if mode == "cached-failed":
+                        send_line(stream, f"{tag} NO Incomplete")
+                        continue
+                    if mode == "cached-dropped":
+                        stream.write(b"* 4 FETCH (UID 14 FLAGS (")
+                        stream.flush()
+                        return
+                    if mode == "cached-hang":
+                        time.sleep(20)
+                        return
+                    if mode == "cached-duplicate":
+                        send_line(stream, "* 1 FETCH (UID 3 FLAGS ())")
+                    if mode == "cached-unexpected":
+                        send_line(stream, "* 5 FETCH (UID 15 FLAGS ())")
+                    if mode == "cached-changed":
+                        send_line(stream, "* OK [UIDVALIDITY 900] Recreated")
+                    if mode == "cached-missing":
+                        send_line(stream, "* 4 FETCH (UID 14)")
+                    else:
+                        send_line(stream, "* 4 FETCH (UID 14 FLAGS () MODSEQ (25))")
+                send_line(stream, f"{tag} OK FETCH completed")
+                continue
             if (mode.startswith("flags") and tls_active and authenticated and
                     selected and selected.name == "INBOX" and command == "UID"):
                 write = re.fullmatch(
@@ -882,6 +914,9 @@ def main() -> None:
         choices=("implicit", "starttls", "fallback", "trusted-implicit",
                  "sparse", "sparse-foreign", "sparse-duplicate", "sparse-stall",
                  "sparse-missing", "sparse-short", "sparse-refused", "sparse-fetch-refused",
+                 "cached-flags", "cached-none", "cached-failed", "cached-dropped",
+                 "cached-changed", "cached-duplicate", "cached-unexpected",
+                 "cached-missing", "cached-hang",
                  "reject", "malformed", "stall", "uidvalidity-change",
                  "header-unusual", "flags-unusual",
                  "header-oversized", "header-wrong-uid", "header-duplicate",

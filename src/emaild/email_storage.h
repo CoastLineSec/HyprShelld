@@ -143,6 +143,10 @@ struct StorageResult {
   [[nodiscard]] bool ok() const { return error == StorageError::None; }
 };
 
+struct CachedFlags final : StorageResult {
+  QMap<quint64, quint32> byUid;
+};
+
 struct RevisionResult final : StorageResult {
   quint64 revision = 0;
 };
@@ -710,6 +714,11 @@ public:
       const ProfileScope &scope, QStringView folderId, const QStringList &ids) const;
   [[nodiscard]] StorageResult applyMoves(
       const ProfileScope &scope, QVector<MovedMessage> &moves);
+  [[nodiscard]] CachedFlags cachedFlags(const ProfileScope &scope, const ImapFolderInventoryEntry &folder,
+                                        quint64 after, quint64 through) const;
+  [[nodiscard]] StorageResult refreshFlags(const ProfileScope &scope, const ImapFolderInventoryEntry &folder,
+      const QMap<quint64, quint32> &before, const QMap<quint64, quint32> &confirmed,
+      CancellationCheck cancelled);
   [[nodiscard]] StorageResult applyMessageFlags(
       const ProfileScope &scope, const QVector<MessageSource> &confirmed,
       MessageFlagChange change);

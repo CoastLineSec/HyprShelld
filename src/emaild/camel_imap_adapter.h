@@ -7,6 +7,7 @@
 
 #include <QByteArray>
 #include <QDateTime>
+#include <QHash>
 #include <QSet>
 #include <QString>
 #include <QStringList>
@@ -197,6 +198,8 @@ struct ImapPageRequest final {
   // Include an older message when reconciling the Sent mailbox.
   QString sentEmailId;
   std::optional<SentRequest> sent;
+  // A bounded refresh of already cached UIDs, independent of the page cursor.
+  QList<quint64> refreshUids;
   std::optional<FlagRequest> flags;
   std::optional<MoveRequest> move;
   // Only an incremental check may skip empty ranges ahead of its saved
@@ -220,6 +223,8 @@ struct ImapSyncResult final {
   QString nextPageToken;
   BodyResult body;
   std::optional<QList<SendingIdentity>> identities;
+  // Missing keys mean expunged messages only after a complete, successful read.
+  QHash<quint64, quint32> refreshedFlags;
   FlagResult flags;
   MoveResult move;
 };

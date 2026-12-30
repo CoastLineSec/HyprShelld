@@ -25,6 +25,12 @@ have a one-minute budget. An interrupted automatic check that made progress
 continues shortly when conditions permit. Alerts group unread arrivals from
 the pages already saved, even if the network drops or the computer sleeps.
 
+After fetching new IMAP mail, Emaild checks read status, stars and other
+flags on saved messages, including snoozed mail. A manual check covers the
+folder in batches. Automatic checks spread this work across refreshes.
+An interrupted batch leaves the cached messages intact. A later check
+resumes without downloading older messages again.
+
 - Automatic checks wait for an unmetered connection. Enable **Allow metered or
   unknown networks** for an account if it can use mobile data or the network
   service cannot report cost. This includes systemd-networkd without

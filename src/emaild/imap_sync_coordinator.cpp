@@ -143,6 +143,12 @@ namespace {
 [[nodiscard]] ImapSyncCoordinator::Runtime defaultRuntime() {
   auto leaseClient = std::make_shared<EmailCredentialLeaseClient>();
   auto adapter = std::make_shared<CamelImapAdapter>();
+  const auto sync = [adapter](const MailEndpoint &endpoint, QByteArray secret,
+                        const ImapPageRequest &request,
+                        GCancellable *cancellable) {
+        return adapter->sync(endpoint, std::move(secret), request,
+                             cancellable);
+      };
   return {
       .acquireLease =
           [leaseClient](EmailCredentialLease::Request request,
@@ -163,12 +169,8 @@ namespace {
               return lease;
             return leaseClient->acquire(std::move(request), timeoutMs);
           },
-      .sync = [adapter](const MailEndpoint &endpoint, QByteArray secret,
-                        const ImapPageRequest &request,
-                        GCancellable *cancellable) {
-        return adapter->sync(endpoint, std::move(secret), request,
-                             cancellable);
-      },
+      .sync = sync,
+      .refresh = sync,
       .apiSync = [](const QString &adapter, const EmailCredentialLeaseResult &lease,
                     const ImapPageRequest &page, GCancellable *cancel) {
         return ApiMailAdapter().sync(adapter, lease.secret.bytes(), page, cancel,
@@ -514,6 +516,8 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
   // Each folder gets a turn before any gets a second page. Freeze each
   // upper bound at its first SELECT so a busy inbox cannot extend the job.
   struct Work { QString folder; quint64 until; };
+  struct Refresh { ImapFolderInventoryEntry folder; quint64 through; };
+  QList<Refresh> refresh;
   bool interactive = false;
   QList<Work> pending;
   QSet<QString> visited;
@@ -625,6 +629,8 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
       if (page.forward && result.selectedFolder->uidValidity == page.expectedUidValidity) {
         const auto goal = until ? std::min(until, result.selectedFolder->uidNext)
                                 : result.selectedFolder->uidNext;
+        if (!until && runtime_.refresh && page.firstUid > 1 && result.selectedFolder->uidNext > 1)
+          refresh.append({it->folder, std::min(page.firstUid, result.selectedFolder->uidNext) - 1});
         outcome.progressed |= result.nextFirstUid > page.firstUid;
         if (result.nextFirstUid < goal)
           pending.append({id, goal});
@@ -636,6 +642,70 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
     if (!inventory.ok())
       return partial(checkFailure(inventory, cancellable));
   }
+  // Refresh only after every new-mail page. Each successful response
+  // authorizes changes for exactly its requested UIDs. Old mail must never
+  // turn a successful header check into a connection error.
+  if (!refresh.isEmpty() && !interactive && target.check && target.check->interactive)
+    target.check->interactive();
+  const ProfileScope checkScope{binding.profileId, binding.bindingReceipt, binding.bindingGeneration};
+  for (const auto &work : std::as_const(refresh)) {
+    const auto &folder = work.folder;
+    const auto key = binding.bindingReceipt + u'/' + QString::number(binding.bindingGeneration)
+        + u'/' + folder.folderId + u'/' + QString::number(folder.uidValidity);
+    quint64 after;
+    {
+      QMutexLocker lock(&refreshMutex_);
+      after = refreshAfter_.value(key);
+    }
+    if (after >= work.through)
+      after = 0;
+    const auto resume = after;
+    auto through = work.through;
+    // Manual checks wrap around after a previously interrupted sweep.
+    // Automatic ones advance one bounded batch per folder per check.
+    while (!yield() && !deadline.hasExpired() && !cancelled(cancellable) &&
+           lease.expiresAtUnixMs > QDateTime::currentMSecsSinceEpoch()) {
+      auto cached = storage_.cachedFlags(checkScope, folder, after, through);
+      if (!cached.ok())
+        break;
+      if (!cached.byUid.isEmpty()) {
+        ImapPageRequest request;
+        request.folderServerIdentity = folder.serverIdentity;
+        request.expectedUidValidity = folder.uidValidity;
+        request.refreshUids = cached.byUid.keys();
+        request.budgetMs = int(std::max<qint64>(1, deadline.remainingTime()));
+        const auto reply = runtime_.refresh(endpoint, lease.secret.bytes(), request, cancellable);
+        if (reply.status != ImapSyncStatus::Ready || !reply.selectedFolder ||
+            reply.selectedFolder->uidValidity != folder.uidValidity ||
+            reply.selectedFolder->serverIdentity != folder.serverIdentity ||
+            cancelled(cancellable) || deadline.hasExpired())
+          break;
+        QMap<quint64, quint32> flags;
+        for (auto it = reply.refreshedFlags.cbegin(); it != reply.refreshedFlags.cend(); ++it)
+          flags.insert(it.key(), storageFlags(it.value()));
+        if (!storage_.refreshFlags(checkScope, folder, cached.byUid, flags,
+                [&] { return cancelled(cancellable) || deadline.hasExpired(); }).ok())
+          break;
+        after = cached.byUid.lastKey();
+      }
+      const bool finished = cached.byUid.size() < 200 || after >= through;
+      {
+        QMutexLocker lock(&refreshMutex_);
+        if (finished)
+          refreshAfter_.remove(key);
+        else
+          refreshAfter_.insert(key, after);
+      }
+      if (finished && resume && through > resume && !target.background) {
+        through = resume;
+        after = 0;
+      } else if (finished || target.background) {
+        break;
+      }
+    }
+  }
+  if (cancelled(cancellable))
+    return partial(cancellationOutcome());
   // Only the explicit text-preview option can extend a header check. Use
   // the same incoming lease and bounded, non-marking reader for one message.
   // A failed preview still leaves a useful subject and a successful sync.

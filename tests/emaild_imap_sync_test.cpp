@@ -1408,6 +1408,91 @@ private slots:
     QVERIFY(!transcript.contains(QStringLiteral("person@example.test")));
   }
 
+  void readCachedFlags_data() {
+    QTest::addColumn<QString>("mode");
+    QTest::addColumn<QString>("variant");
+    for (auto mode : {"cached-flags", "cached-none", "cached-failed", "cached-dropped",
+                      "cached-changed", "cached-duplicate", "cached-unexpected", "cached-missing"})
+      QTest::newRow(mode) << QString::fromLatin1(mode) << QString{};
+    QTest::newRow("timeout") << QStringLiteral("cached-hang") << QStringLiteral("timeout");
+    QTest::newRow("cancel") << QStringLiteral("cached-hang") << QStringLiteral("cancel");
+    QTest::newRow("stale") << QStringLiteral("cached-flags") << QStringLiteral("stale");
+  }
+
+  void readCachedFlags() {
+    QFETCH(QString, mode);
+    QFETCH(QString, variant);
+    ImapServerFixture fixture(mode);
+    QVERIFY(fixture.ready());
+    ImapPageRequest request;
+    request.expectedUidValidity = variant == u"stale" ? 776 : 777;
+    request.refreshUids = {3, 5, 14};
+    auto *stop = g_cancellable_new();
+    std::jthread cancel;
+    if (variant == u"cancel")
+      cancel = std::jthread([stop] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1600));
+        g_cancellable_cancel(stop);
+      });
+    const auto output = CamelImapAdapter({.timeoutMs = variant == u"timeout" ? 1600 : 10000})
+                            .sync(pinnedEndpoint(fixture), QByteArray(password), request, stop);
+    if (cancel.joinable())
+      cancel.join();
+    g_object_unref(stop);
+    QVERIFY(output.messages.isEmpty());
+    if (mode == u"cached-none" || (mode == u"cached-flags" && variant.isEmpty())) {
+      QCOMPARE(output.status, ImapSyncStatus::Ready);
+      QVERIFY(output.selectedFolder && output.selectedFolder->uidValidity == 777);
+      if (mode == u"cached-none") {
+        QVERIFY(output.refreshedFlags.isEmpty());
+      } else {
+        const auto all = ImapMessageSeen | ImapMessageFlagged | ImapMessageAnswered |
+                         ImapMessageDeleted | ImapMessageJunk;
+        QCOMPARE(output.refreshedFlags.size(), 2);
+        QCOMPARE(output.refreshedFlags.value(3), quint32(all));
+        QVERIFY(!output.refreshedFlags.contains(5));
+        QVERIFY(output.refreshedFlags.contains(14) && !output.refreshedFlags.value(14));
+      }
+    } else {
+      QVERIFY(output.status != ImapSyncStatus::Ready);
+      QVERIFY(output.refreshedFlags.isEmpty() && !output.selectedFolder);
+      if (variant == u"timeout")
+        QCOMPARE(output.status, ImapSyncStatus::TimedOut);
+      if (variant == u"cancel")
+        QCOMPARE(output.status, ImapSyncStatus::Cancelled);
+    }
+    verifySafeAudit(fixture, false);
+    QCOMPARE(auditCount(fixture.transcript(), "UID_FETCH"), 0);
+    QCOMPARE(auditCount(fixture.transcript(), "FLAG_REFRESH"), variant == u"stale" ? 0 : 1);
+  }
+
+  void rejectUnsafeFlagRefresh() {
+    ImapServerFixture fixture(QStringLiteral("cached-flags"));
+    QVERIFY(fixture.ready());
+    ImapPageRequest request;
+    const auto rejected = [&] {
+      const auto result = CamelImapAdapter().sync(pinnedEndpoint(fixture), QByteArray(password), request);
+      QVERIFY(result.status == ImapSyncStatus::Invalid && result.refreshedFlags.isEmpty());
+    };
+    request.refreshUids = {3};
+    rejected();
+    request.expectedUidValidity = 777;
+    request.refreshUids = {0};
+    rejected();
+    request.refreshUids = {3, 3};
+    rejected();
+    request.refreshUids = {quint64(1) << 32};
+    rejected();
+    request.refreshUids.clear();
+    for (int i = 1; i <= 201; ++i)
+      request.refreshUids.append(i);
+    rejected();
+    request.refreshUids = {3};
+    request.inventoryOnly = true;
+    rejected();
+    QCOMPARE(auditCount(fixture.transcript(), "AUTH"), 0);
+  }
+
   void explicitRefreshReachesTheWindowThroughEmail1_data() {
     QTest::addColumn<QString>("mode");
     QTest::newRow("reader") << QStringLiteral("body");

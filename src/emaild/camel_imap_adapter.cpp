@@ -1135,8 +1135,8 @@ bool runCaptured(ImapxApi &api, CamelIMAPXServer *server,
   if (!command)
     return false;
   if (requireTaggedOk &&
-      (!api.tokenise || command->server != server || command->status ||
-       command->job != (std::is_same_v<Capture, PageSearch> ? imapxJobUidSearch : imapxJobRefreshInfo))) {
+      (!api.tokenise || command->server != server ||
+       command->job != (std::is_same_v<Capture, PageSearch> ? imapxJobUidSearch : imapxJobRefreshInfo) || command->status)) {
     api.commandUnref(command);
     return false;
   }
@@ -1155,6 +1155,23 @@ bool runCaptured(ImapxApi &api, CamelIMAPXServer *server,
       (command->status && command->status->result == api.tokenise("OK", 2)));
   api.commandUnref(command);
   return accepted;
+}
+
+bool validRefreshRequest(const ImapPageRequest &page) {
+  if (page.body || page.sent || page.flags || page.move || page.inventoryOnly ||
+      page.discoverIdentities || !page.role.isEmpty() || !page.pageToken.isEmpty() ||
+      !page.sentEmailId.isEmpty() || !page.expectedUidValidity ||
+      page.expectedUidValidity > std::numeric_limits<quint32>::max() ||
+      page.mode != ImapPageMode::Newest || page.firstUid != 1 ||
+      page.refreshUids.size() > maximumPageMessages)
+    return false;
+  QSet<quint64> seen;
+  for (auto uid : page.refreshUids) {
+    if (!uid || uid > std::numeric_limits<quint32>::max() || seen.contains(uid))
+      return false;
+    seen.insert(uid);
+  }
+  return true;
 }
 
 template <typename Targets>
@@ -1625,6 +1642,7 @@ ImapSyncStatus readBody(ImapxApi &api, CamelIMAPXServer *server,
 // back for a requested UID can confirm that user's change.
 struct FlagCapture {
   QSet<quint64> targets;
+  bool exact = false;
   QHash<quint64, quint32> received;
 
   bool receive(GInputStream *stream, GCancellable *cancel, GError **error) {
@@ -1654,7 +1672,9 @@ struct FlagCapture {
     if (!flags)
       return false;
     if (!targets.contains(message.uid))
-      return true; // Unsolicited updates do not count toward the result.
+      // An unrelated flag update can never confirm a write. For a cache
+      // refresh an ambiguous answer must not authorize removing other rows.
+      return !exact;
     if (received.contains(message.uid))
       return false;
     received.insert(message.uid, message.systemFlags);
@@ -2239,7 +2259,8 @@ ImapSyncResult runSync(const MailEndpoint &endpoint, QByteArrayView password,
   const bool fastmail = endpoint.host.compare(u"imap.fastmail.com", Qt::CaseInsensitive) == 0;
   QStringList noteParents;
 
-  if ((request.sent || request.move || request.flags) && !api.mailboxHasAttribute)
+  if ((request.sent || request.move || request.flags || !request.refreshUids.isEmpty()) &&
+      !api.mailboxHasAttribute)
     return result(ImapSyncStatus::DependencyUnavailable);
   for (const auto *info : flattened) {
     bool explicitSent = false;
@@ -2431,6 +2452,45 @@ ImapSyncResult runSync(const MailEndpoint &endpoint, QByteArrayView password,
 
   if (!api.registerHandler || !api.streamToken)
     return result(ImapSyncStatus::DependencyUnavailable);
+  if (!request.refreshUids.isEmpty()) {
+    const auto unavailable = [&] {
+      auto output = result(ImapSyncStatus::FolderUnavailable);
+      output.authenticationMechanism = QString::fromLatin1(mechanism);
+      return output;
+    };
+    if (request.expectedUidValidity != selectedMetadata.uidValidity ||
+        selectedMetadata.serverIdentity != request.folderServerIdentity)
+      return unavailable();
+
+    FlagCapture flags;
+    flags.exact = true;
+    QByteArray ids;
+    for (auto uid : request.refreshUids) {
+      flags.targets.insert(uid);
+      if (!ids.isEmpty())
+        ids.append(',');
+      ids.append(QByteArray::number(uid));
+    }
+    auto *command = api.commandNew(capture.server, imapxJobRefreshInfo,
+                                   "UID FETCH %t (UID FLAGS)", ids.constData());
+    rawError = nullptr;
+    const bool complete = runCaptured(api, capture.server, command, cancellable,
+                                      flags, &rawError, true);
+    error.reset(rawError);
+    if (!complete)
+      return result(mapError(error.get(), endpoint.security, false, false, false));
+    if (api.mailboxGetUidValidity(selectedMailbox.get()) != request.expectedUidValidity ||
+        api.mailboxHasAttribute(selectedMailbox.get(), "\\XNotes") ||
+        checkedUtf8(api.mailboxGetName(selectedMailbox.get()), maximumFolderIdentity,
+                    false) != request.folderServerIdentity)
+      return unavailable();
+
+    auto output = result(ImapSyncStatus::Ready);
+    output.authenticationMechanism = QString::fromLatin1(mechanism);
+    output.selectedFolder = selectedMetadata;
+    output.refreshedFlags = std::move(flags.received);
+    return output;
+  }
   if (request.body) {
     const auto missing = [&] {
       auto output = result(ImapSyncStatus::FolderUnavailable);
@@ -2651,6 +2711,7 @@ void clearPayload(ImapSyncResult &value) {
   value.capabilities.clear();
   value.folders.clear();
   value.selectedFolder.reset();
+  value.refreshedFlags.clear();
   value.messages.clear();
   value.body = {};
   value.nextFirstUid = 0;
@@ -2738,6 +2799,7 @@ ImapSyncResult CamelImapAdapter::sync(const MailEndpoint &endpoint,
       !validRequestText(request.folderServerIdentity, maximumFolderIdentity,
                         request.sent.has_value()) ||
       (request.sent && !validSentRequest(request)) ||
+      (!request.refreshUids.isEmpty() && !validRefreshRequest(request)) ||
       (request.flags && !validWriteRequest(request, request.flags->targets)) ||
       (request.move && !validMoveRequest(request)) ||
       (request.body &&
@@ -2759,7 +2821,7 @@ ImapSyncResult CamelImapAdapter::sync(const MailEndpoint &endpoint,
         reinterpret_cast<GDestroyNotify>(g_object_unref));
   }
 
-  const auto timeout = request.forward && !request.sent && request.budgetMs > 0
+  const auto timeout = (request.forward || !request.refreshUids.isEmpty()) && !request.sent && request.budgetMs > 0
                            ? std::min(options_.timeoutMs, request.budgetMs)
                            : options_.timeoutMs;
   std::mutex timerMutex;

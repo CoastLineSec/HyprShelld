@@ -5,6 +5,7 @@
 #include "email_engine_service.h"
 
 #include <QHash>
+#include <QMutex>
 #include <QObject>
 #include <QSharedPointer>
 #include <QThreadPool>
@@ -26,6 +27,7 @@ public:
   struct Runtime final {
     LeaseAcquire acquireLease;
     AdapterSync sync;
+    AdapterSync refresh;
     std::function<ImapSyncResult(const QString &, const EmailCredentialLeaseResult &,
                                  const ImapPageRequest &, GCancellable *)> apiSync;
     std::optional<ApiMailAdapter> submissionAdapter;
@@ -89,6 +91,8 @@ private:
   EmailStorage &storage_;
   Runtime runtime_;
   Options options_;
+  mutable QMutex refreshMutex_;
+  mutable QHash<QString, quint64> refreshAfter_;
   std::atomic_int waiting_ = 0;
   QThreadPool workers_;
   QHash<QString, QSharedPointer<GCancellable>> active_;

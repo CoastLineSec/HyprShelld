@@ -6269,6 +6269,90 @@ StorageResult EmailStorage::applyMoves(const ProfileScope &scope, QVector<MovedM
   return {};
 }
 
+CachedFlags EmailStorage::cachedFlags(const ProfileScope &scope, const ImapFolderInventoryEntry &folder,
+                                      quint64 after, quint64 through) const {
+  QMutexLocker lock(&impl_->mutex);
+  Database database;
+  if (const auto opened = impl_->openBoundProfile(scope, database); !opened.ok())
+    return {opened};
+  // Include snoozed messages. A page contains only identities and the
+  // previous flags, never bodies, headers or uncached holes in the range.
+  Statement rows;
+  const CachedFlags failed{{StorageError::StorageFailure, QStringLiteral("flag-read-failed")}};
+  if (!rows.prepare(database.get(), "SELECT m.imap_uid,m.flags FROM messages m JOIN folders f USING(folder_id) "
+                                    "WHERE m.folder_id=? AND m.binding_generation=? AND f.uid_validity=? "
+                                    "AND m.imap_uid>? AND m.imap_uid<=? ORDER BY m.imap_uid LIMIT 200") ||
+      !bindText(rows.get(), 1, folder.folderId) || !bindUnsigned(rows.get(), 2, scope.generation) ||
+      !bindUnsigned(rows.get(), 3, folder.uidValidity) || !bindUnsigned(rows.get(), 4, after) ||
+      !bindUnsigned(rows.get(), 5, through))
+    return failed;
+  CachedFlags result;
+  int step;
+  while ((step = sqlite3_step(rows.get())) == SQLITE_ROW)
+    result.byUid.insert(readUnsignedColumn(rows.get(), 0), quint32(readUnsignedColumn(rows.get(), 1)));
+  return step == SQLITE_DONE ? result : failed;
+}
+
+StorageResult EmailStorage::refreshFlags(const ProfileScope &scope, const ImapFolderInventoryEntry &folder,
+    const QMap<quint64, quint32> &before, const QMap<quint64, quint32> &confirmed,
+    CancellationCheck cancelled) {
+  QMutexLocker lock(&impl_->mutex);
+  Database database;
+  QString adapter;
+  if (const auto opened = impl_->openBoundProfile(scope, database, &adapter); !opened.ok())
+    return opened;
+  if (!EmailIdentity::usesSmtp(adapter) || !folder.uidValidity || before.isEmpty() || before.size() > 200)
+    return {StorageError::InvalidValue, QStringLiteral("invalid-flag-page")};
+  for (auto it = confirmed.cbegin(); it != confirmed.cend(); ++it)
+    if (!before.contains(it.key()) || (it.value() & ~imapMessageFlagsMask))
+      return {StorageError::InvalidValue, QStringLiteral("invalid-flag-response")};
+
+  auto *db = database.get();
+  const StorageResult failed{StorageError::StorageFailure, QStringLiteral("flag-update-failed")};
+  Statement current;
+  if (!begin(db) || !current.prepare(db, "SELECT 1 FROM folders WHERE folder_id=? AND binding_generation=? "
+                                         "AND uid_validity=? AND server_name=? AND selectable=1") ||
+      !bindText(current.get(), 1, folder.folderId) || !bindUnsigned(current.get(), 2, scope.generation) ||
+      !bindUnsigned(current.get(), 3, folder.uidValidity) || !bindText(current.get(), 4, folder.serverIdentity) ||
+      sqlite3_step(current.get()) != SQLITE_ROW)
+    return failed;
+  // Only a tagged, complete FETCH authorizes absence. A local edit made
+  // during the round trip wins over either a replacement or a removal.
+  for (auto it = before.cbegin(); it != before.cend(); ++it) {
+    const auto found = confirmed.constFind(it.key());
+    const bool gone = found == confirmed.cend();
+    if (!gone && found.value() == it.value())
+      continue;
+    const auto id = messageIdFor(scope.profileId, folder.folderId, folder.uidValidity, it.key());
+    Statement change;
+    if (!change.prepare(db, gone ? "DELETE FROM messages WHERE message_id=? AND binding_generation=? AND flags=?"
+                                 : "UPDATE messages SET flags=?4 WHERE message_id=?1 AND binding_generation=?2 AND flags=?3") ||
+        !bindText(change.get(), 1, id) || !bindUnsigned(change.get(), 2, scope.generation) ||
+        !bindUnsigned(change.get(), 3, it.value()) ||
+        (!gone && !bindUnsigned(change.get(), 4, found.value())) ||
+        sqlite3_step(change.get()) != SQLITE_DONE)
+      return failed;
+    if (gone || !sqlite3_changes(db))
+      continue;
+    constexpr auto junkBits = imapMessageFlagJunk | imapMessageFlagNotJunk;
+    if ((found.value() ^ it.value()) & junkBits) {
+      if (found.value() & junkBits) {
+        if (!setJunkState(db, id, found.value() & imapMessageFlagJunk))
+          return failed;
+      } else {
+        Statement clear;
+        if (!clear.prepare(db, "DELETE FROM message_keywords WHERE message_id=? "
+                               "AND lower(keyword) IN ('$junk','$notjunk')") ||
+            !bindText(clear.get(), 1, id) || sqlite3_step(clear.get()) != SQLITE_DONE)
+          return failed;
+      }
+    }
+  }
+  if ((cancelled && cancelled()) || !commit(db))
+    return failed;
+  return {};
+}
+
 StorageResult EmailStorage::applyMessageFlags(
     const ProfileScope &scope, const QVector<MessageSource> &confirmed,
     MessageFlagChange change) {
