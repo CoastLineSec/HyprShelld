@@ -1,5 +1,6 @@
 #include "accountsd/nextcloud_provider.h"
 
+#include <QElapsedTimer>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
@@ -33,6 +34,7 @@ struct Response final {
   QNetworkReply::NetworkError error = QNetworkReply::NoError;
   QUrl redirect;
   bool stalled = false;
+  QByteArray retryAfter;
 };
 
 class FakeReply final : public QNetworkReply {
@@ -44,6 +46,8 @@ public:
     setUrl(request.url());
     setOperation(operation);
     setAttribute(QNetworkRequest::HttpStatusCodeAttribute, response.status);
+    if (!response.retryAfter.isEmpty())
+      setRawHeader("Retry-After", response.retryAfter);
     if (!response.redirect.isEmpty())
       setAttribute(QNetworkRequest::RedirectionTargetAttribute, response.redirect);
     if (response.error != NoError)
@@ -107,11 +111,19 @@ public:
   QQueue<Response> responses;
   QList<Request> requests;
   QPointer<FakeReply> lastReply;
+  bool overlapping = false;
+  QElapsedTimer clock;
+  QList<qint64> requestTimes;
 
 protected:
   QNetworkReply *createRequest(Operation operation,
                                const QNetworkRequest &request,
                                QIODevice *outgoingData) override {
+    if (lastReply && !lastReply->isFinished())
+      overlapping = true;
+    if (!clock.isValid())
+      clock.start();
+    requestTimes << clock.elapsed();
     requests.push_back({operation, request,
                         outgoingData ? outgoingData->readAll() : QByteArray{}});
     Response response;
@@ -358,6 +370,173 @@ private slots:
     QCOMPARE(failed[0][0].toString(), QStringLiteral("invalid-response"));
     QCOMPARE(authenticated.size(), 0);
     QCOMPARE(network.requests.size(), requests);
+  }
+
+  void retriesOnlyTheInterruptedSignInStep_data() {
+    QTest::addColumn<bool>("afterPoll");
+    QTest::newRow("poll") << false;
+    QTest::newRow("identity") << true;
+  }
+
+  void retriesOnlyTheInterruptedSignInStep() {
+    QFETCH(bool, afterPoll);
+    for (const auto &failure : QList<Response>{
+             {503, {}, QNetworkReply::ServiceUnavailableError}, {429}, {500},
+             {0, {}, QNetworkReply::HostNotFoundError},
+             {0, {}, QNetworkReply::NetworkSessionFailedError},
+             {0, {}, QNetworkReply::TemporaryNetworkFailureError},
+             {0, {}, QNetworkReply::ConnectionRefusedError},
+             {200, {}, QNetworkReply::RemoteHostClosedError},
+             {0, {}, QNetworkReply::TimeoutError},
+             {0, {}, QNetworkReply::OperationCanceledError},
+             {0, {}, QNetworkReply::NoError, {}, true}}) {
+      FakeNetwork network;
+      network.responses.enqueue({200, beginBody()});
+      if (afterPoll)
+        network.responses.enqueue({200, pollBody()});
+      network.responses.enqueue(failure);
+      if (!afterPoll)
+        network.responses.enqueue({200, pollBody()});
+      network.responses.enqueue({200, identityBody()});
+      NextcloudProvider provider(&network, {200, 3000, 1});
+      QSignalSpy success(&provider, &NextcloudProvider::authenticated);
+      QSignalSpy failed(&provider, &NextcloudProvider::failed);
+      QSignalSpy browser(&provider, &NextcloudProvider::authorizationRequired);
+      provider.begin(server);
+      QTRY_VERIFY(!provider.busy());
+      QCOMPARE(failed.size(), 0);
+      QCOMPARE(browser.size(), 1);
+      QCOMPARE(success.size(), 1);
+      QCOMPARE(network.requests.size(), 4);
+      QVERIFY(!network.overlapping);
+      const int first = afterPoll ? 2 : 1;
+      const auto &a = network.requests[first];
+      const auto &b = network.requests[first + 1];
+      QVERIFY(a.operation == b.operation && a.request.url() == b.request.url());
+      QCOMPARE(b.operation, afterPoll ? QNetworkAccessManager::GetOperation
+                                      : QNetworkAccessManager::PostOperation);
+      QVERIFY(a.body == b.body);
+      QVERIFY(a.request.rawHeader("Authorization") == b.request.rawHeader("Authorization"));
+      QCOMPARE(b.request.hasRawHeader("Authorization"), afterPoll);
+      QCOMPARE(b.request.attribute(QNetworkRequest::RedirectPolicyAttribute).toInt(),
+               int(QNetworkRequest::ManualRedirectPolicy));
+      QCOMPARE(b.request.attribute(QNetworkRequest::CookieLoadControlAttribute).toInt(),
+               int(QNetworkRequest::Manual));
+      QCOMPARE(b.request.attribute(QNetworkRequest::CookieSaveControlAttribute).toInt(),
+               int(QNetworkRequest::Manual));
+    }
+  }
+
+  void signInRetryBackoffResetsAfterNormalPoll() {
+    FakeNetwork network;
+    network.responses.enqueue({200, beginBody()});
+    for (int i = 0; i < 4; ++i)
+      network.responses.enqueue({503});
+    network.responses.enqueue({404, {}, QNetworkReply::ContentNotFoundError});
+    network.responses.enqueue({429});
+    network.responses.enqueue({200, pollBody()});
+    network.responses.enqueue({200, identityBody()});
+    NextcloudProvider provider(&network, {1000, 5000, 20});
+    QSignalSpy authenticated(&provider, &NextcloudProvider::authenticated);
+    provider.begin(server);
+    QTRY_VERIFY(!provider.busy());
+    QCOMPARE(authenticated.size(), 1);
+    QCOMPARE(network.requestTimes.size(), 9);
+    for (int i = 1; i <= 4; ++i)
+      QVERIFY(network.requestTimes[i + 1] - network.requestTimes[i] >= (20 << (i - 1)) - 1);
+    // An unreset retry interval here would be 320 ms or longer.
+    for (int i : {5, 6}) {
+      const auto delay = network.requestTimes[i + 1] - network.requestTimes[i];
+      QVERIFY(delay >= 19 && delay < 300);
+    }
+  }
+
+  void signInWaitsForRetryAfter() {
+    FakeNetwork network;
+    network.responses.enqueue({200, beginBody()});
+    Response busy(503);
+    busy.retryAfter = "1";
+    network.responses.enqueue(busy);
+    network.responses.enqueue({200, pollBody()});
+    network.responses.enqueue({200, identityBody()});
+    NextcloudProvider provider(&network, fastOptions());
+    QSignalSpy success(&provider, &NextcloudProvider::authenticated);
+    provider.begin(server);
+    QTRY_VERIFY(!provider.busy());
+    QCOMPARE(success.size(), 1);
+    QCOMPARE(network.requestTimes.size(), 4);
+    QVERIFY(network.requestTimes[2] - network.requestTimes[1] >= 999);
+  }
+
+  void signInRespectsServerWaitAndOverallDeadline() {
+    for (bool date : {false, true}) {
+      FakeNetwork network;
+      network.responses.enqueue({200, beginBody()});
+      network.responses.enqueue({200, pollBody()});
+      Response busy(429);
+      busy.retryAfter = date ? QLocale::c().toString(QDateTime::currentDateTimeUtc().addSecs(300),
+          QStringLiteral("ddd, dd MMM yyyy HH:mm:ss 'GMT'")).toLatin1() : QByteArray("99999999999999999999");
+      network.responses.enqueue(busy);
+      network.responses.enqueue({200, identityBody()});
+      NextcloudProvider provider(&network, {1000, 250, 1});
+      QSignalSpy failed(&provider, &NextcloudProvider::failed);
+      provider.begin(server);
+      QTRY_VERIFY(!provider.busy());
+      QCOMPARE(network.requests.size(), 3);
+      QCOMPARE(failed.size(), 1);
+      QCOMPARE(failed.first().first().toString(), QStringLiteral("timed-out"));
+    }
+  }
+
+  void cancelDuringRetryReleasesTheOperation() {
+    FakeNetwork network;
+    network.responses.enqueue({200, beginBody()});
+    network.responses.enqueue({200, pollBody()});
+    network.responses.enqueue({503});
+    NextcloudProvider provider(&network, {1000, 5000, 200});
+    QSignalSpy authenticated(&provider, &NextcloudProvider::authenticated);
+    QSignalSpy checked(&provider, &NextcloudProvider::checked);
+    QSignalSpy failed(&provider, &NextcloudProvider::failed);
+    provider.begin(server);
+    QTRY_VERIFY(network.requests.size() == 3 && (!network.lastReply || network.lastReply->isFinished()));
+    QVERIFY(provider.busy());
+    provider.cancel();
+    QVERIFY(!provider.busy());
+    network.responses.enqueue({200, identityBody()});
+    provider.check(server, loginName, password);
+    QTRY_COMPARE(checked.size(), 1);
+    QTest::qWait(250);
+    QCOMPARE(network.requests.size(), 4);
+    QCOMPARE(failed.size(), 0);
+    QCOMPARE(authenticated.size(), 0);
+  }
+
+  void nonRetryableSignInResponsesStopImmediately() {
+    for (const auto &failure : QList<Response>{
+             {401}, {403}, {400}, {302}, {200, "invalid"},
+             {503, QByteArray(128 * 1024 + 1, 'a')},
+             {0, {}, QNetworkReply::SslHandshakeFailedError}}) {
+      FakeNetwork network;
+      network.responses.enqueue({200, beginBody()});
+      network.responses.enqueue(failure);
+      network.responses.enqueue({200, pollBody()});
+      network.responses.enqueue({200, identityBody()});
+      NextcloudProvider provider(&network, fastOptions());
+      QSignalSpy failed(&provider, &NextcloudProvider::failed);
+      provider.begin(server);
+      QTRY_VERIFY(!provider.busy());
+      QCOMPARE(network.requests.size(), 2);
+      QCOMPARE(failed.size(), 1);
+    }
+    FakeNetwork network;
+    network.responses.enqueue({503});
+    NextcloudProvider provider(&network, fastOptions());
+    QSignalSpy failed(&provider, &NextcloudProvider::failed);
+    provider.begin(server);
+    QTRY_VERIFY(!provider.busy());
+    QCOMPARE(network.requests.size(), 1);
+    QCOMPARE(failed.size(), 1);
+    QCOMPARE(failed.first().first().toString(), QStringLiteral("server-unavailable"));
   }
 
   void failedCheck_data() {

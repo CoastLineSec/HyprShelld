@@ -51,7 +51,8 @@ private:
 
   void request(Stage stage);
   void readAvailable(QNetworkReply *reply, quint64 generation);
-  void finish(QNetworkReply *reply, quint64 generation);
+  void finish(QNetworkReply *reply, quint64 generation, bool timedOut = false);
+  void waitForRetry(int minimumWaitMs, bool normalPoll = false);
   void fail(const QString &code);
   void clearSensitive();
   [[nodiscard]] bool sameInstanceEndpoint(const QUrl &url) const;
@@ -62,6 +63,7 @@ private:
   QTimer requestTimer_;
   QTimer signInTimer_;
   QTimer pollTimer_;
+  int retryDelayMs_ = 0;
   Stage stage_ = Stage::Idle;
   quint64 generation_ = 0;
   bool newSignIn_ = false;

@@ -1,5 +1,6 @@
 #include "nextcloud_provider.h"
 
+#include <QDateTime>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
@@ -57,6 +58,47 @@ bool safeHttpsUrl(const QUrl &url) {
          url.port(443) > 0 && safePath(url);
 }
 
+bool temporaryFailure(QNetworkReply::NetworkError error) {
+  switch (error) {
+  case QNetworkReply::ConnectionRefusedError:
+  case QNetworkReply::RemoteHostClosedError:
+  case QNetworkReply::HostNotFoundError:
+  case QNetworkReply::TimeoutError:
+  case QNetworkReply::OperationCanceledError: // Qt transfer timeout. Explicit cancel disconnects first.
+  case QNetworkReply::TemporaryNetworkFailureError:
+  case QNetworkReply::NetworkSessionFailedError:
+  case QNetworkReply::UnknownNetworkError:
+  case QNetworkReply::ProxyConnectionRefusedError:
+  case QNetworkReply::ProxyConnectionClosedError:
+  case QNetworkReply::ProxyNotFoundError:
+  case QNetworkReply::ProxyTimeoutError:
+    return true;
+  default:
+    return false;
+  }
+}
+
+// Retry-After is either a delay in seconds or an absolute HTTP date.
+// Saturate long delays at the sign-in deadline instead of overflowing.
+int minimumWait(const QByteArray &header, int remainingMs) {
+  if (header.isEmpty())
+    return 0;
+  int delay = 0;
+  for (const auto ch : header) {
+    if (ch < '0' || ch > '9') {
+      // Qt's RFC parser expects a numeric offset for the HTTP GMT suffix.
+      if (!header.endsWith(" GMT"))
+        return 0;
+      const auto retryAt = QDateTime::fromString(
+          QString::fromLatin1(header.chopped(3)) + QStringLiteral("+0000"), Qt::RFC2822Date);
+      return retryAt.isValid() ? int(qBound<qint64>(
+          qint64(0), QDateTime::currentDateTimeUtc().msecsTo(retryAt), qint64(remainingMs))) : 0;
+    }
+    delay = qMin(remainingMs, delay * 10 + (ch - '0') * 1000);
+  }
+  return delay;
+}
+
 bool credentialsValid(const QString &loginName, const QString &password) {
   return boundedText(loginName, maximumIdentityLength) &&
          !loginName.contains(QLatin1Char(':')) &&
@@ -89,13 +131,19 @@ NextcloudProvider::NextcloudProvider(QNetworkAccessManager *network,
   requestTimer_.setSingleShot(true);
   signInTimer_.setSingleShot(true);
   pollTimer_.setSingleShot(true);
-  connect(&requestTimer_, &QTimer::timeout, this,
-          [this] { fail(QStringLiteral("timed-out")); });
+  signInTimer_.setTimerType(Qt::PreciseTimer);
+  pollTimer_.setTimerType(Qt::PreciseTimer);
+  connect(&requestTimer_, &QTimer::timeout, this, [this] {
+    if (reply_ && newSignIn_ && stage_ != Stage::Begin)
+      finish(reply_.data(), generation_, true);
+    else
+      fail(QStringLiteral("timed-out"));
+  });
   connect(&signInTimer_, &QTimer::timeout, this,
           [this] { fail(QStringLiteral("timed-out")); });
   connect(&pollTimer_, &QTimer::timeout, this, [this] {
-    if (stage_ == Stage::Poll)
-      request(Stage::Poll);
+    if (newSignIn_ && !reply_ && (stage_ == Stage::Poll || stage_ == Stage::Identity))
+      request(stage_);
   });
 }
 
@@ -127,6 +175,7 @@ void NextcloudProvider::begin(const QString &server) {
     return;
   }
   newSignIn_ = true;
+  retryDelayMs_ = options_.pollIntervalMs;
   signInTimer_.start(options_.signInTimeoutMs);
   request(Stage::Begin);
 }
@@ -183,13 +232,29 @@ bool NextcloudProvider::sameInstanceEndpoint(const QUrl &url) const {
              .startsWith(base.path(QUrl::FullyDecoded) + QLatin1Char('/'));
 }
 
+void NextcloudProvider::waitForRetry(int minimumWaitMs, bool normalPoll) {
+  clear(body_);
+  if (normalPoll)
+    retryDelayMs_ = options_.pollIntervalMs;
+  const int waitMs = qMax(retryDelayMs_, minimumWaitMs);
+  if (!normalPoll)
+    retryDelayMs_ = qMin(30000, retryDelayMs_ * 2);
+  // The original sign-in timer remains responsible for the overall limit.
+  if (waitMs < signInTimer_.remainingTime())
+    pollTimer_.start(waitMs);
+}
+
 void NextcloudProvider::request(Stage stage) {
   stage_ = stage;
+  if (newSignIn_ && signInTimer_.remainingTime() <= 0) {
+    fail(QStringLiteral("timed-out"));
+    return;
+  }
   if (!network_) {
     fail(QStringLiteral("network"));
     return;
   }
-  const auto generation = generation_;
+  const auto generation = ++generation_;
   const QUrl url(stage == Stage::Begin
                      ? server_ + QStringLiteral("/index.php/login/v2")
                  : stage == Stage::Identity
@@ -236,8 +301,8 @@ void NextcloudProvider::request(Stage stage) {
   connect(reply, &QNetworkReply::finished, this,
           [this, reply, generation] { finish(reply, generation); });
   connect(reply, &QNetworkReply::sslErrors, this,
-          [this, generation] {
-            if (generation == generation_)
+          [this, reply, generation] {
+            if (generation == generation_ && reply_ == reply)
               fail(QStringLiteral("tls"));
           });
   requestTimer_.start(options_.requestTimeoutMs);
@@ -251,7 +316,7 @@ void NextcloudProvider::readAvailable(QNetworkReply *reply, quint64 generation) 
     fail(QStringLiteral("invalid-response"));
 }
 
-void NextcloudProvider::finish(QNetworkReply *reply, quint64 generation) {
+void NextcloudProvider::finish(QNetworkReply *reply, quint64 generation, bool timedOut) {
   if (generation != generation_ || reply_ != reply)
     return;
   readAvailable(reply, generation);
@@ -261,25 +326,40 @@ void NextcloudProvider::finish(QNetworkReply *reply, quint64 generation) {
   const auto stage = stage_;
   const auto status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
   const auto error = reply->error();
+  const bool retryable = newSignIn_ && (stage == Stage::Poll || stage == Stage::Identity);
+  const auto retryAfter = reply->rawHeader("Retry-After").trimmed();
   const bool redirected = reply->attribute(QNetworkRequest::RedirectionTargetAttribute).isValid();
   reply_.clear();
   reply->disconnect(this);
+  if (timedOut)
+    reply->abort();
   reply->deleteLater();
 
-  if (redirected || (status >= 300 && status < 400)) {
-    fail(QStringLiteral("unsafe-endpoint"));
+  if (newSignIn_ && signInTimer_.remainingTime() <= 0) {
+    fail(QStringLiteral("timed-out"));
     return;
   }
-  if (stage == Stage::Poll && status == 404 &&
-      (error == QNetworkReply::NoError ||
-       error == QNetworkReply::ContentNotFoundError)) {
-    clear(body_);
-    pollTimer_.start(options_.pollIntervalMs);
+  if (redirected || (status >= 300 && status < 400)) {
+    fail(QStringLiteral("unsafe-endpoint"));
     return;
   }
   if (status == 401 || status == 403) {
     fail(QStringLiteral("credentials-rejected"));
     return;
+  }
+  if (retryable) {
+    if (error == QNetworkReply::SslHandshakeFailedError) {
+      fail(QStringLiteral("tls"));
+      return;
+    }
+    const bool waiting = stage == Stage::Poll && status == 404;
+    const bool normalPoll = waiting && !timedOut &&
+        (error == QNetworkReply::NoError || error == QNetworkReply::ContentNotFoundError);
+    if (normalPoll || status == 429 || (status >= 500 && status < 600) ||
+        ((status == 0 || status == 200 || waiting) && (timedOut || temporaryFailure(error)))) {
+      waitForRetry(minimumWait(retryAfter, signInTimer_.remainingTime()), normalPoll);
+      return;
+    }
   }
   if (status == 429 || status >= 500) {
     fail(QStringLiteral("server-unavailable"));
@@ -342,6 +422,7 @@ void NextcloudProvider::finish(QNetworkReply *reply, quint64 generation) {
       fail(QStringLiteral("invalid-response"));
       return;
     }
+    retryDelayMs_ = options_.pollIntervalMs;
     request(Stage::Identity);
     return;
   }

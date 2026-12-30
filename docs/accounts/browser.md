@@ -22,6 +22,8 @@ Fastmail registrations. A personal password or client secret won't fix this.
    may give broader access on the server. [Contacts](contacts.md) and
    [mail](email.md) have separate setup.
 
+After the browser opens, Settings retries temporary connection failures for
+up to 20 minutes from the start of sign-in. You can cancel while it waits.
 If discovery fails, check the server's public address and certificate.
 
 ## Add a Google account
