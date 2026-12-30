@@ -979,8 +979,10 @@ void EmailEngineService::runScheduledSends() {
       MailboxTarget target{QStringLiteral("sent")};
       target.submission = OutboxOperation{it->outboxId, OutboxOperation::Action::Send, it->scheduleId};
       attemptedDeliveries_[id] = it->scheduleId;
-      if (startSync(binding, target, {}))
+      if (startSync(binding, target, {})) {
+        emit OutboxChanged();
         continue;
+      }
     }
     attemptedDeliveries_[id] = it->scheduleId;
     const auto held = storage_.holdScheduledSend(
@@ -2696,13 +2698,19 @@ QVariantMap EmailEngineService::ListOutbox(
     fail(draftErrorName(result), QStringLiteral("Cannot read the Outbox."));
     return {};
   }
+  const auto job = pendingTargets_.value(profileId).submission;
   QVariantList items;
   for (const auto &entry : result.entries) {
     auto row = draftSummary(entry.draft);
     row.insert(outboxStatus(entry));
     addSchedule(row, entry);
-    row.insert(QStringLiteral("canSend"), entry.canSend);
-    row.insert(QStringLiteral("canCheck"), entry.canCheck);
+    const bool active = job && job->outboxId == entry.outboxId;
+    if (active)
+      row.insert(QStringLiteral("activity"), job->action == OutboxOperation::Action::Send
+                                               ? QStringLiteral("sending")
+                                               : QStringLiteral("checking"));
+    row.insert(QStringLiteral("canSend"), !active && entry.canSend);
+    row.insert(QStringLiteral("canCheck"), !active && entry.canCheck);
     items.append(std::move(row));
   }
   return {{QStringLiteral("items"), items},
@@ -2860,6 +2868,8 @@ QVariantMap EmailEngineService::requestSubmission(
             }, Qt::QueuedConnection);
         }))
       finish({QStringLiteral("degraded"), QStringLiteral("sync-worker-unavailable")});
+    else
+      emit OutboxChanged();
   });
   return {};
 }
@@ -3444,6 +3454,8 @@ void EmailEngineService::completeSync(const EmailProfileBinding &binding,
   const auto current = profileBinding(binding.profileId, true);
   if (!authorityAvailable_)
     return;
+  if (target.submission)
+    emit OutboxChanged();
   if (!current || current->bindingReceipt != binding.bindingReceipt ||
       current->bindingGeneration != binding.bindingGeneration) {
     emit SnapshotChanged(storage_.snapshot().revision);
@@ -3476,7 +3488,6 @@ void EmailEngineService::completeSync(const EmailProfileBinding &binding,
       (void)storage_.holdScheduledSend(
           {binding.profileId, binding.bindingReceipt, binding.bindingGeneration},
           target.submission->outboxId, target.submission->scheduleId);
-    emit OutboxChanged();
   } else if (target.id == u"inbox" && !target.background && !target.older) {
     // Manual Inbox sync can invalidate the sender on a scheduled message.
     emit OutboxChanged();

@@ -1039,7 +1039,7 @@ void EmaildAuthorizationTest::scheduledDelivery() {
       emit service.SnapshotChanged(storage.snapshot().revision);
       finish({.state = QStringLiteral("metadata-ready"), .submissionState = QStringLiteral("unknown")});
     }
-    QTRY_COMPARE(notifications.size(), 5);
+    QTRY_COMPARE(notifications.size(), 10); // One start and end for each delivery.
     QVERIFY(!QFileInfo::exists(hint));
     QVERIFY(remaining.isEmpty());
     QVERIFY(!storage.nextScheduledSend(scope).next);

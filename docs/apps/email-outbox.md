@@ -10,6 +10,8 @@ reply information and attached files.
 
 | Status | What to do |
 | --- | --- |
+| **Sending…** | Wait for the provider’s reply. Actions return when the job ends. |
+| **Checking…** | Emaild is looking up the existing submission without sending again. |
 | **Scheduled** | Check the delivery time and zone. Choose **Reschedule…** to change it or **Cancel schedule…** to return to drafts. |
 | **Needs review** | Delivery is paused. Review and reschedule, or cancel the schedule to check the sender and edit the draft. |
 | **Pending** | Use **Review & send…** when the message is ready. **Recheck**, where shown, validates a local entry without sending it. |

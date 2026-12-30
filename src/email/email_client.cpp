@@ -1078,6 +1078,15 @@ std::optional<QVariantMap> draftPage(const QVariantMap &page, DraftPage kind, bo
                     status->insert(key, summary.take(key));
                 status->insert(u"canRetry"_s, false);
             }
+            if (summary.contains(u"activity"_s)) {
+                const auto activity = summary.take(u"activity"_s);
+                if (!boundedText(activity, 8, false) || (activity != u"sending"_s && activity != u"checking"_s)
+                    || status->value(u"canCheck"_s).toBool() || status->value(u"canSend"_s).toBool())
+                    return std::nullopt;
+                status->insert(u"activity"_s, activity);
+                status->insert(u"canRetry"_s, false);
+                status->insert(u"canCancel"_s, false);
+            }
             const auto entry = status->value(u"outboxId"_s).toString();
             if (outboxIds.contains(entry))
                 return std::nullopt;

@@ -62,7 +62,7 @@ ShellSectionBackground {
     }
 
     function change(operation, entry) {
-        if (!active || pending || confirming)
+        if (!active || pending || confirming || entry.activity)
             return;
         if (operation === "reviewOutbox") {
             if (!provider || !entry.canSend || entry.state !== "queued")
@@ -398,9 +398,11 @@ ShellSectionBackground {
                 required property var modelData
                 required property int index
                 readonly property string entryState: modelData.state
-                readonly property bool editable: ["queued", "user-action", "retryable"].includes(entryState)
-                readonly property bool canSend: !!root.provider && !!modelData.canSend && entryState === "queued"
-                readonly property bool canCheck: !!root.provider && !!modelData.canCheck && ["accepted", "unknown"].includes(entryState)
+                readonly property string activity: modelData.activity || (!working || root.waiting ? ""
+                    : root.pending === "sendOutbox" ? "sending" : root.pending === "checkSubmission" ? "checking" : "")
+                readonly property bool editable: !activity && ["queued", "user-action", "retryable"].includes(entryState)
+                readonly property bool canSend: !activity && !!root.provider && !!modelData.canSend && entryState === "queued"
+                readonly property bool canCheck: !activity && !!root.provider && !!modelData.canCheck && ["accepted", "unknown"].includes(entryState)
                 readonly property bool working: modelData.outboxId === root.pendingId
                 readonly property bool scheduled: !!modelData.scheduleId
                 width: list.width - bar.implicitWidth - 6
@@ -419,8 +421,8 @@ ShellSectionBackground {
                     Label {
                         objectName: "emailOutboxState-" + item.index
                         text: item.working && root.waiting ? qsTr("Waiting")
-                            : item.working && root.pending === "sendOutbox" ? qsTr("Sending…")
-                            : item.working && root.pending === "checkSubmission" ? qsTr("Checking…")
+                            : item.activity === "checking" ? qsTr("Checking…")
+                            : item.activity === "sending" ? (item.entryState === "accepted" ? qsTr("Accepted") : qsTr("Sending…"))
                             : item.scheduled ? (item.modelData.scheduleHeld ? qsTr("Needs review") : qsTr("Scheduled"))
                             : item.modelData.deliveryFailed ? qsTr("Delivery issue")
                             : item.entryState === "accepted" ? qsTr("Accepted")
@@ -428,7 +430,7 @@ ShellSectionBackground {
                             : item.entryState === "retryable" ? qsTr("Retry available")
                             : item.entryState === "user-action" ? qsTr("Needs attention")
                             : item.entryState === "unknown" ? qsTr("Status unknown") : qsTr("Read-only")
-                        color: (item.entryState === "queued" || item.entryState === "accepted")
+                        color: item.activity || (item.entryState === "queued" || item.entryState === "accepted")
                             && !item.modelData.deliveryFailed && !item.modelData.scheduleHeld
                             ? ShellTheme.accentText : ShellTheme.error
                         font.weight: Font.Medium
@@ -439,15 +441,16 @@ ShellSectionBackground {
                 }
                 Detail {
                     objectName: "emailOutboxSchedule-" + item.index
-                    visible: item.scheduled
+                    visible: item.scheduled && !item.activity
                     text: item.scheduled ? root.deliveryLabel(item.modelData) : ""
                     color: ShellTheme.accentText
                     font.weight: Font.Medium
                     wrapMode: Text.Wrap
                 }
                 Detail {
+                    objectName: "emailOutboxAdvice-" + item.index
                     visible: !!text
-                    text: item.modelData.issue || (item.modelData.scheduleHeld
+                    text: item.activity ? "" : item.modelData.issue || (item.modelData.scheduleHeld
                         ? (item.canSend ? qsTr("Delivery paused. Review and reschedule or cancel to edit the draft.")
                             : qsTr("Delivery paused. Cancel the schedule and review the sender in Local drafts."))
                         : item.entryState === "accepted"

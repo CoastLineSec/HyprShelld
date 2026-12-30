@@ -2033,6 +2033,27 @@ TestCase {
         verify(!findChild(list, "emailOutboxReview-0").visible);
     }
 
+    function test_engineSubmissionShowsActivityOnlyWhileRunning() {
+        const window = draftWindow();
+        const mail = window.mail;
+        const row = providerOutbox(window, "SMTP", "unknown");
+        const list = findChild(window, "emailOutboxList");
+        const state = () => findChild(list, "emailOutboxState-0");
+        tryVerify(() => state()?.text === "Status unknown");
+        compare(String(state().color), String(ShellTheme.error));
+        for (const activity of ["sending", "checking", ""]) {
+            const count = mail.writes.length;
+            mail.outboxChanged();
+            tryVerify(() => mail.writes.length === count + 1);
+            mail.draftFinished("outbox", "local", {items: [Object.assign({}, row, {activity})], hasMore: false}, "");
+            const label = activity === "sending" ? "Sending…" : activity === "checking" ? "Checking…" : "Status unknown";
+            tryVerify(() => state()?.text === label);
+            compare(String(state().color), String(activity ? ShellTheme.accentText : ShellTheme.error));
+            compare(findChild(list, "emailOutboxAdvice-0").visible, !activity);
+            compare(findChild(list, "emailOutboxCheck-0").visible, !activity);
+        }
+    }
+
     function test_recoveryNeverResends_data() {
         return submissionProviders();
     }

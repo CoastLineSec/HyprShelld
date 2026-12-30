@@ -2093,7 +2093,7 @@ private:
           now = due;
           emit service.SnapshotChanged(storage.snapshot().revision);
           emit service.SnapshotChanged(storage.snapshot().revision);
-          QTRY_COMPARE_WITH_TIMEOUT(delivery.size(), 1, 15000);
+          QTRY_COMPARE_WITH_TIMEOUT(delivery.size(), 2, 15000);
         } else {
           call("sendOutbox", send);
           QCOMPARE(result["state"].toString(), state);
@@ -2311,7 +2311,7 @@ private slots:
           now = due;
           emit service.SnapshotChanged(storage.snapshot().revision);
           emit service.SnapshotChanged(storage.snapshot().revision);
-          QTRY_COMPARE_WITH_TIMEOUT(delivery.size(), 1, 15000);
+          QTRY_COMPARE_WITH_TIMEOUT(delivery.size(), 2, 15000);
           return;
         }
         reply = call(send, authorized);

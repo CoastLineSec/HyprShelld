@@ -4032,6 +4032,16 @@ private slots:
         row["state"] = "unknown";
         read(false);
         row["canSend"] = false;
+        row["activity"] = "invalid";
+        read(false);
+        for (const auto *activity : {"sending", "checking"}) {
+            row["activity"] = QString::fromLatin1(activity);
+            read(true);
+            const auto item = done.value(0).value(2).toMap().value("items").toList().value(0).toMap();
+            QCOMPARE(item["activity"], row["activity"]);
+            QVERIFY(!item["canCheck"].toBool());
+        }
+        row.remove("activity");
         row["canCheck"] = true;
         read(true);
         row["state"] = "accepted";
@@ -4200,6 +4210,15 @@ private slots:
             runtime.draft.insert(meta);
             request("reviewOutbox", {{"outboxId", key}}, success);
         };
+        auto running = row;
+        running.insert(schedule);
+        running["activity"] = "sending";
+        running["canSend"] = false;
+        runtime.page = {{"items", QVariantList{running}}, {"hasMore", false}};
+        request("outbox", {{"offset", 50}}, true);
+        const auto item = done.value(0).value(2).toMap().value("items").toList().value(0).toMap();
+        QCOMPARE(item["activity"], QStringLiteral("sending"));
+        QVERIFY(!item["canCancel"].toBool() && !item["canSend"].toBool());
         read(schedule, true);
         for (const auto &field : schedule.keys()) {
             auto bad = schedule;

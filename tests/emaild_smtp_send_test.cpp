@@ -116,11 +116,13 @@ private slots:
     auto app = QDBusConnection::connectToBus(QDBusConnection::SessionBus, uuid());
     const auto cleanup = qScopeGuard([&] {
       app.unregisterService(u"org.hyprshelld.Accounts1"_s);
+      app.unregisterService(u"org.hyprshelld.EmailApp1"_s);
       engine.unregisterService(QString::fromLatin1(emailBusName));
       QDBusConnection::disconnectFromBus(engine.name());
       QDBusConnection::disconnectFromBus(app.name());
     });
     QVERIFY(app.registerService(u"org.hyprshelld.Accounts1"_s));
+    QVERIFY(app.registerService(u"org.hyprshelld.EmailApp1"_s));
     QVERIFY(engine.registerService(QString::fromLatin1(emailBusName)));
 
     QSemaphore release;
@@ -154,7 +156,9 @@ private slots:
           return uncertain ? SubmissionOutcome::Unknown : SubmissionOutcome::TemporaryFailure;
         }}, {});
     const auto unblock = qScopeGuard([&] { release.release(); });
-    EmailEngineService service(storage);
+    EmailEngineService service(storage, nullptr, [&](const auto &owner) {
+      return owner == app.baseService();
+    });
     int starts = 0;
     QString result;
     bool cancelled = false;
@@ -170,9 +174,23 @@ private slots:
     });
     service.setSyncConditions({.online = true});
     QVERIFY(engine.registerObject(emailObjectPath, &service, QDBusConnection::ExportAllSlots));
+    QSignalSpy updates(&service, &EmailEngineService::OutboxChanged);
     now += 60000;
     emit service.SnapshotChanged(storage.snapshot().revision);
     QTRY_VERIFY(reached.load());
+    QCOMPARE(updates.size(), 1);
+    auto list = QDBusMessage::createMethodCall(emailBusName, emailObjectPath, emailBusName,
+                                               u"ListOutbox"_s);
+    list.setArguments({scope.profileId, scope.bindingReceipt, 1ULL, 0u});
+    QDBusPendingReply<QVariantMap> page = app.asyncCall(list, 2000);
+    QTRY_VERIFY(page.isFinished());
+    QVERIFY(!page.isError());
+    const auto rows = qdbus_cast<QVariantList>(page.value()["items"]);
+    QCOMPARE(rows.size(), 1);
+    const auto row = qdbus_cast<QVariantMap>(rows.first());
+    QCOMPARE(row["activity"].toString(), "sending");
+    QCOMPARE(row["state"].toString(), phase == u"filing" ? "accepted" : "unknown");
+    QVERIFY(!row["canCheck"].toBool());
     auto call = QDBusMessage::createMethodCall(emailBusName, emailObjectPath, emailBusName,
                                                u"PrepareProfilePause"_s);
     call.setArguments({uuid(), scope.profileId, scope.bindingReceipt, 7ULL});
@@ -207,6 +225,7 @@ private slots:
     }
     release.release();
     QTRY_VERIFY(!result.isEmpty());
+    QTRY_COMPARE(updates.size(), 2);
     QCOMPARE(result, uncertain ? u"unknown"_s : phase == u"filing" ? u"accepted"_s : u"retryable"_s);
     if (uncertain || phase == u"filing")
       return;
@@ -586,7 +605,7 @@ private slots:
           now = due;
           emit service.SnapshotChanged(storage.snapshot().revision);
           emit service.SnapshotChanged(storage.snapshot().revision);
-          QTRY_COMPARE_WITH_TIMEOUT(delivery.size(), 1, 15000);
+          QTRY_COMPARE_WITH_TIMEOUT(delivery.size(), 2, 15000);
         } else {
           call("sendOutbox", send);
           QCOMPARE(result["state"].toString(), state);
