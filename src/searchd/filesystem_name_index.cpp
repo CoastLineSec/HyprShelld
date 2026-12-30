@@ -312,9 +312,12 @@ prepareDatabaseLocation(const std::filesystem::path &activeDatabase,
   const auto directoryFd =
       openSymlinkFree(parent, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
   if (directoryFd < 0) {
-    error = errno == ENOSYS
-                ? FilesystemIndexError::FilesystemCapabilityUnavailable
-                : FilesystemIndexError::DatabaseLocationRejected;
+    if (errno == EMFILE || errno == ENFILE || errno == ENOMEM)
+      error = FilesystemIndexError::ResourceLimitReached;
+    else
+      error = errno == ENOSYS
+                  ? FilesystemIndexError::FilesystemCapabilityUnavailable
+                  : FilesystemIndexError::DatabaseLocationRejected;
     return std::nullopt;
   }
 

@@ -830,7 +830,8 @@ void FilesystemIndexRuntime::reportQueryFailure(
     if (report.status != FilesystemIndexQueryStatus::MissingIndex &&
         (report.status != FilesystemIndexQueryStatus::Failed ||
          (report.error != FilesystemIndexError::DatabaseFailure &&
-          report.error != FilesystemIndexError::StorageFailure))) {
+          report.error != FilesystemIndexError::StorageFailure &&
+          report.error != FilesystemIndexError::DatabaseLocationRejected))) {
       return;
     }
     state_.status = QStringLiteral("failed");

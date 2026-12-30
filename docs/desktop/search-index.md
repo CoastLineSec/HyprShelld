@@ -50,6 +50,10 @@ The database is stored at
 contain names, paths, and any content or metadata you enabled. Do not share
 the database as a routine diagnostic attachment.
 
+If a search finds the cache folder missing or unsafe, Searchd withdraws the
+index and retries in the background. It recreates a missing private folder
+and refuses to follow a link.
+
 Select **Delete stored index**, read the confirmation, then confirm. This
 removes Searchd's database and companion files, **not your source files or
 folders**. Saved folders and privacy choices remain. If indexing is still

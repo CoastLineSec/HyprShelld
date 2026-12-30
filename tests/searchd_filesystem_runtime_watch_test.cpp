@@ -298,6 +298,102 @@ private slots:
     }
   }
 
+  void cacheLossWithdrawsUntilSafeRecovery_data() {
+    QTest::addColumn<bool>("linked");
+    QTest::newRow("missing") << false;
+    QTest::newRow("symlink") << true;
+  }
+
+  void cacheLossWithdrawsUntilSafeRecovery() {
+    QFETCH(bool, linked);
+    QTemporaryDir tmp;
+    const auto root = tmp.filePath(QStringLiteral("root"));
+    const auto cache = tmp.filePath(QStringLiteral("cache"));
+    const auto other = tmp.filePath(QStringLiteral("other"));
+    writeFile(root + QStringLiteral("/findme"));
+    const FilesystemIndexPolicy policy{.enabled = true,
+                                       .roots = {{.path = nativePath(root)}}};
+    std::atomic_int builds = 0;
+    FilesystemIndexRuntime runtime({.beforeRebuild = [&](auto) { ++builds; },
+                                    .minimumPauseMs = 25,
+                                    .initialRetryMs = 200,
+                                    .hasSpace = [](quint64) { return false; }});
+    QVERIFY(runtime.setDatabasePath(nativePath(cache + QStringLiteral("/db"))));
+    QVERIFY(runtime.applyConfiguration(enabledConfig(root), 1));
+    QTRY_COMPARE_WITH_TIMEOUT(runtime.state().status, QStringLiteral("ready"),
+                              2000);
+    const auto current = runtime.queryContext();
+    QVERIFY(current);
+    QVERIFY(QDir(cache).removeRecursively());
+    if (linked) {
+      QVERIFY(QDir().mkdir(other));
+      std::filesystem::create_directory_symlink(nativePath(other),
+                                                nativePath(cache));
+    }
+    const auto issue =
+        runtime.query(*current, policy, FilesystemEntryKind::File,
+                      QStringLiteral("findme"), 8);
+    QCOMPARE(issue.error, FilesystemIndexError::DatabaseLocationRejected);
+    runtime.reportQueryFailure(*current, issue);
+    QCOMPARE(runtime.state().errorCode,
+             QStringLiteral("database-location-rejected"));
+    QCOMPARE(runtime.state().status, QStringLiteral("failed"));
+    QVERIFY(!runtime.queryContext());
+    if (linked) {
+      QTRY_COMPARE_WITH_TIMEOUT(builds.load(), 2, 2000);
+      QTest::qWait(240);
+      QCOMPARE(builds.load(), 2);
+      QVERIFY(QDir(other).isEmpty());
+      QVERIFY(QFile::remove(cache));
+    }
+    QTRY_COMPARE_WITH_TIMEOUT(runtime.state().status, QStringLiteral("ready"),
+                              2200);
+    const auto context = runtime.queryContext();
+    QVERIFY(context);
+    QCOMPARE(runtime
+                 .query(*context, policy, FilesystemEntryKind::File,
+                        QStringLiteral("findme"), 8)
+                 .entries.size(),
+             1);
+    QCOMPARE(builds.load(), linked ? 3 : 2);
+  }
+
+  void transientDescriptorShortageKeepsCache() {
+    QTemporaryDir tmp;
+    const auto root = tmp.filePath(QStringLiteral("root"));
+    writeFile(root + QStringLiteral("/findme"));
+    const FilesystemIndexPolicy policy{.enabled = true,
+                                       .roots = {{.path = nativePath(root)}}};
+    FilesystemIndexRuntime runtime;
+    QVERIFY(runtime.setDatabasePath(
+        nativePath(tmp.filePath(QStringLiteral("cache/db")))));
+    QVERIFY(runtime.applyConfiguration(enabledConfig(root), 1));
+    QTRY_COMPARE_WITH_TIMEOUT(runtime.state().status, QStringLiteral("ready"),
+                              2000);
+    const auto context = runtime.queryContext();
+    QVERIFY(context);
+    // Leave one descriptor free for the root, none for the cache.
+    rlimit saved{};
+    QVERIFY(::getrlimit(RLIMIT_NOFILE, &saved) == 0);
+    const int spare = ::dup(STDERR_FILENO);
+    QVERIFY(spare >= 0);
+    ::close(spare);
+    const rlimit cap{static_cast<rlim_t>(spare + 1), saved.rlim_max};
+    QVERIFY(::setrlimit(RLIMIT_NOFILE, &cap) == 0);
+    const auto issue =
+        runtime.query(*context, policy, FilesystemEntryKind::File,
+                      QStringLiteral("findme"), 8);
+    QVERIFY(::setrlimit(RLIMIT_NOFILE, &saved) == 0);
+    QCOMPARE(issue.error, FilesystemIndexError::ResourceLimitReached);
+    runtime.reportQueryFailure(*context, issue);
+    QVERIFY(runtime.queryContext());
+    QCOMPARE(runtime
+                 .query(*context, policy, FilesystemEntryKind::File,
+                        QStringLiteral("findme"), 8)
+                 .entries.size(),
+             1);
+  }
+
   void privateCacheDoesNotInvalidateTheIndex() {
     QTemporaryDir temporary;
     QVERIFY(temporary.isValid());
