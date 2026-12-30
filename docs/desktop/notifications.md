@@ -24,7 +24,11 @@ Moving the frame to another monitor withdraws its visible banner.
 Without the connected frame, a new notification slides into the top corner
 of the focused display on the bell’s side. A centered or missing bell uses
 the right corner. The card also works when the bar is hidden or assigned to
-another display. Only its buttons accept clicks. Typing stays in the active
+another display. If a bar panel opens in that corner, the card moves clear
+of it and stays in place when the panel closes. The card accounts for
+changes to the bar and dock when it appears or a panel opens. Only its
+buttons accept clicks unless the card has to cover a panel. In that case
+it also blocks clicks through to the panel. Typing stays in the active
 window. A fullscreen window or an open notification center on that display
 suppresses the card.
 

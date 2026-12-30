@@ -338,6 +338,7 @@ ShellRoot {
         centerOpen: root.popoutOpen && root.popoutSource?.outputName === root.bannerOutput
             && root.popoutKind === BarWidgetPopout.Notifications
         notification: root.bannerNotice
+        panelRequested: root.popoutOpen
         panel: root.bannerHost?.panelBounds ?? Qt.rect(0, 0, 0, 0)
         firewall: root.bannerOutput === firewallPrompt.outputName
             ? Qt.rect(corner.work.right - gap - firewallPrompt.occupiedWidth, corner.work.y + gap,
@@ -345,6 +346,7 @@ ShellRoot {
             : Qt.rect(0, 0, 0, 0)
         area: corner.area
         cardSize: corner.cardSize
+        onWorkAreaRequested: Hyprland.refreshMonitors()
     }
     readonly property var frameNotice: bannerFramed && bannerPermitted ? bannerNotice : null
 

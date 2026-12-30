@@ -13,6 +13,7 @@ QtObject {
     property bool framed: false
     property bool fullscreen: false
     property bool centerOpen: false
+    property bool panelRequested: true
     property rect panel
     property rect firewall
     // A shrinking layer stretches its last row during compositor animations.
@@ -27,7 +28,14 @@ QtObject {
     readonly property var cornerNotice: permitted && !framed ? notification : null
     readonly property int gap: 12
 
-    readonly property bool panelOpen: panel.width > 0 && panel.height > 0
+    // During retraction the panel loses its dock offset before unmapping.
+    // Its transient bounds must not move the dismiss button.
+    readonly property bool panelOpen: panelRequested && panel.width > 0 && panel.height > 0
+    // The compositor can change reservations without mapping a new layer.
+    // Use the known area immediately. A text replacement has the same ID.
+    signal workAreaRequested()
+    readonly property double cornerId: cornerNotice?.id ?? 0
+    onCornerIdChanged: { if (cornerId) workAreaRequested(); }
     readonly property bool left: notification?.side === "left"
     readonly property real rightX: area.right - cardSize.width
     readonly property real normalX: left ? area.x : rightX
@@ -53,7 +61,7 @@ QtObject {
             if (kept <= lastY)
                 return Qt.point(held.x, kept);
         }
-        if (!overlaps(panel, x, y))
+        if (!panelOpen || !overlaps(panel, x, y))
             return Qt.point(x, y);
         const beside = left ? Math.ceil(panel.right + gap) : Math.floor(panel.x - gap - cardSize.width);
         const sideY = clearPrompt(beside, area.y);
@@ -89,5 +97,10 @@ QtObject {
     }
     onPositionChanged: remember()
     onCornerNoticeChanged: remember()
-    onPanelOpenChanged: { if (panelOpen) remember(); }
+    onPanelOpenChanged: {
+        if (panelOpen && cornerNotice) {
+            remember();
+            workAreaRequested();
+        }
+    }
 }

@@ -47,6 +47,48 @@ TestCase {
         compare(place.cornerNotice, null);
     }
 
+    function test_workAreaRefreshesOnArrivalAndPanelOpen() {
+        const place = createTemporaryObject(layoutFixture, testCase, {notification: null});
+        let requests = 0;
+        place.workAreaRequested.connect(() => ++requests);
+        const open = Qt.rect(1510, 62, 410, 490);
+        const closed = Qt.rect(0, 0, 0, 0);
+        place.panel = open;
+        compare(requests, 0);
+        place.notification = {id: 1, side: "right"};
+        compare(requests, 1);
+        compare(place.position.x, 1134);
+        place.notification = {id: 1, side: "right", version: "replacement"};
+        place.panel = Qt.rect(1490, 62, 430, 490);
+        compare(requests, 1);
+        place.panel = closed;
+        compare(place.position.x, 1114);
+        place.panel = open;
+        compare(requests, 2);
+        place.notification = {id: 2, side: "right"};
+        compare(requests, 3);
+        place.panel = closed;
+        place.notification = null;
+        place.notification = {id: 2, side: "right"};
+        compare(requests, 4);
+        place.framed = true;
+        place.notification = {id: 3, side: "right"};
+        place.panel = open;
+        compare(requests, 4);
+    }
+
+    function test_closingPanelReleasesItsDockOffset() {
+        const place = createTemporaryObject(layoutFixture, testCase);
+        place.area = Qt.rect(12, 74, 1808, 994);
+        place.panel = Qt.rect(1418, 62, 406, 568);
+        compare(place.position, Qt.point(1042, 74));
+        place.panelRequested = false;
+        place.panel = Qt.rect(1514, 62, 406, 568);
+        compare(place.position, Qt.point(1042, 74));
+        place.panel = Qt.rect(0, 0, 0, 0);
+        compare(place.position, Qt.point(1042, 74));
+    }
+
     function test_openPanelAndCard_data() {
         return [
             {tag: "right", side: "right", panel: Qt.rect(1510, 62, 410, 490), x: 1134},
