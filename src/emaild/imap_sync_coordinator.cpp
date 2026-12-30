@@ -633,11 +633,17 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
     if (result.selectedFolder) {
       const auto id = folderId(binding.profileId, result.selectedFolder->serverIdentity);
       visited.insert(id);
+      // A verified re-sign-in may retain snoozed rows even though there
+      // was no forward cursor or inventory before this first page.
+      if (!native && !target.older && !until && runtime_.refresh &&
+          result.status == ImapSyncStatus::Ready && result.firstFetchedUid > 1) {
+        const auto &selected = *result.selectedFolder;
+        refresh.append({{.folderId = id, .serverIdentity = selected.serverIdentity,
+                         .uidValidity = selected.uidValidity}, result.firstFetchedUid - 1});
+      }
       if (page.forward && result.selectedFolder->uidValidity == page.expectedUidValidity) {
         const auto goal = until ? std::min(until, result.selectedFolder->uidNext)
                                 : result.selectedFolder->uidNext;
-        if (!until && runtime_.refresh && page.firstUid > 1 && result.selectedFolder->uidNext > 1)
-          refresh.append({it->folder, std::min(page.firstUid, result.selectedFolder->uidNext) - 1});
         outcome.progressed |= result.nextFirstUid > page.firstUid;
         if (result.nextFirstUid < goal)
           pending.append({id, goal});
@@ -652,8 +658,6 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
   // Refresh only after every new-mail page. Each successful response
   // authorizes changes for exactly its requested UIDs. Old mail must never
   // turn a successful header check into a connection error.
-  if (!refresh.isEmpty() && !interactive && target.check && target.check->interactive)
-    target.check->interactive();
   const ProfileScope checkScope{binding.profileId, binding.bindingReceipt, binding.bindingGeneration};
   for (const auto &work : std::as_const(refresh)) {
     const auto &folder = work.folder;
@@ -676,6 +680,10 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
       if (!cached.ok())
         break;
       if (!cached.byUid.isEmpty()) {
+        if (!interactive && target.check && target.check->interactive) {
+          interactive = true;
+          target.check->interactive();
+        }
         ImapPageRequest request;
         request.folderServerIdentity = folder.serverIdentity;
         request.expectedUidValidity = folder.uidValidity;

@@ -458,6 +458,7 @@ void EmaildSyncCoordinatorTest::opaqueMailboxIdentity() {
 void EmaildSyncCoordinatorTest::mailboxProof_data() {
   QTest::addColumn<QString>("change");
   for (const char *change : {"resume", "signin", "case", "inventory", "bad-page", "other-login",
+                             "retained-read", "retained-rewind",
                              "other-server", "other-port", "other-provider", "other-bad-page"})
     QTest::newRow(change) << QString::fromLatin1(change);
 }
@@ -497,7 +498,7 @@ void EmaildSyncCoordinatorTest::mailboxProof() {
     .sync = [&](const auto &, auto, const ImapPageRequest &request, auto *) {
       calls.append(request);
       if (offline) return ImapSyncResult{};
-      const quint64 newest = switched && same ? 300 : 100;
+      const quint64 newest = !switched || !same ? 100 : change == u"retained-rewind" ? 98 : 300;
       auto result = page(newest, newest + 1);
       result.firstFetchedUid = newest - 49;
       auto alias = inbox(newest + 1);
@@ -514,6 +515,14 @@ void EmaildSyncCoordinatorTest::mailboxProof() {
         result.nextFirstUid = std::min(newest + 1, request.firstUid + request.maximumMessages);
       }
       if (failPage) result.firstFetchedUid = 0;
+      return result;
+    },
+    .refresh = [&](const auto &, auto, const ImapPageRequest &request, auto *) {
+      auto result = page(300, 301);
+      result.messages.clear();
+      for (const auto uid : request.refreshUids)
+        result.refreshedFlags.insert(uid, change == u"retained-read" ? ImapMessageFlagged
+                                                                    : message(uid).systemFlags);
       return result;
     },
     .smtpVerify = [&](auto &&...) { return verify; }
@@ -586,7 +595,8 @@ void EmaildSyncCoordinatorTest::mailboxProof() {
     QCOMPARE(storage.readIdentities(scope()).signatures.contains(sender), same);
     QVERIFY(folders().isEmpty());
   }
-  check({.id = change == u"inventory" ? QStringLiteral("sent") : QStringLiteral("inbox"), .background = change != u"inventory"});
+  check({.id = change == u"inventory" ? QStringLiteral("sent") : QStringLiteral("inbox"),
+         .background = change != u"inventory" && !change.startsWith(u"retained")});
   reopen();
   const auto current = inboxRow();
   QCOMPARE(current.folder.folderId, box);
@@ -594,11 +604,18 @@ void EmaildSyncCoordinatorTest::mailboxProof() {
   QCOMPARE(current.muted, same);
   for (const auto &row : folders())
     if (row.folder.folderId == alias) QCOMPARE(row.includedInInbox, same);
-  QCOMPARE(storage.reconcileSnoozes(scope()).nextUtcMs, same ? now + 60000 : 0);
+  const bool retained = same && change != u"retained-rewind";
+  QCOMPARE(storage.reconcileSnoozes(scope()).nextUtcMs, retained ? now + 60000 : 0);
   const auto hidden = storage.queryImapMessages(profile.profileId, profile.bindingReceipt,
       profile.bindingGeneration, {}, 10, 0, {}, u"snoozed");
-  QCOMPARE(hidden.messages.size(), same ? 1 : 0);
-  if (same) QCOMPARE(hidden.messages.first().messageId, messageId);
+  QCOMPARE(hidden.messages.size(), retained ? 1 : 0);
+  if (retained) QCOMPARE(hidden.messages.first().messageId, messageId);
+  if (change == u"retained-read")
+    QCOMPARE(hidden.messages.first().systemFlags, imapMessageFlagFlagged);
+  if (change == u"retained-rewind") {
+    QVERIFY(!storage.readMessage(scope(), box, messageId).ok());
+    return;
+  }
   if (change == u"inventory") {
     QCOMPARE(current.oldestUid, 0ULL);
     QVERIFY(current.syncCursor.isEmpty());

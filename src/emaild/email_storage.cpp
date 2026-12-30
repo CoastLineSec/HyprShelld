@@ -5364,9 +5364,11 @@ ImapEnvelopeBatchResult writeImapEnvelopes(
   const bool native = batch.apiPage != ImapEnvelopeBatch::ApiPage::None;
   // Only an opened IMAP folder can authorize rewinding. Keep delivery
   // fingerprints even when a restored server starts reusing old UIDs.
-  const bool rewind = !native && completeRange && !result.uidValidityReset &&
-                      batch.uidNext && batch.uidNext < storedUidNext;
-  if (rewind) {
+  const bool selectedRange = !native && completeRange && !result.uidValidityReset && batch.uidNext;
+  const bool rewind = selectedRange && batch.uidNext < storedUidNext;
+  // Restoring snoozes after mailbox verification clears the cursor and
+  // counters. The first SELECT also bounds those retained UIDs.
+  if (rewind || (selectedRange && storedCursor.isEmpty())) {
     Statement drop;
     if (!drop.prepare(database.get(), "DELETE FROM messages WHERE folder_id=? "
                                      "AND binding_generation=? AND imap_uid>=?") ||
