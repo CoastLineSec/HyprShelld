@@ -38,7 +38,7 @@ FocusScope {
 
     function publishCurrentSelection() {
         const item = applicationView.currentItem as LauncherApplicationTile;
-        if (item && item.desktopId.length > 0)
+        if (root.interactive && item && item.desktopId.length > 0)
             root.selectionRequested(item.desktopId);
     }
 
@@ -51,6 +51,8 @@ FocusScope {
     }
 
     function selectIndex(candidate) {
+        if (!root.interactive)
+            return;
         const nextIndex = root.boundedIndex(candidate);
         if (nextIndex < 0)
             return;
@@ -135,7 +137,12 @@ FocusScope {
         "Use the arrow keys to move, Enter to open, and the Menu key for more actions."
     )
 
-    onSelectedApplicationIndexChanged: {
+    // A reload can interrupt the turn between an arrow press and its
+    // deferred selection request, even if the same rows come back.
+    onInteractiveChanged: alignSelection()
+    onSelectedApplicationIndexChanged: alignSelection()
+
+    function alignSelection() {
         if (selectedApplicationIndex >= 0
                 && selectedApplicationIndex < applicationView.count
                 && applicationView.currentIndex !== selectedApplicationIndex) {
@@ -254,12 +261,16 @@ FocusScope {
             layoutDirection: root.layoutDirection
 
             onPointerMoved: {
+                if (!root.interactive)
+                    return;
                 const gridOwnedFocus = root.activeFocus;
                 if (gridOwnedFocus && !applicationView.activeFocus)
                     applicationView.forceActiveFocus(Qt.MouseFocusReason);
                 root.keyboardNavigationActive = false;
             }
             onSelectionRequested: {
+                if (!root.interactive)
+                    return;
                 applicationView.currentIndex = index;
                 root.selectionRequested(desktopId);
             }

@@ -190,7 +190,8 @@ TestCase {
                 }
 
                 function onSelectionRequested(desktopId) {
-                    if (!hostWindow.echoAuthorityRequests)
+                    if (!hostWindow.echoAuthorityRequests || !launcherPanel.catalogUsable
+                            || launcherPanel.queryPending || launcherPanel.queryErrorText.length)
                         return;
                     launcherPanel.selectedDesktopId = desktopId;
                     const rows = launcherPanel.applicationModel;
@@ -818,6 +819,84 @@ TestCase {
         tryCompare(panel, "selectedApplicationIndex", 2);
         compare(grid.keyboardNavigationActive, false);
         compare(lastArgument(selectionSpy), "org.example.Browser.desktop");
+    }
+
+    function appView(grid) {
+        return grid.children.find(child => child instanceof GridView);
+    }
+
+    function test_blockedGridKeepsSelection_data() {
+        return [{tag: "same"}, {tag: "shorter"}, {tag: "error"}];
+    }
+
+    function test_blockedGridKeepsSelection(data) {
+        const panel = makeWindow().panel;
+        const grid = findChild(panel, "launcherApplicationGrid");
+        const view = appView(grid);
+        const filter = findChild(panel, "launcherFilterInput");
+        mouseMove(filter, 20, 20);
+        if (data.tag === "error")
+            panel.queryErrorText = "Unavailable";
+        else
+            panel.queryPending = true;
+        wait(0);
+        const tile = view.itemAtIndex(2);
+        mouseMove(tile, 30, 40);
+        mouseClick(tile, 30, 40);
+        keyClick(Qt.Key_Return);
+        compare(activateSpy.count, 0);
+        compare(panel.selectedApplicationIndex, 0);
+        compare(view.currentIndex, 0);
+        if (data.tag === "shorter")
+            panel.applicationModel = applicationFixture.slice(0, 2);
+        panel.queryPending = false;
+        panel.queryErrorText = "";
+        wait(0);
+        compare(activateSpy.count, 0);
+        panel.focusFilter();
+        keyClick(Qt.Key_Return);
+        compare(activateSpy.count, 1);
+        compare(lastArgument(activateSpy, 0), applicationFixture[0].desktopId);
+        mouseMove(filter, 20, 20);
+    }
+
+    function test_lateArrowDuringReloadIsDropped() {
+        const panel = makeWindow().panel;
+        const grid = findChild(panel, "launcherApplicationGrid");
+        const view = appView(grid);
+        panel.focusApplications();
+        tryCompare(grid, "activeFocus", true);
+        // keyClick pumps the event loop between press and release. Call
+        // the Down handler directly so the reload precedes publication.
+        grid.moveVertical(1);
+        compare(view.currentIndex, grid.columnCount);
+        compare(panel.selectedApplicationIndex, 0);
+        panel.queryPending = true;
+        wait(0);
+        panel.queryPending = false;
+        compare(panel.selectedApplicationIndex, 0);
+        panel.focusFilter();
+        keyClick(Qt.Key_Return);
+        compare(lastArgument(activateSpy, 0), applicationFixture[0].desktopId);
+        compare(view.currentIndex, 0);
+    }
+
+    function test_fastArrowActivation_data() {
+        return [{tag: "enter", key: Qt.Key_Return}, {tag: "space", key: Qt.Key_Space},
+                {tag: "menu", key: Qt.Key_Menu}];
+    }
+
+    function test_fastArrowActivation(data) {
+        const panel = makeWindow().panel;
+        const grid = findChild(panel, "launcherApplicationGrid");
+        panel.focusApplications();
+        tryCompare(grid, "activeFocus", true);
+        grid.moveVertical(1);
+        keyClick(data.key, Qt.NoModifier, 0);
+        const spy = data.key === Qt.Key_Menu ? actionsSpy : activateSpy;
+        compare(spy.count, 1);
+        compare(lastArgument(spy, 0), applicationFixture[grid.columnCount].desktopId);
+        compare(panel.selectedApplicationIndex, grid.columnCount);
     }
 
     function test_enterDuringEditIsIgnoredAndNeverReplayed() {
