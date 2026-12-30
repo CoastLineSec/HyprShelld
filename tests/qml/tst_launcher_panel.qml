@@ -779,6 +779,7 @@ TestCase {
 
         panel.focusApplications();
         tryCompare(grid, "activeFocus", true);
+        mouseMove(filter, 20, 20);
         mouseMove(browser, browser.width / 2, browser.height / 2);
         tryCompare(panel, "selectedApplicationIndex", 2);
         compare(panel.selectedDesktopId, "org.example.Browser.desktop");
@@ -803,6 +804,7 @@ TestCase {
         const pointerY = browser.height / 2;
 
         panel.focusApplications();
+        mouseMove(findChild(panel, "launcherFilterInput"), 20, 20);
         mouseMove(browser, pointerX, pointerY);
         tryCompare(panel, "selectedApplicationIndex", 2);
         keyClick(Qt.Key_Right);
@@ -823,6 +825,114 @@ TestCase {
 
     function appView(grid) {
         return grid.children.find(child => child instanceof GridView);
+    }
+
+    function manyApps() {
+        return Array.from({length: 80}, (_, index) => Object.assign({}, applicationFixture[0], {
+            desktopId: "org.example.Item" + index + ".desktop",
+            name: "Example " + index
+        }));
+    }
+
+    function test_pointerAcrossRebuiltTiles_data() {
+        return [{tag: "resting"}, {tag: "moved-during-wait"}];
+    }
+
+    function test_pointerAcrossRebuiltTiles(data) {
+        const panel = makeWindow().panel;
+        const grid = findChild(panel, "launcherApplicationGrid");
+        const view = appView(grid);
+        const filter = findChild(panel, "launcherFilterInput");
+        mouseMove(filter, 20, 20);
+        const x = Math.round(view.cellWidth * 2.5);
+        mouseMove(view, x, 48);
+        tryCompare(panel, "selectedApplicationIndex", 2);
+        wait(30);
+        panel.queryPending = true;
+        panel.filterText = "a";
+        const shift = data.tag === "resting" ? 0 : 7;
+        if (shift)
+            mouseMove(view, x + shift, 48);
+        panel.applicationModel = applicationFixture.slice(0, 5);
+        setSelection(panel, 0);
+        panel.queryPending = false;
+        wait(100);
+        compare(panel.selectedApplicationIndex, 0);
+        compare(view.currentIndex, 0);
+        panel.focusFilter();
+        keyClick(Qt.Key_Return);
+        compare(lastArgument(activateSpy, 0), applicationFixture[0].desktopId);
+        mouseMove(view, x + shift + 1, 48);
+        tryCompare(panel, "selectedApplicationIndex", 2);
+        mouseMove(filter, 20, 20);
+    }
+
+    function test_gridScrollDistinguishesWheelFromArrows() {
+        const panel = makeWindow().panel;
+        const grid = findChild(panel, "launcherApplicationGrid");
+        const view = appView(grid);
+        const filter = findChild(panel, "launcherFilterInput");
+        const x = Math.round(view.cellWidth / 2);
+        mouseMove(filter, 20, 20);
+        mouseMove(view, x, 56);
+        setSelection(panel, 2);
+        mouseWheel(view, x, 56, 0, -120);
+        wait(60);
+        compare(panel.selectedApplicationIndex, 2);
+        panel.applicationModel = manyApps();
+        setSelection(panel, 0);
+        panel.focusApplications();
+        for (let i = 1; i <= 6; ++i) {
+            keyClick(Qt.Key_Down);
+            wait(60);
+            compare(panel.selectedApplicationIndex, i * grid.columnCount);
+        }
+        verify(view.contentY > view.originY);
+        const previous = view.contentY;
+        mouseWheel(view, x, 56, 0, -240);
+        tryVerify(() => view.contentY > previous);
+        tryCompare(view, "moving", false);
+        const hovered = view.indexAt(x, view.contentY + 56);
+        verify(hovered > 0);
+        tryCompare(panel, "selectedApplicationIndex", hovered);
+
+        mouseWheel(view, x, 56, 0, -240);
+        panel.queryPending = true;
+        panel.filterText = "Example";
+        panel.applicationModel = manyApps();
+        setSelection(panel, 0);
+        panel.queryPending = false;
+        wait(300);
+        compare(panel.selectedApplicationIndex, 0);
+        compare(view.currentIndex, 0);
+        compare(view.contentY, view.originY);
+        mouseMove(filter, 20, 20);
+    }
+
+    function test_firstPointerPositionIsOnlyABaseline_data() {
+        return [{tag: "window"}, {tag: "panel"}];
+    }
+
+    function test_firstPointerPositionIsOnlyABaseline(data) {
+        const window = makeWindow();
+        const panel = window.panel;
+        const view = appView(findChild(panel, "launcherApplicationGrid"));
+        const filter = findChild(panel, "launcherFilterInput");
+        const x = Math.round(view.cellWidth * 2.5);
+        mouseMove(filter, 20, 20);
+        setSelection(panel, 1);
+        const host = data.tag === "window" ? window : panel;
+        host.visible = false;
+        wait(0);
+        host.visible = true;
+        // First position on the newly shown surface. No preceding move.
+        mouseMove(view, x, 48, 0);
+        wait(60);
+        compare(panel.selectedApplicationIndex, 1);
+        mouseClick(view, x, 48);
+        compare(panel.selectedApplicationIndex, 2);
+        compare(lastArgument(activateSpy, 0), applicationFixture[2].desktopId);
+        mouseMove(filter, 20, 20);
     }
 
     function test_blockedGridKeepsSelection_data() {

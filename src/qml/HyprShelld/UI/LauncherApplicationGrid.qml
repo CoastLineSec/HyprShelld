@@ -56,6 +56,7 @@ FocusScope {
         const nextIndex = root.boundedIndex(candidate);
         if (nextIndex < 0)
             return;
+        applicationView.followWheel = false;
         applicationView.currentIndex = nextIndex;
         applicationView.positionViewAtIndex(nextIndex, GridView.Contain);
         Qt.callLater(root.publishCurrentSelection);
@@ -139,8 +140,36 @@ FocusScope {
 
     // A reload can interrupt the turn between an arrow press and its
     // deferred selection request, even if the same rows come back.
-    onInteractiveChanged: alignSelection()
+    onInteractiveChanged: {
+        applicationView.followWheel = false;
+        applicationView.cancelFlick();
+        alignSelection();
+        if (interactive && selectedApplicationIndex >= 0)
+            applicationView.positionViewAtIndex(selectedApplicationIndex, GridView.Contain);
+    }
     onSelectedApplicationIndexChanged: alignSelection()
+
+    function selectUnderPointer(position: point) {
+        if (!root.interactive || !root.visible)
+            return;
+        if (applicationView.followWheel)
+            applicationView.wheelPosition = position;
+        const local = applicationView.mapFromItem(null, position);
+        if (!applicationView.contains(local))
+            return;
+        const at = applicationView.contentItem.mapFromItem(null, position);
+        const tile = applicationView.itemAt(at.x, at.y) as LauncherApplicationTile;
+        if (!tile || tile.busy)
+            return;
+        if (root.activeFocus && !applicationView.activeFocus)
+            applicationView.forceActiveFocus(Qt.MouseFocusReason);
+        root.keyboardNavigationActive = false;
+        const index = applicationView.indexAt(at.x, at.y);
+        if (index >= 0 && tile.desktopId !== root.selectedDesktopId) {
+            applicationView.currentIndex = index;
+            root.selectionRequested(tile.desktopId);
+        }
+    }
 
     function alignSelection() {
         if (selectedApplicationIndex >= 0
@@ -177,9 +206,32 @@ FocusScope {
         anchors.fill: parent
         anchors.rightMargin: 2
         model: root.applicationModel
+        property bool followWheel: false
+        property point wheelPosition
+
+        WheelHandler {
+            target: null
+            blocking: false
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            onWheel: {
+                applicationView.wheelPosition = point.scenePosition;
+                applicationView.followWheel = root.interactive
+                    && applicationView.contentHeight > applicationView.height;
+            }
+        }
+
+        onMovementEnded: followWheel = false
+        onContentYChanged: {
+            if (followWheel)
+                root.selectUnderPointer(wheelPosition);
+        }
+
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         keyNavigationEnabled: false
+        // Keyboard navigation scrolls explicitly. Following the hovered
+        // index here would pull a partially visible tile back during a flick.
+        highlightFollowsCurrentItem: false
         activeFocusOnTab: root.interactive
         currentIndex: root.selectedApplicationIndex >= 0
             ? root.selectedApplicationIndex : count > 0 ? 0 : -1
@@ -260,20 +312,6 @@ FocusScope {
             animationsEnabled: root.animationsEnabled
             layoutDirection: root.layoutDirection
 
-            onPointerMoved: {
-                if (!root.interactive)
-                    return;
-                const gridOwnedFocus = root.activeFocus;
-                if (gridOwnedFocus && !applicationView.activeFocus)
-                    applicationView.forceActiveFocus(Qt.MouseFocusReason);
-                root.keyboardNavigationActive = false;
-            }
-            onSelectionRequested: {
-                if (!root.interactive)
-                    return;
-                applicationView.currentIndex = index;
-                root.selectionRequested(desktopId);
-            }
             onPrimaryRequested: {
                 if (!root.interactive)
                     return;

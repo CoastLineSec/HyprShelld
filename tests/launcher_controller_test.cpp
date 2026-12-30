@@ -574,6 +574,55 @@ private slots:
     QCOMPARE(controller.selectedApplicationIndex(), applicationCount - 1);
   }
 
+  void newTextSelectsFirstMatchWhileOtherChangesKeepIdentity() {
+    service_.setApplications({application(1), application(2), application(3)});
+    QVERIFY(service_.start());
+    HyprShelld::LauncherController controller(clientBus_, nullptr);
+    QTRY_VERIFY(controller.catalogUsable());
+
+    controller.selectApplication(application(3).desktopId);
+    controller.requestFilter("App");
+    QTRY_VERIFY(!controller.queryPending());
+    QCOMPARE(controller.selectedDesktopId(), application(1).desktopId);
+    QCOMPARE(controller.selectedApplicationIndex(), 0);
+
+    controller.selectApplication(application(2).desktopId);
+    service_.setApplications({application(3), application(1), application(2)});
+    service_.setState("ready", 2, "none");
+    QTRY_COMPARE(controller.catalogGeneration(), 2ULL);
+    QTRY_VERIFY(!controller.queryPending());
+    QCOMPARE(controller.selectedDesktopId(), application(2).desktopId);
+    QCOMPARE(controller.selectedApplicationIndex(), 2);
+    controller.requestFilter("");
+    QTRY_VERIFY(!controller.queryPending());
+    QCOMPARE(controller.selectedDesktopId(), application(2).desktopId);
+
+    controller.selectCategory("utilities");
+    QTRY_VERIFY(!controller.queryPending());
+    QCOMPARE(controller.selectedDesktopId(), application(2).desktopId);
+    service_.setApplications({application(3), application(1)});
+    controller.selectCategory("development");
+    QTRY_VERIFY(!controller.queryPending());
+    QCOMPARE(controller.selectedDesktopId(), application(3).desktopId);
+    QCOMPARE(controller.selectedApplicationIndex(), 0);
+  }
+
+  void successfulRetrySelectsFirstMatch() {
+    service_.setApplications({application(1), application(2), application(3)});
+    QVERIFY(service_.start());
+    HyprShelld::LauncherController controller(clientBus_, nullptr);
+    QTRY_VERIFY(controller.catalogUsable());
+    controller.selectApplication(application(3).desktopId);
+    service_.setRowFault(FakeSearch::RowFault::Malformed);
+    controller.requestFilter("Application");
+    QTRY_VERIFY(!controller.queryErrorText().isEmpty());
+    service_.setRowFault(FakeSearch::RowFault::None);
+    controller.requestFilter("Application");
+    QTRY_VERIFY(!controller.queryPending());
+    QVERIFY(controller.queryErrorText().isEmpty());
+    QCOMPARE(controller.selectedDesktopId(), application(1).desktopId);
+  }
+
   void reopeningDropsFilteredRowsButKeepsCompleteCategory() {
     service_.setApplications({application(1), application(2), application(3)});
     QVERIFY(service_.start());

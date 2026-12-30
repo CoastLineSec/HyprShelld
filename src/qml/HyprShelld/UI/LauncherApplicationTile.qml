@@ -23,8 +23,6 @@ AbstractButton {
 
     signal primaryRequested()
     signal actionsRequested()
-    signal selectionRequested()
-    signal pointerMoved()
 
     function fallbackInitial() {
         const candidate = root.name.trim();
@@ -243,39 +241,5 @@ AbstractButton {
         acceptedButtons: Qt.RightButton
         enabled: root.hasActions && !root.busy
         onTapped: root.actionsRequested()
-    }
-
-    HoverHandler {
-        property point lastScenePosition
-        property bool positionKnown: false
-        blocking: false
-
-        onHoveredChanged: {
-            if (hovered) {
-                lastScenePosition = point.scenePosition;
-                positionKnown = true;
-                root.pointerMoved();
-                if (!root.selected)
-                    root.selectionRequested();
-            } else {
-                positionKnown = false;
-            }
-        }
-        onPointChanged: {
-            if (!hovered)
-                return;
-            // Point updates also occur with a stationary cursor. Those must
-            // not replace a selection the user just moved with the keyboard.
-            const position = point.scenePosition;
-            const moved = !positionKnown
-                || position.x !== lastScenePosition.x
-                || position.y !== lastScenePosition.y;
-            lastScenePosition = position;
-            positionKnown = true;
-            if (moved && !root.selected) {
-                root.pointerMoved();
-                root.selectionRequested();
-            }
-        }
     }
 }

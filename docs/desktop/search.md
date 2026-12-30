@@ -36,8 +36,13 @@ Select **Applications** in the Full launcher.
    Audio & Video, Games, System, Utilities, or Other.
 2. Start typing to filter the selected application category. Search matches
    names and application-provided descriptive text, including partial names.
-3. Select an app, or move through the grid with arrow keys and press **Enter**
-   to open it.
+3. When new search text returns results, the best match is highlighted.
+   A resting pointer leaves it selected. Move the pointer, scroll through the
+   grid or use the arrow keys to choose another app. Press **Enter** to open
+   the highlighted app. If you press **Enter** while results are still loading, press it again once they appear.
+
+Clearing the search or changing categories keeps your selection if the app
+is still listed.
 
 For an app with additional actions, select its **More actions** button or
 focus its tile and press **Menu** or **Shift+F10**. The drawer lists the actions

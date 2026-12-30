@@ -339,6 +339,28 @@ FocusScope {
             actionDrawer.expanded = false;
     }
 
+    // Tile recreation, layout changes and keyboard scrolling can all
+    // generate hover events without the pointer moving in the window.
+    HoverHandler {
+        enabled: root.visible && !!root.Window.window?.visible
+        blocking: false
+        property point lastPosition
+        property bool known: false
+
+        onEnabledChanged: known = false
+        onPointChanged: {
+            if (!enabled)
+                return;
+            const position = point.scenePosition;
+            const moved = known && (lastPosition.x !== position.x
+                || lastPosition.y !== position.y);
+            lastPosition = position;
+            known = true;
+            if (moved && root.applicationsSelected)
+                applicationGrid.selectUnderPointer(position);
+        }
+    }
+
     Component.onCompleted: Qt.callLater(root.focusFilter)
 
     Keys.onPressed: event => {

@@ -456,8 +456,11 @@ public:
     emit q->selectionChanged();
   }
 
-  void preserveSelectionAfterModelChange() {
-    auto index = q->applicationModel_.indexOfDesktopId(selectedDesktopId);
+  void selectAfterModelChange() {
+    // Compare with the last published results, not the last keystroke.
+    // A retry may be the first successful result for the new text.
+    const bool newSearch = !filterText.trimmed().isEmpty() && displayed.text != filterText;
+    auto index = newSearch ? -1 : q->applicationModel_.indexOfDesktopId(selectedDesktopId);
     if (index < 0 && q->applicationModel_.count() > 0)
       index = 0;
     setSelection(q->applicationModel_.desktopIdAt(index), index);
@@ -483,8 +486,8 @@ public:
     if (!serviceUsable() || generation != serviceGeneration)
       return;
     q->applicationModel_.replace(std::move(rows));
+    selectAfterModelChange();
     displayed = requestedProjection();
-    preserveSelectionAfterModelChange();
     setQueryErrorText({});
     setPublicCatalogState(serviceStatus, serviceGeneration, serviceErrorCode);
     setQueryPending(false);
