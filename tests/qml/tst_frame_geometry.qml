@@ -9,12 +9,19 @@ TestCase {
     name: "ConnectedFrameGeometry"
     when: windowShown
     visible: true
-    width: 300
-    height: 200
+    // QtTest crops grabs in logical units but samples in device pixels.
+    // Keep both orientations inside the grab at the current scale.
+    width: Math.max(300, Math.ceil(280 * Screen.devicePixelRatio))
+    height: width
+
+    function pixel(coordinate: real): int {
+        return Math.floor((coordinate + 0.5) * Screen.devicePixelRatio);
+    }
 
     FrameOutline {
         id: frame
-        anchors.fill: parent
+        width: 300
+        height: 200
         hasDock: true
         barHeight: 40
         containsMode: Shape.FillContains
@@ -67,6 +74,17 @@ TestCase {
         verify(shape.contains(midway(data.dock, 6)), "hiding leaves the original rail");
         compare(FrameGeometry.dockLengthInset(16, 40, data.bar, data.dock),
             FrameGeometry.vertical(data.bar) === FrameGeometry.vertical(data.dock) ? 16 : 40);
+    }
+
+    function test_frameBarReservations() {
+        for (const inner of [0, 8, 17]) {
+            for (const edge of ["top", "bottom", "left", "right"]) {
+                const clearance = edge === "top" ? inner : 0;
+                compare(FrameGeometry.frameBarReservation(16, 42, edge, false, inner), 42 + clearance);
+                compare(FrameGeometry.frameBarReservation(56, 42, edge, false, inner), 56 + clearance);
+                compare(FrameGeometry.frameBarReservation(16, 42, edge, true, inner), 42);
+            }
+        }
     }
 
     function test_attachedDockReservations() {
@@ -168,8 +186,8 @@ TestCase {
             edge: data.edge, width: vertical ? 44 : 280, height: vertical ? 280 : 44
         });
         tryVerify(() => {
-            const image = grabImage(bar);
-            const x = bar.width / 2, y = bar.height / 2;
+            const image = grabImage(testCase);
+            const x = pixel(bar.width / 2), y = pixel(bar.height / 2);
             return image.green(x, y) === 255 && image.red(x, y) === 0;
         });
     }
@@ -196,21 +214,21 @@ TestCase {
 
         function checkPaint() {
             tryVerify(() => {
-                const image = grabImage(bar);
+                const image = grabImage(testCase);
                 for (const left of [true, false]) {
                     for (const top of [true, false]) {
                         const onEdge = data.edge === "top" && top || data.edge === "bottom" && !top
                             || data.edge === "left" && left || data.edge === "right" && !left;
                         const square = bar.maximized || (bar.attachedToTopEdge && onEdge);
                         const inner = bar.renderedBorderWidth + 1;
-                        const x = left ? inner : bar.width - 1 - inner;
-                        const y = top ? inner : bar.height - 1 - inner;
+                        const x = pixel(left ? inner : bar.width - 1 - inner);
+                        const y = pixel(top ? inner : bar.height - 1 - inner);
                         const bodyPainted = image.green(x, y) === 255 && image.red(x, y) === 0;
                         if (bodyPainted !== square)
                             return false;
                         if (data.border) {
-                            const ox = left ? 1 : bar.width - 2;
-                            const oy = top ? 1 : bar.height - 2;
+                            const ox = pixel(left ? 1 : bar.width - 2);
+                            const oy = pixel(top ? 1 : bar.height - 2);
                             const borderPainted = image.red(ox, oy) === 255 && image.green(ox, oy) === 0;
                             if (borderPainted !== square)
                                 return false;

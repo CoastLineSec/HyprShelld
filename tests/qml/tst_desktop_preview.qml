@@ -123,6 +123,33 @@ TestCase {
         }
     }
 
+    function test_connectedTopClearance() {
+        const state = createTemporaryObject(stateComponent, this, {connector: "DP-2"});
+        state.bar = Object.assign({}, state.bar, {connectedFrameBarEdge: "top", spacingDraftSync: true});
+        state.appearance = {managementState: "managed", sharedSpacingSyncState: "current"};
+        const preview = createTemporaryObject(edges, this, {
+            desktop: state, barEdge: state.barEdge, dockEdge: state.dockEdge,
+            desktopScale: 0.5, barReservation: 20
+        });
+        compare(preview.topInset, 24);
+        state.preferences = {editingGap: 0};
+        compare(preview.topInset, 20);
+        state.preferences = {editingGap: 17};
+        compare(preview.topInset, 28.5);
+        preview.maximized = true;
+        compare(preview.topInset, 20);
+        preview.maximized = false;
+        state.preferences = null;
+        compare(preview.topInset, 24);
+        state.appearance = {managementState: "unmanaged", sharedSpacingSyncState: "saved"};
+        compare(preview.topInset, 20);
+        state.appearance = {managementState: "managed", sharedSpacingSyncState: "failed"};
+        compare(preview.topInset, 20);
+        state.appearance = {managementState: "managed", sharedSpacingSyncState: "current"};
+        state.bar = Object.assign({}, state.bar, {spacingDraftSync: false});
+        compare(preview.topInset, 20);
+    }
+
     function test_pinnedSettingsHasOneSlot() {
         const dock = createTemporaryObject(edges, this);
         const single = dock.dockLength;

@@ -26,9 +26,13 @@ Scope {
     required property bool hasDock
     required property int railThickness
     required property int innerRadius
+    readonly property bool spacingSynced: ConfigClient.syncHyprlandWindowSpacing
+        && CompositorClient.managementState === "managed" && CompositorClient.sharedSpacingSyncState === "current"
+
     function reservation(edge: string): int {
         if (edge === barEdge)
-            return Math.max(barHeight, railThickness);
+            return FrameGeometry.frameBarReservation(railThickness, barHeight, edge,
+                sourceBar.maximized || sourceBar.fullscreen, spacingSynced ? sourceBar.configuredInnerSpacing : 0);
         if (edge === dockEdge)
             return FrameGeometry.frameDockReservation(railThickness, dockGeometry.bodySize,
                 hasDock, sourceBar.maximized, ConfigClient.dockVisibilityMode);

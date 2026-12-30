@@ -36,6 +36,8 @@ Use **Size → Bar height**. The range is 24–96 logical pixels, initially 46. 
 
 **Sync Hyprland window spacing** uses those values for window gaps too. Turn it off to set independent gaps under **Appearance → Visuals → Window spacing**. Older profiles can retain separate gaps until you opt in.
 
+With a connected top bar and active synchronization, **Inner spacing** also separates the frame from tiled windows. Maximized windows sit flush. An explicit workspace gap adds to the reserved space. Hyprland positions floating windows separately.
+
 ## Customize the shared border
 
 Open **Bar → Shared shell border**.

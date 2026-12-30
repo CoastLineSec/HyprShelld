@@ -55,7 +55,15 @@ Item {
     readonly property real dockReservation: connectedFrame
         ? FrameGeometry.frameDockReservation(railThickness, dockGeometry.bodySize, dockShown, maximized, visibilityMode) * desktopScale
         : dockShown && (maximized || visibilityMode === "always") ? dockGeometry.bodySize * desktopScale + dockMargin : 0
+    readonly property bool spacingSynced: !!desktop?.bar?.spacingDraftSync
+        && desktop?.appearance?.managementState === "managed"
+        && desktop?.appearance?.sharedSpacingSyncState === "current"
     function inset(edge: string): real {
+        if (connectedFrame && edge === barEdge && barReservation > 0) {
+            const inner = desktop?.preferences?.editingGap ?? desktop?.bar?.spacingDraftInner ?? 0;
+            return FrameGeometry.frameBarReservation(railThickness, renderedBarHeight, edge,
+                maximized, spacingSynced ? inner : 0) * desktopScale;
+        }
         return Math.max(sideInset, edge === barEdge ? barReservation : 0, edge === dockEdge ? dockReservation : 0);
     }
     readonly property real leftInset: inset("left")

@@ -59,6 +59,13 @@ QtObject {
         return vertical(barEdge) === vertical(dockEdge) ? rail : Math.max(rail, barThickness);
     }
 
+    // Synchronized outer gaps leave the top to the bar. The other edges
+    // already have a compositor gap, and covering windows sit flush.
+    function frameBarReservation(rail: int, barThickness: int, edge: string, covering: bool,
+                                 innerSpacing: int): int {
+        return Math.max(rail, barThickness) + (edge === "top" && !covering ? innerSpacing : 0);
+    }
+
     function frameDockReservation(rail: int, bodySize: int, hasDock: bool, maximized: bool, mode: string): int {
         if (!hasDock)
             return rail;
