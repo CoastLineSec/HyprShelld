@@ -3,6 +3,7 @@
 #include <QVariantMap>
 
 #include <functional>
+#include <optional>
 #include <sys/stat.h>
 
 namespace HyprShelld::Transfers {
@@ -14,6 +15,16 @@ inline constexpr qsizetype MaxItems = 4096;
 QString identity(const struct stat &info);
 QVariantMap describe(const QString &path);
 // Capture and verify the same server revision for transfers and Trash.
+// Limit the probe to one pinned mount. Never cache item revisions.
+class UndoMount {
+public:
+    bool read(int parent, const QByteArray &name, struct stat &info);
+
+private:
+    std::optional<bool> smb_;
+};
+
+bool matchesUndo(const QVariantList &outputs);
 QVariantMap describeForUndo(const QString &path);
 bool statForUndo(int parent, const QByteArray &name, struct stat &info);
 

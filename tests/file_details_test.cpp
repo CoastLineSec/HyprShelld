@@ -21,14 +21,17 @@ using namespace HyprShelld;
 
 namespace {
 enum class Cache { Local, ClosePending, Current, PeerEdit, Offline };
+std::atomic_int mountQueries{}, serverReads{};
 std::atomic<Cache> cache{Cache::Local};
 }
 
 extern "C" int fstatfs(int fd, struct statfs *fs) noexcept
 {
     const int result = ::syscall(SYS_fstatfs, fd, fs);
-    if (!result && cache != Cache::Local)
+    if (!result && cache != Cache::Local) {
+        ++mountQueries;
         fs->f_type = SMB2_SUPER_MAGIC;
+    }
     return result;
 }
 
@@ -53,6 +56,8 @@ extern "C" int fstatat(int parent, const char *name, struct stat *info, int flag
 extern "C" int statx(int parent, const char *name, int flags, unsigned mask, struct statx *info) noexcept
 {
     const int result = ::syscall(SYS_statx, parent, name, flags, mask, info);
+    if (!result && cache != Cache::Local && (flags & AT_STATX_FORCE_SYNC))
+        ++serverReads;
     if (!result && (flags & AT_STATX_FORCE_SYNC) && (!strcmp(name, "received") || !strcmp(name, "original"))) {
         if (cache == Cache::PeerEdit)
             ++info->stx_ctime.tv_sec;
@@ -144,6 +149,9 @@ private slots:
             QTRY_VERIFY(!recovery.busy());
             QCOMPARE(recovery.error(), "");
             QVERIFY(recovery.canUndo());
+            recovery.refresh();
+            QTRY_VERIFY(!recovery.busy());
+            QVERIFY(recovery.canUndo());
         } else if (operation == "rename") {
             model.setEnabled(true);
             model.navigate(dir.path());
@@ -170,6 +178,82 @@ private slots:
         QCOMPARE(details.error().isEmpty() && recovery.error().isEmpty(), unchanged);
         QCOMPARE(QFile::exists(original), unchanged || operation == "copy");
         QCOMPARE(QFile::exists(operation == "trash" ? dir.filePath("data/Trash/files/original") : output), !unchanged);
+    }
+
+    void smbBatchUndo()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QVariantList outputs;
+        for (int i = 0; i < 16; ++i) {
+            const auto folder = dir.filePath(QString::number(i % 2));
+            QVERIFY(QDir().mkpath(folder));
+            QFile file(folder + '/' + QString::number(i));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.close();
+            outputs.append(Transfers::describe(file.fileName()));
+        }
+        FileModel model;
+        FileDetails details;
+        FileRecovery recovery;
+        TransferQueue transfers;
+        details.setEnabled(true);
+        details.observe(&model, &recovery, &transfers);
+        emit transfers.finishedOperation(outputs, {}, {});
+        const auto reset = qScopeGuard([] { cache = Cache::Local; });
+        cache = Cache::Current;
+        mountQueries = serverReads = 0;
+        // Leave Trash disabled so the counts only include the Undo check.
+        details.undo(&recovery, &transfers);
+        QCOMPARE(details.error(), "");
+        QVERIFY(!details.canUndo());
+        QCOMPARE(serverReads.load(), 16);
+        QCOMPARE(mountQueries.load(), 2);
+    }
+
+    void smbTrashScan()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        qputenv("XDG_DATA_HOME", QFile::encodeName(dir.filePath("data")));
+        const auto bin = dir.filePath("data/Trash/");
+        QVERIFY(QDir().mkpath(bin + "files"));
+        QVERIFY(QDir().mkpath(bin + "info"));
+        for (int i = 0; i < 300; ++i) {
+            const QString key = i ? QString::number(i) : QStringLiteral("original");
+            QFile data(bin + "files/" + key), info(bin + "info/" + key + ".trashinfo");
+            QVERIFY(data.open(QIODevice::WriteOnly));
+            QVERIFY(info.open(QIODevice::WriteOnly));
+            QVERIFY(info.write("[Trash Info]\nPath=" + QFile::encodeName(dir.filePath(key))
+                               + "\nDeletionDate=2026-01-01T12:00:00\n") > 0);
+        }
+        FileRecovery recovery;
+        recovery.setEnabled(true);
+        const auto reset = qScopeGuard([] { cache = Cache::Local; });
+        cache = Cache::ClosePending;
+        mountQueries = serverReads = 0;
+        recovery.refresh();
+        QTRY_VERIFY(!recovery.busy());
+        QCOMPARE(recovery.error(), "");
+        QCOMPARE(recovery.items().size(), 300);
+        QCOMPARE(serverReads.load(), 600);
+        QCOMPARE(mountQueries.load(), 1);
+        auto id = [&](const QString &key) {
+            for (const auto &row : recovery.items()) {
+                if (row.toMap().value("key").toString() == key)
+                    return row.toMap().value("id").toString();
+            }
+            return QString();
+        };
+        cache = Cache::Current;
+        recovery.restore(id("original"));
+        QTRY_VERIFY(!recovery.busy());
+        QCOMPARE(recovery.error(), "");
+        QVERIFY(QFile::exists(dir.filePath("original")));
+        recovery.purge(id("1"), true);
+        QTRY_VERIFY(!recovery.busy());
+        QCOMPARE(recovery.error(), "");
+        QCOMPARE(recovery.items().size(), 298);
     }
 
     void changedUndo()

@@ -1065,14 +1065,53 @@ QVariantMap describe(const QString &path)
 // On kernel SMB the cached local close time may differ from the server's
 // timestamp. Compare server revisions on both sides of Undo so a same-size
 // edit by a second client cannot hide behind a cached receipt.
-bool statForUndo(int parent, const QByteArray &name, Stat &info)
+bool UndoMount::read(int parent, const QByteArray &name, Stat &info)
 {
-    struct statfs fs{};
-    if (::fstatfs(parent, &fs))
-        return false;
-    if (kernelSmb(fs))
+    if (!smb_) {
+        struct statfs fs{};
+        if (::fstatfs(parent, &fs))
+            return false;
+        smb_ = kernelSmb(fs);
+    }
+    if (*smb_)
         return refreshStat(parent, name, info);
     return ::fstatat(parent, name.constData(), &info, AT_SYMLINK_NOFOLLOW) == 0;
+}
+
+bool statForUndo(int parent, const QByteArray &name, Stat &info)
+{
+    return UndoMount{}.read(parent, name, info);
+}
+
+static QVariantMap undoDescription(UndoMount &mount, int parent, const QString &path)
+{
+    Stat info{};
+    if (parent < 0 || !mount.read(parent, QFile::encodeName(QFileInfo(path).fileName()), info) || !supported(info))
+        return {};
+    return description(path, info);
+}
+
+// Open one folder at a time, even for an interleaved selection. Keep
+// mount detection tied to that descriptor for this check only.
+bool matchesUndo(const QVariantList &outputs)
+{
+    QMap<QString, QVariantList> folders;
+    for (const auto &item : outputs) {
+        const auto path = item.toMap().value("path").toString();
+        if (!validPath(path) || SecretPaths::protectedPath(path))
+            return false;
+        folders[QFileInfo(path).absolutePath()].append(item);
+    }
+    for (auto it = folders.cbegin(); it != folders.cend(); ++it) {
+        const Descriptor parent(::open(QFile::encodeName(it.key()), O_PATH | O_DIRECTORY | O_CLOEXEC));
+        UndoMount mount;
+        for (const auto &item : it.value()) {
+            const auto output = item.toMap();
+            if (undoDescription(mount, parent.fd, output.value("path").toString()) != output)
+                return false;
+        }
+    }
+    return true;
 }
 
 QVariantMap describeForUndo(const QString &path)
@@ -1081,10 +1120,8 @@ QVariantMap describeForUndo(const QString &path)
         return {};
     const QFileInfo file(path);
     const Descriptor parent(::open(QFile::encodeName(file.absolutePath()), O_PATH | O_DIRECTORY | O_CLOEXEC));
-    Stat info{};
-    if (parent.fd < 0 || !statForUndo(parent.fd, QFile::encodeName(file.fileName()), info) || !supported(info))
-        return {};
-    return description(path, info);
+    UndoMount mount;
+    return undoDescription(mount, parent.fd, path);
 }
 
 QVariantMap perform(const QVariantMap &task, const Progress &progress, const Checkpoint &checkpoint)

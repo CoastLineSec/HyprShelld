@@ -142,13 +142,10 @@ void FileDetails::undo(QObject *trash, QObject *queue)
     auto *transfers = qobject_cast<TransferQueue *>(queue);
     if (!canUndo() || !recovery || !transfers || recovery->busy() || transfers->busy())
         return;
-    for (const auto &output : std::as_const(outputs_)) {
-        const auto path = output.toMap().value("path").toString();
-        if (Transfers::describeForUndo(path) != output.toMap()) {
-            error_ = tr("The result changed. Undo stopped to protect your files.");
-            emit changed();
-            return;
-        }
+    if (!Transfers::matchesUndo(outputs_)) {
+        error_ = tr("The result changed. Undo stopped to protect your files.");
+        emit changed();
+        return;
     }
     if (names_.isEmpty()) {
         recovery->trash(outputs_);

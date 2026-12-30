@@ -113,6 +113,8 @@ struct Bin {
     Handle root;
     Handle info;
     Handle files;
+    // Both children are pinned on this mount by RESOLVE_NO_XDEV.
+    Transfers::UndoMount mount;
 
     bool open(const QString &path, bool create)
     {
@@ -167,14 +169,14 @@ void bindPayload(QVariantMap &record, const Stat &data)
 
 // Match both the data and its trashinfo file. A new object using an old
 // name never inherits a pending restore or permanent deletion.
-QVariantMap readRecord(const Bin &bin, const QString &root, const QString &volume, const QByteArray &key)
+QVariantMap readRecord(Bin &bin, const QString &root, const QString &volume, const QByteArray &key)
 {
     const auto name = QFile::decodeName(key);
     const auto metadata = key + ".trashinfo";
     if (key.isEmpty() || key == "." || key == ".." || key.contains('/') || QFile::encodeName(name) != key)
         return {};
     Stat data{}, info{};
-    if (!Transfers::statForUndo(bin.files.fd, key, data) || !Transfers::statForUndo(bin.info.fd, metadata, info)
+    if (!bin.mount.read(bin.files.fd, key, data) || !bin.mount.read(bin.info.fd, metadata, info)
         || !S_ISREG(info.st_mode) || info.st_uid != ::geteuid() || info.st_size > 16384)
         return {};
     const Handle fd(::openat(bin.info.fd, metadata.constData(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK));
