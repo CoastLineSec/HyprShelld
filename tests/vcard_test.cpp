@@ -180,6 +180,64 @@ private slots:
     }
   }
 
+  void repeatedProviderFields_data() {
+    QTest::addColumn<QString>("edit");
+    for (const auto *field : {"notes", "jobTitle", "organization", "rename",
+                              "remove", "clear", "unrelated"})
+      QTest::newRow(field) << QString::fromLatin1(field);
+  }
+
+  void repeatedProviderFields() {
+    QFETCH(QString, edit);
+    const QByteArray notes = "a.NOTE:Previous\\, note\r\na.X-ABLabel:Home\r\n";
+    const QByteArray title = "b.TITLE:Previous title\r\nb.X-ABLabel:Other\r\n";
+    const QByteArray group = "c.ORG:Old\\; name;One;Two\r\nc.X-ABLabel:Earlier\r\n";
+    const QByteArray extra = "X-DEPARTMENT:Three\r\n";
+    for (bool firstExtra : {false, true}) {
+      const auto departments = (firstExtra ? extra + group : group + extra) +
+                               "ORG:Current;Four;Five\r\n";
+      const auto raw = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:test\r\nFN:Label\r\n" +
+                       notes + title + departments +
+                       "NOTE:Current note\r\nTITLE:Current title\r\nEND:VCARD\r\n";
+      auto input = first(VCard::parse(raw));
+      auto fields = input.value("details").toList();
+      QCOMPARE(fields.size(), 5);
+      if (edit == "rename") {
+        auto last = fields.last().toMap();
+        last["value"] = "Six";
+        fields.last() = last;
+      } else if (edit == "remove") {
+        fields.removeAt(1);
+        fields.removeLast();
+      } else if (edit == "clear") {
+        input["notes"] = input["jobTitle"] = input["organization"] = "";
+        fields.clear();
+      } else if (edit == "unrelated") {
+        input["firstName"] = "Edited";
+      } else {
+        input[edit] = "Edited";
+      }
+      input["details"] = fields;
+      auto result = VCard::writeProvider(input, 3, raw, {});
+      const auto output = first(VCard::parse(result));
+      result.replace("\r\n ", "");
+      QVERIFY(result.contains(notes) && result.contains(title));
+      QVERIFY(result.contains("c.X-ABLabel:Earlier"));
+      QVERIFY(result.contains("c.ORG:Old\\; name"));
+      if (edit == "notes" || edit == "jobTitle" || edit == "unrelated")
+        QVERIFY(result.contains(departments));
+      if (edit == "clear") {
+        QVERIFY(output.value("notes") == "Previous, note");
+        QVERIFY(output.value("jobTitle") == "Previous title");
+        QVERIFY(output.value("organization") == "Old; name");
+      } else {
+        for (const auto *key : {"jobTitle", "notes", "organization"})
+          QVERIFY(output.value(key) == input.value(key));
+      }
+      QVERIFY(output.value("details").toList() == fields);
+    }
+  }
+
   void unshownPhotosStayOnTheServer() {
     const auto photo = [](int width, Qt::GlobalColor color) {
       QImage image(width, 16, QImage::Format_RGB32);

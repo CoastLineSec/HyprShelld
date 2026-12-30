@@ -610,6 +610,9 @@ struct Property {
 };
 
 QString category(const QString &name) {
+  // The first department is exported in ORG and the rest separately.
+  if (name == "X-DEPARTMENT")
+    return "ORG";
   if (name == "X-ABSHOWAS")
     return "KIND";
   if (name == "X-ANNIVERSARY")
@@ -659,6 +662,34 @@ QList<Property> properties(const QByteArray &data) {
     if (row.name == "X-ABLABEL")
       row.category = groups.value(row.group, "X-ABLABEL");
   return rows;
+}
+
+// The editor shows the last note, title and organization name, but
+// departments from every ORG line. Preserve the other scalar values
+// before appending the replacement, without reintroducing departments.
+void retainEarlierValues(QList<Property> &source, const QSet<QString> &changed) {
+  QSet<QString> shown;
+  for (auto it = source.rbegin(); it != source.rend(); ++it) {
+    auto &row = *it;
+    if (!changed.contains(row.name) ||
+        (row.name != "NOTE" && row.name != "TITLE" && row.name != "ORG"))
+      continue;
+    if (!shown.contains(row.name)) {
+      shown.insert(row.name);
+      continue;
+    }
+    if (row.name == "ORG") {
+      Field field;
+      if (readField(row.line, field)) {
+        const auto parts = splitText(field.raw, ';');
+        if (parts.size() > 1) {
+          const auto key = row.line.first(row.line.indexOf(':')).split(';').first();
+          row.line = key + ':' + escape(parts.first()).toUtf8();
+        }
+      }
+    }
+    row.category.clear();
+  }
 }
 
 QMap<QString, QList<QByteArray>> comparable(const QList<Property> &rows) {
@@ -818,6 +849,7 @@ QByteArray writeProvider(const QVariantMap &card, int version,
       changed.insert(name);
 
   auto source = properties(original);
+  retainEarlierValues(source, changed);
   QSet<QString> groups;
   int photoIndex = 0;
   for (auto &row : source) {

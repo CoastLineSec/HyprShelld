@@ -53,6 +53,12 @@ stored with the card. Removing one picture can reveal the next one.
 If a new picture would take the card over 64 KiB, choose a smaller one
 before saving.
 
+If a card contains several notes, job titles or organization names, you
+edit the last value of each. Clearing it can reveal an earlier one after
+sync. You may need to confirm the result once if the server does not
+return a version. Additional departments use the `X-DEPARTMENT` field,
+which some other apps may hide.
+
 ## Google Contacts
 
 The Google book contains saved contacts. Email suggestions learned from

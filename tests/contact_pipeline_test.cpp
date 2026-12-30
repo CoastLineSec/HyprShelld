@@ -156,6 +156,9 @@ private slots:
         "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:sample-1\r\n"
         "N:Stone;Avery;;;\r\nFN:Avery Stone\r\n"
         "item1.EMAIL;TYPE=WORK:work@example.test\r\nitem1.X-ABLabel:Studio\r\n"
+        "item2.NOTE:Earlier\r\nitem2.X-ABLabel:Extra\r\nNOTE:Latest\r\n"
+        "TITLE:Earlier title\r\nTITLE:Latest title\r\n"
+        "ORG:Earlier group;One\r\nX-DEPARTMENT:Two\r\nORG:Latest group;Three\r\n"
         "PHOTO;VALUE=URI:https://example.test/hidden\r\n"
         "X-PROVIDER:retained\r\nEND:VCARD\r\n";
     QByteArray tag = "\"v1\"";
@@ -305,6 +308,12 @@ private slots:
     QCOMPARE(card.value("displayName"), "Avery Stone");
     QVERIFY(!card.value("incomplete").toBool());
     card["photo"] = "";
+    card["organization"] = "New group";
+    card["jobTitle"] = "New title";
+    auto departments = card.value("details").toList();
+    QCOMPARE(departments.size(), 3);
+    departments.removeLast();
+    card["details"] = departments;
     card["notes"] = "Updated at work";
     QVERIFY(run("saveOnline", {{"card", card}}).value("ok").toBool());
     deny = true;
@@ -320,6 +329,15 @@ private slots:
     QVERIFY(item.contains("PHOTO;VALUE=URI:https://example.test/hidden"));
     QVERIFY(item.contains("X-PROVIDER:retained"));
     QVERIFY(item.contains("X-ABLabel:Studio"));
+    QVERIFY(item.contains("item2.NOTE:Earlier\r\nitem2.X-ABLabel:Extra"));
+    QVERIFY(item.contains("TITLE:Earlier title\r\n"));
+    QVERIFY(item.contains("ORG:Earlier group\r\n"));
+    QVERIFY(run("sync").value("ok").toBool());
+    QCOMPARE(writes, 1);
+    QVERIFY(!current().value("pending").toBool());
+    QVERIFY(current().value("details").toList() == departments);
+    QVERIFY(current().value("jobTitle") == "New title");
+    QVERIFY(current().value("organization") == "New group");
     QVERIFY(item.contains("Updated at work"));
     QVERIFY(!current().value("conflict").toBool());
     // A later server update adds a field the editor cannot represent.
