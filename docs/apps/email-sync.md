@@ -26,6 +26,12 @@ toward a check’s one minute of work. An interrupted automatic check
 resumes after a short pause when conditions permit. Alerts group unread arrivals from
 the pages already saved, even if the network drops or the computer sleeps.
 
+If two checks overlap, **Syncing headers…** lasts until the first pages
+and any **Load older** request finish. **Sync needs attention** then tells
+you a check failed, even if another folder finished or a send succeeded.
+Retry the failed check. Starting a fresh check after all checks on that
+account end clears the previous results.
+
 After fetching new IMAP mail, Emaild checks read status, stars and other
 flags on saved messages, including snoozed mail. This includes the first
 check after a new sign-in confirms the same mailbox. A manual check covers

@@ -673,6 +673,7 @@ void EmailEngineService::setAuthorityAvailable(const bool available) {
   }
   emit AuthorityChanged(available);
   if (available) {
+    reportInterruptions();
     deliveryCutoff_ = storage_.scheduleNowMs();
     const auto revision = storage_.snapshot().revision;
     if (revision != 0)
@@ -1014,7 +1015,7 @@ void EmailEngineService::scheduleNext() {
   syncTimer_.stop();
   for (const auto &id : queuedReads_.keys())
     dispatchRead(id);
-  QStringList stopped;
+  QList<EmailProfileBinding> stopped;
   waitingChecks_.removeIf([&](const WaitingCheck &job) {
     if (!job.target.background)
       return false;
@@ -1022,7 +1023,8 @@ void EmailEngineService::scheduleNext() {
     if (schedule != schedules_.end() && schedule->checking &&
         schedule->eligible(conditions_, schedulesEnabled_))
       return false;
-    stopped.append(job.binding.profileId);
+    remember(job.binding.profileId, job.target, {QStringLiteral("cancelled"), {}});
+    stopped.append(job.binding);
     if (schedule == schedules_.end())
       return true;
     schedule->checking = false;
@@ -1032,9 +1034,8 @@ void EmailEngineService::scheduleNext() {
                            job.target.check->arrivals, {}, {});
     return true;
   });
-  for (const auto &id : stopped)
-    if (!hasCheck(id) && !pendingTargets_.value(id).check)
-      emit MailboxChanged(id, QStringLiteral("cancelled"), {});
+  for (const auto &binding : stopped)
+    publishStatus(binding);
   if (!waitingChecks_.isEmpty())
     turnTimer_.start(0);
   // Condition changes must never cancel a foreground read, send or refresh.
@@ -2272,8 +2273,8 @@ QVariantMap EmailEngineService::RequestFolderSync(
       joined = waiting.target.check;
   }
   if (joined && !joined->dropped) {
-    if (joined->ready && !hasCheck(profileId, true))
-      emit MailboxChanged(profileId, QStringLiteral("cancelled"), QStringLiteral("catching-up"));
+    if (joined->ready)
+      publishStatus(*binding, true);
     return {
         {QStringLiteral("version"), emailInterfaceVersion},
         {QStringLiteral("requestId"), requestId},
@@ -2307,14 +2308,105 @@ bool EmailEngineService::hasCheck(const QString &id, bool blockingOnly) const {
   });
 }
 
+// Only a check's first page, Load older and submissions can lock the
+// mailbox. Other operations also occupy worker slots but never unlock it.
+EmailEngineService::MailStatus EmailEngineService::mailStatus(
+    const EmailProfileBinding &binding) const {
+  const auto &id = binding.profileId;
+  const auto active = syncing(binding) ? pendingTargets_.value(id) : MailboxTarget{};
+  if (active.submission || (active.check && !active.check->ready) || hasCheck(id, true))
+    return {QStringLiteral("synchronizing"), {}};
+
+  const auto history = syncHistory_.constFind(id);
+  bool more = false;
+  bool available = false;
+  if (history != syncHistory_.cend()) {
+    if (!history->sendFailure.isEmpty())
+      return {QStringLiteral("degraded"), history->sendFailure};
+    for (const auto &result : history->results) {
+      if (result.state == u"degraded")
+        return result;
+      more |= result.reason == u"more-mail";
+      available |= result.state == u"metadata-ready";
+    }
+  }
+  if (active.check || hasCheck(id))
+    return {QStringLiteral("cancelled"), QStringLiteral("catching-up")};
+  if (more)
+    return {QStringLiteral("cancelled"), QStringLiteral("more-mail")};
+  if (!available && history != syncHistory_.cend() && !history->results.isEmpty())
+    return {QStringLiteral("cancelled"), {}};
+  return {QStringLiteral("metadata-ready"), {}};
+}
+
+void EmailEngineService::publishStatus(const EmailProfileBinding &binding, bool answer) {
+  const auto status = mailStatus(binding);
+  auto &last = syncHistory_[binding.profileId].reported;
+  if (status == last && !(answer && status.state != u"synchronizing"))
+    return;
+  last = status;
+  emit MailboxChanged(binding.profileId, status.state, status.reason);
+}
+
+void EmailEngineService::remember(const QString &id, const MailboxTarget &target,
+                                  MailStatus result) {
+  auto &history = syncHistory_[id];
+  if (result.state == u"degraded" && result.reason.isEmpty())
+    result.reason = QStringLiteral("adapter-invalid-result");
+  if (target.submission) {
+    if (result.state == u"degraded")
+      history.sendFailure = result.reason;
+    else if (result.state == u"metadata-ready")
+      history.sendFailure.clear();
+    return;
+  }
+  // Automatic and explicit Inbox checks cover the same target. A check
+  // of a specific folder and a request for its older page are independent.
+  auto &previous = history.results[{target.id, target.older}];
+  if (result.state == u"cancelled" && result.reason != u"more-mail") {
+    if (previous.state == u"degraded" || previous.reason == u"more-mail")
+      return;
+    result.reason.clear();
+  }
+  previous = std::move(result);
+}
+
+// Dropping a page is immediate, but the requesting window can only
+// start work again after both the lifecycle decision and worker exit.
+void EmailEngineService::reportInterruptions() {
+  if (!authorityAvailable_)
+    return;
+  for (const auto &id : syncHistory_.keys()) {
+    if (!syncHistory_[id].interrupted)
+      continue;
+    if (const auto check = pendingTargets_.value(id).check; check && check->dropped)
+      continue;
+    if (const auto binding = profileBinding(id, true)) {
+      syncHistory_[id].interrupted = false;
+      publishStatus(*binding);
+    }
+  }
+}
+
 void EmailEngineService::discardChecks(const QString &id, const QString &owner) {
   waitingChecks_.removeIf([&](const auto &job) {
-    return (id.isEmpty() || id == job.binding.profileId) && (owner.isEmpty() || owner == job.owner);
+    if ((!id.isEmpty() && id != job.binding.profileId) || (!owner.isEmpty() && owner != job.owner))
+      return false;
+    if (owner.isEmpty()) {
+      remember(job.binding.profileId, job.target, {QStringLiteral("cancelled"), {}});
+      syncHistory_[job.binding.profileId].interrupted = true;
+    }
+    return true;
   });
   for (auto it = pendingTargets_.cbegin(); it != pendingTargets_.cend(); ++it) {
     if (it->check && (id.isEmpty() || it.key() == id) &&
-        (owner.isEmpty() || foregroundOwners_.value(it.key()) == owner))
+        (owner.isEmpty() || foregroundOwners_.value(it.key()) == owner)) {
       it->check->dropped = true;
+      if (owner.isEmpty()) {
+        remember(it.key(), *it, {QStringLiteral("cancelled"), {}});
+        syncHistory_[it.key()].interrupted = true;
+      }
+    }
   }
 }
 
@@ -2366,11 +2458,11 @@ bool EmailEngineService::startSync(const EmailProfileBinding &binding,
   const auto &profileId = binding.profileId;
   if (pausing_.contains(profileId))
     return false;
-  syncErrors_.remove(profileId);
-  if (!selection.submission || !hasCheck(profileId))
-    emit MailboxChanged(profileId, QStringLiteral("synchronizing"), {});
   if (selection.submission)
     return beginTurn(binding, selection, owner);
+
+  if (!hasCheck(profileId) && !pendingTargets_.value(profileId).check)
+    syncHistory_.remove(profileId);
 
   MailboxTarget job = selection;
   job.check = std::make_shared<CheckControl>();
@@ -2384,16 +2476,21 @@ bool EmailEngineService::startSync(const EmailProfileBinding &binding,
         if (!check || check->dropped || check != this_->pendingTargets_.value(profileId).check || check->ready)
           return;
         check->ready = true;
-        if (!this_->hasCheck(profileId, true))
-          emit this_->MailboxChanged(profileId, QStringLiteral("cancelled"), QStringLiteral("catching-up"));
+        if (const auto binding = this_->profileBinding(profileId, true);
+            binding && this_->syncing(*binding))
+          this_->publishStatus(*binding);
         this_->scheduleNext();
       }, Qt::QueuedConnection);
     };
   }
   waitingChecks_.append({binding, job, binding.backgroundEnabled ? QString{} : owner,
                          selection.older ? CheckTurn::Older : CheckTurn::First});
+  publishStatus(binding);
   dispatchCheck();
-  return !syncErrors_.contains(profileId);
+  return pendingTargets_.value(profileId).check == job.check ||
+         std::ranges::any_of(waitingChecks_, [&](const auto &item) {
+           return item.target.check == job.check;
+         });
 }
 
 bool EmailEngineService::beginTurn(const EmailProfileBinding &binding, const MailboxTarget &job,
@@ -2402,6 +2499,8 @@ bool EmailEngineService::beginTurn(const EmailProfileBinding &binding, const Mai
   pendingSyncProfiles_.insert(profileId, {binding.bindingReceipt, binding.bindingGeneration});
   QPointer<EmailEngineService> guarded(this);
   pendingTargets_.insert(profileId, job);
+  if (job.submission)
+    publishStatus(binding);
   if (!job.background && !binding.backgroundEnabled)
     foregroundOwners_.insert(profileId, owner);
   const auto accepted = syncRequester_(
@@ -2421,9 +2520,8 @@ bool EmailEngineService::beginTurn(const EmailProfileBinding &binding, const Mai
     pendingSyncProfiles_.remove(profileId);
     pendingTargets_.remove(profileId);
     foregroundOwners_.remove(profileId);
-    syncErrors_.insert(profileId, QStringLiteral("sync-worker-unavailable"));
-    emit MailboxChanged(profileId, QStringLiteral("degraded"),
-                        QStringLiteral("sync-worker-unavailable"));
+    remember(profileId, job, {QStringLiteral("degraded"), QStringLiteral("sync-worker-unavailable")});
+    publishStatus(binding);
     return false;
   }
   return true;
@@ -3009,12 +3107,13 @@ QVariantMap EmailEngineService::ReconcileProfile(
     syncCanceller_(binding.profileId);
   const auto result = storage_.reconcileProfile(binding);
   if (!result.ok()) {
+    reportInterruptions();
     fail(errorName(result.error),
          QStringLiteral("The account binding could not be reconciled."));
     return {};
   }
   if (changed)
-    syncErrors_.remove(binding.profileId);
+    syncHistory_.remove(binding.profileId);
   emit SnapshotChanged(result.revision);
   if (previous && previous->backgroundEnabled && !binding.backgroundEnabled)
     emit OutboxChanged();
@@ -3051,6 +3150,7 @@ QVariantMap EmailEngineService::PrepareDisable(
     syncCanceller_(std::nullopt);
   const auto result = storage_.prepareDisable(requestId, componentGeneration);
   if (!result.ok()) {
+    reportInterruptions();
     fail(errorName(result.error),
          QStringLiteral("Emaild could not safely prepare for disablement."));
     return {};
@@ -3090,6 +3190,7 @@ QVariantMap EmailEngineService::CancelDisable(
          QStringLiteral("The prepared disable generation no longer matches."));
     return {};
   }
+  reportInterruptions();
   emit SnapshotChanged(result.revision);
   return {{QStringLiteral("version"), emailInterfaceVersion},
           {QStringLiteral("requestId"), requestId},
@@ -3154,6 +3255,7 @@ QVariantMap EmailEngineService::PrepareProfilePause(
       bus.send(error.isEmpty() ? call.createReply(QVariant::fromValue(reply))
                                : call.createErrorReply(error, failure));
       if (!error.isEmpty()) {
+        reportInterruptions();
         scheduleNext();
         armDeliveries();
       }
@@ -3174,12 +3276,13 @@ QVariantMap EmailEngineService::finishPause(
   const auto result = storage_.prepareProfilePause(
       profileId, bindingReceipt, pauseGeneration);
   if (!result.ok()) {
+    reportInterruptions();
     error = result.detail == QStringLiteral("binding-receipt-mismatch")
                 ? emailError(u"ReceiptMismatch")
                 : errorName(result.error);
     return {};
   }
-  syncErrors_.remove(profileId);
+  syncHistory_.remove(profileId);
   emit SnapshotChanged(result.storageRevision);
   return {
       {QStringLiteral("version"), emailInterfaceVersion},
@@ -3234,13 +3337,14 @@ QVariantMap EmailEngineService::RetireProfile(
   const auto result = storage_.retireProfile(
       profileId, bindingReceipt, pauseGeneration, disposition);
   if (!result.ok()) {
+    reportInterruptions();
     const auto name = result.detail.contains(QStringLiteral("mismatch"))
                           ? emailError(u"ReceiptMismatch")
                           : errorName(result.error);
     fail(name, QStringLiteral("The profile could not be safely retired."));
     return {};
   }
-  syncErrors_.remove(profileId);
+  syncHistory_.remove(profileId);
   emit SnapshotChanged(result.storageRevision);
   return {
       {QStringLiteral("version"), emailInterfaceVersion},
@@ -3407,14 +3511,15 @@ QVariantMap EmailEngineService::projectMailbox(
                                              messages.messages.at(index)));
   }
 
-  const auto syncError = syncErrors_.value(binding.profileId);
-  const auto check = pendingTargets_.value(binding.profileId).check;
-  const auto state = hasCheck(binding.profileId, true) || (syncing(binding) && !(check && check->ready))
-                         ? QStringLiteral("synchronizing")
-                     : !syncError.isEmpty() ? QStringLiteral("degraded")
-                     : folders.folders.isEmpty()
-                         ? QStringLiteral("not-synchronized")
-                         : QStringLiteral("metadata-ready");
+  const auto status = mailStatus(binding);
+  const bool busy = status.state == u"synchronizing";
+  const bool failed = status.state == u"degraded";
+  if (busy)
+    syncHistory_[binding.profileId].reported = status;
+  const auto state = busy || failed ? status.state
+                     : folders.folders.isEmpty() ? QStringLiteral("not-synchronized")
+                                                 : QStringLiteral("metadata-ready");
+  const auto syncError = failed ? status.reason : QString{};
   return {
       {QStringLiteral("version"), emailInterfaceVersion},
       {QStringLiteral("profileId"), binding.profileId},
@@ -3452,8 +3557,16 @@ void EmailEngineService::completeSync(const EmailProfileBinding &binding,
     target.check->deferred();
   dispatchRead(binding.profileId);
   const auto current = profileBinding(binding.profileId, true);
-  if (!authorityAvailable_)
+  if (!authorityAvailable_) {
+    // A send can finish during a brief configuration outage, even after
+    // cancellation. Release any reported busy state when authority returns.
+    if (target.submission && current && current->bindingReceipt == binding.bindingReceipt &&
+        current->bindingGeneration == binding.bindingGeneration) {
+      remember(binding.profileId, target, {outcome.state, outcome.errorCode});
+      syncHistory_[binding.profileId].interrupted = true;
+    }
     return;
+  }
   if (target.submission)
     emit OutboxChanged();
   if (!current || current->bindingReceipt != binding.bindingReceipt ||
@@ -3462,7 +3575,8 @@ void EmailEngineService::completeSync(const EmailProfileBinding &binding,
     return;
   }
   if (target.check && target.check->dropped) {
-    scheduleNext();
+    reportInterruptions();
+    emit SnapshotChanged(storage_.snapshot().revision);
     return;
   }
   if (target.check && outcome.nextTurn) {
@@ -3531,14 +3645,8 @@ void EmailEngineService::completeSync(const EmailProfileBinding &binding,
   }
   if (notifications_ && outcome.state != u"cancelled")
     notifications_->refresh({binding.profileId, binding.bindingReceipt, binding.bindingGeneration});
-  if (outcome.state == QStringLiteral("degraded"))
-    syncErrors_.insert(binding.profileId, outcome.errorCode);
-  else
-    syncErrors_.remove(binding.profileId);
-  if (!hasCheck(binding.profileId) || (target.older && outcome.state == u"degraded"))
-    emit MailboxChanged(binding.profileId, outcome.state, outcome.errorCode);
-  else if (target.older && !hasCheck(binding.profileId, true))
-    emit MailboxChanged(binding.profileId, QStringLiteral("cancelled"), QStringLiteral("catching-up"));
+  remember(binding.profileId, target, {outcome.state, outcome.errorCode});
+  publishStatus(binding);
   emit SnapshotChanged(storage_.snapshot().revision);
 }
 

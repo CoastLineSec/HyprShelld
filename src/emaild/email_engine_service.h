@@ -437,7 +437,22 @@ private:
   QDBusServiceWatcher applicationWatcher_;
   QString visibleOwner_;
   QHash<QString, QString> foregroundOwners_;
-  QHash<QString, QString> syncErrors_;
+  struct MailStatus {
+    QString state;
+    QString reason;
+    bool operator==(const MailStatus &) const = default;
+  };
+  struct SyncHistory {
+    QMap<QPair<QString, bool>, MailStatus> results;
+    QString sendFailure;
+    MailStatus reported;
+    bool interrupted = false;
+  };
+  QHash<QString, SyncHistory> syncHistory_;
+  MailStatus mailStatus(const EmailProfileBinding &binding) const;
+  void publishStatus(const EmailProfileBinding &binding, bool answer = false);
+  void remember(const QString &id, const MailboxTarget &target, MailStatus result);
+  void reportInterruptions();
   QHash<QString, std::shared_ptr<ReadRequest>> activeReads_;
   QHash<QString, std::shared_ptr<ReadRequest>> queuedReads_;
 };

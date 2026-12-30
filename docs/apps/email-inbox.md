@@ -55,8 +55,10 @@ batches of up to 50 headers, skipping unused message numbers. You can open
 or change mail during catch-up. **Checking more mail…** means Emaild is
 still working through the folders. You can load older mail or check a
 different folder in the meantime. Emaild resumes the interrupted check
-automatically. If it reaches its time limit with new mail still missing,
-use **Sync** again to continue from the last saved page.
+automatically. **More mail to fetch** means a check reached its limit
+with new mail still missing. Use **Sync** again to continue from the last
+saved page. **Sync needs attention** takes priority if another check failed.
+You can still use the mailbox and retry the failed check.
 
 If a refresh fails, the last saved page for the folder stays available.
 Check the Email connection in Online Accounts and try the sync again.
