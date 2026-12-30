@@ -254,6 +254,10 @@ void NextcloudProvider::request(Stage stage) {
     fail(QStringLiteral("network"));
     return;
   }
+  // Start each browser flow or saved-account check with a fresh connection.
+  // Polls and identity retries within a sign-in may reuse that connection.
+  if (stage == Stage::Begin || !newSignIn_)
+    network_->clearConnectionCache();
   const auto generation = ++generation_;
   const QUrl url(stage == Stage::Begin
                      ? server_ + QStringLiteral("/index.php/login/v2")
@@ -261,6 +265,8 @@ void NextcloudProvider::request(Stage stage) {
                      ? server_ + QStringLiteral("/ocs/v1.php/cloud/user?format=json")
                      : pollEndpoint_.toString(QUrl::FullyEncoded));
   QNetworkRequest request(url);
+  // An interrupted HTTP/2 session can outlive a network change in Qt.
+  request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
   request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                        QNetworkRequest::ManualRedirectPolicy);
   request.setAttribute(QNetworkRequest::CookieLoadControlAttribute,

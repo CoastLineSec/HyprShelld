@@ -4,14 +4,18 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
+#include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QQueue>
 #include <QSignalSpy>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTest>
 #include <QTimer>
 
 #include <cstring>
+#include <utility>
 
 using HyprShelld::NextcloudProvider;
 
@@ -107,6 +111,13 @@ public:
     QNetworkRequest request;
     QByteArray body;
   };
+
+  // Warm the actual Qt connection pool with a loopback-only request.
+  // Provider requests always use the synthetic replies below.
+  QNetworkReply *warmConnection(quint16 port) {
+    const QUrl url(QStringLiteral("http://127.0.0.1:%1/").arg(port));
+    return QNetworkAccessManager::createRequest(GetOperation, QNetworkRequest(url), nullptr);
+  }
 
   QQueue<Response> responses;
   QList<Request> requests;
@@ -250,6 +261,7 @@ private slots:
     QCOMPARE(network.requests[3].request.rawHeader("OCS-APIRequest"), QByteArray("true"));
     for (qsizetype index = 0; index < network.requests.size(); ++index) {
       const auto &request = network.requests[index].request;
+      QCOMPARE(request.attribute(QNetworkRequest::Http2AllowedAttribute), QVariant(false));
       QCOMPARE(request.attribute(QNetworkRequest::RedirectPolicyAttribute).toInt(), int(QNetworkRequest::ManualRedirectPolicy));
       QCOMPARE(request.attribute(QNetworkRequest::CookieLoadControlAttribute).toInt(), int(QNetworkRequest::Manual));
       QCOMPARE(request.attribute(QNetworkRequest::CookieSaveControlAttribute).toInt(), int(QNetworkRequest::Manual));
@@ -275,6 +287,41 @@ private slots:
     QCOMPARE(authenticated.size(), 0);
     QCOMPARE(browser.size(), 0);
     QCOMPARE(network.requests.size(), 1);
+    QCOMPARE(network.requests.first().request.attribute(QNetworkRequest::Http2AllowedAttribute), QVariant(false));
+  }
+
+  void freshAttemptDropsIdleConnections_data() {
+    QTest::addColumn<bool>("checking");
+    QTest::newRow("sign-in") << false;
+    QTest::newRow("check") << true;
+  }
+
+  void freshAttemptDropsIdleConnections() {
+    QFETCH(bool, checking);
+    QTcpServer local;
+    local.setProxy(QNetworkProxy::NoProxy);
+    QVERIFY(local.listen(QHostAddress::LocalHost));
+    FakeNetwork network;
+    network.setProxy(QNetworkProxy::NoProxy);
+    NextcloudProvider provider(&network, fastOptions());
+    network.responses.enqueue({200, {}, QNetworkReply::NoError, {}, true});
+    provider.begin(server);
+    auto *reply = network.warmConnection(local.serverPort());
+    QTRY_VERIFY(local.hasPendingConnections());
+    auto *peer = local.nextPendingConnection();
+    QTRY_VERIFY(peer->canReadLine());
+    peer->readAll();
+    peer->write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n");
+    QTRY_VERIFY(reply->isFinished());
+    QVERIFY(reply->error() == QNetworkReply::NoError);
+    provider.cancel();
+    QCOMPARE(peer->state(), QAbstractSocket::ConnectedState);
+    network.responses.enqueue({200, {}, QNetworkReply::NoError, {}, true});
+    if (checking)
+      provider.check(server, loginName, password);
+    else
+      provider.begin(server);
+    QTRY_COMPARE_WITH_TIMEOUT(peer->state(), QAbstractSocket::UnconnectedState, 1000);
   }
 
   void missingNameDoesNotCopyAnOversizedIdentityIntoDisplayName() {
@@ -409,6 +456,8 @@ private slots:
       QCOMPARE(success.size(), 1);
       QCOMPARE(network.requests.size(), 4);
       QVERIFY(!network.overlapping);
+      for (const auto &request : std::as_const(network.requests))
+        QCOMPARE(request.request.attribute(QNetworkRequest::Http2AllowedAttribute), QVariant(false));
       const int first = afterPoll ? 2 : 1;
       const auto &a = network.requests[first];
       const auto &b = network.requests[first + 1];
