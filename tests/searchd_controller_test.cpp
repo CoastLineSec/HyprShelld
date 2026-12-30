@@ -60,7 +60,7 @@ filesystemRow(const QString &resultId, const QString &kind, const QString &name,
           .displayLocation = QStringLiteral("Documents/Projects"),
           .relativeParent = QStringLiteral("Projects"),
           .kind = kind,
-          .sizeBytes = kind == QStringLiteral("file") ? 128 : 0,
+          .sizeBytes = kind == QStringLiteral("file") ? 128 : 4096,
           .modificationTimeNanoseconds = 123456,
           .matchField = std::move(matchField),
           .excerpt = std::move(excerpt)};
@@ -1178,6 +1178,56 @@ private slots:
     QTRY_VERIFY(!controller.compactFileErrorText().isEmpty());
     QTRY_COMPARE(controller.compactFolderModel()->count(), 1);
     QCOMPARE(controller.compactFileModel()->count(), 0);
+  }
+
+  void filesystemMetadataDoesNotHideValidResults() {
+    auto oldFile = filesystemRow("old-file", "file", "Archive.txt");
+    auto oldFolder = filesystemRow("old-folder", "folder", "Archive");
+    oldFile.modificationTimeNanoseconds = -1;
+    oldFolder.modificationTimeNanoseconds = -123456789;
+    auto empty = filesystemRow("empty", "folder", "Empty");
+    empty.sizeBytes = 0;
+    service_.setFiles({filesystemRow("file", "file", "Notes.txt"), oldFile});
+    service_.setFolders({filesystemRow("folder", "folder", "Projects"),
+                         oldFolder, empty});
+    QVERIFY(service_.start());
+    HyprShelld::SearchdController controller(clientBus_, nullptr);
+    waitForReady(controller);
+    controller.beginSession();
+
+    controller.requestCompactQuery(QStringLiteral("archive"));
+    QTRY_COMPARE(controller.compactFolderModel()->count(), 3);
+    QTRY_COMPARE(controller.compactFileModel()->count(), 2);
+    QVERIFY(controller.compactFolderErrorText().isEmpty());
+    QVERIFY(controller.compactFileErrorText().isEmpty());
+
+    // The Full launcher and the Files search dialog both use these models.
+    controller.selectFullSource(QStringLiteral("folders"));
+    QTRY_COMPARE(controller.fullFolderModel()->count(), 3);
+    QVERIFY(controller.fullFolderErrorText().isEmpty());
+    controller.requestFullQuery(QStringLiteral("archive"));
+    QTRY_COMPARE(controller.fullFolderModel()->count(), 3);
+    controller.selectFullSource(QStringLiteral("files"));
+    QTRY_COMPARE(controller.fullFileModel()->count(), 2);
+    QVERIFY(controller.fullFileErrorText().isEmpty());
+  }
+
+  void negativeSizeRejectsEntireFilesystemPage() {
+    auto file = filesystemRow("file", "file", "Invalid.txt");
+    auto folder = filesystemRow("folder", "folder", "Invalid");
+    file.sizeBytes = folder.sizeBytes = -1;
+    service_.setFiles({filesystemRow("valid-file", "file", "Notes.txt"), file});
+    service_.setFolders({filesystemRow("valid-folder", "folder", "Projects"),
+                         folder});
+    QVERIFY(service_.start());
+    HyprShelld::SearchdController controller(clientBus_, nullptr);
+    waitForReady(controller);
+    controller.beginSession();
+    controller.requestCompactQuery(QStringLiteral("invalid"));
+    QTRY_VERIFY(!controller.compactFileErrorText().isEmpty());
+    QTRY_VERIFY(!controller.compactFolderErrorText().isEmpty());
+    QCOMPARE(controller.compactFileModel()->count(), 0);
+    QCOMPARE(controller.compactFolderModel()->count(), 0);
   }
 
   void activationFailuresAreSurfaceScopedAndRemainVisible() {

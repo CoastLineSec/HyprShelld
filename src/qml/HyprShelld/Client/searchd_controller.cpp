@@ -329,9 +329,7 @@ validApplicationRow(const Search1::ApplicationQueryRow &row) {
          matchFields.contains(row.matchField) &&
          validDisplayText(row.excerpt, maximumExcerptCodeUnits, true) &&
          (row.kind != QStringLiteral("folder") || !extractedMatch) &&
-         (row.kind != QStringLiteral("folder") || row.sizeBytes == 0) &&
-         (extractedMatch || row.excerpt.isEmpty()) && row.sizeBytes >= 0 &&
-         row.modificationTimeNanoseconds >= 0;
+         (extractedMatch || row.excerpt.isEmpty()) && row.sizeBytes >= 0;
 }
 
 [[nodiscard]] QString filesystemMatchBadge(const QStringView matchField,
