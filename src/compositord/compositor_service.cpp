@@ -1891,8 +1891,12 @@ void CompositorService::deferDisplayRestore(
   QString reason = restored
       ? QStringLiteral("Keeping the previous display settings. Retrying the final cleanup.")
       : QStringLiteral("Restoring the previous displays. Compositor settings will retry automatically.");
-  if (code == QStringLiteral("EntrypointChanged"))
-    reason = QStringLiteral("Restoring the previous displays is paused. Put the previous hyprland.lua loader back.");
+  if (code == QStringLiteral("EntrypointChanged")) {
+    const auto status = activationBackend_->status();
+    reason = status.folderProblem
+        ? QStringLiteral("Restoring the previous displays is paused. ") + status.entrypointProblem
+        : QStringLiteral("Restoring the previous displays is paused. Put the previous hyprland.lua loader back.");
+  }
   if (code == QStringLiteral("HyprlandSafeMode"))
     reason = QStringLiteral("Hyprland is in safe mode. Sign out and sign in again to finish restoring the previous displays.");
   if (displayConfirmationState_ != QStringLiteral("failed") || reason_ != reason) {

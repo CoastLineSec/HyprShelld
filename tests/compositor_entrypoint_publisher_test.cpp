@@ -604,6 +604,66 @@ private slots:
         );
     }
 
+    void runningFolderIssue_data()
+    {
+        QTest::addColumn<QString>("kind");
+        QTest::addColumn<QString>("expected");
+        QTest::newRow("ancestor") << QString("ancestor") << QString("writable");
+        QTest::newRow("private") << QString("private") << QString("0700");
+        QTest::newRow("link") << QString("link") << QString("symbolic link");
+        QTest::newRow("missing") << QString("missing") << QString("Put it back");
+        QTest::newRow("missing-state") << QString("state") << QString("cannot continue");
+        QTest::newRow("replaced") << QString("replaced") << QString("replaced");
+    }
+
+    void runningFolderIssue()
+    {
+        QFETCH(QString, kind);
+        QFETCH(QString, expected);
+        PublisherTree tree;
+        QVERIFY(tree.valid());
+        auto publisher = tree.publisher();
+        QVERIFY(publisher->initialize(tree.context()).success);
+        const auto adopted = adoptAbsent(*publisher, tree.generation(QString::fromLatin1(nonceA), "A"));
+        QVERIFY(adopted.success);
+        QVERIFY(publisher->finalize(adopted.receipt, true).success);
+        QCOMPARE(publisher->status().state, ManagementState::Managed);
+        const auto path = kind == "ancestor" ? tree.temporary.path()
+                        : kind == "state" ? tree.stateRoot : tree.managedRoot;
+        const auto original = path + "-old";
+        const bool mode = kind == "ancestor" || kind == "private";
+        if (mode) {
+            QVERIFY(::chmod(QFile::encodeName(path).constData(), kind == "ancestor" ? 0775 : 0755) == 0);
+        } else {
+            QVERIFY(QDir().rename(path, original));
+            if (kind == "link") QVERIFY(QFile::link(original, path));
+            if (kind == "replaced") {
+                QVERIFY(makeDirectory(path));
+                for (const auto &item : QDir(original).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden))
+                    QVERIFY(QDir().rename(original + "/" + item, path + "/" + item));
+            }
+        }
+        const auto before = treeFingerprint(tree.temporary.path());
+        const auto status = publisher->status();
+        QCOMPARE(status.state, ManagementState::Conflict);
+        QVERIFY(status.entrypointProblem.contains(path));
+        QVERIFY(status.entrypointProblem.contains(expected));
+        QCOMPARE(status.entrypointProblem.contains("Restart"), kind == "replaced" || kind == "missing");
+        QCOMPARE(treeFingerprint(tree.temporary.path()), before);
+        if (kind == "replaced") {
+            QVERIFY(status.entrypointProblem.contains("all your files"));
+            publisher = tree.publisher();
+            QVERIFY(publisher->initialize(tree.context()).success);
+        } else if (mode) {
+            QVERIFY(::chmod(QFile::encodeName(path).constData(), 0700) == 0);
+        } else {
+            if (kind == "link") QVERIFY(QFile::remove(path));
+            QVERIFY(QDir().rename(original, path));
+        }
+        QCOMPARE(publisher->status().state, ManagementState::Managed);
+        QVERIFY(publisher->status().entrypointProblem.isEmpty());
+    }
+
     void authorityRootReplacementFailsClosed_data()
     {
         QTest::addColumn<QString>("root");

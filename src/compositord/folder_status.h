@@ -10,10 +10,40 @@
 
 #include <fcntl.h>
 #include <linux/openat2.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
 namespace HyprShelld::Compositor {
+
+inline constexpr mode_t privateDirectoryMode = 0700;
+
+[[nodiscard]] inline QString directoryProblem(
+    const QString &path,
+    const struct stat &info,
+    const bool requirePrivate,
+    const bool systemAncestor = false
+)
+{
+    if (S_ISLNK(info.st_mode)) {
+        return QStringLiteral("%1 is a symbolic link. Use a real folder.").arg(path);
+    }
+    if (!S_ISDIR(info.st_mode)) {
+        return QStringLiteral("%1 is not a folder.").arg(path);
+    }
+    if (!systemAncestor && info.st_uid != ::geteuid()) {
+        return QStringLiteral("%1 is owned by another user.").arg(path);
+    }
+    if ((info.st_mode & 0022) && !(systemAncestor && (info.st_mode & S_ISVTX))) {
+        return requirePrivate
+            ? QStringLiteral("%1 is writable by the group or others. Use mode 0700.").arg(path)
+            : QStringLiteral("%1 is writable by the group or others.").arg(path);
+    }
+    if (requirePrivate && (info.st_mode & 0777) != privateDirectoryMode) {
+        return QStringLiteral("%1 must have mode 0700.").arg(path);
+    }
+    return {};
+}
 
 // Advice is based only on evidence still in place. A linked or inaccessible
 // parent must not be mistaken for an absent ownership or activation marker.

@@ -24,6 +24,11 @@ Settings waits for it and retries automatically within about 30 seconds
 after you restore it. If you removed it intentionally, use **Restart** for
 **Compositor settings** under **Desktop services** only when prompted.
 
+If you replaced a folder while the service was running, check that **all
+your files** are in the new folder before using **Restart** for **Compositor
+settings** under **Desktop services**. Putting the original folder back
+clears the conflict automatically.
+
 ## Before the first change (take control)
 
 **Take control** replaces `~/.config/hypr/hyprland.lua`. HyprShelld does

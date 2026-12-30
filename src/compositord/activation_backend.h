@@ -37,6 +37,7 @@ struct ManagementStatus final {
 
     // Local diagnosis only. An unsafe file is never evidence of absence.
     QString entrypointProblem;
+    bool folderProblem = false;
 
     friend bool operator==(const ManagementStatus &, const ManagementStatus &)
         = default;

@@ -6532,7 +6532,13 @@ private slots:
             // A separate editor may have changed the loader after the
             // display was restored but before journal cleanup succeeded.
             backend.statusValue.state = ManagementState::Conflict;
+            backend.statusValue.folderProblem = true;
+            backend.statusValue.entrypointProblem = QStringLiteral("config/hypr is writable by the group or others.");
             QVERIFY(QMetaObject::invokeMethod(&service, "retryDisplayRestore", Qt::DirectConnection));
+            QCOMPARE(service.unavailableReasonCode(), QStringLiteral("DisplayRestorePending"));
+            QVERIFY(service.unavailableReason().contains("paused"));
+            QVERIFY(service.unavailableReason().contains(backend.statusValue.entrypointProblem));
+            QVERIFY(!service.unavailableReason().contains("hyprland.lua"));
             QCOMPARE(authority.abortCalls, 1);
             QCOMPARE(backend.rollbackCalls, 1);
             backend.statusValue = managedStatus();

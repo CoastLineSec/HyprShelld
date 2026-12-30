@@ -1,5 +1,6 @@
 #include "activation_backend.h"
 
+#include "folder_status.h"
 #include "hyprland/json_support.h"
 
 #include <QCryptographicHash>
@@ -150,22 +151,29 @@ constexpr auto bridgeName = "live-activation.pending.json";
         && left.st_ctim.tv_nsec == right.st_ctim.tv_nsec;
 }
 
-[[nodiscard]] bool trustedDirectoryMetadata(
-    const struct stat &metadata,
-    const uid_t rootOwner
-)
-{
-    const auto ownerTrusted = metadata.st_uid == ::geteuid()
-        || metadata.st_uid == rootOwner;
-    const auto writableByOthers =
-        (metadata.st_mode & (S_IWGRP | S_IWOTH)) != 0;
-    const auto protectedTemporary = metadata.st_uid == rootOwner
-        && (metadata.st_mode & S_ISVTX) != 0;
-    return S_ISDIR(metadata.st_mode) && ownerTrusted
-        && (!writableByOthers || protectedTemporary);
-}
+struct FolderProblems final {
+    QString unsafe;
+    QStringList missing;
+    QString replaced;
 
-[[nodiscard]] int openTrustedDirectoryTree(const QString &path)
+    [[nodiscard]] QString message(const StorePaths &paths) const
+    {
+        if (!unsafe.isEmpty()) return unsafe;
+        if (!missing.isEmpty()) return missingPathMessage(paths, missing);
+        if (!replaced.isEmpty()) {
+            return QStringLiteral("%1 was replaced. Check that all your files are in it, "
+                                  "then use Restart for Compositor settings under Desktop services.")
+                .arg(replaced);
+        }
+        return {};
+    }
+};
+
+[[nodiscard]] int openTrustedDirectoryTree(
+    const QString &path,
+    const bool requirePrivate,
+    FolderProblems *problems
+)
 {
     if (!cleanAbsolute(path)) return -1;
     auto current = ::open(
@@ -178,6 +186,9 @@ constexpr auto bridgeName = "live-activation.pending.json";
         return -1;
     }
     const auto rootOwner = rootInfo.st_uid;
+    const auto home = QDir::homePath();
+    bool inUserTree = false;
+    QString prefix;
     for (const auto &component : path.split(
              QLatin1Char('/'), Qt::SkipEmptyParts
          )) {
@@ -187,10 +198,22 @@ constexpr auto bridgeName = "live-activation.pending.json";
             ::close(current);
             return -1;
         }
+        prefix += '/' + component;
         struct stat named {};
-        if (::fstatat(current, name.constData(), &named,
-                      AT_SYMLINK_NOFOLLOW) != 0
-            || !trustedDirectoryMetadata(named, rootOwner)) {
+        if (::fstatat(current, name.constData(), &named, AT_SYMLINK_NOFOLLOW) != 0) {
+            if (problems && errno == ENOENT && !problems->missing.contains(prefix))
+                problems->missing.append(prefix);
+            ::close(current);
+            return -1;
+        }
+        inUserTree = inUserTree || prefix == home
+            || (named.st_uid == ::geteuid() && named.st_uid != rootOwner);
+        const auto issue = directoryProblem(
+            prefix, named, requirePrivate && prefix == path,
+            !inUserTree && prefix != path && named.st_uid == rootOwner
+        );
+        if (!issue.isEmpty()) {
+            if (problems && problems->unsafe.isEmpty()) problems->unsafe = issue;
             ::close(current);
             return -1;
         }
@@ -213,19 +236,23 @@ constexpr auto bridgeName = "live-activation.pending.json";
 
 [[nodiscard]] bool canonicalDirectoryMatches(
     const QString &path,
-    const int retained
+    const int retained,
+    const bool requirePrivate,
+    FolderProblems *problems
 )
 {
     if (retained < 0) return false;
-    const auto canonical = openTrustedDirectoryTree(path);
+    const auto canonical = openTrustedDirectoryTree(path, requirePrivate, problems);
     if (canonical < 0) return false;
     struct stat expected {};
     struct stat current {};
-    const auto matches = ::fstat(retained, &expected) == 0
-        && ::fstat(canonical, &current) == 0
-        && sameNode(expected, current);
+    const bool captured = ::fstat(retained, &expected) == 0
+        && ::fstat(canonical, &current) == 0;
     ::close(canonical);
-    return matches;
+    if (captured && problems && problems->replaced.isEmpty()
+        && (expected.st_dev != current.st_dev || expected.st_ino != current.st_ino))
+        problems->replaced = path;
+    return captured && sameNode(expected, current);
 }
 
 [[nodiscard]] bool descriptorStillNamed(
@@ -1616,7 +1643,7 @@ struct AtomicEntrypointPublisher::Impl final {
         const SafeFile &stable, const SafeFile &stored, OwnershipRecord &verified
     ) const;
 
-    [[nodiscard]] bool rootsStillNamed() const
+    [[nodiscard]] bool rootsStillNamed(FolderProblems *problems = nullptr) const
     {
         // The authority-provided descriptors prevent operations from being
         // redirected into attacker-selected trees. Canonical re-probes also
@@ -1626,20 +1653,18 @@ struct AtomicEntrypointPublisher::Impl final {
         // syscall; that actor is inside the local-user trust boundary. Any
         // detected post-phase mismatch fails closed and retains the bridge.
         if (!initialized || !filesystem.complete()) return false;
-        if (!canonicalDirectoryMatches(
-                expectedStateRoot, filesystem.stateDirectoryFd
-            )
-            || !canonicalDirectoryMatches(
-                expectedConfigRoot, filesystem.configDirectoryFd
-            )
-            || !canonicalDirectoryMatches(
-                expectedManagedRoot, filesystem.managedDirectoryFd
-            )
-            || !canonicalDirectoryMatches(
-                QDir(expectedManagedRoot).filePath(
-                    QString::fromLatin1(generationsName)
-                ), filesystem.generationsDirectoryFd
-            )
+        // For the status message, check all four before suggesting a restart.
+        // A second missing folder can make that advice wrong.
+        const auto state = canonicalDirectoryMatches(
+            expectedStateRoot, filesystem.stateDirectoryFd, true, problems);
+        const auto configNamed = canonicalDirectoryMatches(
+            expectedConfigRoot, filesystem.configDirectoryFd, false, problems);
+        const auto managedNamed = canonicalDirectoryMatches(
+            expectedManagedRoot, filesystem.managedDirectoryFd, true, problems);
+        const auto generations = canonicalDirectoryMatches(
+            QDir(expectedManagedRoot).filePath(QString::fromLatin1(generationsName)),
+            filesystem.generationsDirectoryFd, true, problems);
+        if (!state || !configNamed || !managedNamed || !generations
             || !descriptorStillNamed(
                 filesystem.configDirectoryFd,
                 QFile::encodeName(QFileInfo(expectedManagedRoot).fileName()),
@@ -1849,8 +1874,13 @@ namespace {
 
 ManagementStatus AtomicEntrypointPublisher::status() const
 {
-    if (!impl_->rootsStillNamed()) {
-        return conflictStatus({.kind = SafeFileKind::Unsafe});
+    FolderProblems problems;
+    if (!impl_->rootsStillNamed(&problems)) {
+        auto result = conflictStatus({.kind = SafeFileKind::Unsafe});
+        result.entrypointProblem = problems.message(
+            {impl_->expectedStateRoot, impl_->expectedConfigRoot, impl_->expectedManagedRoot});
+        result.folderProblem = !result.entrypointProblem.isEmpty();
+        return result;
     }
     const auto stable = impl_->stable();
     if (stable.kind == SafeFileKind::Unsafe) {
