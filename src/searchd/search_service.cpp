@@ -996,6 +996,10 @@ bool SearchService::setFilesystemDatabasePath(
   return filesystemRuntime_->setDatabasePath(std::move(databasePath));
 }
 
+void SearchService::cleanupInterruptedFilesystemBuilds() {
+  filesystemRuntime_->cleanupInterruptedBuilds();
+}
+
 void SearchService::setUriOpener(SearchUriOpener *opener) {
   uriOpener_ = opener;
 }

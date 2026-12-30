@@ -7,10 +7,13 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <dirent.h>
 #include <fcntl.h>
 #include <limits>
 #include <memory>
 #include <shared_mutex>
+#include <string_view>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/syscall.h>
@@ -173,9 +176,24 @@ ensurePrivateDatabaseDirectory(const std::filesystem::path &databasePath) {
   return accepted;
 }
 
-[[nodiscard]] bool
-removeDatabaseFamily(const std::filesystem::path &databasePath,
-                     QString &errorCode) {
+enum class Cleanup { Interrupted, Delete };
+
+[[nodiscard]] bool interruptedMember(std::string_view name,
+                                     const std::string_view prefix) {
+  if (!name.starts_with(prefix))
+    return false;
+  name.remove_prefix(prefix.size());
+  const auto digits = name.find_first_not_of("0123456789");
+  if (digits == 0 || name.empty())
+    return false;
+  if (digits == std::string_view::npos)
+    return true;
+  const auto tail = name.substr(digits);
+  return tail == "-wal" || tail == "-shm" || tail == "-journal";
+}
+
+[[nodiscard]] bool cleanupDatabase(const std::filesystem::path &databasePath,
+                                   const Cleanup mode, QString &errorCode) {
   const auto parent = databasePath.parent_path();
   const auto filename = databasePath.filename().native();
   if (parent.empty() || !parent.is_absolute() || filename.empty() ||
@@ -199,22 +217,63 @@ removeDatabaseFamily(const std::filesystem::path &databasePath,
 
   struct stat attributes{};
   if (::fstat(directory, &attributes) != 0 || !S_ISDIR(attributes.st_mode) ||
-      attributes.st_uid != ::geteuid() || ::fchmod(directory, 0700) != 0) {
+      attributes.st_uid != ::geteuid() ||
+      (mode == Cleanup::Interrupted
+           ? (attributes.st_mode & (S_IWGRP | S_IWOTH)) != 0
+           : ::fchmod(directory, 0700) != 0)) {
     ::close(directory);
     errorCode = QStringLiteral("database-location-rejected");
     return false;
   }
 
+  // Use the already verified descriptor throughout. Never follow a link,
+  // descend into a subdirectory or remove a different user's cache member.
+  auto *stream = ::flock(directory, LOCK_EX | LOCK_NB) == 0
+                     ? ::fdopendir(directory)
+                     : nullptr;
+  if (!stream) {
+    ::close(directory);
+    errorCode = QStringLiteral("storage-failure");
+    return false;
+  }
+  const auto prefix = filename + ".new.";
+  const auto wal = filename + "-wal";
+  const auto shm = filename + "-shm";
+  const auto journal = filename + "-journal";
   bool accepted = true;
-  for (const auto &suffix : {std::string(), std::string("-wal"),
-                             std::string("-shm"), std::string("-journal")}) {
-    const auto member = filename + suffix;
-    if (::unlinkat(directory, member.c_str(), 0) != 0 && errno != ENOENT)
+  for (;;) {
+    errno = 0;
+    const auto *entry = ::readdir(stream);
+    if (!entry) {
+      if (errno != 0)
+        accepted = false;
+      break;
+    }
+    const std::string_view name(entry->d_name);
+    const bool committed =
+        mode == Cleanup::Delete &&
+        (name == filename || name == wal || name == shm || name == journal);
+    if (!committed && !interruptedMember(name, prefix))
+      continue;
+    struct stat member{};
+    if (::fstatat(directory, entry->d_name, &member, AT_SYMLINK_NOFOLLOW) !=
+        0) {
+      if (errno != ENOENT)
+        accepted = false;
+      continue;
+    }
+    if (!S_ISREG(member.st_mode) || member.st_uid != ::geteuid()) {
+      if (committed)
+        accepted = false;
+      continue;
+    }
+    if (::unlinkat(directory, entry->d_name, 0) != 0 && errno != ENOENT)
       accepted = false;
   }
-  if (accepted && ::fsync(directory) != 0)
+  if (mode == Cleanup::Delete && ::fsync(directory) != 0)
     accepted = false;
-  ::close(directory);
+  if (::closedir(stream) != 0)
+    accepted = false;
   errorCode =
       accepted ? QStringLiteral("none") : QStringLiteral("storage-failure");
   return accepted;
@@ -467,6 +526,15 @@ bool FilesystemIndexRuntime::setDatabasePath(
   databasePath_ = std::move(databasePath);
   databasePathSet_ = true;
   return true;
+}
+
+void FilesystemIndexRuntime::cleanupInterruptedBuilds() {
+  // This queue has one worker. Even a cancelled rebuild has released its
+  // staging file before cleanup can run, and startup never waits on I/O.
+  maintenanceWorkers_.start([path = databasePath_] {
+    QString ignored;
+    static_cast<void>(cleanupDatabase(path, Cleanup::Interrupted, ignored));
+  });
 }
 
 FilesystemIndexPolicy
@@ -1043,8 +1111,9 @@ void FilesystemIndexRuntime::startMaintenance(const MaintenanceKind kind) {
       return;
     if (kind == MaintenanceKind::Delete) {
       QString errorCode;
-      const auto removed = !stopToken.stop_requested() &&
-                           removeDatabaseFamily(databasePath, errorCode);
+      const auto removed =
+          !stopToken.stop_requested() &&
+          cleanupDatabase(databasePath, Cleanup::Delete, errorCode);
       if (stopToken.stop_requested())
         return;
       QMetaObject::invokeMethod(

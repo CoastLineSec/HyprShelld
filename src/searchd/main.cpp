@@ -136,6 +136,9 @@ int main(int argc, char *argv[]) {
     return EXIT_FAILURE;
   }
 
+  // Only the bus owner may collect previous builds. Queue it before the
+  // settings observer can start indexing, including when indexing is off.
+  service.cleanupInterruptedFilesystemBuilds();
   HyprShelld::Searchd::ApplicationFavoritesObserver favoritesObserver(
       service, connection);
   favoritesObserver.start();

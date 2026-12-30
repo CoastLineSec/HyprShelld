@@ -313,6 +313,40 @@ private slots:
     QCOMPARE(builds.load(), 4);
   }
 
+  void deleteRefusesAnotherOwnersActiveBuild() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const auto root = temporary.filePath(QStringLiteral("root"));
+    writeFile(root + QStringLiteral("/file"));
+    const auto directory = temporary.filePath(QStringLiteral("cache"));
+    QVERIFY(QDir().mkdir(directory));
+    const auto db =
+        nativePath(directory + QStringLiteral("/filesystem.sqlite3"));
+    const FilesystemIndexPolicy policy{.enabled = true,
+                                       .roots = {{.path = nativePath(root)}}};
+    FilesystemIndexRuntime cleaner;
+    QVERIFY(cleaner.setDatabasePath(db));
+    bool attempted = false;
+    // A distinct bus owner might share XDG_CACHE_HOME. Stop the writer
+    // between final integrity verification and the promotion rename.
+    const auto report = FilesystemNameIndex::rebuild(db, policy, {}, [&] {
+      attempted = cleaner.requestDelete();
+      return attempted &&
+             QTest::qWaitFor(
+                 [&] {
+                   return cleaner.state().status != QStringLiteral("deleting");
+                 },
+                 3000);
+    });
+    QVERIFY(attempted);
+    QCOMPARE(cleaner.state().errorCode, QStringLiteral("storage-failure"));
+    QVERIFY(report.promoted);
+    QVERIFY(cleaner.requestDelete());
+    QTRY_COMPARE_WITH_TIMEOUT(cleaner.state().status, QStringLiteral("off"),
+                              3000);
+    QVERIFY(!std::filesystem::exists(db));
+  }
+
   void cleanGenerationIsReadyAndRecursiveChangesRebuildIt() {
     QTemporaryDir temporary;
     QVERIFY(temporary.isValid());

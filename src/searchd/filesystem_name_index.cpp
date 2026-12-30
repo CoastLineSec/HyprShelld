@@ -16,6 +16,7 @@
 #include <linux/magic.h>
 #include <linux/openat2.h>
 #include <linux/stat.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
 #include <sys/syscall.h>
@@ -2479,6 +2480,14 @@ FilesystemNameIndex::rebuild(const std::filesystem::path &activeDatabase,
   if (!location) {
     report.status = FilesystemIndexBuildStatus::Failed;
     report.error = locationError;
+    return report;
+  }
+
+  // Private session buses can share one cache. Hold the directory until
+  // promotion or cleanup so a second owner cannot collect this build.
+  if (::flock(location->directory.get(), LOCK_SH | LOCK_NB) != 0 &&
+      errno != ENOSYS && errno != EOPNOTSUPP) {
+    report.error = FilesystemIndexError::StorageFailure;
     return report;
   }
 

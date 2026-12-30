@@ -169,6 +169,82 @@ private slots:
     bus_.unregisterObject(configObjectPath);
   }
 
+  void temporaryDatabaseCleanup_data() {
+    QTest::addColumn<bool>("atStart");
+    QTest::newRow("startup-without-settings") << true;
+    QTest::newRow("confirmed-delete") << false;
+  }
+
+  void temporaryDatabaseCleanup() {
+    QFETCH(bool, atStart);
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    if (!atStart)
+      QVERIFY2(startService(root.path()), qPrintable(processError_));
+    const auto db = root.filePath(
+        QStringLiteral("cache/hyprshelld/searchd/filesystem.sqlite3"));
+    const auto prefix = db + QStringLiteral(".new.");
+    const QStringList leftovers{prefix + "1", prefix + "00023-journal",
+                                prefix + "456-shm", prefix + "7-wal"};
+    const QStringList keep{prefix,
+                           prefix + "a",
+                           prefix + "-1",
+                           prefix + "3-wal-old",
+                           prefix + "5-journal.bak",
+                           prefix + "4/child",
+                           prefix + "4/filesystem.sqlite3.new.9",
+                           db + "-keep",
+                           db + ".other.new.8",
+                           root.filePath("unrelated")};
+    for (const auto &file : leftovers + keep + QStringList{db})
+      QVERIFY(writeFile(file, QByteArrayLiteral("synthetic")));
+    const auto link = prefix + QStringLiteral("42");
+    QVERIFY(QFile::link(keep.last(), link));
+    if (atStart) {
+      QVERIFY2(startService(root.path()), qPrintable(processError_));
+    } else {
+      const auto reply =
+          searchCall(bus_, QStringLiteral("DeleteFilesystemIndex"));
+      QCOMPARE(reply.type(), QDBusMessage::ReplyMessage);
+      QCOMPARE(reply.arguments().first().toString(),
+               QStringLiteral("accepted"));
+      QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(db), 2000);
+    }
+    QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(leftovers.first()), 2000);
+    QVERIFY2(stopService(), qPrintable(processError_));
+    QCOMPARE(QFileInfo::exists(db), atStart);
+    for (const auto &file : leftovers)
+      QVERIFY(!QFileInfo::exists(file));
+    for (const auto &file : keep)
+      QVERIFY(QFileInfo::exists(file));
+    QVERIFY(QFileInfo(link).isSymLink());
+    QCOMPARE(QFileInfo(link).symLinkTarget(), keep.last());
+  }
+
+  void cleanupRefusesSymlinkedParent() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const auto other = root.filePath(QStringLiteral("elsewhere"));
+    const auto member = other + QStringLiteral("/filesystem.sqlite3.new.1");
+    QVERIFY(writeFile(member, QByteArrayLiteral("synthetic")));
+    const auto parent = root.filePath(QStringLiteral("cache/hyprshelld"));
+    QVERIFY(QDir().mkpath(parent));
+    QVERIFY(QFile::link(other, parent + QStringLiteral("/searchd")));
+    QVERIFY2(startService(root.path()), qPrintable(processError_));
+    const auto reply =
+        searchCall(bus_, QStringLiteral("DeleteFilesystemIndex"));
+    QCOMPARE(reply.arguments().first().toString(), QStringLiteral("accepted"));
+    const auto status = [&] {
+      return searchCall(bus_, QStringLiteral("GetFilesystemIndexState"))
+          .arguments()
+          .value(0)
+          .toString();
+    };
+    QTRY_COMPARE_WITH_TIMEOUT(status(), QStringLiteral("failed"), 3000);
+    QVERIFY(QFileInfo::exists(member));
+    QVERIFY2(stopService(), qPrintable(processError_));
+  }
+
   void isolatedProductionProcessServesCatalog() {
     QTemporaryDir root;
     QVERIFY(root.isValid());

@@ -133,6 +133,7 @@ public:
   // The database location is configured once during service startup. Merely
   // selecting a path creates no directory or file.
   [[nodiscard]] bool setDatabasePath(std::filesystem::path databasePath);
+  void cleanupInterruptedBuilds();
 
   // The caller supplies a complete Config1 SearchFilesystem tuple. A
   // restrictive or mixed change withdraws the served identity before work

@@ -77,6 +77,7 @@ public:
 
   [[nodiscard]] bool
   setFilesystemDatabasePath(std::filesystem::path databasePath);
+  void cleanupInterruptedFilesystemBuilds();
   void setUriOpener(SearchUriOpener *opener);
   void setSettingsOpener(SearchSettingsOpener *opener);
 
