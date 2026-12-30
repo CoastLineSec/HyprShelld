@@ -720,6 +720,10 @@ ActivationResult LiveActivationBackend::rollback(
     // the publisher bind both files, and keep that binding across the call.
     const auto restored = publisher_->rollback(receipt, [&]() -> BackendResult {
         prepared = runtime_->prepare(ActivationRequirement::Reload, mode);
+        // A verified safe-mode compositor cannot reload. Restore the
+        // previous loader on disk so the next session starts with it.
+        if (prepared.contextIssue == RuntimeContextIssue::SafeMode)
+            return {.success = true};
         if (!prepared.success || !prepared.session) {
             return backendFailure(
                 prepared.errorCode.isEmpty() ? QStringLiteral("ReloadFailed")
@@ -734,6 +738,15 @@ ActivationResult LiveActivationBackend::rollback(
             restored.errorCode.isEmpty() ? QStringLiteral("ReloadFailed")
                                          : restored.errorCode,
             restored.errorMessage, restored.status, true, receipt
+        );
+    }
+    if (prepared.contextIssue == RuntimeContextIssue::SafeMode) {
+        // A restored file is not proof of a restored session. Keep the
+        // pending receipt and the journal until normal live verification.
+        return activationFailure(
+            QStringLiteral("HyprlandSafeMode"),
+            QStringLiteral("Hyprland is in safe mode. Sign out and sign in again to finish restoring the previous displays."),
+            restored.status, true, receipt
         );
     }
     const auto proof = runtime_->reloadAndConfirm(

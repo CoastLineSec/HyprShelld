@@ -43,6 +43,11 @@ the service after an interrupted Apply or Take control, follow that advice
 after restoring the previous file. If the record or matching generation is missing,
 keep your backup and see [recovery](setup/recovery.md).
 
+If Hyprland enters safe mode during a display test, HyprShelld can put
+the previous loader back without reloading it. Settings stays locked
+until Hyprland confirms the layout in a normal session. Save your work,
+then sign out and sign in again to complete the restore.
+
 ## Make a small change
 
 For example, to control window rounding in Lua, add this block to your file.

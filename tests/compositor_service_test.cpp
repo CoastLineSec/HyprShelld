@@ -6341,7 +6341,7 @@ private slots:
     {
         QTest::addColumn<QString>("trigger");
         for (const auto *name : {"revert", "timeout", "owner", "cleanup",
-                                 "drift", "abort", "cleanup-abort"})
+                                 "drift", "abort", "cleanup-abort", "safe-mode"})
             QTest::newRow(name) << QString::fromLatin1(name);
     }
 
@@ -6371,6 +6371,8 @@ private slots:
                 .errorMessage = "No reply",
             };
         }
+        if (trigger == "safe-mode")
+            backend.rollbackResult.errorCode = QStringLiteral("HyprlandSafeMode");
         if (cleanup) backend.activationResult.success = false;
         QString token, generation;
         qulonglong deadline = 0;
@@ -6395,6 +6397,11 @@ private slots:
         QCOMPARE(authority.abortCalls, abort ? 1 : 0);
         QVERIFY(!service.available());
         QCOMPARE(service.displayConfirmationState(), QStringLiteral("failed"));
+        if (trigger == "safe-mode") {
+            QVERIFY(service.unavailableReason().contains("safe mode"));
+            QVERIFY(service.unavailableReason().contains("Sign out"));
+            QVERIFY(!service.unavailableReason().contains("automatically"));
+        }
         QVERIFY(service.unavailableReason().contains("previous display"));
         QString confirmed;
         QCOMPARE(service.ConfirmDisplayConfiguration(token, confirmed), 0u);

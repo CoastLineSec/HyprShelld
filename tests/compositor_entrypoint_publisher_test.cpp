@@ -409,6 +409,7 @@ class RollbackRuntime final : public HyprlandActivationRuntime
 public:
     int barriers = 0;
     int proofs = 0;
+    std::optional<RuntimeContextIssue> problem;
     std::function<void()> duringBarrier;
 
     void setVersionPolicy(HyprlandVersionPolicy) override {}
@@ -418,6 +419,11 @@ public:
     ) override
     {
         ++barriers;
+        if (problem) {
+            return {.errorCode = QStringLiteral("VerificationFailed"),
+                    .errorMessage = QStringLiteral("Cannot confirm a live reload"),
+                    .contextIssue = *problem};
+        }
         if (duringBarrier) duringBarrier();
         return {.success = true, .session = RuntimeSession{}};
     }
@@ -1499,6 +1505,73 @@ private slots:
         if (live) QVERIFY(!publisher->verifyTransition(adoption.receipt, false).success);
         QVERIFY(!publisher->finalize(adoption.receipt, false).success);
         QCOMPARE(treeFingerprint(tree.temporary.path()), before);
+    }
+
+    void safeModeRestoresOnlyTheFile()
+    {
+        PublisherTree tree;
+        QVERIFY(tree.valid());
+        const auto first = tree.generation(
+            QString::fromLatin1(nonceA), QByteArrayLiteral("A")
+        );
+        const auto second = tree.generation(
+            QString::fromLatin1(nonceB), QByteArrayLiteral("B")
+        );
+        auto publisher = tree.publisher();
+        QVERIFY(publisher->initialize(tree.context()).success);
+        const auto adopted = adoptAbsent(*publisher, first);
+        QVERIFY(adopted.success);
+        QVERIFY(publisher->finalize(adopted.receipt, true).success);
+        const auto &live = tree.stableEntrypoint;
+        const auto previous = readBytes(live);
+        const auto update = publisher->publish(
+            second, false, {}, QByteArrayLiteral("[]"), QStringLiteral("lua")
+        );
+        QVERIFY(update.success);
+        publisher.reset();
+        const auto journal = QDir(tree.managedRoot).filePath(
+            QStringLiteral("live-activation.pending.json")
+        );
+        const auto pending = readBytes(journal);
+        const auto tested = readBytes(live);
+        QVERIFY(tested != previous);
+        {
+            auto runtime = std::make_unique<RollbackRuntime>();
+            auto *probe = runtime.get();
+            LiveActivationBackend backend(tree.publisher(), std::move(runtime));
+            backend.setVersionPolicy({});
+            QVERIFY(backend.bindFilesystemContext(tree.context()).success);
+            probe->problem = RuntimeContextIssue::None;
+            QVERIFY(!backend.reconcileStartup(first.id).success);
+            QCOMPARE(readBytes(live), tested);
+            probe->problem = RuntimeContextIssue::Configuration;
+            QVERIFY(!backend.rollback(update.receipt).success);
+            QCOMPARE(readBytes(live), tested);
+            probe->problem = RuntimeContextIssue::SafeMode;
+            QVERIFY(replaceBytes(live, QByteArrayLiteral("-- another file")));
+            QCOMPARE(backend.rollback(update.receipt).errorCode, QStringLiteral("EntrypointChanged"));
+            QCOMPARE(probe->barriers, 2);
+            QCOMPARE(readBytes(live), QByteArrayLiteral("-- another file"));
+            QVERIFY(replaceBytes(live, tested, 0644));
+            for (int retry = 0; retry < 2; ++retry) {
+                const auto result = backend.rollback(update.receipt);
+                QVERIFY(!result.success);
+                QCOMPARE(result.errorCode, QStringLiteral("HyprlandSafeMode"));
+                QCOMPARE(readBytes(live), previous);
+                QCOMPARE(readBytes(journal), pending);
+                QCOMPARE(probe->proofs, 0);
+            }
+        }
+        auto normal = std::make_unique<RollbackRuntime>();
+        auto *proof = normal.get();
+        LiveActivationBackend next(tree.publisher(), std::move(normal));
+        next.setVersionPolicy({});
+        QVERIFY(next.bindFilesystemContext(tree.context()).success);
+        QVERIFY(next.reconcileStartup(first.id).success);
+        QCOMPARE(proof->proofs, 1);
+        QCOMPARE(next.status().managedGeneration, first.id);
+        QCOMPARE(readBytes(live), previous);
+        QVERIFY(!QFile::exists(journal));
     }
 
     void undoChecksBeforeAndAfterReloadBarrier()
