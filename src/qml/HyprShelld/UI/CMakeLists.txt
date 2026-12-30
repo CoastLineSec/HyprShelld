@@ -198,6 +198,7 @@ qt_add_qml_module(
         LauncherApplicationGrid.qml
         LauncherApplicationTile.qml
         LauncherCategoryPicker.qml
+        LauncherBusyIndicator.qml
         LauncherPanel.qml
         SearchBarPanel.qml
         SearchResultList.qml

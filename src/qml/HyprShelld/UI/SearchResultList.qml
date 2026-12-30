@@ -317,7 +317,7 @@ FocusScope {
             width: Math.min(parent.width - 32, 430)
             spacing: 9
 
-            BusyIndicator {
+            LauncherBusyIndicator {
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: 38
                 height: 38
@@ -453,7 +453,7 @@ FocusScope {
             anchors.centerIn: parent
             spacing: 7
 
-            BusyIndicator {
+            LauncherBusyIndicator {
                 width: 18
                 height: 18
                 running: root.queryPending && root.animationsEnabled

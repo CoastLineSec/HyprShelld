@@ -494,6 +494,7 @@ add_test(
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/LauncherApplicationGrid.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/LauncherApplicationTile.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/LauncherCategoryPicker.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/LauncherBusyIndicator.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/LauncherPanel.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/SearchBarPanel.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/SearchResultList.qml"
@@ -3139,6 +3140,22 @@ set_tests_properties(
     PROPERTIES
         TIMEOUT 30
 )
+
+qt_add_executable(hyprshelld-launcher-idle-test launcher_idle_test.cpp)
+target_link_libraries(hyprshelld-launcher-idle-test PRIVATE Qt6::Quick Qt6::Test)
+add_dependencies(hyprshelld-launcher-idle-test hyprshelld-uiplugin)
+add_test(NAME launcher-idle
+    COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+        "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+        -- "${CMAKE_COMMAND}" -E env
+        "QT_QPA_PLATFORM=offscreen"
+        "QT_QPA_PLATFORMTHEME=generic"
+        "QT_QUICK_BACKEND=software"
+        "QT_QUICK_CONTROLS_STYLE=Fusion"
+        "QSG_RENDER_LOOP=threaded"
+        "QML_IMPORT_PATH=${QT_QML_OUTPUT_DIRECTORY}"
+        "$<TARGET_FILE:hyprshelld-launcher-idle-test>")
+set_tests_properties(launcher-idle PROPERTIES LABELS "searchd;performance" TIMEOUT 90)
 
 add_test(
     NAME qml-modules

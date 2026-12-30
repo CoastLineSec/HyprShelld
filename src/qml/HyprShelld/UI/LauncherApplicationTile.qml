@@ -192,6 +192,7 @@ AbstractButton {
 
         SequentialAnimation on opacity {
             running: root.busy && root.animationsEnabled
+                && root.visible && !!root.Window.window?.visible
             loops: Animation.Infinite
             NumberAnimation { to: 0.25; duration: 420 }
             NumberAnimation { to: 1.0; duration: 420 }

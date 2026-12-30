@@ -810,7 +810,7 @@ FocusScope {
                     anchors.centerIn: parent
                     spacing: 7
 
-                    BusyIndicator {
+                    LauncherBusyIndicator {
                         width: 18
                         height: 18
                         running: root.queryPending
@@ -919,7 +919,7 @@ FocusScope {
                     width: Math.min(parent.width - 32, 420)
                     spacing: 10
 
-                    BusyIndicator {
+                    LauncherBusyIndicator {
                         anchors.horizontalCenter: parent.horizontalCenter
                         width: 42
                         height: 42
@@ -1014,10 +1014,8 @@ FocusScope {
                                 border.color: ShellTheme.outline
 
                                 SequentialAnimation on opacity {
-                                    running: !root.applicationsDisabled
-                                        && root.catalogStatus
-                                        === "initializing"
-                                        && root.animationsEnabled
+                                    running: loadingTile.visible && root.animationsEnabled
+                                        && !!root.Window.window?.visible
                                     loops: Animation.Infinite
                                     PauseAnimation {
                                         duration: loadingTile.index * 45

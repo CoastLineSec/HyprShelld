@@ -164,7 +164,7 @@ FocusScope {
                 spacing: 7
                 visible: root.showHeaderState
 
-                BusyIndicator {
+                LauncherBusyIndicator {
                     id: stateBusy
 
                     width: 18
@@ -254,7 +254,7 @@ FocusScope {
                 anchors.rightMargin: 8
                 spacing: 8
 
-                BusyIndicator {
+                LauncherBusyIndicator {
                     id: stateRowBusy
 
                     anchors.verticalCenter: parent.verticalCenter

@@ -424,7 +424,7 @@ FocusScope {
             spacing: 8
             visible: root.pending || root.errorText.length > 0
 
-            BusyIndicator {
+            LauncherBusyIndicator {
                 objectName: "launcherActionProgress"
                 width: 20
                 height: 20
