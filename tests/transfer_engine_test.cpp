@@ -55,6 +55,7 @@ struct Failures {
     bool completed = false, refuseCleanup = false;
     int rollbacks = 0;
     bool duringRestore = false, failAfterPublish = false;
+    bool refuseSetAside = false, losePreviousLookup = false;
     bool loseSetAsideReply = false, newOwner = false;
     bool raceFolder = false;
     int backup = -1, parent = -1;
@@ -200,6 +201,9 @@ extern "C" int fstatat(int dir, const char *name, struct stat *info, int flags) 
 
 extern "C" int statx(int dir, const char *name, int flags, unsigned mask, struct statx *info) noexcept
 {
+    if (dir == faults.backup && !strcmp(name, "previous") &&
+        (flags & AT_STATX_FORCE_SYNC) && std::exchange(faults.losePreviousLookup, false))
+        return refused(EIO);
     if (faults.cachedUnlink && !strcmp(name, "original")) {
         // A stale dentry can still resolve to the live inode via its new name.
         // Only a server refresh reveals the changed link count.
@@ -234,6 +238,8 @@ extern "C" int renameat2(int src, const char *from, int dst, const char *to, uns
         return refused(faults.exchange);
     }
     if (flags == RENAME_NOREPLACE && !strcmp(to, "previous")) {
+        if (std::exchange(faults.refuseSetAside, false))
+            return refused(EACCES);
         if (faults.editDuringRename)
             editPrevious();
         faults.backup = dst;
@@ -869,6 +875,41 @@ private slots:
         QVERIFY(text.contains("Replacement completed"));
         QVERIFY(text.contains(stage));
         QCOMPARE(text.contains("/previous"), protectedFile);
+    }
+
+    void setAsideLookup_data()
+    {
+        QTest::addColumn<bool>("lost");
+        QTest::newRow("lost") << true;
+        QTest::newRow("permission") << false;
+    }
+
+    void setAsideLookup()
+    {
+        QFETCH(bool, lost);
+        QTemporaryDir dir;
+        const auto source = dir.filePath("original");
+        const auto target = dir.filePath("target");
+        QVERIFY(writeFile(source, "incoming"));
+        QVERIFY(writeFile(target, "old"));
+        auto task = request("move", source, dir.path(), "target");
+        task["decision"] = "replace";
+        task["conflictIdentity"] = describe(target).value("identity");
+        faults.exchange = EOPNOTSUPP;
+        faults.loseSetAsideReply = faults.losePreviousLookup = lost;
+        faults.refuseSetAside = !lost;
+        const auto result = perform(task);
+        QVERIFY(!faults.refuseSetAside && !faults.loseSetAsideReply && !faults.losePreviousLookup);
+        const auto stage = dir.filePath(".hyprshelld-transfer-" + task["token"].toString());
+        QCOMPARE(result["status"], "error");
+        QCOMPARE(readFile(source), "incoming");
+        QCOMPARE(QFile::exists(stage), lost);
+        QCOMPARE(QFile::exists(target), !lost);
+        QCOMPARE(readFile(lost ? stage + "/previous" : target), "old");
+        const auto message = result["message"].toString();
+        QCOMPARE(message.contains(stage), lost);
+        QCOMPARE(message.contains("recovery"), lost);
+        QVERIFY(message.contains(lost ? "Replacement interrupted" : "permissions"));
     }
 
     void interruptedSetAside_data()

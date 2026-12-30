@@ -4,6 +4,8 @@
 
 #include <QDir>
 #include <QFile>
+#include <QScopeGuard>
+#include <fcntl.h>
 #include <QTemporaryDir>
 #include <QTest>
 #include <algorithm>
@@ -51,8 +53,19 @@ struct Fixture {
 } // namespace
 
 namespace {
+std::atomic_bool loseTrashLookup = false;
 std::atomic_int createError = 0;
 std::atomic_bool lostDirectoryReply, lostUnlinkReply;
+}
+
+extern "C" int statx(int dir, const char *name, int flags, unsigned mask, struct statx *info) noexcept
+{
+    if ((flags & AT_STATX_FORCE_SYNC) && !strcmp(name, "report")
+        && !NoReplaceUnavailable::loseRenameReply && loseTrashLookup.exchange(false)) {
+        errno = EIO;
+        return -1;
+    }
+    return ::syscall(SYS_statx, dir, name, flags, mask, info);
 }
 
 extern "C" int linkat(int src, const char *from, int dst, const char *to, int flags) noexcept
@@ -124,6 +137,37 @@ private slots:
         f.recovery.restore(f.id());
         QTRY_VERIFY(!f.recovery.busy());
         QCOMPARE(readFile(f.name + child), "original");
+    }
+
+    void trashLookup_data()
+    {
+        QTest::addColumn<bool>("lost");
+        QTest::newRow("lost") << true;
+        QTest::newRow("permission") << false;
+    }
+
+    void trashLookup()
+    {
+        QFETCH(bool, lost);
+        Fixture f;
+        QVERIFY(writeFile(f.name));
+        NoReplaceUnavailable fixture;
+        const auto reset = qScopeGuard([] { loseTrashLookup = false; });
+        NoReplaceUnavailable::active = false;
+        NoReplaceUnavailable::denyRename = !lost;
+        NoReplaceUnavailable::loseRenameReply = lost;
+        loseTrashLookup = lost;
+        f.recovery.trash({describe(f.name)});
+        QTRY_VERIFY(!f.recovery.busy());
+        QVERIFY(!NoReplaceUnavailable::denyRename && !NoReplaceUnavailable::loseRenameReply && !loseTrashLookup);
+        const auto stored = f.bin + "/files/report";
+        QCOMPARE(QFile::exists(f.bin + "/info/report.trashinfo"), lost);
+        QCOMPARE(QFile::exists(stored), lost);
+        QCOMPARE(QFile::exists(f.name), !lost);
+        QCOMPARE(readFile(lost ? stored : f.name), "original");
+        const auto text = f.recovery.error();
+        QCOMPARE(text.contains(f.name) && text.contains(stored), lost);
+        QVERIFY(text.contains(lost ? "before deleting either" : "permissions"));
     }
 
     void delayedTrashAndRestore()

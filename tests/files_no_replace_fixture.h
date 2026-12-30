@@ -12,12 +12,17 @@ struct NoReplaceUnavailable {
     static inline std::atomic_bool active{false};
     static inline std::atomic_bool loseRenameReply{false};
     NoReplaceUnavailable() { active = true; }
-    ~NoReplaceUnavailable() { active = false; }
+    static inline std::atomic_bool denyRename{false};
+    ~NoReplaceUnavailable() { active = loseRenameReply = denyRename = false; }
 };
 }
 
 extern "C" int renameat2(int src, const char *from, int dst, const char *to, unsigned flags) noexcept
 {
+    if (flags == RENAME_NOREPLACE && NoReplaceUnavailable::denyRename.exchange(false)) {
+        errno = EACCES;
+        return -1;
+    }
     if (flags == RENAME_NOREPLACE && NoReplaceUnavailable::active) {
         errno = EOPNOTSUPP;
         return -1;
