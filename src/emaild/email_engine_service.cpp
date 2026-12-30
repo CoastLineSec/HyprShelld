@@ -999,10 +999,18 @@ void EmailEngineService::runScheduledSends() {
   }
 }
 
+bool EmailEngineService::readBlocksChecks() const {
+  // A submission uses a separate worker. Its queued read cannot use the
+  // mailbox worker until that account is free, so let other accounts check.
+  return !activeReads_.isEmpty() || std::ranges::any_of(queuedReads_, [&](const auto &read) {
+    const auto job = pendingTargets_.constFind(read->scope.profileId);
+    return job == pendingTargets_.cend() || !job->submission;
+  });
+}
+
 bool EmailEngineService::canStartCheck(const QString &id) const {
   if (pausing_.contains(id) || hasCheck(id) || pendingSyncProfiles_.contains(id) ||
-      !activeReads_.isEmpty() || !queuedReads_.isEmpty() ||
-      pendingSyncProfiles_.size() >= 4)
+      readBlocksChecks() || pendingSyncProfiles_.size() >= 4)
     return false;
   // An automatic check can join the rotation after the active first
   // page. Long submissions have an independent worker pool.
@@ -2417,7 +2425,7 @@ void EmailEngineService::dispatchCheck() {
 
   // A due send gets its slot before another page, even on the same account.
   runScheduledSends();
-  if (!activeReads_.isEmpty() || !queuedReads_.isEmpty() || pendingSyncProfiles_.size() >= 4 ||
+  if (readBlocksChecks() || pendingSyncProfiles_.size() >= 4 ||
       std::ranges::any_of(pendingTargets_, [](const auto &job) { return !job.submission; }))
     return;
   const auto now = elapsedMs();

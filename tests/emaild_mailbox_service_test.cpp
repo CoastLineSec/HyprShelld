@@ -203,6 +203,8 @@ private slots:
   void scheduledSendBypassesWaitingCheck();
   void waitingChecksRespectWindowLifetime();
   void foregroundOnlySyncStopsWithApplication();
+  void readWaitingForSendDoesNotBlockChecks_data();
+  void readWaitingForSendDoesNotBlockChecks();
 };
 
 void EmaildMailboxServiceTest::projectsBoundedMetadataWithoutAuthorityIdentifiers() {
@@ -2674,6 +2676,108 @@ void EmaildMailboxServiceTest::foregroundOnlySyncStopsWithApplication() {
   QVERIFY(app.unregisterService("org.hyprshelld.EmailApp1"));
   QTRY_COMPARE(stopped, QStringList{profile.profileId});
   QVERIFY(app.registerService("org.hyprshelld.EmailApp1"));
+}
+
+void EmaildMailboxServiceTest::readWaitingForSendDoesNotBlockChecks_data() {
+  QTest::addColumn<bool>("automatic");
+  QTest::addColumn<bool>("older");
+  QTest::newRow("manual") << false << false;
+  QTest::newRow("older") << false << true;
+  QTest::newRow("automatic-with-attachment") << true << false;
+}
+
+void EmaildMailboxServiceTest::readWaitingForSendDoesNotBlockChecks() {
+  QFETCH(bool, automatic);
+  QFETCH(bool, older);
+  QTemporaryDir temp;
+  qint64 now = 1'800'000'000'000LL;
+  EmailStorage storage(temp.filePath("mail"), {}, [&] { return now; });
+  QVERIFY(storage.open().ok());
+  const auto sender = binding(QStringLiteral("sending"));
+  const auto other = binding(QStringLiteral("checking"));
+  const auto folder = id(), key = id();
+  const ProfileScope scope{sender.profileId, sender.bindingReceipt, 7};
+  seed(storage, sender, folder, {envelope(key, 1, 1000)});
+  QVERIFY(storage.reconcileProfile(other).ok());
+  const auto part = receivedPart(u"provider-id", u"note.txt", u"text/plain", 3);
+  if (automatic) {
+    const auto local = storage.readMessage(scope, folder, key);
+    QVERIFY(local.ok());
+    QVERIFY(storage.cacheMessageText(scope, local.source, {}, {}, {part}, false, u"no-plain-text").ok());
+    QVERIFY(storage.setSyncSettings({other.profileId, other.bindingReceipt, 7}, {15, false, false}).ok());
+  }
+  const auto identity = HyprShelld::EmailIdentity::make(u"smtp", u"test@example.test");
+  QVERIFY(identity && storage.replaceIdentities(scope, {*identity}, true).ok());
+  LocalDraft draft{.draftId = id(), .to = QStringLiteral("test@example.test"),
+                   .identityId = identity->id, .identitySpecified = true};
+  QVERIFY(storage.saveDraft(scope, draft).ok());
+  const auto entry = storage.queueDraft(scope, {draft.draftId, 1}).entry.outboxId;
+  QVERIFY(storage.scheduleOutbox(scope, entry, {}, now + 60000, "UTC").ok());
+
+  EmailEngineService service(storage, nullptr, [&](const auto &owner) { return owner == app.baseService(); });
+  QVERIFY(engine.registerObject(emailObjectPath, &service, QDBusConnection::ExportAllSlots));
+  EmailEngineService::SyncCompletion send, check, read;
+  QList<MailboxTarget> pages;
+  service.setSyncRuntime([&](auto profile, MailboxTarget target, auto done) {
+    if (target.submission)
+      send = std::move(done);
+    else if (target.read)
+      read = std::move(done);
+    else if (profile.profileId == other.profileId) {
+      pages.append(target);
+      check = std::move(done);
+    } else {
+      return false;
+    }
+    return true;
+  }, {});
+  service.setSyncConditions({.online = true, .meteringKnown = true});
+  now += 60000;
+  emit service.SnapshotChanged(storage.snapshot().revision);
+  QTRY_VERIFY(send);
+  auto request = QDBusMessage::createMethodCall(emailBusName, emailObjectPath, emailBusName,
+                                                 automatic ? "DownloadAttachment" : "ReadMessage");
+  const QVariantList source{sender.profileId, sender.bindingReceipt, 7ULL, folder, key};
+  request.setArguments(automatic ? QVariantList{id()} + source + QVariantList{part.id} : source);
+  QDBusPendingCallWatcher pending(app.asyncCall(request, 15000));
+  // This second call also ensures the engine has seen the read.
+  QVERIFY(requestSync(sender).contains("error"));
+  if (!automatic) {
+    const auto reply = call("RequestFolderSync", {id(), other.profileId, other.bindingReceipt,
+                                                  7ULL, QStringLiteral("inbox"), older});
+    QCOMPARE(reply.value("state").toString(), u"queued");
+  }
+  QTRY_COMPARE_WITH_TIMEOUT(pages.size(), 1, automatic ? 8000 : 1000);
+  QCOMPARE(pages.first().background, automatic);
+  QCOMPARE(pages.first().older, older);
+  QVERIFY(!read && !pending.isFinished());
+  if (automatic) {
+    check({.nextTurn = CheckTurn::NewMail});
+    QTRY_COMPARE_WITH_TIMEOUT(pages.size(), 2, 2000);
+  }
+  QSignalSpy completed(&service, &EmailEngineService::MailboxChanged);
+  check({QStringLiteral("metadata-ready"), {}});
+  QTRY_VERIFY(!completed.isEmpty());
+  QCOMPARE(completed.last().at(1).toString(), u"metadata-ready");
+  QVERIFY(!read && !pending.isFinished());
+
+  // The send ends during a new page. The read must run before the next page.
+  const auto previous = pages.size();
+  QCOMPARE(requestSync(other).value("state").toString(), u"queued");
+  QTRY_COMPARE(pages.size(), previous + 1);
+  send({.state = QStringLiteral("metadata-ready"), .submissionState = QStringLiteral("accepted")});
+  check({.nextTurn = CheckTurn::NewMail});
+  QTRY_VERIFY(read);
+  QCOMPARE(pages.size(), previous + 1);
+  if (automatic)
+    read({QStringLiteral("ready"), {}, {}, {}, {part}, false, QByteArray("abc")});
+  else
+    read({QStringLiteral("loaded"), {}, QStringLiteral("text")});
+  QTRY_VERIFY(pending.isFinished());
+  QCOMPARE(qdbus_cast<QVariantMap>(pending.reply().arguments().value(0)).value("state").toString(),
+           automatic ? u"ready" : u"loaded");
+  QTRY_COMPARE(pages.size(), previous + 2);
+  check({QStringLiteral("metadata-ready"), {}});
 }
 
 QTEST_GUILESS_MAIN(EmaildMailboxServiceTest)

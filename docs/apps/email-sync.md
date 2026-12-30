@@ -21,7 +21,10 @@ verification.
 
 Accounts take turns. Each folder gets its first page before a busy folder
 fetches more new mail. Opening a message, sending or loading older mail
-takes priority at the next page boundary. Waiting time does not count
+takes priority at the next page boundary. If a message or attachment is
+waiting for its account to finish sending, other accounts keep checking.
+The waiting download goes first when the send finishes.
+Waiting time does not count
 toward a check’s one minute of work. An interrupted automatic check
 resumes after a short pause when conditions permit. Alerts group unread arrivals from
 the pages already saved, even if the network drops or the computer sleeps.

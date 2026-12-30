@@ -350,6 +350,7 @@ private:
   std::shared_ptr<CheckControl> yieldingCheck(const QString &id) const;
   bool foregroundAvailable(const QString &id) const;
   void afterPage(const QString &id, std::function<void()> start);
+  bool readBlocksChecks() const;
   void dispatchRead(const QString &profileId);
   void completeRead(const std::shared_ptr<ReadRequest> &read,
                     EmailSyncOutcome outcome);
