@@ -238,6 +238,66 @@ private slots:
     QCOMPARE(builds.load(), 3);
   }
 
+  void searchesDoNotQueueAnotherRecoveryBuild() {
+    QTemporaryDir tmp;
+    const auto a = tmp.filePath(QStringLiteral("a"));
+    const auto parent = tmp.filePath(QStringLiteral("parent"));
+    const auto hidden = tmp.filePath(QStringLiteral("hidden"));
+    const auto b = parent + QStringLiteral("/b");
+    writeFile(a + QStringLiteral("/findme"));
+    writeFile(b + QStringLiteral("/findme"));
+    auto config = enabledConfig(a);
+    config.roots.append({.path = b});
+    const FilesystemIndexPolicy policy{
+        .enabled = true,
+        .roots = {{.path = nativePath(a)}, {.path = nativePath(b)}}};
+    std::atomic_int builds = 0;
+    std::atomic_bool hold = false;
+    FilesystemIndexRuntime runtime({.beforeRebuild =
+                                        [&](std::stop_token stop) {
+                                          ++builds;
+                                          while (hold && !stop.stop_requested())
+                                            QThread::msleep(1);
+                                        },
+                                    .minimumPauseMs = 20,
+                                    .initialRetryMs = 3000});
+    QVERIFY(runtime.setDatabasePath(
+        nativePath(tmp.filePath(QStringLiteral("cache/db")))));
+    QVERIFY(runtime.applyConfiguration(config, 1));
+    QTRY_COMPARE_WITH_TIMEOUT(runtime.state().status, QStringLiteral("ready"),
+                              2000);
+    for (int attempt = 2; attempt <= 3; ++attempt) {
+      hold = true;
+      QVERIFY(attempt == 2 ? QDir().rename(parent, hidden)
+                           : QDir().rename(hidden, parent));
+      const auto context = runtime.queryContext();
+      QVERIFY(context);
+      const auto issue =
+          runtime.query(*context, policy, FilesystemEntryKind::File,
+                        QStringLiteral("findme"), 8);
+      QCOMPARE(issue.status, FilesystemIndexQueryStatus::PolicyMismatch);
+      runtime.reportQueryFailure(*context, issue);
+      QTRY_COMPARE_WITH_TIMEOUT(builds.load(), attempt, 2000);
+      runtime.reportQueryFailure(*context, issue);
+      runtime.reportQueryFailure(
+          *context, {.status = FilesystemIndexQueryStatus::NoAcceptedRoots});
+      hold = false;
+      QTRY_COMPARE_WITH_TIMEOUT(runtime.state().status,
+                                attempt == 2 ? QStringLiteral("partial")
+                                             : QStringLiteral("ready"),
+                                2000);
+      QTest::qWait(550);
+      QCOMPARE(builds.load(), attempt);
+      const auto fresh = runtime.queryContext();
+      QVERIFY(fresh);
+      QCOMPARE(runtime
+                   .query(*fresh, policy, FilesystemEntryKind::File,
+                          QStringLiteral("findme"), 8)
+                   .entries.size(),
+               attempt - 1);
+    }
+  }
+
   void privateCacheDoesNotInvalidateTheIndex() {
     QTemporaryDir temporary;
     QVERIFY(temporary.isValid());

@@ -27,7 +27,8 @@ the replacement is built. Large or unreadable files can be skipped without
 stopping application search. Rebuilding is not secure erasure.
 
 Unreadable or oversized folders alone do not cause repeated scans. Missing
-folders are checked for availability before another scan. After a storage
+folders are checked for availability before another scan. Searches that
+notice a changed folder during recovery share the build already in progress. After a storage
 failure, Searchd checks free space on the cache drive before trying again.
 It waits for at least 16 MiB or 10% of additional space, whichever is larger,
 relative to the smaller of the initial free space and the peak temporary

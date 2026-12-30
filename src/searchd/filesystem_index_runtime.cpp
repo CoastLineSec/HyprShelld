@@ -812,9 +812,8 @@ void FilesystemIndexRuntime::reportQueryFailure(
   if (report.status == FilesystemIndexQueryStatus::PolicyMismatch ||
       report.status == FilesystemIndexQueryStatus::NoAcceptedRoots) {
     // A mount or an ancestor can change without a direct root watch event.
-    if (!lostRoot_ && contextStillCurrent(context)) {
-      if (!building_)
-        requiredSpace_ = 0;
+    if (!building_ && !lostRoot_ && contextStillCurrent(context)) {
+      requiredSpace_ = 0;
       handleFilesystemChange(false, true);
     }
     return;
