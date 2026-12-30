@@ -1789,8 +1789,10 @@ private slots:
       if (!cached) {
         QVERIFY(client.messages().isEmpty());
         client.synchronize(binding.profileId);
-        QTRY_VERIFY_WITH_TIMEOUT(changes.size() >= 2 || !client.errorMessage().isEmpty(), 20000);
-        QVERIFY2(changes.size() >= 2, qPrintable(client.errorMessage()));
+        QTRY_VERIFY_WITH_TIMEOUT(!client.errorMessage().isEmpty() ||
+                                 (!changes.isEmpty() && changes.last().at(1).toString() == u"metadata-ready"),
+                                 20000);
+        QVERIFY2(client.errorMessage().isEmpty(), qPrintable(client.errorMessage()));
         QCOMPARE(changes.last().at(1).toString(), QStringLiteral("metadata-ready"));
       }
       QTRY_COMPARE(client.folders().size(), 8);
