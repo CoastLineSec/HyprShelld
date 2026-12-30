@@ -25,6 +25,17 @@
         name="org.freedesktop.DBus.Property.EmitsChangedSignal"
         value="true"/>
     </property>
+    <!-- Optional diagnostics. Empty when healthy, rendered as plain text. -->
+    <property name="UnavailableReasonCode" type="s" access="read">
+      <annotation
+        name="org.freedesktop.DBus.Property.EmitsChangedSignal"
+        value="true"/>
+    </property>
+    <property name="UnavailableReason" type="s" access="read">
+      <annotation
+        name="org.freedesktop.DBus.Property.EmitsChangedSignal"
+        value="true"/>
+    </property>
 
     <!--
       Legacy sentinel value: permanently false once Compositor2 is present.

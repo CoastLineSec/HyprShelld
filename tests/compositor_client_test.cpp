@@ -2190,6 +2190,48 @@ private slots:
         );
     }
 
+    void optionalUnavailableReasonTracksChangesAndServiceLoss()
+    {
+        // The fake service omits the new properties from GetAll, like an older service.
+        QVERIFY(service_.start());
+        HyprShelld::CompositorClient client(bus_, nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+        const auto reason = [&] { return client.property("unavailableReason").toString(); };
+        const auto code = [&] { return client.property("unavailableReasonCode").toString(); };
+        const auto publish = [&](const QString &message) {
+            auto signal = QDBusMessage::createSignal(
+                objectPath, propertiesInterface, QStringLiteral("PropertiesChanged")
+            );
+            signal.setArguments({
+                interfaceName,
+                QVariantMap{
+                    {QStringLiteral("ManagementState"), message.isEmpty()
+                        ? QStringLiteral("managed") : QStringLiteral("conflict")},
+                    {QStringLiteral("UnavailableReasonCode"), message.isEmpty()
+                        ? QString{} : QStringLiteral("entrypoint-conflict")},
+                    {QStringLiteral("UnavailableReason"), message},
+                },
+                QStringList{},
+            });
+            return serviceBus_.send(signal);
+        };
+        const auto message = QStringLiteral("Check /tmp/<test>/hyprland.lua.");
+        QVERIFY(publish(message));
+        QTRY_COMPARE_WITH_TIMEOUT(client.managementState(), QStringLiteral("conflict"), 3000);
+        QCOMPARE(reason(), message);
+        QCOMPARE(code(), QStringLiteral("entrypoint-conflict"));
+        QVERIFY(publish({}));
+        QTRY_VERIFY_WITH_TIMEOUT(reason().isEmpty(), 3000);
+        QVERIFY(code().isEmpty());
+        QVERIFY(publish(message));
+        QTRY_COMPARE_WITH_TIMEOUT(reason(), message, 3000);
+        service_.stop();
+        QTRY_VERIFY_WITH_TIMEOUT(!client.available(), 3000);
+        QVERIFY(reason().isEmpty());
+        QVERIFY(code().isEmpty());
+        QCOMPARE(client.managementState(), QStringLiteral("unmanaged"));
+    }
+
     void projectsEveryCatalogOptionWithFullMetadataAndResolvedValues()
     {
         service_.setSnapshotBytes(snapshotWithOverride(

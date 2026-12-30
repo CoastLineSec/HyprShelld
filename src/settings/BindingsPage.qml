@@ -11,6 +11,7 @@ Page {
     property bool supportsHyprland057: false
 
     property bool serviceAvailable: false
+    property string unavailableReason: ""
     property bool writable: false
     property bool catalogAvailable: false
     property bool bindingsAvailable: false
@@ -799,6 +800,8 @@ Page {
 
     function statusMessage() {
         const detail = root.bindingsErrorMessage.length > 0 ? " " + root.bindingsErrorMessage : "";
+        if (root.unavailableReason.length > 0)
+            return root.unavailableReason;
         if (!root.serviceAvailable)
             return qsTr("Shortcut settings are unavailable.%1").arg(detail);
         if (root.displayTestActive)
@@ -962,9 +965,9 @@ Page {
             visible: root.statusMessage().length > 0 || root.draftIssue.length > 0
                 || root.retryApplyAvailable || root.recoveryAvailable
             radius: 12
-            color: root.externalChangeWhileEditing || root.draftIssue.length > 0 ? ShellTheme.errorContainer : ShellTheme.warningContainer
+            color: root.managementState === "conflict" || root.externalChangeWhileEditing || root.draftIssue.length > 0 ? ShellTheme.errorContainer : ShellTheme.warningContainer
             border.width: 1
-            border.color: root.externalChangeWhileEditing || root.draftIssue.length > 0 ? ShellTheme.errorOutline : ShellTheme.warningOutline
+            border.color: root.managementState === "conflict" || root.externalChangeWhileEditing || root.draftIssue.length > 0 ? ShellTheme.errorOutline : ShellTheme.warningOutline
 
             ColumnLayout {
                 id: statusRow
@@ -977,8 +980,8 @@ Page {
                 Label {
                     objectName: "bindingsStatusMessage"
                     Layout.fillWidth: true
-                    text: root.writable && root.draftIssue.length > 0 && root.projectionInitialized ? root.draftIssue : root.statusMessage()
-                    color: root.externalChangeWhileEditing || root.draftIssue.length > 0 ? ShellTheme.errorContainerForeground : ShellTheme.warningContainerForeground
+                    text: root.serviceAvailable && root.writable && root.draftIssue.length > 0 && root.projectionInitialized ? root.draftIssue : root.statusMessage()
+                    color: root.managementState === "conflict" || root.externalChangeWhileEditing || root.draftIssue.length > 0 ? ShellTheme.errorContainerForeground : ShellTheme.warningContainerForeground
                     font.pixelSize: 12
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText

@@ -62,7 +62,8 @@ and rules matched by display description.
 | Read-only or unexpected entrypoint change | Preserve the files. Review [recovery guidance](../troubleshooting.md) before changing anything. |
 
 If rollback fails verification, **Display recovery needs attention** appears.
-Only use the desktop health warning's restart control if it specifically
-lists **Compositor settings**. Check the live layout and wait for the
-warning to clear. If the warning offers no restart, preserve the current
-state and follow [troubleshooting](../troubleshooting.md).
+Check the live layout and wait while HyprShelld retries. If the message
+names a path, preserve the files and correct the reported problem. If it
+asks you to restart the service, open **Desktop services** in Settings and
+choose **Restart** for **Compositor settings**. If the problem persists,
+preserve the current state and follow [troubleshooting](../troubleshooting.md).

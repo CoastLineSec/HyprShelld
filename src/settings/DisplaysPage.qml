@@ -18,6 +18,8 @@ Page {
     }
 
     property bool serviceAvailable: false
+    property string unavailableReason: ""
+    property bool discoveryUnavailable: false
     property bool writable: false
     property bool busy: false
     property bool sharedMutationBusy: false
@@ -567,6 +569,12 @@ Page {
                         Layout.fillWidth: true
                         textFormat: Text.PlainText
                         text: {
+                            if (root.unavailableReason.length > 0)
+                                return root.unavailableReason;
+                            if (root.managementState === "conflict")
+                                return qsTr("The managed compositor entrypoint or its ownership state changed unexpectedly. Display changes are locked to preserve it. Preserve the unexpected files and check the entrypoint before continuing.");
+                            if (root.discoveryUnavailable)
+                                return qsTr("Hyprland did not return the connected displays. Try Refresh again.");
                             if (!root.serviceAvailable)
                                 return qsTr("Display settings are unavailable. The compositor settings service may be restarting.");
                             if (root.missingConfiguration) {
@@ -586,8 +594,6 @@ Page {
                                 return qsTr("Compositor settings were restored from the last known good copy. Review the display layout before changing it.");
                             if (root.loadState === "defaulted")
                                 return qsTr("Compositor settings use safe defaults. Review them before continuing.");
-                            if (root.managementState === "conflict")
-                                return qsTr("The managed compositor entrypoint or its ownership state changed unexpectedly. Display changes are locked to preserve it. If the desktop health warning reports Compositor settings, you can restart it there; otherwise preserve the unexpected files and seek recovery guidance.");
                             if (root.managementState === "unmanaged" && root.busy)
                                 return qsTr("HyprShelld is preparing to manage your compositor entrypoint. Display changes remain locked until the takeover is verified.");
                             if (root.sharedMutationBusy)

@@ -475,6 +475,8 @@ QString CompositorClient::revisionToken() const
 }
 QString CompositorClient::loadState() const { return loadState_; }
 QString CompositorClient::managementState() const { return managementState_; }
+QString CompositorClient::unavailableReasonCode() const { return unavailableReasonCode_; }
+QString CompositorClient::unavailableReason() const { return unavailableReason_; }
 QString CompositorClient::entrypointDigest() const { return entrypointDigest_; }
 QString CompositorClient::catalogDigest() const { return catalogDigest_; }
 QString CompositorClient::actionCatalogDigest() const
@@ -1879,8 +1881,15 @@ void CompositorClient::serviceOwnerChanged(
         "Shared visual settings are unavailable"
     );
     if (sharedSpacingChanged) emit sharedSpacingSyncChanged();
-    if (managementState_ == QStringLiteral("preview")) {
+    if (!unavailableReasonCode_.isEmpty() || !unavailableReason_.isEmpty()) {
+        unavailableReasonCode_.clear();
+        unavailableReason_.clear();
+        emit unavailableReasonChanged();
+    }
+    if (managementState_ == QStringLiteral("preview")
+        || managementState_ == QStringLiteral("conflict")) {
         managementState_ = QStringLiteral("unmanaged");
+        entrypointDigest_.clear();
         emit managementStateChanged();
         emitAllOptionGroupsChanged();
     }
@@ -2501,6 +2510,9 @@ bool CompositorClient::applyProperties(
     auto nextWritable = writable_;
     auto nextLoadState = loadState_;
     auto nextManagementState = managementState_;
+    // Older services omit these properties from GetAll. A delta can omit either.
+    auto nextReasonCode = requireAll ? QString{} : unavailableReasonCode_;
+    auto nextReason = requireAll ? QString{} : unavailableReason_;
     auto nextEntrypointDigest = entrypointDigest_;
     auto nextAppliedRevision = appliedRevision_;
     auto nextApplyState = applyState_;
@@ -2524,6 +2536,9 @@ bool CompositorClient::applyProperties(
         || !unsignedInteger(QStringLiteral("Revision"), advertisedRevision_)
         || !string(QStringLiteral("LoadState"), nextLoadState)
         || !string(QStringLiteral("ManagementState"), nextManagementState)
+        || !string(QStringLiteral("UnavailableReasonCode"), nextReasonCode)
+        || !string(QStringLiteral("UnavailableReason"), nextReason)
+        || nextReasonCode.size() > 128 || nextReason.size() > 4608
         || !string(QStringLiteral("EntrypointDigest"), nextEntrypointDigest)
         || !string(QStringLiteral("CatalogDigest"), advertisedCatalogDigest_)
         || !string(
@@ -2655,6 +2670,11 @@ bool CompositorClient::applyProperties(
     if (nextLoadState != loadState_) {
         loadState_ = nextLoadState;
         emit loadStateChanged();
+    }
+    if (nextReasonCode != unavailableReasonCode_ || nextReason != unavailableReason_) {
+        unavailableReasonCode_ = nextReasonCode;
+        unavailableReason_ = nextReason;
+        emit unavailableReasonChanged();
     }
     if (nextManagementState != managementState_
         || nextEntrypointDigest != entrypointDigest_) {

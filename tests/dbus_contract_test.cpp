@@ -1343,6 +1343,12 @@ private slots:
             QStringLiteral("property=Available:b:read"),
             QStringLiteral("annotation=property:Available:org.freedesktop.DBus."
                            "Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=UnavailableReasonCode:s:read"),
+            QStringLiteral("annotation=property:UnavailableReasonCode:org.freedesktop.DBus."
+                           "Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=UnavailableReason:s:read"),
+            QStringLiteral("annotation=property:UnavailableReason:org.freedesktop.DBus."
+                           "Property.EmitsChangedSignal:true"),
             QStringLiteral("property=Writable:b:read"),
             QStringLiteral("annotation=property:Writable:org.freedesktop.DBus."
                            "Property.EmitsChangedSignal:true"),

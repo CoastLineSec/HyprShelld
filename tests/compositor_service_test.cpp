@@ -4603,6 +4603,8 @@ private slots:
         QString error;
         QVERIFY(service.initializeAuthority(std::move(ownedAuthority), error));
         QCOMPARE(backend->reconcileCalls, 1);
+        QCOMPARE(service.property("UnavailableReasonCode").toString(), QStringLiteral("PersistenceFailed"));
+        QVERIFY(service.property("UnavailableReason").toString().contains("pending bridge is inconsistent"));
         QCOMPARE(backend->lastReconcileGeneration, initial.generationDigest);
         QVERIFY(!service.available());
         QVERIFY(!service.writable());
@@ -4694,6 +4696,7 @@ private slots:
 
         QString error;
         QVERIFY(service.initializeAuthority(std::move(ownedAuthority), error));
+        QVERIFY(service.property("UnavailableReason").toString().contains("root descriptor duplication failed"));
         QCOMPARE(authority->filesystemContextCalls, 1);
         QCOMPARE(backend->bindCalls, 0);
         QCOMPARE(backend->reconcileCalls, 0);
@@ -4813,6 +4816,8 @@ private slots:
                  QStringLiteral("conflict"));
         QVERIFY(!changed.contains(QStringLiteral("EntrypointDigest")));
 
+        QCOMPARE(changed.value("UnavailableReasonCode").toString(), QStringLiteral("EntrypointChanged"));
+        QVERIFY(!changed.value("UnavailableReason").toString().isEmpty());
         const QByteArray replacementBytes{"-- replacement entrypoint\n"};
         const auto replacementDigest = sha256(replacementBytes);
         const auto replacement = QDir(tree.configRoot).filePath(
@@ -4830,6 +4835,8 @@ private slots:
             QFile::encodeName(tree.entrypoint).constData()
         ) == 0);
         QTRY_COMPARE(harness.service->managementState(), QStringLiteral("unmanaged"));
+        QVERIFY(harness.service->property("UnavailableReasonCode").toString().isEmpty());
+        QVERIFY(harness.service->property("UnavailableReason").toString().isEmpty());
         QTRY_COMPARE(harness.service->entrypointDigest(), replacementDigest);
         QTRY_VERIFY(!published.isEmpty());
         changed = published.last().at(0).toMap();
@@ -5094,6 +5101,7 @@ private slots:
         QCOMPARE(harness.backend->rollbackCalls, 1);
         QCOMPARE(harness.authority->commitCalls, 0);
         QCOMPARE(harness.authority->abortCalls, 0);
+        QVERIFY(harness.service->property("UnavailableReason").toString().contains("Desktop services"));
         QVERIFY(!harness.service->available());
         QVERIFY(!harness.service->writable());
         QCOMPARE(harness.service->revision(), qulonglong(0));
@@ -6582,6 +6590,7 @@ private slots:
         QCOMPARE(harness.service->displayConfirmationState(),
                  QStringLiteral("failed"));
         QCOMPARE(harness.service->displayConfirmationRevision(), qulonglong(0));
+        QVERIFY(harness.service->property("UnavailableReason").toString().contains("Desktop services"));
         QVERIFY(!harness.service->available());
         QCOMPARE(harness.service->managementState(), QStringLiteral("conflict"));
 

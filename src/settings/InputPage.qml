@@ -72,6 +72,7 @@ Page {
 
 
     property bool serviceAvailable: false
+    property string unavailableReason: ""
     property bool writable: false
     property bool catalogAvailable: false
     property bool inputAvailable: false
@@ -424,6 +425,8 @@ Page {
             ? " " + root.inputErrorMessage : "";
         const sharedDetail = root.sharedErrorMessage.length > 0
             ? " " + root.sharedErrorMessage : "";
+        if (root.unavailableReason.length > 0)
+            return root.unavailableReason;
         if (!root.serviceAvailable)
             return qsTr("Input settings are unavailable. The compositor settings service may be restarting.%1").arg(sharedDetail);
         if (root.displayTestActive)

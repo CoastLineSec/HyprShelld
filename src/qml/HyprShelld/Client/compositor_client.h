@@ -38,6 +38,8 @@ class CompositorClient final : public QObject {
     Q_PROPERTY(QString revisionToken READ revisionToken NOTIFY snapshotChanged)
     Q_PROPERTY(QString loadState READ loadState NOTIFY loadStateChanged)
     Q_PROPERTY(QString managementState READ managementState NOTIFY managementStateChanged)
+    Q_PROPERTY(QString unavailableReasonCode READ unavailableReasonCode NOTIFY unavailableReasonChanged)
+    Q_PROPERTY(QString unavailableReason READ unavailableReason NOTIFY unavailableReasonChanged)
     Q_PROPERTY(QString entrypointDigest READ entrypointDigest NOTIFY managementStateChanged)
     Q_PROPERTY(QString catalogDigest READ catalogDigest NOTIFY catalogDigestChanged)
     Q_PROPERTY(QString actionCatalogDigest READ actionCatalogDigest NOTIFY catalogDigestChanged)
@@ -178,6 +180,8 @@ public:
     [[nodiscard]] QString revisionToken() const;
     [[nodiscard]] QString loadState() const;
     [[nodiscard]] QString managementState() const;
+    [[nodiscard]] QString unavailableReasonCode() const;
+    [[nodiscard]] QString unavailableReason() const;
     [[nodiscard]] QString entrypointDigest() const;
     [[nodiscard]] QString catalogDigest() const;
     [[nodiscard]] QString actionCatalogDigest() const;
@@ -374,6 +378,7 @@ signals:
     void displayDiscoveryAvailableChanged();
     void loadStateChanged();
     void managementStateChanged();
+    void unavailableReasonChanged();
     void catalogDigestChanged();
     void applyStateChanged();
     void connectedDisplaysChanged();
@@ -583,6 +588,8 @@ private:
     qulonglong sharedSpacingSourceRevision_ = 0;
     QString loadState_ = QStringLiteral("unavailable");
     QString managementState_ = QStringLiteral("unmanaged");
+    QString unavailableReasonCode_;
+    QString unavailableReason_;
     QString entrypointDigest_;
     QString advertisedCatalogDigest_;
     QString advertisedActionCatalogDigest_;

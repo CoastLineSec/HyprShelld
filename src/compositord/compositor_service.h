@@ -25,6 +25,8 @@ namespace HyprShelld::Compositor {
 class CompositorService final : public QObject, protected QDBusContext {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "org.hyprshelld.Compositor1")
+    Q_PROPERTY(QString UnavailableReasonCode READ unavailableReasonCode)
+    Q_PROPERTY(QString UnavailableReason READ unavailableReason)
     Q_PROPERTY(bool Available READ available)
     Q_PROPERTY(bool Writable READ writable)
     Q_PROPERTY(qulonglong Revision READ revision)
@@ -77,6 +79,8 @@ public:
         QString &error
     );
 
+    [[nodiscard]] QString unavailableReasonCode() const { return reasonCode_; }
+    [[nodiscard]] QString unavailableReason() const { return reason_; }
     [[nodiscard]] bool available() const;
     [[nodiscard]] bool writable() const;
     [[nodiscard]] qulonglong revision() const;
@@ -307,6 +311,7 @@ private:
         const QByteArray &candidate,
         QString &error
     );
+    void acceptCompletion(const Completion &completion);
     void acceptUnreconciled(
         const AuthoritySnapshot &snapshot,
         ManagementStatus management
@@ -314,7 +319,9 @@ private:
     void acceptState(
         const AuthoritySnapshot &snapshot,
         const ManagementStatus &management,
-        bool includeDisplayProperties = false
+        bool includeDisplayProperties = false,
+        QString reasonCode = {},
+        QString reason = {}
     );
     void configureManagementMonitoring();
     void rearmManagementWatch();
@@ -330,6 +337,8 @@ private:
     std::unique_ptr<ActivationBackend> activationBackend_;
     std::unique_ptr<SharedVisualSource> sharedVisualSource_;
     QDBusConnection connection_;
+    QString reasonCode_;
+    QString reason_;
     AuthoritySnapshot snapshot_;
     bool unsupportedRuntime_ = false;
     ManagementStatus management_;

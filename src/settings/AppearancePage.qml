@@ -16,6 +16,7 @@ Page {
     readonly property bool typographyConflict: typographyCard ? typographyCard.conflict : false
 
     property bool serviceAvailable: false
+    property string unavailableReason: ""
     property string shellAppearanceMode: "dark"
     property string shellEffectiveAppearanceMode: "dark"
     property bool shellAppearanceServiceAvailable: false
@@ -704,6 +705,8 @@ Page {
             ? " " + root.errorMessage : "";
         const appearanceDetail = root.appearanceErrorMessage.length > 0
             ? " " + root.appearanceErrorMessage : "";
+        if (root.unavailableReason.length > 0)
+            return root.unavailableReason;
         if (!root.serviceAvailable)
             return qsTr("Window visuals and animations are unavailable. The compositor settings service may be restarting.%1").arg(detail);
         if (root.displayTestActive)

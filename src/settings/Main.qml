@@ -257,6 +257,16 @@ ApplicationWindow {
         return ShellTheme.warning;
     }
 
+    readonly property string compositorUnavailableReason: root.compositorUnavailableMessage(
+        CompositorClient.managementState, CompositorClient.unavailableReason
+    )
+
+    function compositorUnavailableMessage(state, reason) {
+        if (state === "conflict" && reason.length > 0)
+            return qsTr("Compositor settings conflict. Changes are locked to preserve your files. %1").arg(reason);
+        return reason;
+    }
+
     function appearanceCompositorError(operation) {
         return operation === "appearance-apply" || operation === "compositor-apply" || operation === "recover";
     }
@@ -2805,6 +2815,7 @@ ApplicationWindow {
                     nightLightSunset: ConfigClient.nightLightSunset
                     nightLightStatus: ConfigClient.nightLightStatus
                     serviceAvailable: CompositorClient.available
+                    unavailableReason: root.compositorUnavailableReason
                     writable: CompositorClient.writable
                     catalogAvailable: CompositorClient.catalogAvailable
                     appearanceAvailable: CompositorClient.appearanceAvailable
@@ -2922,6 +2933,7 @@ ApplicationWindow {
 
                     objectName: "inputPage"
                     serviceAvailable: CompositorClient.available
+                    unavailableReason: root.compositorUnavailableReason
                     writable: CompositorClient.writable
                     catalogAvailable: CompositorClient.catalogAvailable
                     inputAvailable: CompositorClient.inputAvailable
@@ -2987,6 +2999,8 @@ ApplicationWindow {
 
                     objectName: "displaysPage"
                     serviceAvailable: CompositorClient.available && (CompositorClient.displayDiscoveryAvailable || CompositorClient.loadState === "missing-generation")
+                    discoveryUnavailable: CompositorClient.available && !CompositorClient.displayDiscoveryAvailable && CompositorClient.loadState !== "missing-generation"
+                    unavailableReason: root.compositorUnavailableReason
                     writable: CompositorClient.writable
                     busy: CompositorClient.busy
                     sharedMutationBusy: root.sharedCompositorMutationBusy
@@ -3028,6 +3042,7 @@ ApplicationWindow {
 
                     objectName: "windowsLayoutPage"
                     serviceAvailable: CompositorClient.available
+                    unavailableReason: root.compositorUnavailableReason
                     writable: CompositorClient.writable
                     catalogAvailable: CompositorClient.catalogAvailable
                     windowsAvailable: CompositorClient.windowsAvailable
@@ -3069,6 +3084,7 @@ ApplicationWindow {
 
                     objectName: "workspacesPage"
                     serviceAvailable: CompositorClient.available
+                    unavailableReason: root.compositorUnavailableReason
                     writable: CompositorClient.writable
                     catalogAvailable: CompositorClient.catalogAvailable
                     workspacesAvailable: CompositorClient.workspacesAvailable
@@ -3118,6 +3134,7 @@ ApplicationWindow {
 
                     objectName: "rulesPage"
                     serviceAvailable: CompositorClient.available
+                    unavailableReason: root.compositorUnavailableReason
                     writable: CompositorClient.writable
                     catalogAvailable: CompositorClient.catalogAvailable
                     rulesAvailable: CompositorClient.rulesAvailable
@@ -3156,6 +3173,7 @@ ApplicationWindow {
 
                     objectName: "advancedPage"
                     serviceAvailable: CompositorClient.available
+                    unavailableReason: root.compositorUnavailableReason
                     writable: CompositorClient.writable
                     catalogAvailable: CompositorClient.catalogAvailable
                     advancedAvailable: CompositorClient.advancedAvailable
@@ -3279,6 +3297,7 @@ ApplicationWindow {
                         onKeyboardLayoutsRequested: keyboardLayouts.open()
                         categoryId: root.hyprlandCategory
                         serviceAvailable: CompositorClient.available
+                        unavailableReason: root.compositorUnavailableReason
                         writable: CompositorClient.writable
                         allOptionsAvailable: CompositorClient.allOptionsAvailable
                         busy: CompositorClient.busy
@@ -3309,6 +3328,7 @@ ApplicationWindow {
 
                         objectName: "bindingsPage"
                         serviceAvailable: CompositorClient.available
+                        unavailableReason: root.compositorUnavailableReason
                         writable: CompositorClient.writable
                         catalogAvailable: CompositorClient.catalogAvailable
                         bindingsAvailable: CompositorClient.bindingsAvailable
@@ -3355,6 +3375,7 @@ ApplicationWindow {
 
                         objectName: "inputDevicesPage"
                         serviceAvailable: CompositorClient.available
+                        unavailableReason: root.compositorUnavailableReason
                         writable: CompositorClient.writable
                         catalogAvailable: CompositorClient.catalogAvailable
                         inputDevicesAvailable: CompositorClient.inputDevicesAvailable
@@ -3405,6 +3426,7 @@ ApplicationWindow {
 
                         objectName: "environmentVariablesPage"
                         serviceAvailable: CompositorClient.available
+                        unavailableReason: root.compositorUnavailableReason
                         writable: CompositorClient.writable
                         catalogAvailable: CompositorClient.catalogAvailable
                         environmentAvailable: CompositorClient.environmentAvailable
@@ -3444,6 +3466,7 @@ ApplicationWindow {
 
                         objectName: "permissionsPage"
                         serviceAvailable: CompositorClient.available
+                        unavailableReason: root.compositorUnavailableReason
                         writable: CompositorClient.writable
                         catalogAvailable: CompositorClient.catalogAvailable
                         permissionsAvailable: CompositorClient.permissionsAvailable

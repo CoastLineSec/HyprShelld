@@ -217,7 +217,12 @@ bool CompositorService::initializeAuthority(
     unavailable.applyState = QStringLiteral("failed");
     auto conflict = startup.status;
     conflict.state = ManagementState::Conflict;
-    acceptState(unavailable, conflict);
+    acceptState(unavailable, conflict, false,
+                boundedErrorCode(startup.errorCode, QStringLiteral("RecoveryFailed")),
+                (startup.errorMessage.isEmpty()
+                     ? QStringLiteral("Compositor startup could not be verified.")
+                     : startup.errorMessage)
+                    + QStringLiteral(" Check your Hyprland configuration. Startup will retry."));
   } else {
     const bool staged = initialized.snapshot.stagedRevision != 0
                         && startup.status.state == ManagementState::Managed;
@@ -388,7 +393,7 @@ void CompositorService::upgradeDefaultCloseShortcut() {
                : authority_->prepareApply(snapshot_.revision, nonce, now),
       false, {}, ActivationRequirement::Reload, generation);
   if (completion.snapshot.available || completion.snapshot.applyState == QStringLiteral("failed"))
-    acceptState(completion.snapshot, completion.management);
+    acceptCompletion(completion);
   if (!completion.success)
     failed(completion.errorCode);
 }
@@ -681,12 +686,12 @@ qulonglong CompositorService::Apply(const qulonglong expectedRevision,
   if (!completion.success) {
     if (completion.snapshot.available ||
         completion.snapshot.applyState == QStringLiteral("failed")) {
-      acceptState(completion.snapshot, completion.management);
+      acceptCompletion(completion);
     }
     reportError(completion.errorCode, completion.errorMessage);
     return appliedRevision();
   }
-  acceptState(completion.snapshot, completion.management);
+  acceptCompletion(completion);
   appliedGenerationDigest = snapshot_.generationDigest;
   return appliedRevision();
 }
@@ -725,7 +730,7 @@ qulonglong CompositorService::Recover(
   if (!completion.success) {
     if (completion.snapshot.available ||
         completion.snapshot.applyState == QStringLiteral("failed")) {
-      acceptState(completion.snapshot, completion.management);
+      acceptCompletion(completion);
     }
     const auto recoveryCode =
         completion.errorCode == QStringLiteral("ApplyFailed")
@@ -735,7 +740,7 @@ qulonglong CompositorService::Recover(
     reportError(recoveryCode, completion.errorMessage);
     return revision();
   }
-  acceptState(completion.snapshot, completion.management);
+  acceptCompletion(completion);
   recoveredAppliedRevision = appliedRevision();
   recoveredGenerationDigest = snapshot_.generationDigest;
   return revision();
@@ -826,12 +831,12 @@ qulonglong CompositorService::AdoptManagedConfiguration(
   if (!completion.success) {
     if (completion.snapshot.available ||
         completion.snapshot.applyState == QStringLiteral("failed")) {
-      acceptState(completion.snapshot, completion.management);
+      acceptCompletion(completion);
     }
     reportError(completion.errorCode, completion.errorMessage);
     return appliedRevision();
   }
-  acceptState(completion.snapshot, completion.management);
+  acceptCompletion(completion);
   adoptedGenerationDigest = snapshot_.generationDigest;
   adoptedEntrypointDigest = management_.entrypointDigest;
   return appliedRevision();
@@ -2604,14 +2609,14 @@ void CompositorService::reconcileSharedVisual() {
   if (!completion.success) {
     if (completion.snapshot.available
         || completion.snapshot.applyState == QStringLiteral("failed")) {
-      acceptState(completion.snapshot, completion.management);
+      acceptCompletion(completion);
     }
     failSharedGroups(
         pendingBorder, pendingSpacing, completion.errorMessage
     );
     return;
   }
-  acceptState(completion.snapshot, completion.management);
+  acceptCompletion(completion);
   pendingSharedVisualApplyRevision_.reset();
   pendingSharedBorderApply_ = false;
   pendingSharedSpacingApply_ = false;
@@ -2901,6 +2906,14 @@ CompositorService::Completion CompositorService::completePrepared(
   return completion;
 }
 
+void CompositorService::acceptCompletion(const Completion &completion) {
+  if (completion.snapshot.available)
+    acceptState(completion.snapshot, completion.management);
+  else
+    acceptState(completion.snapshot, completion.management, false,
+                QStringLiteral("RecoveryRequired"), completion.errorMessage);
+}
+
 void CompositorService::acceptUnreconciled(
     const AuthoritySnapshot &authoritySnapshot,
     ManagementStatus liveStatus
@@ -2916,12 +2929,14 @@ void CompositorService::acceptUnreconciled(
   liveStatus.managedGeneration.clear();
   liveStatus.managedNonce.clear();
   displayConfirmationState_ = QStringLiteral("failed");
-  acceptState(unavailable, liveStatus, true);
+  acceptState(unavailable, liveStatus, true, QStringLiteral("RecoveryRequired"),
+              QStringLiteral("The display change could not be finalized."));
 }
 
 void CompositorService::acceptState(const AuthoritySnapshot &next,
                                     const ManagementStatus &nextManagement,
-                                    const bool includeDisplayProperties) {
+                                    const bool includeDisplayProperties,
+                                    QString reasonCode, QString reason) {
   const auto boundManagement =
       authorityBoundManagement(
           next, nextManagement,
@@ -2939,6 +2954,25 @@ void CompositorService::acceptState(const AuthoritySnapshot &next,
   const auto nextAvailable = next.available;
   const auto nextWritable = next.available && next.writable && !unsupportedRuntime_;
   const auto nextRevision = next.available ? next.revision : 0;
+
+  if (reason.isEmpty() && !nextAvailable) {
+    reasonCode = QStringLiteral("RecoveryRequired");
+    reason = QStringLiteral("A compositor change could not be confirmed or restored.");
+  } else if (reason.isEmpty() && boundManagement.state == ManagementState::Conflict) {
+    reasonCode = QStringLiteral("EntrypointChanged");
+    reason = QStringLiteral("Check hyprland.lua and the current managed generation before continuing.");
+  }
+  if (!nextAvailable && reasonCode == QStringLiteral("RecoveryRequired"))
+    reason += QStringLiteral(" Restart Compositor settings under Desktop services.");
+  static const QRegularExpression controls(QStringLiteral("[\\p{Cc}\\p{Zl}\\p{Zp}]"));
+  reason = reason.left(4608).replace(controls, QStringLiteral(" "));
+  if (reasonCode_ != reasonCode || reason_ != reason) {
+    reasonCode_ = reasonCode;
+    reason_ = reason;
+    insert(QStringLiteral("UnavailableReasonCode"), reasonCode_);
+    insert(QStringLiteral("UnavailableReason"), reason_);
+    if (!reason_.isEmpty()) qWarning().noquote() << reasonCode_ << reason_;
+  }
 
   if (nextAvailable != currentAvailable) {
     insert(QStringLiteral("Available"), next.available);
@@ -3043,7 +3077,7 @@ void CompositorService::rearmManagementWatch() {
 }
 
 void CompositorService::refreshManagementStatus() {
-  if (!authority_) {
+  if (!authority_ || (!snapshot_.available && !displayConfirmation_)) {
     return;
   }
   if (displayConfirmation_) {

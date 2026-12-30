@@ -10099,6 +10099,28 @@ TestCase {
         compare(adoptionRequests, 0);
     }
 
+    function test_compositorUnavailableStatus() {
+        const testWindow = createTemporaryObject(displaysPageComponent, this);
+        verify(testWindow !== null);
+        const page = testWindow.page;
+        const status = findChild(page, "displayStatusMessage");
+        page.serviceAvailable = false;
+        verify(status.text.includes("may be restarting"), status.text);
+        const reason = "Check the path /test/<b>hypr</b>.";
+        page.unavailableReason = reason;
+        compare(status.textFormat, Text.PlainText);
+        compare(status.text, reason);
+        page.unavailableReason = "";
+        page.managementState = "conflict";
+        verify(status.text.includes("preserve"), status.text);
+        compare(status.Accessible.name, status.text);
+        page.managementState = "unmanaged";
+        page.unavailableReason = "";
+        page.discoveryUnavailable = true;
+        verify(status.text.includes("Hyprland"), status.text);
+        verify(!status.text.includes("settings"), status.text);
+    }
+
     function test_displayStatusMessagesDescribeAuthoritativeState() {
         const testWindow = createTemporaryObject(
             displaysPageComponent,
@@ -10152,12 +10174,8 @@ TestCase {
         verify(String(status.text).includes(
             "ownership state"
         ));
-        verify(String(status.text).includes(
-            "If the desktop health warning reports Compositor settings"
-        ));
-        verify(String(status.text).includes(
-            "preserve the unexpected files and seek recovery guidance"
-        ));
+        verify(!status.text.includes("desktop health warning"));
+        verify(status.text.includes("Preserve the unexpected files"));
         compare(status.Accessible.name, status.text);
     }
 
@@ -10174,6 +10192,11 @@ TestCase {
     function test_desktopServicesOpenFromSettingsAndStayReadOnlyOffline() {
         const window = createTemporaryObject(mainComponent, this, { visible: true });
         verify(window !== null);
+        const reason = "Check the path /test/<b>hypr</b>.";
+        compare(window.compositorUnavailableMessage("unmanaged", reason), reason);
+        const conflict = window.compositorUnavailableMessage("conflict", reason);
+        verify(conflict.includes("preserve") && conflict.includes(reason), conflict);
+        compare(window.compositorUnavailableMessage("conflict", ""), "");
         const status = findChild(window, "desktopStatusButton");
         const dialog = findChild(window, "desktopServicesDialog");
         verify(status !== null);

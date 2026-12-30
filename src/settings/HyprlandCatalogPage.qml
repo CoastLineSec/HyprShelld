@@ -10,6 +10,7 @@ Page {
 
     property string categoryId: "appearance"
     property bool serviceAvailable: false
+    property string unavailableReason: ""
     property bool writable: false
     property bool allOptionsAvailable: false
     property bool busy: false
@@ -279,6 +280,8 @@ Page {
     }
 
     function statusText() {
+        if (root.unavailableReason.length > 0)
+            return root.unavailableReason;
         if (!root.serviceAvailable)
             return qsTr("The compositor Settings service is unavailable.");
         if (root.writable && root.managementState === "unmanaged") {
