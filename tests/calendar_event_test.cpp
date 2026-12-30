@@ -321,6 +321,122 @@ private slots:
         QCOMPARE(selected.event.value("start").toDateTime().time().second(), 58);
         QCOMPARE(selected.event.value("end").toDateTime().time().second(), 59);
     }
+    void timeEditsPreserveSeriesDates_data() {
+        QTest::addColumn<QByteArray>("zone");
+        QTest::addColumn<QByteArray>("start");
+        QTest::addColumn<QByteArray>("until");
+        QTest::addColumn<QString>("newTime");
+        QTest::addColumn<QString>("newZone");
+        QTest::addColumn<int>("expected");
+        QTest::newRow("last-start") << QByteArray("America/New_York") << QByteArray("20260306")
+            << QByteArray("20260309T140000Z") << QString("14:00") << QString() << 4;
+        QTest::newRow("before-last-start") << QByteArray("America/New_York") << QByteArray("20260306")
+            << QByteArray("20260309T130000Z") << QString("08:00") << QString() << 3;
+        QTest::newRow("midnight-zone-change") << QByteArray("America/New_York") << QByteArray("20260306")
+            << QByteArray("20260309T040000Z") << QString() << QString("Europe/Paris") << 3;
+        QTest::newRow("end-of-day") << QByteArray("America/New_York") << QByteArray("20260306")
+            << QByteArray("20260310T035959Z") << QString("14:00") << QString() << 4;
+        QTest::newRow("floating") << QByteArray() << QByteArray("20260306")
+            << QByteArray("20260309T100000") << QString("14:00") << QString() << 4;
+        QTest::newRow("repeated-last-hour") << QByteArray("America/Santiago") << QByteArray("20260401")
+            << QByteArray("20260404T130000Z") << QString("14:00") << QString() << 4;
+    }
+    void timeEditsPreserveSeriesDates() {
+        QFETCH(QByteArray, zone); QFETCH(QByteArray, start); QFETCH(QByteArray, until);
+        QFETCH(QString, newTime); QFETCH(QString, newZone); QFETCH(int, expected);
+        const auto prefix = (zone.isEmpty() ? QByteArray() : ";TZID=" + zone) + ":" + start;
+        const auto text = "BEGIN:VEVENT\r\nUID:daily\r\nDTSTART" + prefix + "T100000\r\nDTEND" + prefix
+            + "T160000\r\nSUMMARY:Daily\r\nRRULE:FREQ=DAILY;UNTIL=" + until + "\r\nEND:VEVENT\r\n";
+        g_autoptr(ICalComponent) original = i_cal_component_new_from_string(text.constData());
+        const auto day = QDate::fromString(QString::fromLatin1(start), "yyyyMMdd");
+        const QTimeZone viewer("Asia/Tokyo");
+        const auto dates = [day, viewer](ICalComponent *component) {
+            const auto expanded = expandSeries({component}, day.addDays(-1), day.addDays(10), viewer, nullptr, nullptr);
+            QStringList dates;
+            for (const auto &item : expanded.events) dates << item.toMap().value("eventStartDate").toString();
+            return dates;
+        };
+        const auto before = dates(original);
+        QCOMPARE(before.size(), expected);
+        auto event = projectEvent(original, viewer).event;
+        if (!newTime.isEmpty()) event["eventStartTime"] = newTime;
+        if (!newZone.isEmpty()) event["timeZone"] = newZone;
+        QString error;
+        g_autoptr(ICalComponent) changed = buildEvent(event, original, viewer, &error);
+        QVERIFY2(changed, qPrintable(error));
+        QCOMPARE(dates(changed), before);
+    }
+    void weeklyMoveFollowsTheStart_data() {
+        QTest::addColumn<int>("shift");
+        QTest::addColumn<bool>("allDay");
+        QTest::addColumn<bool>("count");
+        QTest::newRow("later") << 2 << false << false;
+        QTest::newRow("earlier") << -12 << false << false;
+        QTest::newRow("all-day") << 10 << true << false;
+        QTest::newRow("count") << -2 << false << true;
+    }
+    void weeklyMoveFollowsTheStart() {
+        QFETCH(int, shift); QFETCH(bool, allDay); QFETCH(bool, count);
+        const auto times = allDay ? QByteArray("DTSTART;VALUE=DATE:20260303\r\nDTEND;VALUE=DATE:20260304")
+            : QByteArray("DTSTART;TZID=America/New_York:20260303T100000\r\nDTEND;TZID=America/New_York:20260303T110000");
+        const auto end = count ? QByteArray("COUNT=4")
+            : allDay ? QByteArray("UNTIL=20260324") : QByteArray("UNTIL=20260324T140000Z");
+        const auto text = "BEGIN:VEVENT\r\nUID:weekly\r\n" + times
+            + "\r\nSUMMARY:Weekly\r\nRRULE:FREQ=WEEKLY;BYDAY=TU;WKST=SU;" + end + "\r\nEND:VEVENT\r\n";
+        g_autoptr(ICalComponent) original = i_cal_component_new_from_string(text.constData());
+        const auto start = QDate(2026, 3, 3).addDays(shift);
+        auto event = projectEvent(original, QTimeZone::UTC).event;
+        event["eventStartDate"] = start.toString(Qt::ISODate);
+        event["eventEndDate"] = start.addDays(allDay ? 1 : 0).toString(Qt::ISODate);
+        QString error;
+        g_autoptr(ICalComponent) changed = buildEvent(event, original, QTimeZone::UTC, &error);
+        QVERIFY2(changed, qPrintable(error));
+        const auto expanded = expandSeries({changed}, {2026, 2, 1}, {2026, 5, 1}, QTimeZone::UTC, nullptr, nullptr);
+        QCOMPARE(expanded.events.size(), 4);
+        for (int i = 0; i < 4; ++i)
+            QCOMPARE(expanded.events[i].toMap().value("eventStartDate").toString(), start.addDays(7 * i).toString(Qt::ISODate));
+        g_autoptr(ICalProperty) property = i_cal_component_get_first_property(changed, I_CAL_RRULE_PROPERTY);
+        g_autoptr(ICalRecurrence) rule = i_cal_property_get_rrule(property);
+        QCOMPARE(i_cal_recurrence_get_week_start(rule), I_CAL_SUNDAY_WEEKDAY);
+    }
+    void implicitWeekdayAndReviewedEnd() {
+        g_autoptr(ICalComponent) original = i_cal_component_new_from_string(
+            "BEGIN:VEVENT\r\nUID:weekly\r\nDTSTART:20260303T100000Z\r\nDTEND:20260303T110000Z\r\n"
+            "SUMMARY:Weekly\r\nRRULE:FREQ=WEEKLY;UNTIL=20260324T100000Z\r\nEND:VEVENT\r\n");
+        auto event = projectEvent(original, QTimeZone::UTC).event;
+        auto repeat = event["recurrence"].toMap();
+        QCOMPARE(repeat.value("weekdays").toList(), QVariantList{2});
+        event["eventStartDate"] = event["eventEndDate"] = QStringLiteral("2026-03-05");
+        repeat["weekdays"] = QVariantList{4};
+        event["recurrence"] = repeat;
+        event["repeatDatesReviewed"] = true;
+        QString error;
+        g_autoptr(ICalComponent) changed = buildEvent(event, original, QTimeZone::UTC, &error);
+        QVERIFY2(changed, qPrintable(error));
+        QCOMPARE(recurrenceSettings(changed, QTimeZone::UTC).value("until").toString(), QString("2026-03-24"));
+    }
+    void foreignWeekdaysAreOnlyCheckedWhenEdited() {
+        g_autoptr(ICalComponent) original = i_cal_component_new_from_string(
+            "BEGIN:VEVENT\r\nUID:weekly\r\nDTSTART:20260303T100000Z\r\nDTEND:20260303T110000Z\r\n"
+            "SUMMARY:Weekly\r\nRRULE:FREQ=WEEKLY;BYDAY=MO,TH;UNTIL=20260330T100000Z\r\nEND:VEVENT\r\n");
+        auto event = projectEvent(original, QTimeZone::UTC).event;
+        event["title"] = QStringLiteral("New title");
+        QString error;
+        g_autoptr(ICalComponent) changed = buildEvent(event, original, QTimeZone::UTC, &error);
+        QVERIFY2(changed, qPrintable(error));
+        const auto serialized = [](ICalComponent *component) {
+            g_autoptr(ICalProperty) rule = i_cal_component_get_first_property(component, I_CAL_RRULE_PROPERTY);
+            g_autofree gchar *bytes = i_cal_property_as_ical_string(rule);
+            return QByteArray(bytes);
+        };
+        QCOMPARE(serialized(changed), serialized(original));
+        event["eventStartDate"] = event["eventEndDate"] = QStringLiteral("2026-03-04");
+        QVERIFY(!buildEvent(event, original, QTimeZone::UTC, &error));
+        event["eventStartDate"] = event["eventEndDate"] = QStringLiteral("2026-03-05");
+        g_autoptr(ICalComponent) moved = buildEvent(event, original, QTimeZone::UTC, &error);
+        QVERIFY2(moved, qPrintable(error));
+        QCOMPARE(recurrenceSettings(moved, QTimeZone::UTC).value("until").toString(), QString("2026-03-30"));
+    }
     void commonRecurrenceChoices_data() {
         QTest::addColumn<QString>("frequency"); QTest::addColumn<int>("expected");
         QTest::newRow("daily") << QStringLiteral("daily") << 8;

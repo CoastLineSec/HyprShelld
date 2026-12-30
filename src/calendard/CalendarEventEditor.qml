@@ -16,6 +16,9 @@ ShellAppDialog {
         startDate: "2026-01-01", endDate: "2026-01-01", startTime: "09:00", endTime: "10:00",
         timeZone: "", editScope: "series", recurrence: {frequency: "none", interval: 1, weekdays: [], end: "never", count: 1, until: "2026-01-01"}})
     property string baseline: ""
+    property bool followWeekday: false
+    property bool repeatEndEdited: false
+    property int repeatSpan: 0
     property bool awaitingSave: false
     property bool awaitingDelete: false
     property string pendingScope: ""
@@ -96,9 +99,14 @@ ShellAppDialog {
         && draft.timeZone === stagedTiming.timeZone
         && new Date(draft.exactEnd).getTime() > new Date(draft.exactStart).getTime()
     // A detached occurrence can move beyond the final date of its parent series.
+    readonly property bool weekdayMismatch: repeatEditable && draft.recurrence.frequency === "weekly"
+        && !draft.recurrence.weekdays.includes(weekday(draft.startDate))
+        && (activeRecord.recurrence?.frequency !== "weekly"
+            || draft.startDate !== (activeRecord.eventStartDate || activeRecord.startDate)
+            || JSON.stringify(draft.recurrence.weekdays) !== JSON.stringify(activeRecord.recurrence.weekdays))
     readonly property bool recurrenceValid: !repeatEditable || draft.recurrence.frequency === "none"
-        || ((draft.recurrence.frequency !== "weekly" || draft.recurrence.weekdays.length > 0)
-            && (draft.recurrence.end !== "until" || draft.recurrence.until >= draft.startDate))
+        || (!weekdayMismatch && (draft.recurrence.end !== "until"
+            || (draft.recurrence.until.length === 10 && draft.recurrence.until >= draft.startDate)))
     readonly property bool numericInputValid: startDateInput.acceptableInput && endDateInput.acceptableInput
         && repeatUntil.acceptableInput && repeatInterval.acceptableInput && repeatCount.acceptableInput
     readonly property bool lastDayOverflow: draft.allDay && draft.endDate === "9999-12-31"
@@ -113,7 +121,8 @@ ShellAppDialog {
         : draft.notes.length > 65536 ? qsTr("Shorten the notes to 65,536 characters or fewer.")
         : !numericInputValid ? qsTr("Complete the highlighted year or repeat number.")
         : lastDayOverflow ? qsTr("Choose an earlier last day or enter times on December 31, 9999.")
-        : !recurrenceValid ? qsTr("Choose at least one repeat day and an ending date on or after the first event.")
+        : weekdayMismatch ? qsTr("Select the start weekday or choose a matching start date.")
+        : !recurrenceValid ? qsTr("Choose a repeat end date from the start date through December 31, 9999.")
         : !valid ? qsTr("The end must be after the start.") : ""
     signal discardConfirmed()
     objectName: "calendarEventEditor"
@@ -135,17 +144,39 @@ ShellAppDialog {
     }
 
     function dayOffset(key, amount) {
-        const parts = key.split("-").map(Number);
-        const value = new Date(2000, 0, 1, 12);
-        value.setFullYear(parts[0], parts[1] - 1, parts[2] + amount);
-        return String(value.getFullYear()).padStart(4, "0") + "-" + String(value.getMonth() + 1).padStart(2, "0") + "-" + String(value.getDate()).padStart(2, "0");
+        const value = new Date(civilDate(key) + amount * 86400000);
+        return String(value.getUTCFullYear()).padStart(4, "0") + "-" + String(value.getUTCMonth() + 1).padStart(2, "0") + "-" + String(value.getUTCDate()).padStart(2, "0");
     }
     function sourceLabel(source) {
         return source.name + " · " + (source.local ? qsTr("On this computer") : source.accountName || qsTr("Retained calendars"));
     }
+    // Count civil dates independently of the computer's clock changes.
+    function civilDate(key) {
+        const parts = key.split("-").map(Number);
+        return Date.UTC(parts[0], parts[1] - 1, parts[2]);
+    }
+    function weekday(key) {
+        return new Date(civilDate(key)).getUTCDay() || 7;
+    }
+    function resetRepeatEdits() {
+        const repeat = draft.recurrence;
+        followWeekday = repeat.frequency === "weekly" && repeat.weekdays.length === 1
+            && repeat.weekdays[0] === weekday(draft.startDate);
+        repeatEndEdited = false;
+        repeatSpan = repeat.end === "until" ? (civilDate(repeat.until) - civilDate(draft.startDate)) / 86400000 : 0;
+    }
     function setField(name, value) {
         const next = Object.assign({}, draft);
         next[name] = value;
+        if (name === "startDate" && repeatEditable && draft.startDate !== value) {
+            const repeat = Object.assign({}, draft.recurrence);
+            if (followWeekday)
+                repeat.weekdays = [weekday(value)];
+            if (repeat.end === "until" && !repeatEndEdited
+                    && (followWeekday || repeat.frequency === "monthly" || repeat.frequency === "yearly"))
+                repeat.until = dayOffset(value, repeatSpan);
+            next.recurrence = repeat;
+        }
         draft = next;
     }
     function setAllDay(allDay) {
@@ -172,13 +203,15 @@ ShellAppDialog {
         repeat[name] = value;
         if (name === "end" && value === "until" && !repeat.until)
             repeat.until = draft.startDate;
-        if (name === "frequency" && value !== "weekly")
-            repeat.weekdays = [];
-        if (name === "frequency" && value === "weekly" && !repeat.weekdays.length) {
-            const parts = draft.startDate.split("-").map(Number);
-            const date = new Date(2000, 0, 1, 12);
-            date.setFullYear(parts[0], parts[1] - 1, parts[2]);
-            repeat.weekdays = [date.getDay() || 7];
+        if (name === "until" || name === "end")
+            repeatEndEdited = true;
+        if (name === "weekdays")
+            followWeekday = false;
+        if (name === "frequency" && value !== draft.recurrence.frequency) {
+            followWeekday = value === "weekly";
+            repeat.weekdays = followWeekday ? [weekday(draft.startDate)] : [];
+            if (repeat.end === "until")
+                repeatSpan = (civilDate(repeat.until) - civilDate(draft.startDate)) / 86400000;
         }
         setField("recurrence", repeat);
     }
@@ -288,6 +321,7 @@ ShellAppDialog {
     }
     function applyScope(scope) {
         draft = recordDraft(scope === "series" ? original.seriesDraft : original, scope);
+        resetRepeatEdits();
         baseline = JSON.stringify(draft);
         stagedMessage = "";
         stagedTiming = {};
@@ -315,6 +349,7 @@ ShellAppDialog {
         return true;
     }
     function showDraft() {
+        resetRepeatEdits();
         mailProposal = null;
         baseline = JSON.stringify(draft);
         awaitingSave = false;
@@ -356,6 +391,9 @@ ShellAppDialog {
             if (mailProposal?.sequence !== undefined)
                 event.sequence = mailProposal.sequence;
         }
+        // Even an end explicitly returned to its original value wins.
+        if (repeatEditable)
+            event.repeatDatesReviewed = true;
         event.uid = original.uid || "";
         event.revision = activeRecord.revision || original.revision || "";
         event.key = original.key || "";

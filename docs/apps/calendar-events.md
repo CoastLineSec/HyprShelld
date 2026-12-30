@@ -28,6 +28,15 @@ interval. Weekly events let you select the repeat days. Choose whether repetitio
 ends after a number of events, on a date, or never. If the calendar cannot
 store the chosen end date in the event's time zone, choose an earlier date.
 
+Changing the time or time zone keeps the same repeat dates. Moving the start
+of a weekly event that repeats only on its start weekday moves that weekday too,
+unless you picked the repeat days yourself. For other weekly patterns, choose a
+start date that matches one of the selected days.
+
+Moving the start of a single-weekday event this way, or of a monthly or yearly
+event, also moves the repeat end date by the same number of days. Review both
+dates before saving. An end date or count you choose yourself takes priority.
+
 When opening a repeating event, choose whether to edit **Only this occurrence**
 or **The entire series**. Switching scope with an unsaved draft asks before
 discarding that draft. Deleting a repeating event also asks which scope to remove.

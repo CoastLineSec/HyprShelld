@@ -224,11 +224,97 @@ TestCase {
         window.editor.setRepeatField("until", "2026-09-23");
         verify(!window.editor.valid);
         window.editor.setRepeatField("until", "2026-12-31");
+        verify(!window.editor.valid);
+        verify(window.editor.validationMessage.includes("start"));
+        verify(!findChild(window, "calendarEventSave").enabled);
+        window.editor.setRepeatDay(4, true);
         verify(window.editor.valid);
         window.editor.save();
         compare(window.calendar.savedDraft.recurrence.frequency, "weekly");
-        compare(window.calendar.savedDraft.recurrence.weekdays, [1, 5]);
+        compare(window.calendar.savedDraft.recurrence.weekdays, [1, 4, 5]);
         compare(window.calendar.savedDraft.recurrence.interval, 2);
+    }
+    function test_seriesMovesBeforeSave_data() {
+        return [
+            {tag: "weekly", frequency: "weekly", move: "2026-09-05", end: "2026-11-14"},
+            {tag: "weekly-earlier", frequency: "weekly", move: "2026-08-22", end: "2026-10-31"},
+            {tag: "monthly", frequency: "monthly", move: "2026-09-05", end: "2026-11-14"},
+            {tag: "yearly", frequency: "yearly", move: "2026-08-22", end: "2026-10-31"},
+            {tag: "daily", frequency: "daily", move: "2026-09-05", end: "2026-11-12"}
+        ];
+    }
+    function test_seriesMovesBeforeSave(data) {
+        const window = openWindow();
+        const original = repeatingEvent();
+        original.seriesDraft.recurrence = recurrence({frequency: data.frequency, end: "until",
+            weekdays: data.frequency === "weekly" ? [4] : []});
+        window.editor.edit(original);
+        window.editor.selectScope("series");
+        window.editor.setField("startDate", data.move);
+        window.editor.setField("endDate", data.move);
+        if (data.frequency === "weekly") {
+            compare(window.editor.draft.recurrence.weekdays, [6]);
+            tryCompare(window.editor, "opened", true);
+            verify(findChild(window.editor.contentItem, "calendarEventRepeatDay6").checked);
+        }
+        compare(findChild(window, "calendarEventRepeatUntil").value, data.end);
+        verify(window.editor.valid);
+        verify(!window.calendar.busy);
+        window.editor.save();
+        compare(window.calendar.savedDraft.recurrence.until, data.end);
+    }
+    function test_newWeeklyFollowsUntilManualChoice() {
+        const window = openWindow();
+        window.editor.createForDate("2026-09-24", 60);
+        window.editor.setField("title", "Weekly");
+        window.editor.setRepeatField("frequency", "weekly");
+        window.editor.setField("startDate", "2026-09-26");
+        window.editor.setField("endDate", "2026-09-26");
+        compare(window.editor.draft.recurrence.weekdays, [6]);
+        window.editor.setRepeatDay(3, true);
+        window.editor.setRepeatDay(3, false);
+        window.editor.setField("startDate", "2026-09-25");
+        compare(window.editor.draft.recurrence.weekdays, [6]);
+        verify(!window.editor.valid);
+        window.editor.save();
+        verify(!window.calendar.busy);
+        window.editor.setRepeatDay(5, true);
+        verify(window.editor.valid);
+    }
+    function test_manualEndAndWeekdaysTakePrecedence() {
+        const window = openWindow();
+        const original = repeatingEvent();
+        original.seriesDraft.recurrence = recurrence({end: "until"});
+        window.editor.edit(original);
+        window.editor.selectScope("series");
+        window.editor.setRepeatField("until", "2026-11-15");
+        window.editor.setField("startDate", "2026-09-05");
+        window.editor.setField("endDate", "2026-09-05");
+        compare(window.editor.draft.recurrence.weekdays, [6]);
+        compare(window.editor.draft.recurrence.until, "2026-11-15");
+        window.editor.setRepeatField("end", "count");
+        window.editor.setRepeatField("count", 3);
+        window.editor.setField("startDate", "2026-09-04");
+        compare(window.editor.draft.recurrence.weekdays, [5]);
+        compare(window.editor.draft.recurrence.count, 3);
+        window.editor.setRepeatDay(4, true);
+        window.editor.setField("startDate", "2026-09-02");
+        verify(!window.editor.valid);
+        compare(window.editor.draft.recurrence.weekdays, [4, 5]);
+        window.editor.setField("startDate", "2026-09-03");
+        verify(window.editor.valid);
+    }
+    function test_foreignWeekdaysAllowMetadataOnlyEdit() {
+        const window = openWindow();
+        const original = repeatingEvent();
+        original.seriesDraft.recurrence = recurrence({weekdays: [6]});
+        window.editor.edit(original);
+        window.editor.selectScope("series");
+        window.editor.setField("title", "New title");
+        verify(window.editor.valid);
+        window.editor.setField("startDate", "2026-09-02");
+        verify(!window.editor.valid);
+        compare(window.editor.draft.recurrence.weekdays, [6]);
     }
     function test_readOnlyCustomPatternHasNoMutationControls() {
         const window = openWindow();

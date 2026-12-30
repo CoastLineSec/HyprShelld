@@ -153,6 +153,9 @@ QVariantMap recurrenceSettings(ICalComponent *component, const QTimeZone &zone) 
         if (day < I_CAL_SUNDAY_WEEKDAY || day > I_CAL_SATURDAY_WEEKDAY) return custom();
         days.append(day == I_CAL_SUNDAY_WEEKDAY ? 7 : day - 1);
     }
+    auto start = owned(i_cal_component_get_dtstart(component));
+    if (start && frequency == I_CAL_WEEKLY_RECURRENCE && days.isEmpty())
+        days.append(date(start.get()).dayOfWeek()); // BYDAY defaults to DTSTART.
     result[QStringLiteral("weekdays")] = days;
     const auto count = i_cal_recurrence_get_count(rule.get());
     auto until = owned(i_cal_recurrence_get_until(rule.get()));
@@ -163,8 +166,20 @@ QVariantMap recurrenceSettings(ICalComponent *component, const QTimeZone &zone) 
         auto untilDate = date(until.get());
         const auto id = zoneId(component, I_CAL_DTSTART_PROPERTY);
         const QTimeZone eventZone(id == QStringLiteral("floating") ? zone : QTimeZone(id.toUtf8()));
-        if (i_cal_time_is_utc(until.get()) && eventZone.isValid())
-            untilDate = QDateTime::fromSecsSinceEpoch(i_cal_time_as_timet(until.get()), eventZone).date();
+        // The date picker represents an inclusive day. A foreign cutoff
+        // before that day's start time actually excludes that day.
+        const auto clock = [](ICalTime *time) {
+            return QTime(i_cal_time_get_hour(time), i_cal_time_get_minute(time), i_cal_time_get_second(time));
+        };
+        auto cutoff = clock(until.get());
+        if (i_cal_time_is_utc(until.get()) && eventZone.isValid()) {
+            const auto local = QDateTime::fromSecsSinceEpoch(i_cal_time_as_timet(until.get()), eventZone);
+            untilDate = local.date();
+            cutoff = local.time();
+        }
+        if (start && !i_cal_time_is_date(start.get()) && !i_cal_time_is_date(until.get())
+            && untilDate > date(start.get()) && cutoff < clock(start.get()))
+            untilDate = untilDate.addDays(-1);
         result[QStringLiteral("end")] = QStringLiteral("until"); result[QStringLiteral("until")] = untilDate.toString(Qt::ISODate);
     }
     return result;
@@ -544,12 +559,34 @@ ICalComponent *buildEvent(const QVariantMap &draft, ICalComponent *original,
             if (!unchangedEnd) replaceTime(component.get(), I_CAL_DTEND_PROPERTY, last.toTimeZone(eventZone), id);
         }
     }
-    const auto recurrence = draft.value(QStringLiteral("recurrence"), previous.value(QStringLiteral("recurrence"))).toMap();
-    if ((!original || recurrence != previous.value(QStringLiteral("recurrence")).toMap()
-         || allDay != previous.value(QStringLiteral("allDay")).toBool()
-         || id != previous.value(QStringLiteral("timeZone")).toString())
+    const auto oldRepeat = previous.value(QStringLiteral("recurrence")).toMap();
+    auto recurrence = draft.value(QStringLiteral("recurrence"), oldRepeat).toMap();
+    const auto frequency = recurrence.value(QStringLiteral("frequency"), QStringLiteral("none")).toString();
+    const auto oldDate = QDate::fromString(wallField(previous, QStringLiteral("startDate")), Qt::ISODate);
+    auto days = recurrence.value(QStringLiteral("weekdays")).toList();
+    const auto oldDays = oldRepeat.value(QStringLiteral("weekdays")).toList();
+    const bool moved = original && startDate != oldDate;
+    if ((!original || recurrence != oldRepeat || allDay != previous.value(QStringLiteral("allDay")).toBool()
+         || id != previous.value(QStringLiteral("timeZone")).toString()
+         || (!unchangedStart && oldRepeat.value(QStringLiteral("end")) == QStringLiteral("until"))
+         || (moved && frequency == QStringLiteral("weekly")))
         && (!original || !has(original, I_CAL_RECURRENCEID_PROPERTY))) {
-        const auto frequency = recurrence.value(QStringLiteral("frequency"), QStringLiteral("none")).toString();
+        // The editor previews these shifts. Apply the same rule when a
+        // caller submits a moved date with the original recurrence intact.
+        if (moved && frequency == oldRepeat.value(QStringLiteral("frequency")).toString()
+            && !draft.value(QStringLiteral("repeatDatesReviewed")).toBool()) {
+            const bool follows = frequency == QStringLiteral("weekly") && days == oldDays
+                && days.size() == 1 && days.first().toInt() == oldDate.dayOfWeek();
+            if (follows)
+                days = QVariantList{startDate.dayOfWeek()};
+            if ((follows || frequency == QStringLiteral("monthly") || frequency == QStringLiteral("yearly"))
+                && recurrence.value(QStringLiteral("end")) == QStringLiteral("until")
+                && oldRepeat.value(QStringLiteral("end")) == QStringLiteral("until")
+                && recurrence.value(QStringLiteral("until")) == oldRepeat.value(QStringLiteral("until"))) {
+                const auto lastDate = QDate::fromString(oldRepeat.value(QStringLiteral("until")).toString(), Qt::ISODate);
+                recurrence[QStringLiteral("until")] = lastDate.addDays(oldDate.daysTo(startDate)).toString(Qt::ISODate);
+            }
+        }
         const QMap<QString, ICalRecurrenceFrequency> frequencies {{QStringLiteral("daily"), I_CAL_DAILY_RECURRENCE},
             {QStringLiteral("weekly"), I_CAL_WEEKLY_RECURRENCE}, {QStringLiteral("monthly"), I_CAL_MONTHLY_RECURRENCE},
             {QStringLiteral("yearly"), I_CAL_YEARLY_RECURRENCE}};
@@ -568,7 +605,6 @@ ICalComponent *buildEvent(const QVariantMap &draft, ICalComponent *original,
             auto oldProperty = owned(original ? i_cal_component_get_first_property(original, I_CAL_RRULE_PROPERTY) : nullptr);
             auto oldRule = owned(oldProperty ? i_cal_property_get_rrule(oldProperty.get()) : nullptr);
             i_cal_recurrence_set_week_start(rule.get(), oldRule ? i_cal_recurrence_get_week_start(oldRule.get()) : I_CAL_MONDAY_WEEKDAY);
-            const auto days = recurrence.value(QStringLiteral("weekdays")).toList();
             if (days.size() > 7 || (frequency != QStringLiteral("weekly") && !days.isEmpty()))
                 return fail(QStringLiteral("Choose weekdays only for a weekly repeat."));
             QSet<int> unique;
@@ -577,6 +613,10 @@ ICalComponent *buildEvent(const QVariantMap &draft, ICalComponent *original,
                 if (!valid || day < 1 || day > 7 || unique.contains(day)) return fail(QStringLiteral("Choose valid, distinct repeat weekdays."));
                 unique.insert(day);
             }
+            if (frequency == QStringLiteral("weekly")
+                && (moved || days != oldDays || oldRepeat.value(QStringLiteral("frequency")) != frequency)
+                && !unique.contains(startDate.dayOfWeek()))
+                return fail(QStringLiteral("Select the start weekday or choose a matching start date."));
             auto sorted = unique.values(); std::sort(sorted.begin(), sorted.end());
             i_cal_recurrence_resize_by_array(rule.get(), I_CAL_BY_DAY, static_cast<guint>(sorted.size()));
             for (qsizetype index = 0; index < sorted.size(); ++index)
@@ -589,11 +629,14 @@ ICalComponent *buildEvent(const QVariantMap &draft, ICalComponent *original,
             } else if (ending == QStringLiteral("until")) {
                 const auto until = QDate::fromString(recurrence.value(QStringLiteral("until")).toString(), Qt::ISODate);
                 if (!until.isValid() || until < startDate || until.year() > 9999) return fail(QStringLiteral("The repeat end date must be on or after the first event."));
-                const auto untilInstant = QDateTime(until, {23, 59, 59}, eventZone, QDateTime::TransitionResolution::Reject);
-                if (!allDay && !untilInstant.isValid()) return fail(QStringLiteral("Choose an unambiguous repeat end date."));
+                // This is a date boundary, not a user-entered wall time.
+                // endOfDay includes the final hour even when it occurs twice.
+                const auto untilInstant = until.endOfDay(eventZone).toUTC();
+                if (!allDay && id != QStringLiteral("floating") && (!untilInstant.isValid() || untilInstant.date().year() > 9999))
+                    return fail(QStringLiteral("The repeat end date cannot be stored in this time zone. Choose an earlier date."));
                 const auto text = allDay ? until.toString(QStringLiteral("yyyyMMdd"))
-                    : id == QStringLiteral("floating") ? untilInstant.toString(QStringLiteral("yyyyMMdd'T'HHmmss"))
-                    : untilInstant.toUTC().toString(QStringLiteral("yyyyMMdd'T'HHmmss'Z'"));
+                    : id == QStringLiteral("floating") ? until.toString(QStringLiteral("yyyyMMdd")) + QStringLiteral("T235959")
+                    : untilInstant.toString(QStringLiteral("yyyyMMdd'T'HHmmss'Z'"));
                 auto untilTime = owned(i_cal_time_new_from_string(text.toUtf8().constData()));
                 // The last local day of 9999 can end in year 10000 UTC. A null
                 // UNTIL would silently turn a bounded series into an endless one.
@@ -602,7 +645,10 @@ ICalComponent *buildEvent(const QVariantMap &draft, ICalComponent *original,
                 i_cal_recurrence_set_until(rule.get(), untilTime.get());
             } else if (ending != QStringLiteral("never")) return fail(QStringLiteral("Choose a valid repeat ending."));
             auto *property = oldProperty ? i_cal_property_clone(oldProperty.get()) : i_cal_property_new_rrule(rule.get());
-            if (oldProperty) i_cal_property_set_rrule(property, rule.get());
+            if (oldProperty) {
+                i_cal_property_set_rrule(property, rule.get());
+                i_cal_property_remove_parameter_by_name(property, E_CAL_EVOLUTION_ENDDATE_PARAMETER);
+            }
             i_cal_component_take_property(component.get(), property);
         }
     }
