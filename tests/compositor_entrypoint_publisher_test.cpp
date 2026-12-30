@@ -404,6 +404,33 @@ struct PublisherTree final {
         || point == EntrypointFaultPoint::AfterBridgeRemovalBeforeDirectorySync;
 }
 
+class RollbackRuntime final : public HyprlandActivationRuntime
+{
+public:
+    int barriers = 0;
+    int proofs = 0;
+    std::function<void()> duringBarrier;
+
+    void setVersionPolicy(HyprlandVersionPolicy) override {}
+    bool canSatisfy(ActivationRequirement) const override { return true; }
+    RuntimeSessionResult prepare(
+        ActivationRequirement, RuntimeActivationMode, const ReloadCheckpoint &
+    ) override
+    {
+        ++barriers;
+        if (duringBarrier) duringBarrier();
+        return {.success = true, .session = RuntimeSession{}};
+    }
+    RuntimeProofResult reloadAndConfirm(
+        const RuntimeSession &, QStringView, QByteArrayView, QStringView
+    ) override
+    {
+        ++proofs;
+        return {.success = true};
+    }
+    void cancel(const RuntimeSession &) noexcept override {}
+};
+
 } // namespace
 
 class CompositorEntrypointPublisherTest final : public QObject
@@ -1343,6 +1370,201 @@ private slots:
         QCOMPARE(readBytes(tree.ownershipRecord), owned);
         QVERIFY(QFile::remove(tree.ownershipRecord));
         QCOMPARE(publisher->status().state, ManagementState::Unmanaged);
+    }
+
+    void undoRecognizesResavedLoaders_data()
+    {
+        QTest::addColumn<bool>("managed");
+        QTest::addColumn<bool>("restart");
+        QTest::addColumn<bool>("previous");
+        QTest::addColumn<bool>("atomic");
+        QTest::addColumn<int>("mode");
+        for (bool managed : {false, true})
+            for (bool restart : {false, true})
+                for (bool previous : {false, true})
+                    for (bool atomic : {false, true})
+                        for (int mode : {0600, 0644, 0400, 0664, -1}) {
+                            QTest::addRow("%s-%s-%s-%s-%o",
+                                managed ? "managed" : "original",
+                                restart ? "startup" : "live",
+                                previous ? "previous" : "tested",
+                                atomic ? "atomic" : "inplace", unsigned(mode))
+                                << managed << restart << previous << atomic << mode;
+                        }
+    }
+
+    void undoRecognizesResavedLoaders()
+    {
+        QFETCH(bool, managed);
+        QFETCH(bool, restart);
+        QFETCH(bool, previous);
+        QFETCH(bool, atomic);
+        QFETCH(int, mode);
+        PublisherTree tree;
+        QVERIFY(tree.valid());
+        const auto first = tree.generation(
+            QString::fromLatin1(nonceA), QByteArrayLiteral("A")
+        );
+        const auto second = tree.generation(
+            QString::fromLatin1(nonceB), QByteArrayLiteral("B")
+        );
+        const auto &live = tree.stableEntrypoint;
+        const QByteArray personal("-- original\n");
+        QVERIFY(writeNew(live, personal, 0640));
+        auto publisher = tree.publisher();
+        QVERIFY(publisher->initialize(tree.context()).success);
+        const auto adoption = publisher->publish(
+            first, true, sha256(personal), QByteArrayLiteral("[]"), QStringLiteral("lua")
+        );
+        QVERIFY(adoption.success);
+        if (managed) QVERIFY(publisher->finalize(adoption.receipt, true).success);
+        const auto update = managed ? publisher->publish(
+            second, false, {}, QByteArrayLiteral("[]"), QStringLiteral("lua")
+        ) : adoption;
+        QVERIFY(update.success);
+        const auto bridge = objectFromFile(QDir(tree.managedRoot).filePath(
+            QStringLiteral("live-activation.pending.json")
+        ));
+        const auto swap = QDir(tree.managedRoot).filePath(
+            bridge.value(QStringLiteral("swapName")).toString()
+        );
+        QVERIFY(!swap.isEmpty());
+        const auto prior = readBytes(swap);
+        const auto chosen = previous ? prior : readBytes(live);
+        const auto saveMode = mode < 0 ? 0600 : mode;
+        QVERIFY(replaceBytes(live, mode < 0 ? QByteArrayLiteral("-- other") : chosen, saveMode));
+        if (atomic) QVERIFY(resave(live, saveMode));
+        QVERIFY(resave(swap, 0644));
+        if (restart) {
+            publisher = tree.publisher();
+            QVERIFY(publisher->initialize(tree.context()).success);
+        }
+        if (mode == 0664 || mode < 0) {
+            const auto before = treeFingerprint(tree.temporary.path());
+            QCOMPARE(publisher->rollback(update.receipt).errorCode, QStringLiteral("EntrypointChanged"));
+            QCOMPARE(treeFingerprint(tree.temporary.path()), before);
+            QVERIFY(replaceBytes(live, chosen, 0600));
+        }
+        const auto expected = metadata(previous ? live : swap);
+        QVERIFY(publisher->rollback(update.receipt).success);
+        QCOMPARE(readBytes(live), prior);
+        QCOMPARE(metadata(live).st_ino, expected.st_ino);
+        QCOMPARE(metadata(live).st_mode, expected.st_mode);
+        QVERIFY(publisher->verifyTransition(update.receipt, false).success);
+        QVERIFY(publisher->finalize(update.receipt, false).success);
+        QVERIFY(!publisher->pendingReconciliation().value.has_value());
+        QVERIFY(!QFile::exists(swap));
+        QCOMPARE(publisher->status().managedGeneration, managed ? first.id : QString{});
+        QVERIFY(publisher->publish(second, !managed, managed ? QString{} : sha256(prior),
+                                   QByteArrayLiteral("[]"), QStringLiteral("lua")).success);
+    }
+
+    void undoRefusesReplacementDuringProof_data()
+    {
+        QTest::addColumn<bool>("live");
+        QTest::addColumn<bool>("missing");
+        QTest::newRow("restored-original") << true << false;
+        QTest::newRow("original-in-swap") << false << false;
+        QTest::newRow("missing-swap") << false << true;
+    }
+
+    void undoRefusesReplacementDuringProof()
+    {
+        QFETCH(bool, live);
+        PublisherTree tree;
+        QVERIFY(tree.valid());
+        const auto first = tree.generation(
+            QString::fromLatin1(nonceA), QByteArrayLiteral("A")
+        );
+        const QByteArray original("-- original");
+        QVERIFY(writeNew(tree.stableEntrypoint, original));
+        auto publisher = tree.publisher();
+        QVERIFY(publisher->initialize(tree.context()).success);
+        const auto adoption = publisher->publish(
+            first, true, sha256(original), QByteArrayLiteral("[]"), QStringLiteral("lua")
+        );
+        QVERIFY(adoption.success);
+        const auto bridge = objectFromFile(QDir(tree.managedRoot).filePath(
+            QStringLiteral("live-activation.pending.json")
+        ));
+        const auto swap = QDir(tree.managedRoot).filePath(
+            bridge.value(QStringLiteral("swapName")).toString()
+        );
+        QVERIFY(replaceBytes(tree.stableEntrypoint, original));
+        QVERIFY(publisher->rollback(adoption.receipt).success);
+        QFETCH(bool, missing);
+        if (missing) QVERIFY(QFile::remove(swap));
+        else QVERIFY(resave(live ? tree.stableEntrypoint : swap));
+        const auto before = treeFingerprint(tree.temporary.path());
+        if (live) QVERIFY(!publisher->verifyTransition(adoption.receipt, false).success);
+        QVERIFY(!publisher->finalize(adoption.receipt, false).success);
+        QCOMPARE(treeFingerprint(tree.temporary.path()), before);
+    }
+
+    void undoChecksBeforeAndAfterReloadBarrier()
+    {
+        PublisherTree tree;
+        QVERIFY(tree.valid());
+        const auto first = tree.generation(
+            QString::fromLatin1(nonceA), QByteArrayLiteral("A")
+        );
+        const auto second = tree.generation(
+            QString::fromLatin1(nonceB), QByteArrayLiteral("B")
+        );
+        auto publisher = tree.publisher();
+        QVERIFY(publisher->initialize(tree.context()).success);
+        const auto adopted = adoptAbsent(*publisher, first);
+        QVERIFY(adopted.success);
+        QVERIFY(publisher->finalize(adopted.receipt, true).success);
+        const auto update = publisher->publish(
+            second, false, {}, QByteArrayLiteral("[]"), QStringLiteral("lua")
+        );
+        QVERIFY(update.success);
+        publisher.reset();
+        const auto swap = firstManagedEntryWithPrefix(
+            tree.managedRoot, QStringLiteral(".hyprshelld-transition-")
+        );
+        const auto &live = tree.stableEntrypoint;
+        const auto prior = readBytes(swap);
+        const auto tested = readBytes(live);
+        QVERIFY(replaceBytes(live, QByteArrayLiteral("-- foreign")));
+        auto runtime = std::make_unique<RollbackRuntime>();
+        auto *probe = runtime.get();
+        LiveActivationBackend backend(tree.publisher(), std::move(runtime));
+        backend.setVersionPolicy({});
+        QVERIFY(backend.bindFilesystemContext(tree.context()).success);
+        QCOMPARE(backend.reconcileStartup(first.id).errorCode, QStringLiteral("EntrypointChanged"));
+        QCOMPARE(probe->barriers, 0);
+        const auto blocked = [&] {
+            const auto before = treeFingerprint(tree.temporary.path());
+            QCOMPARE(backend.rollback(update.receipt).errorCode, QStringLiteral("EntrypointChanged"));
+            QCOMPARE(probe->barriers, 0);
+            QCOMPARE(treeFingerprint(tree.temporary.path()), before);
+        };
+        blocked();
+        QVERIFY(replaceBytes(live, tested, 0664));
+        blocked();
+        QVERIFY(QFile::remove(live));
+        blocked();
+        QVERIFY(writeNew(live, tested));
+        QVERIFY(replaceBytes(swap, tested));
+        blocked();
+        QVERIFY(replaceBytes(swap, prior));
+        probe->duringBarrier = [&] { QVERIFY(resave(live)); };
+        QVERIFY(!backend.rollback(update.receipt).success);
+        QCOMPARE(readBytes(live), tested);
+        probe->duringBarrier = [&] { QVERIFY(resave(swap)); };
+        QVERIFY(!backend.rollback(update.receipt).success);
+        QCOMPARE(readBytes(live), tested);
+        QCOMPARE(probe->barriers, 2);
+        QCOMPARE(probe->proofs, 0);
+        probe->duringBarrier = {};
+        QVERIFY(replaceBytes(live, prior, 0644));
+        QVERIFY(backend.rollback(update.receipt).success);
+        QCOMPARE(probe->barriers, 3);
+        QCOMPARE(probe->proofs, 1);
+        QCOMPARE(readBytes(live), prior);
+        QVERIFY(!QFile::exists(swap));
     }
 
     void recoveryBindsRenumberedTransitionOnce_data()

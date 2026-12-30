@@ -169,9 +169,14 @@ public:
     }
 
     EntrypointRollbackResult rollback(
-        const ActivationReceipt &
+        const ActivationReceipt &,
+        const std::function<BackendResult()> &reloadBarrier
     ) override
     {
+        const auto ready = reloadBarrier();
+        if (!ready.success)
+            return {.errorCode = ready.errorCode, .errorMessage = ready.errorMessage,
+                    .status = ready.status};
         ++rollbackCalls;
         trace.append(QStringLiteral("publisher-rollback"));
         return rollbackResult;

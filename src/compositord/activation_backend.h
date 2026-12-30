@@ -276,7 +276,8 @@ public:
     [[nodiscard]] virtual EntrypointReconciliationResult
     pendingReconciliation() const = 0;
     [[nodiscard]] virtual EntrypointRollbackResult rollback(
-        const ActivationReceipt &receipt
+        const ActivationReceipt &receipt,
+        const std::function<BackendResult()> &reloadBarrier = {}
     ) = 0;
     [[nodiscard]] virtual BackendResult finalize(
         const ActivationReceipt &receipt,
@@ -446,7 +447,8 @@ public:
     [[nodiscard]] EntrypointReconciliationResult
     pendingReconciliation() const override;
     [[nodiscard]] EntrypointRollbackResult rollback(
-        const ActivationReceipt &receipt
+        const ActivationReceipt &receipt,
+        const std::function<BackendResult()> &reloadBarrier = {}
     ) override;
     [[nodiscard]] BackendResult finalize(
         const ActivationReceipt &receipt,

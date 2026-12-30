@@ -37,8 +37,10 @@ Under `~/.config/hypr/` (or `$XDG_CONFIG_HOME/hypr/`), read
 Copy the exact contents of `hyprshelld/generations/<activationNonce>/hyprland.lua`
 back to the top-level `hyprland.lua`. Use a regular file owned by you,
 without extra hard links or group or other write permission. Leave the
-generated files and ownership record in place. Settings detects the
-repair automatically. If the record or matching generation is missing,
+generated files and ownership record in place. A paused display restore
+retries automatically after this repair. If Settings asks you to restart
+the service after an interrupted Apply or Take control, follow that advice
+after restoring the previous file. If the record or matching generation is missing,
 keep your backup and see [recovery](setup/recovery.md).
 
 ## Make a small change

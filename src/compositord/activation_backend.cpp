@@ -712,22 +712,23 @@ ActivationResult LiveActivationBackend::rollback(
     const auto legacy = pending.value->priorNonce.isEmpty();
     const auto mode = legacy ? RuntimeActivationMode::LegacyRollback
                              : RuntimeActivationMode::ManagedRollback;
-    const auto preparedRuntime = runtime_->prepare(
-        ActivationRequirement::Reload, mode
-    );
-    if (!preparedRuntime.success || !preparedRuntime.session) {
-        return activationFailure(
-            preparedRuntime.errorCode.isEmpty()
-                ? QStringLiteral("ReloadFailed")
-                : preparedRuntime.errorCode,
-            preparedRuntime.errorMessage, publisher_->status(), true, receipt
-        );
-    }
-    const auto &session = *preparedRuntime.session;
-    const auto cancel = qScopeGuard([this, &session] {
-        runtime_->cancel(session);
+    RuntimeSessionResult prepared;
+    const auto cancel = qScopeGuard([this, &prepared] {
+        if (prepared.session) runtime_->cancel(*prepared.session);
     });
-    const auto restored = publisher_->rollback(receipt);
+    // Preparing a rollback can itself reload the live loader. First let
+    // the publisher bind both files, and keep that binding across the call.
+    const auto restored = publisher_->rollback(receipt, [&]() -> BackendResult {
+        prepared = runtime_->prepare(ActivationRequirement::Reload, mode);
+        if (!prepared.success || !prepared.session) {
+            return backendFailure(
+                prepared.errorCode.isEmpty() ? QStringLiteral("ReloadFailed")
+                                             : prepared.errorCode,
+                prepared.errorMessage, publisher_->status()
+            );
+        }
+        return {.success = true};
+    });
     if (!restored.success) {
         return activationFailure(
             restored.errorCode.isEmpty() ? QStringLiteral("ReloadFailed")
@@ -736,7 +737,7 @@ ActivationResult LiveActivationBackend::rollback(
         );
     }
     const auto proof = runtime_->reloadAndConfirm(
-        session, restored.proofNonce, restored.baselineConfigErrors,
+        *prepared.session, restored.proofNonce, restored.baselineConfigErrors,
         restored.baselineProvider
     );
     if (!proof.success) {

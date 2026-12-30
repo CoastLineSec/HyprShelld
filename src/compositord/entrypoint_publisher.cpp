@@ -1398,6 +1398,15 @@ void cleanPreparedTemporary(
     return removeAndSync(managedDirectory, name, false, rootsGuard);
 }
 
+[[nodiscard]] bool sameLoader(const SafeFile &bound, const SafeFile &current)
+{
+    return bound.kind == current.kind
+        && (bound.kind == SafeFileKind::Missing
+            || (bound.kind == SafeFileKind::Regular
+                && sameNode(bound.info, current.info)
+                && bound.bytes == current.bytes));
+}
+
 [[nodiscard]] bool exactBefore(
     const BridgeRecord &bridge,
     const SafeFile &stable
@@ -1483,6 +1492,13 @@ struct AtomicEntrypointPublisher::Impl final {
         SafeFile journal;
         bool unlinked = false;
     };
+    struct UndoFiles {
+        QByteArray journal;
+        BridgeRecord files;
+        SafeFile removable;
+    };
+    std::optional<UndoFiles> undo;
+    QByteArray backupJournal;
     std::optional<RollbackClosure> rollbackClosure;
 
     // An interrupted change keeps the original v1 bytes for ownership CAS
@@ -1500,6 +1516,19 @@ struct AtomicEntrypointPublisher::Impl final {
         const auto record = stored.kind == SafeFileKind::Regular
             ? parseBridge(stored.bytes) : std::nullopt;
         if (!record) return;
+        if (const auto prior = parseOwnership(record->beforeOwnership);
+            prior && !prior->original.absent) {
+            const auto backup = readSafeFileAt(
+                filesystem.managedDirectoryFd,
+                QFile::encodeName(prior->original.backupName),
+                maximumEntrypointBytes
+            );
+            if (backup.kind != SafeFileKind::Regular) return;
+            backupJournal = stored.bytes;
+            startupBackup = prior->original;
+            startupBackup.device = deviceOf(backup.info);
+            startupBackup.inode = inodeOf(backup.info);
+        }
         const auto live = stable();
         const auto swap = readSafeFileAt(
             filesystem.managedDirectoryFd, QFile::encodeName(record->swapName),
@@ -1530,18 +1559,6 @@ struct AtomicEntrypointPublisher::Impl final {
         }
         if (!(published ? exactTarget(files, live) : exactBefore(files, live)))
             return;
-        if (const auto prior = parseOwnership(record->beforeOwnership);
-            prior && !prior->original.absent) {
-            const auto backup = readSafeFileAt(
-                filesystem.managedDirectoryFd,
-                QFile::encodeName(prior->original.backupName),
-                maximumEntrypointBytes
-            );
-            if (backup.kind != SafeFileKind::Regular) return;
-            startupBackup = prior->original;
-            startupBackup.device = deviceOf(backup.info);
-            startupBackup.inode = inodeOf(backup.info);
-        }
         if (record->phase == BridgePhase::Staging) {
             // A crash immediately before promoting the ready journal may
             // leave the target's old inode recorded only in this temporary.
@@ -1564,9 +1581,10 @@ struct AtomicEntrypointPublisher::Impl final {
     }
 
     [[nodiscard]] const BridgeRecord &fileBindings(
-        const SafeFile &stored, const BridgeRecord &record
+        const SafeFile &stored, const BridgeRecord &record, bool target
     ) const
     {
+        if (!target && undo && undo->journal == stored.bytes) return undo->files;
         return stored.bytes == startupJournal ? startupFiles : record;
     }
 
@@ -1574,6 +1592,12 @@ struct AtomicEntrypointPublisher::Impl final {
         OwnershipRecord ownership, const SafeFile &stored, bool target
     ) const
     {
+        if (!target && undo && undo->journal == stored.bytes) {
+            ownership.entrypointDevice = undo->files.beforeDevice;
+            ownership.entrypointInode = undo->files.beforeInode;
+            if (stored.bytes == backupJournal) ownership.original = startupBackup;
+            return ownership;
+        }
         if (stored.bytes != startupJournal) return ownership;
         ownership.entrypointDevice = target ? startupFiles.targetDevice
                                             : startupFiles.beforeDevice;
@@ -2257,7 +2281,8 @@ AtomicEntrypointPublisher::pendingReconciliation() const
 }
 
 EntrypointRollbackResult AtomicEntrypointPublisher::rollback(
-    const ActivationReceipt &receipt
+    const ActivationReceipt &receipt,
+    const std::function<BackendResult()> &reloadBarrier
 )
 {
     EntrypointRollbackResult result;
@@ -2288,19 +2313,74 @@ EntrypointRollbackResult AtomicEntrypointPublisher::rollback(
         return result;
     }
     auto stable = impl_->stable();
-    auto swapped = readSafeFileAt(
-        impl_->filesystem.managedDirectoryFd,
-        QFile::encodeName(bridge->swapName), maximumEntrypointBytes
-    );
-    const auto &files = impl_->fileBindings(stored, *bridge);
-    const auto alreadyBefore = exactBefore(files, stable);
-    const auto currentlyTarget = exactTarget(files, stable);
+    const auto readSwap = [&] {
+        return readSafeFileAt(
+            impl_->filesystem.managedDirectoryFd,
+            QFile::encodeName(bridge->swapName), maximumEntrypointBytes
+        );
+    };
+    const auto swapped = readSwap();
+    auto files = impl_->fileBindings(stored, *bridge, true);
+    // Accept a safe editor save only at the start of an undo attempt.
+    // Indistinguishable loaders still require their original identities.
+    const bool ambiguous = bridge->targetDigest == bridge->beforeDigest;
+    const auto previous = [&](const SafeFile &file) {
+        if (ambiguous || bridge->beforeAbsent) return exactBefore(files, file);
+        return file.kind == SafeFileKind::Regular
+            && file.digest == bridge->beforeDigest
+            && static_cast<quint64>(file.bytes.size()) == bridge->beforeSize;
+    };
+    const auto tested = [&](const SafeFile &file) {
+        if (ambiguous) return exactTarget(files, file);
+        return file.kind == SafeFileKind::Regular
+            && file.digest == bridge->targetDigest
+            && static_cast<quint64>(file.bytes.size()) == bridge->targetSize;
+    };
+    const bool alreadyBefore = previous(stable);
+    const bool currentlyTarget = !alreadyBefore && bridge->phase == BridgePhase::Ready
+        && tested(stable) && previous(swapped);
     if (!alreadyBefore && !currentlyTarget) {
         result.errorCode = QStringLiteral("EntrypointChanged");
         result.errorMessage = QStringLiteral(
-            "The live entrypoint is neither exact side of the rollback bridge"
+            "Put the previous hyprland.lua loader back to resume restoration"
         );
         result.status = conflictStatus(stable);
+        return result;
+    }
+    const auto &prior = currentlyTarget ? swapped : stable;
+    if (!bridge->beforeAbsent) {
+        files.beforeDevice = deviceOf(prior.info);
+        files.beforeInode = inodeOf(prior.info);
+        files.beforeMode = prior.mode;
+    }
+    // Freeze exactly which file we may clean up after proof. A foreign
+    // swap never prevents restoring an already-live previous loader.
+    SafeFile removable;
+    if (currentlyTarget) {
+        if (!bridge->beforeAbsent) removable = stable;
+    } else if (tested(swapped) || previous(swapped)) {
+        removable = swapped;
+    }
+
+    if (reloadBarrier) {
+        const auto ready = reloadBarrier();
+        if (!ready.success) {
+            result.errorCode = ready.errorCode;
+            result.errorMessage = ready.errorMessage;
+            result.status = ready.status;
+            return result;
+        }
+    }
+    const auto stillBound = [&] {
+        return impl_->rootsStillNamed() && sameLoader(stored, impl_->bridge())
+            && exactOwnershipState(impl_->ownership(), bridge->beforeOwnership)
+            && sameLoader(stable, impl_->stable())
+            && (!currentlyTarget || sameLoader(swapped, readSwap()));
+    };
+    if (!stillBound()) {
+        result.errorCode = QStringLiteral("EntrypointChanged");
+        result.errorMessage = QStringLiteral("The entrypoint changed during rollback");
+        result.status = conflictStatus(impl_->stable());
         return result;
     }
 
@@ -2310,17 +2390,14 @@ EntrypointRollbackResult AtomicEntrypointPublisher::rollback(
         const auto beforeSwitchFault = faulted(
             impl_->faultHook, EntrypointFaultPoint::BeforeEntrypointExchange
         );
-        if (beforeSwitchFault || !impl_->rootsStillNamed()) {
+        if (beforeSwitchFault || !stillBound()) {
             switched = false;
         } else if (bridge->beforeAbsent) {
             switched = ::unlinkat(
                 impl_->filesystem.configDirectoryFd, stableName, 0
             ) == 0;
             changed = switched;
-        } else if (exactStoredIdentity(
-                       swapped, bridge->beforeDigest, bridge->beforeSize,
-                       files.beforeDevice, files.beforeInode
-                   ) && swapped.mode == bridge->beforeMode) {
+        } else if (exactBefore(files, swapped)) {
             switched = renameAt2(
                 impl_->filesystem.managedDirectoryFd,
                 QFile::encodeName(bridge->swapName).constData(),
@@ -2365,6 +2442,7 @@ EntrypointRollbackResult AtomicEntrypointPublisher::rollback(
         );
         return result;
     }
+    impl_->undo = Impl::UndoFiles{stored.bytes, std::move(files), removable};
     result.success = true;
     return result;
 }
@@ -2391,7 +2469,7 @@ BackendResult AtomicEntrypointPublisher::verifyTransition(
         result.status = conflictStatus(stable);
         return result;
     }
-    const auto &files = impl_->fileBindings(stored, *bridge);
+    const auto &files = impl_->fileBindings(stored, *bridge, target);
     const auto exact = target ? exactTarget(files, stable)
                               : exactBefore(files, stable);
     const auto ownershipExact = exactOwnershipState(
@@ -2474,7 +2552,7 @@ BackendResult AtomicEntrypointPublisher::finalize(
         return result;
     }
     const auto stable = impl_->stable();
-    const auto &files = impl_->fileBindings(stored, *bridge);
+    const auto &files = impl_->fileBindings(stored, *bridge, target);
     const auto targetSide = exactTarget(files, stable);
     const auto beforeSide = exactBefore(files, stable);
     if ((target && !targetSide) || (!target && !beforeSide)) {
@@ -2660,13 +2738,28 @@ BackendResult AtomicEntrypointPublisher::finalize(
             result.status = conflictStatus(stable);
             return result;
         }
+        const bool bound = impl_->undo && impl_->undo->journal == stored.bytes;
+        if (!impl_->rollbackClosure && bound
+            && impl_->undo->removable.kind == SafeFileKind::Regular
+            && swapped.kind == SafeFileKind::Missing) {
+            result.errorCode = QStringLiteral("EntrypointChanged");
+            result.errorMessage = QStringLiteral("The displaced loader disappeared during rollback");
+            result.status = conflictStatus(stable);
+            return result;
+        }
         if (!impl_->rollbackClosure)
             impl_->rollbackClosure = Impl::RollbackClosure{.journal = stored};
         if (swapped.kind != SafeFileKind::Missing) {
-            const auto removableCandidate = exactStagedTarget(
-                files, swapped
-            );
-            if (syncOnly || !removableCandidate
+            const auto exactSwap = bound
+                ? sameLoader(impl_->undo->removable, swapped)
+                : exactStagedTarget(files, swapped);
+            // If this is a duplicate of the original user loader, removing
+            // it may leave the live file as the only copy.
+            if (syncOnly || !exactSwap
+                || !sameLoader(swapped, readSafeFileAt(
+                    impl_->filesystem.managedDirectoryFd, swapName, maximumEntrypointBytes
+                ))
+                || !exactPrior(impl_->stable())
                 || !removeAndSync(
                     impl_->filesystem.managedDirectoryFd, swapName, false,
                     [this] { return impl_->rootsStillNamed(); }
@@ -2716,6 +2809,7 @@ BackendResult AtomicEntrypointPublisher::finalize(
         return result;
     }
     impl_->rollbackClosure.reset();
+    impl_->undo.reset();
     result.success = true;
     return result;
 }
