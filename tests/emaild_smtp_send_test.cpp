@@ -8,10 +8,13 @@
 #include <QFile>
 #include <QProcess>
 #include <QScopeGuard>
+#include <QSemaphore>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QUuid>
+
+#include <atomic>
 
 using namespace Qt::StringLiterals;
 using namespace HyprShelld::Emaild;
@@ -83,6 +86,95 @@ EmailProfileBinding mailbox(bool bridge) {
 class SmtpSendTest final : public QObject {
   Q_OBJECT
 private slots:
+  void blockedUploadLeavesOtherAccountsAvailable() {
+    QTemporaryDir temp;
+    qint64 now = 1'800'000'000'000LL;
+    EmailStorage storage(temp.filePath(u"mail"_s), {}, [&] { return now; });
+    QVERIFY(storage.open().ok());
+    const auto slow = mailbox(false);
+    auto due = mailbox(false);
+    due.backgroundEnabled = true;
+    const auto reader = mailbox(false);
+    QVERIFY(storage.reconcileProfile(reader).ok());
+    const auto identity = HyprShelld::EmailIdentity::make(u"smtp", login).value();
+    const auto prepare = [&](const EmailProfileBinding &profile, MailboxTarget &target) {
+      const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+      QVERIFY(storage.reconcileProfile(profile).ok());
+      QVERIFY(storage.replaceIdentities(scope, {identity}, true).ok());
+      LocalDraft draft{.draftId = uuid(), .to = u"recipient@example.test"_s, .plainBody = u"x"_s,
+                       .identityId = identity.id, .identitySpecified = true};
+      QVERIFY(storage.saveDraft(scope, draft).ok());
+      const auto key = storage.queueDraft(scope, {draft.draftId, 1}).entry.outboxId;
+      QVERIFY(!key.isEmpty());
+      target.id = u"sent"_s;
+      target.submission = OutboxOperation{key, OutboxOperation::Action::Send, {}};
+      if (profile.backgroundEnabled) {
+        QVERIFY(storage.scheduleOutbox(scope, key, {}, now + 60000, "UTC").ok());
+        target.submission->scheduleId = storage.reviewOutbox(scope, key).entry.scheduleId;
+        QVERIFY(!target.submission->scheduleId.isEmpty());
+      }
+    };
+    MailboxTarget manual, scheduled;
+    prepare(slow, manual);
+    prepare(due, scheduled);
+    now += 60000;
+
+    QSemaphore release;
+    std::atomic_int uploads = 0;
+    ImapSyncCoordinator worker(storage, {
+        .acquireLease = [](const Lease::Request &request, int) {
+          auto grant = grantFor(request);
+          const bool smtp = request.role == u"outgoing";
+          grant.endpoint = {smtp ? u"smtp"_s : u"imap"_s, u"example.test"_s, 465, u"tls"_s, {}};
+          grant.audience = Lease::canonicalEndpointAuthority(grant.endpoint, request.role);
+          return grant;
+        },
+        .sync = [](const auto &, auto, const ImapPageRequest &page, auto *) {
+          ImapSyncResult result;
+          result.status = ImapSyncStatus::Ready;
+          if (page.body) {
+            result.body = {BodyState::PlainText, u"x"_s};
+          } else {
+            ImapFolderMetadata inbox{.serverIdentity = u"INBOX"_s, .displayName = u"Inbox"_s,
+                .specialUse = ImapSpecialUse::Inbox, .uidValidity = 1, .uidNext = 2};
+            result.folders = {inbox};
+            result.selectedFolder = inbox;
+            result.firstFetchedUid = 1;
+            result.nextFirstUid = 2;
+            result.messages.append(ImapEnvelopeMetadata{
+                .uid = 1, .internalDateUtcMs = 1'700'000'000'000, .rfcSize = 10});
+          }
+          return result;
+        },
+        .smtpSubmit = [&](const auto &, const auto &, const auto &, const auto &checkpoint, auto *) {
+          if (checkpoint() && ++uploads == 1)
+            release.acquire();
+          return SubmissionOutcome::TemporaryFailure;
+        }}, {});
+    const auto unblock = qScopeGuard([&] { release.release(); });
+    QVERIFY(worker.request(slow, [](auto) {}, manual));
+    QTRY_COMPARE(uploads.load(), 1);
+    QVERIFY(!worker.request(slow, [](auto) {}));
+    std::optional<EmailSyncOutcome> check, sent, opened;
+    QVERIFY(worker.request(reader, [&](auto result) { check = result; }));
+    QVERIFY(worker.request(due, [&](auto result) { sent = result; }, scheduled));
+    QTRY_VERIFY_WITH_TIMEOUT(check && sent, 3000);
+    QCOMPARE(uploads.load(), 2);
+    QCOMPARE(sent->submissionState, u"retryable"_s);
+    QCOMPARE(check->state, u"metadata-ready"_s);
+    const ProfileScope scope{reader.profileId, reader.bindingReceipt, 1};
+    const auto items = storage.queryImapMessages(
+        scope.profileId, scope.bindingReceipt, 1, {}, 50, 0, {}, u"inbox", true);
+    QCOMPARE(items.messages.size(), 1);
+    const auto &item = items.messages.front();
+    const auto message = storage.readMessage(scope, item.sourceFolderId, item.messageId);
+    QVERIFY(message.ok());
+    QVERIFY(worker.request(reader, [&](auto result) { opened = result; },
+                           {.id = item.sourceFolderId, .read = message.source}));
+    QTRY_VERIFY(opened);
+    QCOMPARE(opened->state, u"loaded"_s);
+  }
+
   void outgoingIdentity_data() {
     QTest::addColumn<QString>("fault");
     for (const auto *name : {"valid", "denied", "username", "expired", "wrong-role", "stale",

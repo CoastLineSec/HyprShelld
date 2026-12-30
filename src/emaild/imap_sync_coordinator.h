@@ -39,8 +39,8 @@ public:
 
   struct Options final {
     int maximumActiveProfiles = 4;
-    // Camel serializes operations. Acquire each lease and start its timeout
-    // only after the preceding account has finished.
+    // Ordinary checks and reads queue before acquiring credentials.
+    // Submissions have separate capacity within the same profile limit.
     int workerThreads = 1;
     int leaseTimeoutMs = 3000;
     quint16 pageSize = 50;
@@ -95,6 +95,7 @@ private:
   mutable QHash<QString, quint64> refreshAfter_;
   std::atomic_int waiting_ = 0;
   QThreadPool workers_;
+  QThreadPool submissions_;
   QHash<QString, QSharedPointer<GCancellable>> active_;
   bool stopping_ = false;
 };

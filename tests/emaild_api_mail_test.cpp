@@ -496,6 +496,7 @@ struct GmailFixture {
   QString fault;
   QStringList calls;
   QJsonObject posted;
+  int submissionTimeoutMs = 0;
   int pageSize = 0;
 
   explicit GmailFixture(QString subject = u"Re: Workshop"_s,
@@ -534,6 +535,7 @@ struct GmailFixture {
              !url.toEncoded().contains("Bcc");
     if (path.endsWith(u"/messages/send")) {
       calls.append("send");
+      submissionTimeoutMs = request.transferTimeout();
       valid &=
           !url.hasQuery() && !body.isEmpty() &&
           request.rawHeader("Content-Type") == "application/json" &&
@@ -2491,6 +2493,19 @@ private slots:
     QVERIFY(mime.contains("\r\nReferences: <parent+id@example.test>\r\n"));
     QVERIFY(!fixture.message.mime.contains("hidden@example.test"));
     QVERIFY(!raw.contains('/') && !raw.contains('+') && !raw.contains('='));
+  }
+
+  void gmailUploadWindowGrowsWithWireSize() {
+    GmailFixture small;
+    QCOMPARE(small.submit().outcome, SubmissionOutcome::Accepted);
+    GmailFixture large;
+    large.message.mime += (QByteArray(510, 'x') + "\r\n").repeated(16384);
+    large.response = {};
+    QCOMPARE(large.submit().outcome, SubmissionOutcome::Unknown);
+    QVERIFY(large.submissionTimeoutMs > small.submissionTimeoutMs);
+    QVERIFY(large.submissionTimeoutMs > 60000);
+    QVERIFY(large.submissionTimeoutMs <= 600000);
+    QCOMPARE(large.calls.count("send"), 1);
   }
 
   void gmailDoesNotGuessAConversation() {

@@ -51,6 +51,12 @@ prepareMessage(const LocalDraft &draft, QStringView outboxId, qint64 createdUtcM
 [[nodiscard]] std::optional<QByteArray>
 privateSubmissionMime(const OutboundMessage &message, bool detached = false);
 
+// Allow roughly 32 KiB/s after a one-minute base window. Idle timers
+// remain independent so an unresponsive connection cannot use the cap.
+[[nodiscard]] inline constexpr int uploadTimeoutMs(qsizetype wireSize) {
+  return 60000 + int(qMin<qsizetype>(540, wireSize / (32 * 1024))) * 1000;
+}
+
 enum class SubmissionOutcome { Accepted, TemporaryFailure, Rejected, Unknown };
 enum class SubmissionPhase { BeforeData, AwaitingAcceptance };
 

@@ -7,6 +7,7 @@ import signal
 import socket
 import ssl
 import sys
+import time
 import tempfile
 from pathlib import Path
 
@@ -126,10 +127,29 @@ def deliver(conn, stream, mode, record):
         return
     conn.sendall(b"354xInvalid\r\n" if mode == "bad-data" else b"354 Send message\r\n")
     message = bytearray()
+    threshold = 65536
     while len(message) < 52428800:
         content = line(stream)
         if content == b".":
+            audit("MARKER")
             break
+        if content == b"QUIT":
+            audit("QUIT_IN_DATA")
+        if len(message) >= threshold:
+            if mode == "slow-body":
+                time.sleep(0.015)
+            elif mode == "drop-body":
+                return
+            elif mode == "stall-body":
+                time.sleep(4)
+                return
+            elif mode.startswith("early-"):
+                code = mode.split("-")[1].encode()
+                conn.sendall(code + b" Early response\r\n")
+                audit("EARLY")
+                # Keep reading so any incorrectly queued marker is observed.
+                mode = "after-early"
+            threshold += 65536
         if not message:
             audit("CONTENT")
         if content.startswith(b"."):
@@ -155,6 +175,11 @@ def deliver(conn, stream, mode, record):
         audit("ACCEPT")
         if mode == "drop-final":
             return
+        if mode == "no-final":
+            stream.read(1)
+            return
+        if mode == "late-final":
+            time.sleep(0.9)
         conn.sendall(b"250 Queued\r\n")
         if mode == "drop-quit":
             return
@@ -162,6 +187,8 @@ def deliver(conn, stream, mode, record):
 
 
 def serve(conn, tls, mode, record):
+    if mode in ("drop-body", "stall-body", "slow-body") or mode.startswith("early-"):
+        conn.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 128 * 1024)
     conn.settimeout(10)
     audit("CONNECT")
     starttls = mode in ("starttls", "no-tls", "no-auth-after")
@@ -184,6 +211,8 @@ def main():
         "implicit", "starttls", "trusted-implicit", "login", "auth-reject",
         "no-tls", "no-auth-after", "malformed", "small", "no-utf8", "no-8bit", "utf8",
         "blind", "mixed", "rcpt-fail", "partial", "data-temp", "bad-data", "final-temp",
+        "slow-body", "drop-body", "stall-body", "early-452", "early-552",
+        "early-250", "late-final", "no-final",
         "final-reject", "drop-final", "drop-quit", "stall"))
     parser.add_argument("openssl")
     parser.add_argument("record", nargs="?", type=Path)

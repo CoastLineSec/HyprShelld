@@ -59,7 +59,9 @@ constexpr auto path = "/org/hyprshelld/Email1";
 constexpr auto interface = "org.hyprshelld.Email1";
 constexpr auto timeout = 5000;
 constexpr auto readTimeout = 145000;
-constexpr auto submissionTimeout = 300000;
+// Allow for authentication, a bounded upload, the SMTP acknowledgement
+// and a separate Sent filing operation before reporting a lost reply.
+constexpr auto submissionTimeout = 20 * 60 * 1000;
 constexpr auto maximumBodyBytes = Emaild::maximumPlainBodyBytes;
 constexpr uint mailboxPageSize = 100;
 constexpr QStringView snoozedMailbox = u"unified-snoozed";

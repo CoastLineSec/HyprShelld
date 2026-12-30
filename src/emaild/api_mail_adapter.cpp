@@ -500,8 +500,15 @@ ApiMailAdapter::Response Operation::download(const QNetworkRequest &request,
   QObject::connect(reply.get(), &QNetworkReply::readyRead, &loop, drain);
   QObject::connect(reply.get(), &QNetworkReply::finished, &loop,
                    &QEventLoop::quit);
+  // The size-based Gmail POST budget must not extend a stalled upload.
+  QDeadlineTimer uploadIdle(QDeadlineTimer::Forever);
+  if (request.transferTimeout() > 30000) {
+    uploadIdle.setRemainingTime(30000);
+    QObject::connect(reply.get(), &QNetworkReply::uploadProgress, &loop,
+                     [&](qint64, qint64) { uploadIdle.setRemainingTime(30000); });
+  }
   QObject::connect(&check, &QTimer::timeout, &loop, [&] {
-    if (cancelled() || deadline_.hasExpired())
+    if (cancelled() || deadline_.hasExpired() || uploadIdle.hasExpired())
       reply->abort();
   });
   check.start(50);
@@ -556,7 +563,14 @@ std::optional<QByteArray> Operation::transfer(const QUrl &url,
   const bool upload =
       payload == Payload::Upload ||
       (payload == Payload::Mutation && host_ == u"gmail.googleapis.com");
-  request.setTransferTimeout(upload ? 30000 : 10000);
+  if (payload == Payload::Mutation && host_ == u"gmail.googleapis.com" &&
+      url.path().endsWith(u"/messages/send")) {
+    const auto budget = uploadTimeoutMs(body.size());
+    deadline_.setRemainingTime(budget);
+    request.setTransferTimeout(budget);
+  } else {
+    request.setTransferTimeout(upload ? 30000 : 10000);
+  }
   request.setRawHeader("Accept", payload == Payload::BinaryFile
                                      ? "application/octet-stream"
                                      : "application/json");

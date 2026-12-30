@@ -200,6 +200,9 @@ ImapSyncCoordinator::ImapSyncCoordinator(EmailStorage &storage,
   options_.pageSize = std::clamp<quint16>(options_.pageSize, 1, 200);
   workers_.setMaxThreadCount(options_.workerThreads);
   workers_.setExpiryTimeout(-1);
+  // A pending SMTP acknowledgement must not delay a scheduled send
+  // or a mailbox operation for another account. active_ caps both pools.
+  submissions_.setMaxThreadCount(options_.maximumActiveProfiles);
 }
 
 ImapSyncCoordinator::~ImapSyncCoordinator() {
@@ -207,6 +210,7 @@ ImapSyncCoordinator::~ImapSyncCoordinator() {
   stopping_ = true;
   cancel();
   workers_.waitForDone();
+  submissions_.waitForDone();
 }
 
 bool ImapSyncCoordinator::request(EmailProfileBinding binding,
@@ -256,11 +260,14 @@ bool ImapSyncCoordinator::request(EmailProfileBinding binding,
   active_.insert(binding.profileId, cancellation);
   const auto profileId = binding.profileId;
   QPointer<ImapSyncCoordinator> guarded(this);
-  ++waiting_;
-  workers_.start(QRunnable::create(
+  if (!target.submission)
+    ++waiting_;
+  auto &pool = target.submission ? submissions_ : workers_;
+  pool.start(QRunnable::create(
       [this, guarded, binding = std::move(binding), profileId, cancellation,
        target = std::move(target), completion = std::move(completion)]() mutable {
-        --waiting_;
+        if (!target.submission)
+          --waiting_;
         auto outcome = runSync(binding, target, cancellation.data());
         if (!guarded)
           return;

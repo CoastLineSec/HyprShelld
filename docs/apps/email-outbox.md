@@ -19,6 +19,12 @@ reply information and attached files.
 | **Delivery issue** | Fastmail reported a cancellation or a delivery failure. Some recipients may have received the message. Check Fastmail before composing another copy. |
 | **Status unknown** | Choose **Check status** when available. Emaild checks for a submission and can finish filing a confirmed message in Sent. An interruption before submission allows a fresh review. If the outcome stays uncertain, retry and cancellation remain blocked to avoid duplicates. |
 
+Large messages get more time to upload while the connection is making
+progress. If an SMTP connection stops before Emaild sends the end of the
+message, **Retry available** lets you review it and confirm a new attempt.
+Once Emaild sends that ending, a missing reply means **Status unknown**.
+Check status before composing another copy. Emaild never retries by itself.
+
 If the window loses confirmation of a move, choose **View Outbox**. The
 editor protects the last saved version from further changes. If the message
 is absent, check **Local drafts** under the same account. After an unexpected

@@ -16,6 +16,16 @@ public:
   [[nodiscard]] static bool verify(const MailEndpoint &endpoint,
                                    const QByteArray &secret, GCancellable *cancel);
 
+  struct Timeouts {
+    int inactivityMs = 20000;
+    int acceptanceMs = 120000;
+  };
+
+  [[nodiscard]] static SubmissionOutcome submitWithTimeouts(
+      const MailEndpoint &endpoint, const QByteArray &secret,
+      const OutboundMessage &message, const std::function<bool()> &checkpoint,
+      GCancellable *cancel, Timeouts timeouts);
+
   [[nodiscard]] static SubmissionOutcome submit(
       const MailEndpoint &endpoint, const QByteArray &secret,
       const OutboundMessage &message, const std::function<bool()> &checkpoint,

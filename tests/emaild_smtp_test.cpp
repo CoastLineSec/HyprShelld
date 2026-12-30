@@ -226,6 +226,70 @@ private slots:
     }
   }
 
+  void uploadBoundary_data() {
+    QTest::addColumn<QString>("mode");
+    QTest::addColumn<Outcome>("expected");
+    QTest::addColumn<bool>("marker");
+    QTest::newRow("progress") << u"slow-body"_s << Outcome::Accepted << true;
+    QTest::newRow("drop-before") << u"drop-body"_s << Outcome::TemporaryFailure << false;
+    QTest::newRow("stall-before") << u"stall-body"_s << Outcome::TemporaryFailure << false;
+    QTest::newRow("cancel-before") << u"cancel"_s << Outcome::TemporaryFailure << false;
+    QTest::newRow("early-452") << u"early-452"_s << Outcome::TemporaryFailure << false;
+    QTest::newRow("early-552") << u"early-552"_s << Outcome::Rejected << false;
+    QTest::newRow("early-positive") << u"early-250"_s << Outcome::Unknown << false;
+    QTest::newRow("late-positive") << u"late-final"_s << Outcome::Accepted << true;
+    QTest::newRow("drop-after") << u"drop-final"_s << Outcome::Unknown << true;
+    QTest::newRow("stall-after") << u"no-final"_s << Outcome::Unknown << true;
+  }
+
+  void uploadBoundary() {
+    QFETCH(QString, mode);
+    QFETCH(Outcome, expected);
+    QFETCH(bool, marker);
+    Server server(mode == u"cancel" ? u"slow-body"_s : mode);
+    QVERIFY(server.ready());
+    auto message = sample();
+    message.mime += (QByteArray(510, 'x') + "\r\n").repeated(16384);
+    auto *cancel = g_cancellable_new();
+    const auto cleanup = qScopeGuard([&] { g_object_unref(cancel); });
+    int calls = 0;
+    QTimer stop;
+    stop.setSingleShot(true);
+    connect(&stop, &QTimer::timeout, [cancel] { g_cancellable_cancel(cancel); });
+    auto checkpoint = [&] {
+      if (mode == u"cancel")
+        stop.start(120);
+      return ++calls == 1;
+    };
+    QElapsedTimer elapsed;
+    elapsed.start();
+    const auto outcome = SmtpAdapter::submitWithTimeouts(
+        server.endpoint, password, message, checkpoint, cancel, {600, 2000});
+    QCOMPARE(calls, 1);
+    QCOMPARE(outcome, expected);
+    if (mode == u"slow-body" || mode == u"late-final")
+      QVERIFY(elapsed.elapsed() > 600);
+    const auto audit = server.audit();
+    QCOMPARE(audit.count("smtp MARKER"), int(marker));
+    QCOMPARE(audit.count("smtp ACCEPT"), int(marker));
+    QVERIFY(!audit.contains("QUIT_IN_DATA"));
+    if (marker)
+      QVERIFY(server.delivered() == message.mime);
+    else {
+      QVERIFY(server.delivered().isEmpty());
+      QVERIFY(!audit.contains("smtp QUIT"));
+    }
+    if (expected == Outcome::TemporaryFailure || expected == Outcome::Rejected) {
+      // A separate, expressly approved retry gets through exactly once.
+      Server retry(u"implicit"_s);
+      QVERIFY(retry.ready());
+      QCOMPARE(SmtpAdapter::submit(retry.endpoint, password, message,
+                                   [] { return true; }, nullptr), Outcome::Accepted);
+      QCOMPARE(retry.audit().count("smtp ACCEPT"), 1);
+      QVERIFY(retry.delivered() == message.mime);
+    }
+  }
+
   void failedCheckpoint() {
     Server server(u"implicit"_s);
     QVERIFY(server.ready());

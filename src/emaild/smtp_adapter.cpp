@@ -51,7 +51,8 @@ bool validEnvelope(const OutboundMessage &message) {
 
 class Session final {
 public:
-  Session(GCancellable *cancel, int timeout) : cancel_(cancel), deadline_(timeout) {
+  Session(GCancellable *cancel, int timeout, SmtpAdapter::Timeouts timeouts = {})
+      : cancel_(cancel), deadline_(timeout), timeouts_(timeouts) {
     socket_.setProxy(QNetworkProxy::NoProxy);
     socket_.setProtocol(QSsl::TlsV1_2OrLater);
     socket_.setPeerVerifyMode(QSslSocket::VerifyPeer);
@@ -60,6 +61,12 @@ public:
     QObject::connect(&socket_, &QSslSocket::encrypted, &loop_, &QEventLoop::quit);
     QObject::connect(&socket_, &QSslSocket::readyRead, &loop_, &QEventLoop::quit);
     QObject::connect(&socket_, &QSslSocket::bytesWritten, &loop_, &QEventLoop::quit);
+    QObject::connect(&socket_, &QSslSocket::encryptedBytesWritten, &loop_, [this](qint64 n) {
+      if (n > 0) {
+        idle_.setRemainingTime(timeouts_.inactivityMs);
+        loop_.quit();
+      }
+    });
     QObject::connect(&socket_, &QSslSocket::disconnected, &loop_, &QEventLoop::quit);
     QObject::connect(&socket_, &QSslSocket::errorOccurred, &loop_, &QEventLoop::quit);
     QObject::connect(&tick_, &QTimer::timeout, &loop_, &QEventLoop::quit);
@@ -177,16 +184,26 @@ public:
       return Outcome::TemporaryFailure;
 
     const auto &mime = message.mime;
+    deadline_.setRemainingTime(qMax(120000, uploadTimeoutMs(mime.size())));
     constexpr qsizetype block = 64 * 1024;
     for (qsizetype at = 0; at < mime.size(); at += block) {
       auto bytes = mime.mid(at, block);
       if ((at == 0 || mime[at - 1] == '\n') && bytes.startsWith('.'))
         bytes.prepend('.');
       bytes.replace("\n.", "\n..");
-      if (!write(bytes))
-        return Outcome::Unknown;
+      if (!write(bytes, true))
+        return interruptedUpload();
     }
-    const auto outcome = smtpOutcome(SubmissionPhase::AwaitingAcceptance, command("."));
+    if (stopped() || socket_.bytesAvailable() ||
+        socket_.state() != QAbstractSocket::ConnectedState)
+      return interruptedUpload();
+
+    // Once the terminator is handed to TLS the server may have accepted the
+    // message, even if the socket reports an error before draining its queue.
+    deadline_.setRemainingTime(timeouts_.acceptanceMs, Qt::PreciseTimer);
+    if (socket_.write(".\r\n", 3) != 3)
+      return Outcome::Unknown;
+    const auto outcome = smtpOutcome(SubmissionPhase::AwaitingAcceptance, reply(false, true));
     return outcome == Outcome::Unknown ? outcome : finish(outcome);
   }
 
@@ -196,10 +213,10 @@ private:
   }
 
   template <typename Done>
-  bool wait(Done done) {
-    const QDeadlineTimer idle(20000);
+  bool wait(Done done, bool finalAnswer = false) {
+    idle_.setRemainingTime(timeouts_.inactivityMs);
     while (!done()) {
-      if (stopped() || idle.hasExpired() ||
+      if (stopped() || (!finalAnswer && idle_.hasExpired()) ||
           socket_.state() == QAbstractSocket::UnconnectedState)
         return false;
       loop_.exec();
@@ -207,11 +224,27 @@ private:
     return !stopped();
   }
 
-  bool write(QByteArrayView bytes) {
-    return !stopped() && socket_.state() == QAbstractSocket::ConnectedState &&
-           !socket_.bytesAvailable() &&
-           socket_.write(bytes.data(), bytes.size()) == bytes.size() &&
-           wait([&] { return socket_.bytesToWrite() == 0; });
+  bool write(QByteArrayView bytes, bool content = false) {
+    if (stopped() || socket_.state() != QAbstractSocket::ConnectedState ||
+        socket_.bytesAvailable() ||
+        socket_.write(bytes.data(), bytes.size()) != bytes.size())
+      return false;
+    // bytesToWrite() omits ciphertext still queued in the transport.
+    return wait([&] {
+      return (content && socket_.bytesAvailable()) ||
+             (socket_.bytesToWrite() == 0 &&
+              (!socket_.isEncrypted() || socket_.encryptedBytesToWrite() == 0));
+    }) && (!content || !socket_.bytesAvailable());
+  }
+
+  Outcome interruptedUpload() {
+    if (!socket_.bytesAvailable())
+      return Outcome::TemporaryFailure;
+    const auto status = reply();
+    // An early positive answer is not a valid acknowledgement. Do not
+    // invite a second submission when the server violates the protocol.
+    return status >= 400 ? smtpOutcome(SubmissionPhase::BeforeData, status)
+                         : Outcome::Unknown;
   }
 
   int command(QByteArray line, bool capabilities = false) {
@@ -228,10 +261,10 @@ private:
     return command(ehlo, true) == 250;
   }
 
-  int reply(bool capabilities = false) {
+  int reply(bool capabilities = false, bool finalAnswer = false) {
     int code = 0;
     for (int i = 0; i < 100; ++i) {
-      if (!wait([&] { return socket_.canReadLine() || socket_.bytesAvailable() > 512; }))
+      if (!wait([&] { return socket_.canReadLine() || socket_.bytesAvailable() > 512; }, finalAnswer))
         return 0;
       const auto bytes = socket_.readLine(514);
       if (bytes.size() < 5 || bytes.size() > 512 || !bytes.endsWith("\r\n"))
@@ -261,6 +294,8 @@ private:
 
   GCancellable *cancel_;
   QDeadlineTimer deadline_;
+  SmtpAdapter::Timeouts timeouts_;
+  QDeadlineTimer idle_;
   QSslSocket socket_;
   QTimer tick_;
   QEventLoop loop_;
@@ -283,9 +318,15 @@ bool SmtpAdapter::verify(const MailEndpoint &endpoint, const QByteArray &secret,
 SubmissionOutcome SmtpAdapter::submit(
     const MailEndpoint &endpoint, const QByteArray &secret, const OutboundMessage &message,
     const std::function<bool()> &checkpoint, GCancellable *cancel) {
+  return submitWithTimeouts(endpoint, secret, message, checkpoint, cancel, {});
+}
+
+SubmissionOutcome SmtpAdapter::submitWithTimeouts(
+    const MailEndpoint &endpoint, const QByteArray &secret, const OutboundMessage &message,
+    const std::function<bool()> &checkpoint, GCancellable *cancel, Timeouts timeouts) {
   if (!checkpoint || message.sender != endpoint.loginName || !validEnvelope(message))
     return Outcome::Rejected;
-  Session session(cancel, 120000);
+  Session session(cancel, 120000, timeouts);
   if (!session.authenticate(endpoint, secret))
     return Outcome::TemporaryFailure;
   return session.deliver(message, checkpoint);
