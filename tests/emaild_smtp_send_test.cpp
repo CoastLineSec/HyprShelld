@@ -391,7 +391,7 @@ private slots:
     QTest::newRow("lost-final") << u"drop-final"_s << u"unknown"_s;
     QTest::newRow("lost-append") << u"sent-lost"_s << u"accepted"_s;
     QTest::newRow("sent-slow") << u"sent-slow"_s << u"complete"_s;
-    for (const auto *mode : {"sent-drop-body", "sent-no", "sent-bad",
+    for (const auto *mode : {"sent-drop-body", "sent-no", "sent-bad", "sent-drop-before",
                              "sent-drop-end", "sent-no-answer", "sent-bye"})
       QTest::newRow(mode) << QString::fromLatin1(mode) << u"accepted"_s;
     QTest::newRow("incoming-offline") << u"offline"_s << u"accepted"_s;
@@ -418,7 +418,7 @@ private slots:
                           fault == u"sent-drop-end" || fault == u"sent-no-answer" ||
                           fault == u"sent-bye";
     const bool retryAppend = fault == u"sent-drop-body" || fault == u"sent-no" ||
-                             fault == u"sent-bad";
+                             fault == u"sent-bad" || fault == u"sent-drop-before";
     const bool large = fault == u"sent-slow" || fault == u"sent-drop-body";
     QVERIFY(imap.start(QStringLiteral(HYPRSHELLD_EMAILD_IMAP_FIXTURE),
         fault.startsWith(u"sent-") ? fault : u"sent-append"_s,
@@ -441,6 +441,8 @@ private slots:
       roles << request.role;
       const bool outgoing = request.role == u"outgoing";
       auto grant = grantFor(request);
+      if (large)
+        grant.expiresAtUnixMs = QDateTime::currentMSecsSinceEpoch() + 300000;
       if (!initial && outgoing && fault == u"changed")
         grant.loginName = u"new@example.test"_s;
       if (!initial && outgoing && fault == u"revoked")

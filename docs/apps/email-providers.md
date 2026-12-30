@@ -74,8 +74,14 @@ If the Outbox still shows **Accepted** or **Status unknown**, choose
 **Check status**. This never resends the message. It always looks for
 the copy first. For an accepted message, Emaild can try filing again
 after an empty search if the server expressly refused the copy or the
-upload stopped before the final byte reached the connection. Large
-copies get extra time while the upload progresses, up to four minutes.
+upload stopped before the final byte reached the connection. This includes
+a disconnect while waiting for permission to start the upload. Waiting
+for another account to connect does not use up the filing time. If there
+is too little time left on the current sign-in, try **Check status** again.
+
+Large copies get up to four minutes for upload, the server's response
+and verification together. If the answer is lost, **Check status** only
+looks for the copy.
 
 If the SMTP reply was lost or the copy might already have arrived,
 Emaild only searches. If it cannot identify the Sent folder or verify

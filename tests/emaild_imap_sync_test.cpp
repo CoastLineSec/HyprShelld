@@ -359,6 +359,113 @@ private slots:
     QCOMPARE(auditCount(transcript, "UID_FETCH 2001:2001"), lost ? 1 : 2);
   }
 
+  void filingBoundary_data() {
+    QTest::addColumn<QString>("mode");
+    QTest::addColumn<bool>("cancel");
+    QTest::addColumn<bool>("release");
+    for (auto mode : {"sent-drop-before", "sent-bye-before", "sent-wait-before",
+                      "sent-stalled-body"})
+      QTest::newRow(mode) << QString::fromLatin1(mode) << false << true;
+    for (auto mode : {"sent-drop-end", "sent-literal-plus", "sent-late-answer",
+                      "sent-no-answer", "sent-search-wait"})
+      QTest::newRow(mode) << QString::fromLatin1(mode) << false << false;
+    QTest::newRow("cancel-before") << QStringLiteral("sent-wait-before") << true << true;
+    QTest::newRow("cancel-after") << QStringLiteral("sent-no-answer") << true << false;
+  }
+
+  void filingBoundary() {
+    QFETCH(QString, mode);
+    QFETCH(bool, cancel);
+    QFETCH(bool, release);
+    ImapServerFixture fixture(mode);
+    QVERIFY(fixture.ready());
+    int claims = 0, returns = 0;
+    auto request = sentRequest(QStringLiteral("<new@example.test>"), claims);
+    const int blocks = mode == u"sent-stalled-body" ? 256 : 3;
+    request.sent->mime += QByteArray(32768 * blocks, 'a') + "\r\n";
+    request.sent->releaseIncomplete = [&] { ++returns; };
+    auto *stop = g_cancellable_new();
+    const auto cleanup = qScopeGuard([&] { g_object_unref(stop); });
+    std::jthread interrupt;
+    if (cancel)
+      interrupt = std::jthread([stop] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(900));
+        g_cancellable_cancel(stop);
+      });
+    QElapsedTimer elapsed;
+    elapsed.start();
+    const auto output = CamelImapAdapter({.timeoutMs = 1400})
+        .sync(pinnedEndpoint(fixture), QByteArray(password), request, stop);
+    const auto duration = elapsed.elapsed();
+    QCOMPARE(claims, 1);
+    QCOMPARE(returns, int(release));
+    QCOMPARE(auditCount(fixture.transcript(), "APPEND"), 1);
+    if (cancel) {
+      QCOMPARE(output.status, ImapSyncStatus::Cancelled);
+      QVERIFY(duration < 2000);
+    } else if (mode == u"sent-late-answer") {
+      QCOMPARE(output.status, ImapSyncStatus::Ready);
+      QCOMPARE(output.messages.size(), 1);
+    } else if (mode == u"sent-no-answer") {
+      QCOMPARE(output.status, ImapSyncStatus::TimedOut);
+      QVERIFY(duration >= 4300 && duration < 6000);
+    } else if (mode == u"sent-stalled-body" || mode == u"sent-search-wait") {
+      QCOMPARE(output.status, ImapSyncStatus::TimedOut);
+      QVERIFY(duration < 3000);
+    } else {
+      QVERIFY(output.status != ImapSyncStatus::Ready);
+    }
+  }
+
+  void filingQueue_data() {
+    QTest::addColumn<QString>("mode");
+    for (auto mode : {"file", "cancel", "expiry", "read"})
+      QTest::newRow(mode) << QString::fromLatin1(mode);
+  }
+
+  void filingQueue() {
+    QFETCH(QString, mode);
+    ImapServerFixture blocker(QStringLiteral("stall"));
+    ImapServerFixture fixture(QStringLiteral("sent-append"));
+    QVERIFY(blocker.ready() && fixture.ready());
+    const auto endpoint = pinnedEndpoint(blocker);
+    auto *hold = g_cancellable_new();
+    const auto stopHolder = qScopeGuard([&] { g_object_unref(hold); });
+    std::jthread busy([&] {
+      (void)CamelImapAdapter({.timeoutMs = 3400}).sync(endpoint, QByteArray(password), {}, hold);
+    });
+    const auto release = qScopeGuard([&] { g_cancellable_cancel(hold); });
+    QTRY_VERIFY_WITH_TIMEOUT(auditCount(blocker.transcript(), "UID_FETCH") == 1, 2000);
+    int claims = 0;
+    auto request = sentRequest(QStringLiteral("<new@example.test>"), claims);
+    if (mode == u"expiry")
+      request.sent->expiresAtUnixMs = QDateTime::currentMSecsSinceEpoch() + 1600;
+    if (mode == u"read")
+      request = {};
+    auto *stop = g_cancellable_new();
+    const auto cleanup = qScopeGuard([&] { g_object_unref(stop); });
+    std::jthread interrupt;
+    if (mode == u"cancel")
+      interrupt = std::jthread([stop] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        g_cancellable_cancel(stop);
+      });
+    QElapsedTimer elapsed;
+    elapsed.start();
+    const auto output = CamelImapAdapter({.timeoutMs = 1200})
+        .sync(pinnedEndpoint(fixture), QByteArray(password), request, stop);
+    if (mode == u"file") {
+      QCOMPARE(output.status, ImapSyncStatus::Ready);
+      QCOMPARE(claims, 1);
+    } else {
+      QCOMPARE(output.status, mode == u"cancel" ? ImapSyncStatus::Cancelled
+                                               : ImapSyncStatus::TimedOut);
+      QVERIFY(elapsed.elapsed() < (mode == u"read" ? 2400 : 1200));
+      QCOMPARE(claims, 0);
+    }
+    QCOMPARE(auditCount(fixture.transcript(), "APPEND"), claims);
+  }
+
   void sentFailsClosed_data() {
     QTest::addColumn<QString>("mode");
     QTest::addColumn<QString>("failure");

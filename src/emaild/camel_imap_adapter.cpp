@@ -481,6 +481,8 @@ struct CamelRuntime final {
       QDir::tempPath() + QStringLiteral("/hyprshelld-emaild-imap-XXXXXX")};
   bool ready = false;
   std::mutex operationMutex;
+  std::condition_variable operationChanged;
+  QList<const class ConnectionTurn *> operations;
   guint certificateSignal = 0;
   gulong certificateHook = 0;
 
@@ -1269,30 +1271,81 @@ bool validSentRequest(const ImapPageRequest &page) {
 class ImapDeadline final {
 public:
   using Clock = std::chrono::steady_clock;
-  ImapDeadline(int timeoutMs, const std::optional<SentRequest> &sent)
-      : idle_(timeoutMs) {
-    const auto start = Clock::now();
-    qint64 budget = timeoutMs;
-    if (sent && sent->claimAppend)
-      budget = qMin<qint64>(240000, budget + sent->mime.size() / (32 * 1024) * 1000);
-    if (sent && sent->expiresAtUnixMs)
-      budget = qMin(budget, sent->expiresAtUnixMs - QDateTime::currentMSecsSinceEpoch());
-    limit_ = start + std::chrono::milliseconds(qMax<qint64>(0, budget));
-    end_ = std::min(start + idle_, limit_);
+  static qint64 budget(int timeoutMs, const std::optional<SentRequest> &sent) {
+    if (!sent || !sent->claimAppend)
+      return timeoutMs;
+    return std::min<qint64>(240000, timeoutMs + sent->mime.size() / (32 * 1024) * 1000);
   }
 
-  void progressed() {
+  ImapDeadline(int timeoutMs, Clock::time_point start, qint64 budgetMs)
+      : idle_(timeoutMs), limit_(start + std::chrono::milliseconds(budgetMs)),
+        end_(std::min(start + idle_, limit_)) {}
+
+  void progressed(bool last = false) {
+    std::lock_guard lock(mutex_);
     const auto now = Clock::now();
-    if (now < end_.load())
-      end_ = std::min(now + idle_, limit_);
+    if (now < end_) {
+      // The final byte may still be draining. A successful APPEND
+      // switches the following verification back to the idle limit.
+      end_ = last ? limit_ : std::min(now + idle_, limit_);
+      changed_.notify_one();
+    }
   }
 
-  Clock::time_point end() const { return end_.load(); }
+  bool expired() {
+    std::unique_lock lock(mutex_);
+    while (!done_ && Clock::now() < end_) {
+      const auto until = end_;
+      changed_.wait_until(lock, until);
+    }
+    return !done_;
+  }
+
+  void finish() {
+    std::lock_guard lock(mutex_);
+    done_ = true;
+    changed_.notify_one();
+  }
 
 private:
   std::chrono::milliseconds idle_;
   Clock::time_point limit_;
-  std::atomic<Clock::time_point> end_;
+  Clock::time_point end_;
+  std::mutex mutex_;
+  std::condition_variable changed_;
+  bool done_ = false;
+};
+
+// Keep the connection and certificate checks serialized. A new page must
+// queue behind an already waiting job, including one from another account.
+class ConnectionTurn final {
+public:
+  using Clock = ImapDeadline::Clock;
+  explicit ConnectionTurn(CamelRuntime &runtime) : runtime_(runtime) {}
+  ConnectionTurn(const ConnectionTurn &) = delete;
+  ConnectionTurn &operator=(const ConnectionTurn &) = delete;
+  ~ConnectionTurn() { unlock(); }
+
+  bool wait(Clock::time_point until, GCancellable *cancel) {
+    std::unique_lock lock(runtime_.operationMutex);
+    runtime_.operations.append(this);
+    while (Clock::now() < until && !(cancel && g_cancellable_is_cancelled(cancel))) {
+      if (runtime_.operations.front() == this)
+        return true;
+      runtime_.operationChanged.wait_until(lock,
+          std::min(until, Clock::now() + std::chrono::milliseconds(100)));
+    }
+    return false;
+  }
+
+  void unlock() {
+    std::lock_guard lock(runtime_.operationMutex);
+    if (runtime_.operations.removeOne(this))
+      runtime_.operationChanged.notify_all();
+  }
+
+private:
+  CamelRuntime &runtime_;
 };
 
 // Camel calculates size before submitting the command. Track only the
@@ -1301,7 +1354,6 @@ private:
 struct SentLiteral {
   CamelDataWrapper parent;
   ImapDeadline *deadline;
-  bool writing;
   bool handedLast;
 };
 
@@ -1318,18 +1370,20 @@ gssize writeSentLiteral(CamelDataWrapper *wrapper, GOutputStream *stream,
     return CAMEL_DATA_WRAPPER_CLASS(sent_literal_parent_class)
         ->write_to_output_stream_sync(wrapper, stream, cancel, error);
   const auto *bytes = camel_data_wrapper_get_byte_array(wrapper);
-  literal->writing = true;
   for (gsize offset = 0; offset < bytes->len;) {
     if (g_cancellable_set_error_if_cancelled(cancel, error))
       return -1;
     const gsize remaining = bytes->len - offset;
-    if (remaining == 1)
+    if (remaining == 1) {
       literal->handedLast = true;
+      literal->deadline->progressed(true);
+    }
     const auto chunk = remaining == 1 ? 1 : std::min<gsize>(65536, remaining - 1);
     if (!g_output_stream_write_all(stream, bytes->data + offset, chunk,
                                    nullptr, cancel, error))
       return -1;
-    literal->deadline->progressed();
+    if (remaining != 1)
+      literal->deadline->progressed();
     offset += chunk;
   }
   return bytes->len;
@@ -1341,7 +1395,7 @@ void sent_literal_class_init(SentLiteralClass *klass) {
 
 void sent_literal_init(SentLiteral *literal) {
   literal->deadline = nullptr;
-  literal->writing = literal->handedLast = false;
+  literal->handedLast = false;
 }
 
 bool appendSent(ImapxApi &api, CamelIMAPXServer *server,
@@ -1365,16 +1419,19 @@ bool appendSent(ImapxApi &api, CamelIMAPXServer *server,
   literal->deadline = &deadline;
   const bool ok = claimed && api.serverProcessCommand(
       server, command, "Sent filing failed", cancel, error);
+  // The synchronous command has returned. The literal can no longer be written.
   literal->deadline = nullptr;
   // Only the tagged response to this command can prove refusal. BYE,
   // disconnects and timeouts after the last write remain search-only.
   const auto status = command->status ? command->status->result : 0;
   const bool refused = status && api.tokenise &&
       (status == api.tokenise("NO", 2) || status == api.tokenise("BAD", 3));
-  if (claimed && !ok && sent.releaseIncomplete &&
-      (refused || (literal->writing && !literal->handedLast)))
-    sent.releaseIncomplete();
+  const bool incomplete = !literal->handedLast;
   api.commandUnref(command);
+  if (claimed && !ok && sent.releaseIncomplete && (refused || incomplete))
+    sent.releaseIncomplete();
+  if (ok)
+    deadline.progressed();
   return ok;
 }
 
@@ -2207,12 +2264,11 @@ bool requestedFolderMatches(const QString &requested, const QString &identity,
 ImapSyncResult runSync(const MailEndpoint &endpoint, QByteArrayView password,
                        const ImapPageRequest &request,
                        const CamelImapAdapter::Options &options,
-                       ImapDeadline &deadline, GCancellable *cancellable) {
+                       ConnectionTurn &operationLock, ImapDeadline &deadline, GCancellable *cancellable) {
   auto &runtime = camelRuntime();
   if (!runtime.ready)
     return result(ImapSyncStatus::DependencyUnavailable);
 
-  std::unique_lock operationLock(runtime.operationMutex);
   if (cancellable && g_cancellable_is_cancelled(cancellable))
     return result(ImapSyncStatus::Cancelled);
 
@@ -2975,6 +3031,26 @@ ImapSyncResult CamelImapAdapter::sync(const MailEndpoint &endpoint,
   if (cancel && g_cancellable_is_cancelled(cancel))
     return result(ImapSyncStatus::Cancelled);
 
+  using Clock = ImapDeadline::Clock;
+  const auto timeout = (request.forward || !request.refreshUids.isEmpty()) && !request.sent && request.budgetMs > 0
+                           ? std::min(options_.timeoutMs, request.budgetMs)
+                           : options_.timeoutMs;
+  const auto budget = ImapDeadline::budget(timeout, request.sent);
+  auto start = Clock::now();
+  // Sent has its own clock, but only start if the lease still covers
+  // the entire operation. Ordinary checks keep counting time in line.
+  const auto expiry = request.sent ? request.sent->expiresAtUnixMs : 0;
+  qint64 queueMs = request.sent ? 240000 : timeout;
+  if (expiry)
+    queueMs = std::min(queueMs, expiry - QDateTime::currentMSecsSinceEpoch() - budget);
+  ConnectionTurn turn(camelRuntime());
+  if (queueMs <= 0 || !turn.wait(start + std::chrono::milliseconds(queueMs), cancel) ||
+      (expiry && expiry - QDateTime::currentMSecsSinceEpoch() < budget))
+    return result(cancel && g_cancellable_is_cancelled(cancel)
+                      ? ImapSyncStatus::Cancelled : ImapSyncStatus::TimedOut);
+  if (request.sent)
+    start = Clock::now();
+
   GObjectPointer<GCancellable> child(g_cancellable_new());
   gulong cancellationHandler = 0;
   if (cancel) {
@@ -2983,34 +3059,18 @@ ImapSyncResult CamelImapAdapter::sync(const MailEndpoint &endpoint,
         reinterpret_cast<GDestroyNotify>(g_object_unref));
   }
 
-  const auto timeout = (request.forward || !request.refreshUids.isEmpty()) && !request.sent && request.budgetMs > 0
-                           ? std::min(options_.timeoutMs, request.budgetMs)
-                           : options_.timeoutMs;
-  std::mutex timerMutex;
-  std::condition_variable timerChanged;
-  bool done = false;
   std::atomic_bool timedOut = false;
-  ImapDeadline deadline(timeout, request.sent);
-  auto *timerCancel = G_CANCELLABLE(g_object_ref(child.get()));
-  std::thread timer([&, timerCancel] {
-    std::unique_lock lock(timerMutex);
-    while (!timerChanged.wait_until(lock, deadline.end(), [&] { return done; })) {
-      if (ImapDeadline::Clock::now() >= deadline.end()) {
-        timedOut.store(true, std::memory_order_release);
-        g_cancellable_cancel(timerCancel);
-        break;
-      }
+  ImapDeadline deadline(timeout, start, budget);
+  std::thread timer([&] {
+    if (deadline.expired()) {
+      timedOut.store(true, std::memory_order_release);
+      g_cancellable_cancel(child.get());
     }
-    g_object_unref(timerCancel);
   });
 
   auto output = runSync(endpoint, QByteArrayView(password), request, options_,
-                        deadline, child.get());
-  {
-    std::lock_guard lock(timerMutex);
-    done = true;
-  }
-  timerChanged.notify_one();
+                        turn, deadline, child.get());
+  deadline.finish();
   timer.join();
   if (cancel && cancellationHandler)
     g_cancellable_disconnect(cancel, cancellationHandler);

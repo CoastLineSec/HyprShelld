@@ -246,6 +246,8 @@ def capabilities(tls_active: bool, starttls: bool, fallback: bool, mode: str) ->
     if not tls_active:
         return "IMAP4rev1 STARTTLS LOGINDISABLED" if starttls else "IMAP4rev1 LOGINDISABLED"
     base = "IMAP4rev1 AUTH=PLAIN AUTH=LOGIN NAMESPACE"
+    if mode == "sent-literal-plus":
+        base += " LITERAL+"
     if mode.startswith("move"):
         if mode != "move-disabled":
             base += " MOVE"
@@ -516,6 +518,9 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
                     if not match or not audit.record("SEARCH"):
                         audit.unsupported("SEARCH")
                         return
+                    if mode == "sent-search-wait" and audit.counts["SEARCH"] > 1:
+                        stream.read(1)
+                        return
                     found = [item.uid for item in selected.messages
                              if item.message_id == match.group(1)]
                     missing_id = None if found else match.group(1)
@@ -528,12 +533,25 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
                     send_line(stream, f"{tag} OK SEARCH completed")
                     continue
                 if command == "APPEND":
-                    match = re.fullmatch(r'(?:"Sent"|Sent) \((?i:\\Seen)\) \{([0-9]+)\}', argument)
+                    match = re.fullmatch(r'(?:"Sent"|Sent) \((?i:\\Seen)\) \{([0-9]+)(\+?)\}', argument)
                     if (not match or not missing_id or int(match.group(1)) > 40 * 1024 * 1024
                             or not audit.record("APPEND")):
                         audit.unsupported("APPEND")
                         return
-                    send_line(stream, "+ send literal")
+                    if audit.counts["APPEND"] == 1:
+                        if mode == "sent-drop-before":
+                            return
+                        if mode == "sent-bye-before":
+                            send_line(stream, "* BYE Closing")
+                            return
+                        if mode == "sent-wait-before":
+                            stream.read(1)
+                            return
+                    if bool(match.group(2)) != (mode == "sent-literal-plus"):
+                        audit.unsupported("LITERAL")
+                        return
+                    if not match.group(2):
+                        send_line(stream, "+ send literal")
                     size = int(match.group(1))
                     data = bytearray()
                     first = audit.counts["APPEND"] == 1
@@ -543,6 +561,9 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
                             return
                         data.extend(chunk)
                         if first and mode == "sent-drop-body":
+                            return
+                        if mode == "sent-stalled-body":
+                            time.sleep(10)
                             return
                         if mode == "sent-slow":
                             time.sleep(len(chunk) / (3 * 1024 * 1024))
@@ -554,7 +575,9 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
                         continue
                     # The whole copy was received. Delay indexing until a
                     # later connection, forcing an empty recovery search.
-                    if mode in ("sent-drop-end", "sent-no-answer", "sent-bye"):
+                    if mode == "sent-late-answer":
+                        time.sleep(1.8)
+                    if mode in ("sent-drop-end", "sent-no-answer", "sent-bye", "sent-literal-plus"):
                         if mode == "sent-no-answer":
                             stream.read(1)
                         elif mode == "sent-bye":
@@ -977,6 +1000,8 @@ def main() -> None:
                  "sent-ambiguous", "sent-no-role", "sent-wrong-sender",
                  "sent-slow", "sent-drop-body", "sent-no", "sent-bad",
                  "sent-no-answer", "sent-bye", "sent-drop-end",
+                 "sent-drop-before", "sent-bye-before", "sent-wait-before",
+                 "sent-stalled-body", "sent-literal-plus", "sent-search-wait", "sent-late-answer",
                  "sent-multiple", "sent-missing-response", "sent-lost",
                  "sent-wrong-id", "sent-empty-headers", "sent-draft",
                  "flags", "flags-starttls", "flags-limited", "flags-readonly",
@@ -998,7 +1023,7 @@ def main() -> None:
         COMMAND_LIMITS.update(CONNECT=16, TLS=16, STARTTLS=16, AUTH=8, CAPABILITY=32,
                               LIST=24, STATUS=128, SELECT=16, UID_FETCH=8, SEARCH=12,
                               APPEND=1, NAMESPACE=8, LSUB=16, NOOP=16, LOGOUT=16)
-        if arguments.mode in ("sent-drop-body", "sent-no", "sent-bad"):
+        if arguments.mode in ("sent-drop-body", "sent-no", "sent-bad", "sent-drop-before"):
             COMMAND_LIMITS["APPEND"] = 2
 
     if arguments.mode.startswith("move"):
