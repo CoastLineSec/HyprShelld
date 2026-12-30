@@ -591,6 +591,9 @@ TestCase {
         const scroll = findChild(window, "calendarEventScroll");
         const save = findChild(window, "calendarEventSave");
         window.editor.setField("notes", "Unsaved changes");
+        // Updating the draft schedules a layout pass. Move keyboard focus
+        // only after the viewport and notes have their final positions.
+        verify(waitForPolish(window));
         notes.forceActiveFocus(Qt.TabFocusReason);
         tryVerify(() => notes.mapToItem(scroll, 0, 0).y >= 0
             && notes.mapToItem(scroll, 0, notes.height).y <= scroll.availableHeight + 1);

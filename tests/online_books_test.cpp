@@ -855,7 +855,17 @@ private slots:
     QCOMPARE(writes, 2);
   }
 
+  void outlookMoves_data() {
+    QTest::addColumn<bool>("unreadableCopy");
+    QTest::addColumn<bool>("unreadableMove");
+    QTest::newRow("normal") << false << false;
+    QTest::newRow("copy-no-longer-readable") << true << false;
+    QTest::newRow("moved-elsewhere") << false << true;
+  }
+
   void outlookMoves() {
+    QFETCH(bool, unreadableCopy);
+    QFETCH(bool, unreadableMove);
     QTemporaryDir dir;
     const auto path = dir.filePath("private");
     auto engine = std::make_unique<ContactStore>(path);
@@ -956,6 +966,15 @@ private slots:
     QCOMPARE(first(a).value("moveState"), "ready");
     QVERIFY(move("finishMoveOnline"));
     QCOMPARE(first(a).value("moveState"), "removing");
+    if (unreadableCopy) {
+      // Before removing the source, Outlook stops returning a readable copy.
+      records["B"] = {Map{{"remote", "new"}, {"etag", "three"}, {"skipped", true}}};
+      run(a, "sync");
+      QCOMPARE(removals, 0);
+      QVERIFY(!records["A"].isEmpty());
+      QVERIFY(!first(a).isEmpty());
+      return;
+    }
     denied = true;
     QVERIFY(!run(a, "sync").value("ok").toBool());
     QCOMPARE(removals, 0);
@@ -983,6 +1002,19 @@ private slots:
     records["B"].clear();
     QVERIFY(run(a, "sync").value("ok").toBool());
     QVERIFY(first(b).isEmpty());
+    if (unreadableMove) {
+      // A move by another client retains the immutable id. Until the new
+      // record can be read the last good card must remain visible.
+      const auto prior = first(a);
+      const auto remote = records["A"].first().toMap().value("remote");
+      records["B"] = {Map{{"remote", remote}, {"etag", "nine"}, {"skipped", true}}};
+      records["A"].clear();
+      QVERIFY(run(b, "sync").value("ok").toBool());
+      const auto retained = first(a);
+      QVERIFY(retained.value("incomplete").toBool());
+      QVERIFY(retained.value("firstName") == prior.value("firstName"));
+      return;
+    }
     auto edit = first(a);
     edit["notes"] = "pending";
     QVERIFY(run(a, "saveOnline", {{"card", edit}}).value("ok").toBool());

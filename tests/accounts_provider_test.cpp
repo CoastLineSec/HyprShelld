@@ -537,6 +537,23 @@ private slots:
     }
   }
 
+  void repeatedFailuresRespectOriginalSignInDeadline() {
+    FakeNetwork network;
+    network.responses.enqueue({200, beginBody()});
+    for (int i = 0; i < 3; ++i)
+      network.responses.enqueue({503});
+    // A fresh deadline on each retry would reach this non-retryable reply.
+    network.responses.enqueue({400});
+    QCOMPARE(NextcloudProvider::Options{}.signInTimeoutMs, 20 * 60 * 1000);
+    NextcloudProvider provider(&network, {1000, 600, 100});
+    QSignalSpy failed(&provider, &NextcloudProvider::failed);
+    provider.begin(server);
+    QTRY_VERIFY(!provider.busy());
+    QCOMPARE(failed.size(), 1);
+    QCOMPARE(failed.first().first().toString(), QStringLiteral("timed-out"));
+    QVERIFY(network.requests.size() >= 3 && network.requests.size() <= 4);
+  }
+
   void cancelDuringRetryReleasesTheOperation() {
     FakeNetwork network;
     network.responses.enqueue({200, beginBody()});

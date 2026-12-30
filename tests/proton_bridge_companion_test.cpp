@@ -171,6 +171,8 @@ class ProtonBridgeCompanionTest final : public QObject {
                                    << ProtonBridgeCompanionError::MalformedVersion;
         QTest::newRow("unsupported") << QByteArray("Proton Mail Bridge 4.0.0\\n")
                                      << ProtonBridgeCompanionError::UnsupportedVersion;
+        QTest::newRow("new-major-with-matching-minor") << QByteArray("Proton Mail Bridge 4.26.0\\n")
+                                                       << ProtonBridgeCompanionError::UnsupportedVersion;
         QTest::newRow("prefix") << QByteArray("Bridge 3.27.0\\n") << ProtonBridgeCompanionError::MalformedVersion;
         QTest::newRow("suffix") << QByteArray("Proton Mail Bridge 3.27.0 extra\\n")
                                 << ProtonBridgeCompanionError::MalformedVersion;

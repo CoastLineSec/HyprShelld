@@ -2439,6 +2439,37 @@ private slots:
         QVERIFY(parked); QVERIFY(parked->retained);
         QVERIFY(!calendarBindingAuthorized(saved, *parked));
     }
+    void enablingCalendarSharingPublishesDiscoveredCalendar() {
+        addCalendar();
+        const auto account = resolved(AccountStore(path_).load().snapshot, 0);
+        QCOMPARE(account.calendar->calendars.size(), 1);
+        QVERIFY(account.calendarSources.isEmpty());
+        auto *bridge = service_->findChild<CalendarBridge *>();
+        QVERIFY(bridge);
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        bool acknowledged = false;
+        QObject observer;
+        connect(service_.get(), &AccountsService::SnapshotChanged, &observer, [&](const QString &) {
+            if (acknowledged) return;
+            const auto current = AccountStore(path_).load().snapshot;
+            const auto *live = findCalendarBinding(current, account.id);
+            if (!live || !live->enabled) return;
+            acknowledged = true;
+            bridge->deny();
+            for (const auto &source : live->sources)
+                emit bridge->sourceChanged(source.sourceUid, source.syncState, QStringLiteral("active"), {}, true);
+        });
+        QVERIFY(service_->SetCalendarSharing(requestId(), account.id, true));
+        QTRY_VERIFY(acknowledged);
+        QTRY_COMPARE(completed.size(), 1);
+        QVERIFY(completed.first()[2].toString().isEmpty());
+        const auto saved = AccountStore(path_).load().snapshot;
+        const auto *live = findCalendarBinding(saved, account.id);
+        QVERIFY(live && live->enabled);
+        QCOMPARE(live->sources.size(), 1);
+        QVERIFY(live->sources.first().published);
+        QVERIFY(calendarBindingAuthorized(saved, live->sources.first()));
+    }
     void calendarDiscoveryDoesNotExtendSharing() {
         addCalendar();
         service_.reset();

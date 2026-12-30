@@ -477,6 +477,19 @@ private slots:
         QVERIFY2(changed, qPrintable(error));
         QCOMPARE(recurrenceSettings(changed, QTimeZone::UTC).value("until").toString(), QString("2026-03-24"));
     }
+    void reviewedEndSurvivesMovingSeriesByOneWeek() {
+        g_autoptr(ICalComponent) original = i_cal_component_new_from_string(
+            "BEGIN:VEVENT\r\nUID:reviewed\r\nDTSTART:20260303T100000Z\r\nDTEND:20260303T110000Z\r\n"
+            "SUMMARY:Weekly\r\nRRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20260603T235959Z\r\nEND:VEVENT\r\n");
+        auto event = projectEvent(original, QTimeZone::UTC).event;
+        event["eventStartDate"] = event["eventEndDate"] = QStringLiteral("2026-03-10");
+        // The user confirmed the old end date without changing the rule.
+        event["repeatDatesReviewed"] = true;
+        QString error;
+        g_autoptr(ICalComponent) changed = buildEvent(event, original, QTimeZone::UTC, &error);
+        QVERIFY2(changed, qPrintable(error));
+        QCOMPARE(recurrenceSettings(changed, QTimeZone::UTC).value("until").toString(), QString("2026-06-03"));
+    }
     void foreignWeekdaysAreOnlyCheckedWhenEdited() {
         g_autoptr(ICalComponent) original = i_cal_component_new_from_string(
             "BEGIN:VEVENT\r\nUID:weekly\r\nDTSTART:20260303T100000Z\r\nDTEND:20260303T110000Z\r\n"

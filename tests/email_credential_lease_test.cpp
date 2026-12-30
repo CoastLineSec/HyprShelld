@@ -4,6 +4,7 @@
 #include <QDateTime>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QLocalServer>
 #include <QLocalSocket>
 #include <QTemporaryDir>
 #include <QUuid>
@@ -372,6 +373,28 @@ private slots:
         QVERIFY(obstacle.remove());
         QVERIFY(makeServer()->start());
         QVERIFY(!obstacle.exists());
+    }
+
+    void replacesOwnedSocketLeftByPreviousProcess()
+    {
+        QTemporaryDir runtime;
+        QVERIFY(runtime.isValid());
+        const auto path = runtime.filePath("lease.sock");
+        {
+            // Preserve the socket node when the listener shuts down.
+            QLocalServer old;
+            const auto original = runtime.filePath("old.sock");
+            QVERIFY(old.listen(original));
+            QCOMPARE(::rename(QFile::encodeName(original), QFile::encodeName(path)), 0);
+        }
+        QVERIFY(QFileInfo::exists(path));
+        EmailCredentialLeaseServer server(path, std::make_unique<FakeEvidenceProvider>(),
+            [] { return AccountSnapshot{}; }, std::make_shared<FakeVault>());
+        QVERIFY(server.start());
+        QLocalSocket client;
+        client.connectToServer(path);
+        QVERIFY(client.waitForConnected(1000));
+        QTRY_VERIFY(client.bytesAvailable() > 0);
     }
 
     void failedChannelRestartsOnTheSameObject()
