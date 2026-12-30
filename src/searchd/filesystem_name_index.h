@@ -7,6 +7,7 @@
 #include <QVector>
 #include <QtTypes>
 
+#include <cstddef>
 #include <filesystem>
 #include <functional>
 #include <stop_token>
@@ -19,6 +20,7 @@ inline constexpr qsizetype maximumFilesystemExclusionsPerRoot = 256;
 inline constexpr qsizetype maximumFilesystemQueryCodeUnits = 256;
 inline constexpr qsizetype maximumFilesystemQueryResults = 256;
 inline constexpr quint64 maximumFilesystemIndexEntries = 2'000'000;
+inline constexpr std::size_t maximumFilesystemDirectoryChildren = 250'000;
 inline constexpr quint64 maximumFilesystemSubstringCandidates = 4'096;
 inline constexpr quint64 maximumFilesystemSubsequenceScanEntries = 16'384;
 inline constexpr quint32 maximumFilesystemTraversalDepth = 128;
@@ -61,6 +63,11 @@ struct FilesystemIndexPolicy final {
   bool showMatchedExcerpts = false;
   // Runtime-only exclusion, independent of the configured policy digest.
   QString cacheDirectory = {};
+};
+
+struct FilesystemIndexLimits final {
+  std::size_t directoryChildren = maximumFilesystemDirectoryChildren;
+  quint64 entries = maximumFilesystemIndexEntries;
 };
 
 struct FilesystemIndexSkippedCounts final {
@@ -264,7 +271,8 @@ public:
   rebuild(const std::filesystem::path &activeDatabase,
           const FilesystemIndexPolicy &policy,
           std::stop_token cancellation = {},
-          const std::function<bool()> &beforePromotion = {});
+          const std::function<bool()> &beforePromotion = {},
+          FilesystemIndexLimits limits = {});
 
   // Query never emits paths, names, or search text to a logger. It opens the
   // configured roots only to bind the active policy digest and fails closed if

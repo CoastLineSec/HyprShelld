@@ -115,6 +115,7 @@ struct FilesystemIndexRuntimeHooks final {
   int minimumPauseMs = 5'000;
   int initialRetryMs = 30'000;
   std::function<bool(quint64)> hasSpace = {};
+  FilesystemIndexLimits indexLimits{};
 };
 
 class FilesystemIndexRuntime final : public QObject {

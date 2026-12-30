@@ -38,7 +38,6 @@
 namespace HyprShelld::Searchd {
 namespace {
 
-constexpr std::size_t maximumDirectoryChildren = 250'000;
 constexpr std::size_t maximumDirectoryNameBytes =
     std::size_t{64} * 1024U * 1024U;
 constexpr quint64 maximumFilesystemExtractedCandidates = 4'096;
@@ -1035,9 +1034,13 @@ class Crawler final {
 public:
   Crawler(sqlite3 *database, const FilesystemIndexPolicy &policy,
           FilesystemIndexBuildReport &report,
-          const std::stop_token cancellation)
+          const std::stop_token cancellation,
+          const FilesystemIndexLimits limits)
       : database_(database), privatePaths_{policy.cacheDirectory},
-        policy_(policy), report_(report), cancellation_(cancellation) {}
+        policy_(policy), report_(report), cancellation_(cancellation),
+        limits_{std::min(limits.directoryChildren,
+                         maximumFilesystemDirectoryChildren),
+                std::min(limits.entries, maximumFilesystemIndexEntries)} {}
 
   [[nodiscard]] FilesystemIndexError
   run(const std::vector<ResolvedRoot> &roots) {
@@ -1093,6 +1096,7 @@ public:
       const auto result =
           walk(root.descriptor.get(), root, QString{}, 0, traversed, active);
       if (result == FilesystemIndexError::ResourceLimitReached) {
+        ++report_.skipped.entryLimit;
         currentRootHealth_->status =
             FilesystemIndexRootBuildStatus::ResourceLimitReached;
       } else if (result ==
@@ -1105,7 +1109,8 @@ public:
         currentRootHealth_->status = FilesystemIndexRootBuildStatus::Partial;
       }
       currentRootHealth_ = nullptr;
-      if (result != FilesystemIndexError::None)
+      if (result != FilesystemIndexError::None &&
+          result != FilesystemIndexError::ResourceLimitReached)
         return result;
     }
     return FilesystemIndexError::None;
@@ -1422,6 +1427,10 @@ private:
     return FilesystemIndexError::None;
   }
 
+  [[nodiscard]] bool atEntryLimit() const {
+    return report_.indexedFiles + report_.indexedFolders >= limits_.entries;
+  }
+
   [[nodiscard]] FilesystemIndexError
   walk(const int directory, const ResolvedRoot &root, const QString &parent,
        const quint32 depth,
@@ -1429,6 +1438,11 @@ private:
        std::set<std::tuple<quint32, quint32, quint64, quint64>> &active) {
     if (cancellation_.stop_requested())
       return FilesystemIndexError::Cancelled;
+
+    // Keep every accepted root in the database and mark unreached roots
+    // explicitly, without reading any more directories after the global cap.
+    if (atEntryLimit())
+      return FilesystemIndexError::ResourceLimitReached;
 
     const auto location = filesystemDescriptorPath(directory);
     if (!location || privatePaths_.excludes(*location)) {
@@ -1457,9 +1471,11 @@ private:
       const std::string_view name(entry->d_name);
       if (name == "." || name == "..")
         continue;
-      if (names.size() == maximumDirectoryChildren ||
+      if (names.size() == limits_.directoryChildren ||
           nameBytes > maximumDirectoryNameBytes - name.size()) {
-        return FilesystemIndexError::ResourceLimitReached;
+        // Drop the entire unsorted list, not an arbitrary prefix of it.
+        ++report_.skipped.entryLimit;
+        return FilesystemIndexError::None;
       }
       nameBytes += name.size();
       names.emplace_back(name);
@@ -1471,6 +1487,8 @@ private:
     for (const auto &rawName : names) {
       if (cancellation_.stop_requested())
         return FilesystemIndexError::Cancelled;
+      if (atEntryLimit())
+        return FilesystemIndexError::ResourceLimitReached;
       if (!policy_.includeHidden && !rawName.empty() &&
           rawName.front() == '.') {
         ++report_.skipped.hiddenEntries;
@@ -1596,11 +1614,6 @@ private:
           continue;
         }
       }
-      if (report_.indexedFiles + report_.indexedFolders ==
-          maximumFilesystemIndexEntries) {
-        ++report_.skipped.entryLimit;
-        return FilesystemIndexError::ResourceLimitReached;
-      }
 
       if (type == S_IFREG) {
         EntryExtraction extraction;
@@ -1628,6 +1641,8 @@ private:
       ++report_.indexedFolders;
       if (currentRootHealth_)
         ++currentRootHealth_->indexedFolders;
+      if (atEntryLimit())
+        return FilesystemIndexError::ResourceLimitReached;
 
       if (depth == maximumFilesystemTraversalDepth) {
         ++report_.skipped.overDepthLimit;
@@ -1691,6 +1706,7 @@ private:
   const FilesystemIndexPolicy &policy_;
   FilesystemIndexBuildReport &report_;
   std::stop_token cancellation_;
+  const FilesystemIndexLimits limits_;
   SqliteStatement rootInsert_;
   SqliteStatement entryInsert_;
   SqliteStatement searchInsert_;
@@ -2425,7 +2441,8 @@ FilesystemIndexBuildReport
 FilesystemNameIndex::rebuild(const std::filesystem::path &activeDatabase,
                              const FilesystemIndexPolicy &policy,
                              const std::stop_token cancellation,
-                             const std::function<bool()> &beforePromotion) {
+                             const std::function<bool()> &beforePromotion,
+                             const FilesystemIndexLimits limits) {
   FilesystemIndexBuildReport report;
   const auto resolved = resolvePolicy(policy, cancellation);
   report.skipped = resolved.skipped;
@@ -2508,7 +2525,7 @@ FilesystemNameIndex::rebuild(const std::filesystem::path &activeDatabase,
 
   FilesystemIndexError crawlResult = FilesystemIndexError::None;
   {
-    Crawler crawler(database.get(), policy, report, cancellation);
+    Crawler crawler(database.get(), policy, report, cancellation, limits);
     crawlResult = crawler.run(resolved.roots);
   }
   if (crawlResult != FilesystemIndexError::None) {

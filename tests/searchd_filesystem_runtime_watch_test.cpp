@@ -510,6 +510,137 @@ private slots:
     QVERIFY(QFileInfo::exists(database));
     QVERIFY(!runtime.queryContext().has_value());
   }
+
+  void oversizedDirectoryRecovers_data() {
+    QTest::addColumn<bool>("selected");
+    QTest::newRow("nested") << false;
+    QTest::newRow("selected") << true;
+  }
+
+  void oversizedDirectoryRecovers() {
+    QFETCH(bool, selected);
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const auto parent = temporary.filePath(QStringLiteral("parent"));
+    const auto large = parent + QStringLiteral("/large");
+    const auto small = temporary.filePath(QStringLiteral("small"));
+    const auto removed = large + QStringLiteral("/third.txt");
+    writeFile(large + QStringLiteral("/first.txt"));
+    writeFile(large + QStringLiteral("/second.txt"));
+    writeFile(removed);
+    writeFile(parent + QStringLiteral("/sibling.txt"));
+    writeFile(small + QStringLiteral("/outside.txt"));
+
+    auto config = enabledConfig(selected ? large : parent);
+    config.roots.append({.path = small});
+    const FilesystemIndexPolicy policy{
+        .enabled = true,
+        .roots = {{.path = nativePath(selected ? large : parent)},
+                  {.path = nativePath(small)}},
+    };
+    FilesystemIndexRuntime runtime(FilesystemIndexRuntimeHooks{
+        .indexLimits = {.directoryChildren = 2},
+    });
+    QVERIFY(runtime.setDatabasePath(nativePath(
+        temporary.filePath(QStringLiteral("index/filesystem.sqlite3")))));
+    QVERIFY(runtime.applyConfiguration(config, 1));
+    QTRY_VERIFY_WITH_TIMEOUT(runtime.state().generation ||
+                                 runtime.state().status ==
+                                     QStringLiteral("failed"),
+                             10'000);
+    const auto state = runtime.state();
+    QCOMPARE(state.status, QStringLiteral("partial"));
+    QCOMPARE(state.skipped.entryLimit, quint64{1});
+    QCOMPARE(state.rootHealth.size(), 2);
+    const auto &cut = state.rootHealth.first();
+    QVERIFY(cut.status == QStringLiteral("partial") ||
+            cut.status == QStringLiteral("resource-limit"));
+    QCOMPARE(cut.watchedDirectories, selected ? 1u : 2u);
+    QCOMPARE(state.rootHealth.last().status, QStringLiteral("ready"));
+    auto context = runtime.queryContext();
+    QVERIFY(context.has_value());
+    const auto files =
+        runtime.query(*context, policy, FilesystemEntryKind::File, {}, 8);
+    QCOMPARE(files.status, FilesystemIndexQueryStatus::Ready);
+    QCOMPARE(files.entries.size(), selected ? 1 : 2);
+    QCOMPARE(files.entries.at(0).basename, QStringLiteral("outside.txt"));
+    if (!selected) {
+      QCOMPARE(files.entries.at(1).basename, QStringLiteral("sibling.txt"));
+      const auto folders =
+          runtime.query(*context, policy, FilesystemEntryKind::Folder, {}, 8);
+      QCOMPARE(folders.entries.size(), 1);
+      QCOMPARE(folders.entries.first().basename, QStringLiteral("large"));
+    }
+
+    QVERIFY(QFile::remove(removed));
+    QTRY_COMPARE_WITH_TIMEOUT(runtime.state().status, QStringLiteral("ready"),
+                              10'000);
+    QVERIFY(runtime.state().generation > state.generation);
+    QCOMPARE(runtime.state().skipped.entryLimit, quint64{0});
+    context = runtime.queryContext();
+    QVERIFY(context.has_value());
+    QCOMPARE(runtime.query(*context, policy, FilesystemEntryKind::File, {}, 8)
+                 .entries.size(),
+             files.entries.size() + 2);
+  }
+
+  void totalLimitMarksAllUnfinishedRoots_data() {
+    QTest::addColumn<quint64>("limit");
+    QTest::newRow("between-roots") << quint64{2};
+    QTest::newRow("within-root") << quint64{3};
+  }
+
+  void totalLimitMarksAllUnfinishedRoots() {
+    QFETCH(quint64, limit);
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    SearchFilesystemConfig config{.enabled = true};
+    FilesystemIndexPolicy policy{.enabled = true};
+    for (int i = 0; i < 3; ++i) {
+      const auto path = temporary.filePath(QStringLiteral("root-%1").arg(i));
+      writeFile(path + QStringLiteral("/first.txt"));
+      writeFile(path + QStringLiteral("/second.txt"));
+      // Count entry visits before and between the two indexed files.
+      writeFile(path + QStringLiteral("/.hidden"));
+      QVERIFY(QFile::link(path + QStringLiteral("/first.txt"),
+                          path + QStringLiteral("/link")));
+      config.roots.append({.path = path});
+      policy.roots.push_back({.path = nativePath(path)});
+    }
+    FilesystemIndexRuntime runtime(FilesystemIndexRuntimeHooks{
+        .indexLimits = {.entries = limit},
+    });
+    QVERIFY(runtime.setDatabasePath(nativePath(
+        temporary.filePath(QStringLiteral("index/filesystem.sqlite3")))));
+    QVERIFY(runtime.applyConfiguration(config, 1));
+    QTRY_VERIFY_WITH_TIMEOUT(runtime.state().generation ||
+                                 runtime.state().status ==
+                                     QStringLiteral("failed"),
+                             10'000);
+    const auto state = runtime.state();
+    QCOMPARE(state.status, QStringLiteral("partial"));
+    QVERIFY(state.skipped.entryLimit > 0);
+    QCOMPARE(state.indexedFiles, limit);
+    QCOMPARE(state.skipped.hiddenEntries, limit == 2 ? 1u : 2u);
+    QCOMPARE(state.skipped.symbolicLinks, 1u);
+    QCOMPARE(state.rootHealth.size(), 3);
+    int complete = 0;
+    for (const auto &root : state.rootHealth) {
+      if (root.indexedFiles == 2) {
+        ++complete;
+        QCOMPARE(root.status, QStringLiteral("ready"));
+      } else {
+        QCOMPARE(root.status, QStringLiteral("resource-limit"));
+      }
+    }
+    QCOMPARE(complete, 1);
+    const auto context = runtime.queryContext();
+    QVERIFY(context.has_value());
+    const auto files =
+        runtime.query(*context, policy, FilesystemEntryKind::File, {}, 8);
+    QCOMPARE(files.status, FilesystemIndexQueryStatus::Ready);
+    QCOMPARE(quint64(files.entries.size()), limit);
+  }
 };
 
 QTEST_GUILESS_MAIN(SearchdFilesystemRuntimeWatchTest)

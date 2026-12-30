@@ -1078,8 +1078,9 @@ void FilesystemIndexRuntime::startMaintenance(const MaintenanceKind kind) {
       *watchPlan = FilesystemChangeMonitor::prepare(policy, stopToken);
       if (stopToken.stop_requested())
         return;
-      report =
-          FilesystemNameIndex::rebuild(databasePath, policy, stopToken, [&] {
+      report = FilesystemNameIndex::rebuild(
+          databasePath, policy, stopToken,
+          [&] {
             auto candidate = std::make_shared<FilesystemPromotionGuard>(
                 runtime->databaseIdentityMutex_, runtime->mutex_);
             if (runtime->stopping_ || epoch != runtime->maintenanceEpoch_ ||
@@ -1089,7 +1090,8 @@ void FilesystemIndexRuntime::startMaintenance(const MaintenanceKind kind) {
             }
             promotionGuard = std::move(candidate);
             return true;
-          });
+          },
+          runtime->hooks_.indexLimits);
     }
 
     report.durationMs = duration.elapsed();
