@@ -529,6 +529,7 @@ set(required_files
     "${qml_root}/HyprShelld/UI/LauncherApplicationTile.qml"
     "${qml_root}/HyprShelld/UI/LauncherCategoryPicker.qml"
     "${qml_root}/HyprShelld/UI/LauncherBusyIndicator.qml"
+    "${qml_root}/HyprShelld/UI/LauncherFilterFeedback.qml"
     "${qml_root}/HyprShelld/UI/LauncherPanel.qml"
     "${qml_root}/HyprShelld/UI/SearchBarPanel.qml"
     "${qml_root}/HyprShelld/UI/SearchResultList.qml"

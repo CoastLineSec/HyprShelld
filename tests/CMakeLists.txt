@@ -495,6 +495,7 @@ add_test(
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/LauncherApplicationTile.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/LauncherCategoryPicker.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/LauncherBusyIndicator.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/LauncherFilterFeedback.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/LauncherPanel.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/SearchBarPanel.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/SearchResultList.qml"

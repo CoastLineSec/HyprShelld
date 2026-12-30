@@ -298,6 +298,17 @@ FocusScope {
         root.filterRequested(nextText);
     }
 
+    LauncherFilterFeedback {
+        id: filterFeedback
+
+        active: root.visible && !!root.Window.window?.visible
+            && root.applicationsSelected && root.catalogUsable
+        pending: root.queryPending
+        empty: applicationGrid.count === 0
+        filterText: root.filterText
+        categoryId: root.selectedCategoryId
+    }
+
     objectName: "launcherPanel"
     implicitWidth: preferredBodyWidth + renderedBorderWidth * 2
     implicitHeight: preferredBodyHeight + renderedBorderWidth * 2
@@ -812,8 +823,7 @@ FocusScope {
                 anchors.rightMargin: 8
                 width: queryProgressRow.implicitWidth + 18
                 height: 34
-                visible: root.applicationsSelected
-                    && root.catalogUsable && root.queryPending
+                visible: filterFeedback.showProgress
                 z: 4
                 Accessible.role: Accessible.Indicator
                 Accessible.name: qsTr("Filtering applications")
@@ -835,8 +845,7 @@ FocusScope {
                     LauncherBusyIndicator {
                         width: 18
                         height: 18
-                        running: root.queryPending
-                            && root.animationsEnabled
+                        running: filterFeedback.showProgress && root.animationsEnabled
                     }
 
                     Text {
@@ -857,9 +866,7 @@ FocusScope {
                 y: applicationGrid.y
                 width: applicationGrid.width
                 height: applicationGrid.height
-                visible: root.applicationsSelected
-                    && root.catalogUsable && !root.queryPending
-                    && applicationGrid.count === 0
+                visible: filterFeedback.showEmpty
                 Accessible.role: Accessible.StaticText
                 Accessible.name: root.emptyTitle()
                 Accessible.description: root.emptyDescription()

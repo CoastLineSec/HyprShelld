@@ -569,6 +569,101 @@ TestCase {
         compare(alert.visible, false);
     }
 
+    function test_filterFeedbackWaitsForLastChange() {
+        const window = makeWindow();
+        const panel = window.panel;
+        const progress = findChild(panel, "launcherQueryProgress");
+        wait(20); // Let the opening frame settle before timing input.
+        panel.queryPending = true;
+        keyClick(Qt.Key_Return);
+        compare(activateSpy.count, 0);
+        wait(80);
+        compare(progress.visible, false);
+        panel.queryPending = false;
+        wait(180);
+        compare(progress.visible, false);
+
+        panel.queryPending = true;
+        for (const text of ["e", "ed", "edi", "edit"]) {
+            wait(50);
+            compare(progress.visible, false);
+            panel.filterText = text;
+        }
+        wait(80);
+        panel.selectedCategoryId = "development";
+        wait(80);
+        compare(progress.visible, false);
+        tryCompare(progress, "visible", true, 500);
+        panel.filterText = "editor";
+        compare(progress.visible, false);
+        panel.queryPending = false;
+        compare(progress.visible, false);
+
+        panel.queryPending = true;
+        tryCompare(progress, "visible", true, 500);
+        panel.queryPending = false;
+        compare(progress.visible, false);
+        compare(activateSpy.count, 0);
+    }
+
+    function test_filterPreservesOnlyAnExistingNoMatch() {
+        const window = makeWindow();
+        const panel = window.panel;
+        const empty = findChild(panel, "launcherEmptyState");
+        const progress = findChild(panel, "launcherQueryProgress");
+        panel.applicationModel = [];
+        panel.filterText = "no matches";
+        wait(0);
+        compare(empty.visible, true);
+
+        panel.filterText = "no matches either";
+        panel.queryPending = true;
+        wait(80);
+        compare(empty.visible, true);
+        compare(progress.visible, false);
+        panel.selectedCategoryId = "development";
+        compare(empty.visible, false);
+        tryCompare(progress, "visible", true, 500);
+        compare(empty.visible, false);
+        panel.queryPending = false;
+        wait(0);
+        compare(empty.visible, true);
+
+        panel.filterText = "";
+        panel.queryPending = true;
+        compare(empty.visible, false);
+        panel.queryPending = false;
+        wait(0);
+        compare(empty.visible, true);
+        panel.filterText = "new";
+        panel.queryPending = true;
+        compare(empty.visible, false);
+        panel.queryPending = false;
+        wait(0);
+        panel.queryPending = true;
+        panel.filterText = "newer";
+        compare(empty.visible, true);
+        tryCompare(progress, "visible", true, 500);
+        compare(empty.visible, false);
+    }
+
+    function test_closingStopsFilterFeedback() {
+        const window = makeWindow();
+        const panel = window.panel;
+        const progress = findChild(panel, "launcherQueryProgress");
+        panel.queryPending = true;
+        window.hide();
+        wait(200);
+        window.show();
+        compare(progress.visible, false);
+        tryCompare(progress, "visible", true, 500);
+        panel.selectedSourceId = "settings";
+        compare(progress.visible, false);
+        panel.selectedSourceId = "applications";
+        compare(progress.visible, false);
+        tryCompare(progress, "visible", true, 500);
+    }
+
     function test_filterShortcutQueryProgressAndEscapeDismissal() {
         const window = makeWindow();
         const panel = window.panel;
@@ -590,7 +685,7 @@ TestCase {
         tryCompare(panel, "filterText", "editor");
 
         panel.queryPending = true;
-        compare(queryProgress.visible, true);
+        tryCompare(queryProgress, "visible", true);
         compare(grid.visible, true);
         compare(panel.selectedDesktopId, "org.example.Terminal.desktop");
         panel.queryPending = false;
@@ -1279,7 +1374,7 @@ TestCase {
         verify(grid.width <= panel.width);
 
         panel.queryPending = true;
-        compare(findChild(panel, "launcherQueryProgress").visible, true);
+        tryCompare(findChild(panel, "launcherQueryProgress"), "visible", true);
         panel.queryPending = false;
         compare(findChild(panel, "launcherQueryProgress").visible, false);
         setSelection(panel, 0);

@@ -382,6 +382,42 @@ TestCase {
         mouseClick(item, item.width / 2, item.height / 2);
     }
 
+    function test_pickerDelaysFilteringWithoutDelayingCatalogState() {
+        const window = createWindow({catalogApplications: []});
+        const page = window.page;
+        page.active = true;
+        const busy = findChild(page, "launcherPickerBusy");
+        const empty = findChild(page, "launcherPickerEmpty");
+        verify(busy !== null);
+        verify(empty !== null);
+        page.catalogFilterText = "no matches";
+        wait(0);
+        compare(empty.visible, true);
+        page.queryPending = true;
+        for (const text of ["z", "zz", "zzz", "zzzz"]) {
+            page.catalogFilterText = text;
+            wait(50);
+            compare(busy.visible, false);
+            compare(empty.visible, true);
+        }
+        tryCompare(busy, "visible", true, 500);
+        compare(empty.visible, false);
+        page.queryPending = false;
+        compare(busy.visible, false);
+        compare(empty.visible, true);
+        page.queryPending = true;
+        page.catalogFilterText = "";
+        compare(empty.visible, false);
+        compare(busy.visible, false);
+        page.queryPending = false;
+        compare(empty.visible, true);
+        page.refreshPending = true;
+        compare(busy.visible, true);
+        page.refreshPending = false;
+        page.catalogStatus = "initializing";
+        compare(busy.visible, true);
+    }
+
     function test_preservesAndSurfacesMissingDesktopIds() {
         const window = createWindow();
         const page = window.page;

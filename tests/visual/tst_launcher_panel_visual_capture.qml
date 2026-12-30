@@ -316,9 +316,9 @@ TestCase {
                 verify(retryOrigin.x < panel.width / 2);
             }
         } else if (data.scene === "querying") {
-            compare(
-                window.findByObjectName(panel, "launcherQueryProgress").visible,
-                true
+            tryCompare(
+                window.findByObjectName(panel, "launcherQueryProgress"),
+                "visible", true
             );
         } else if (data.scene === "query-error") {
             compare(

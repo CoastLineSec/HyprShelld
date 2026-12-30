@@ -110,7 +110,7 @@ private slots:
         QTest::addColumn<int>("endMs");
         QTest::newRow("typed-launch") << QString("typed") << 350 << -1;
         QTest::newRow("never-opened") << QString("catalog") << 0 << 100;
-        QTest::newRow("filter-start") << QString("filter") << 120 << 0;
+        QTest::newRow("filter-start") << QString("filter") << 210 << 0;
         QTest::newRow("filter-running") << QString("filter") << 500 << -1;
         QTest::newRow("filter-fade") << QString("filter") << 500 << -40;
         QTest::newRow("filter-ends-hidden") << QString("filter") << 500 << 100;

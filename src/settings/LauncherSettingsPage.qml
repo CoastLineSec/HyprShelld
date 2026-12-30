@@ -555,6 +555,16 @@ Page {
             sessionEndRequested();
     }
 
+    LauncherFilterFeedback {
+        id: filterFeedback
+
+        active: root.visible && !!root.Window.window?.visible
+            && root.currentSection === "applications" && root.catalogUsable
+        pending: root.queryPending
+        empty: root.applicationCount === 0
+        filterText: root.catalogFilterText
+    }
+
     Timer {
         id: operationSettlement
 
@@ -2251,8 +2261,9 @@ Page {
                                 }
 
                                 BusyIndicator {
+                                    objectName: "launcherPickerBusy"
                                     visible: root.catalogStatus === "initializing"
-                                        || root.queryPending
+                                        || filterFeedback.showProgress
                                         || root.refreshPending
                                     running: visible
                                 }
@@ -2426,11 +2437,10 @@ Page {
                             }
 
                             Label {
+                                objectName: "launcherPickerEmpty"
                                 anchors.centerIn: parent
                                 width: Math.max(0, parent.width - 40)
-                                visible: root.catalogUsable
-                                    && !root.queryPending
-                                    && root.applicationCount === 0
+                                visible: filterFeedback.showEmpty
                                 text: root.catalogFilterText.length > 0
                                     ? qsTr("No installed applications match this filter.")
                                     : qsTr("No launchable applications were found.")

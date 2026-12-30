@@ -199,6 +199,7 @@ qt_add_qml_module(
         LauncherApplicationTile.qml
         LauncherCategoryPicker.qml
         LauncherBusyIndicator.qml
+        LauncherFilterFeedback.qml
         LauncherPanel.qml
         SearchBarPanel.qml
         SearchResultList.qml
