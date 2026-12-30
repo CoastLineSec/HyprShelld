@@ -1,5 +1,6 @@
 #include "compositord/activation_backend.h"
 #include "compositord/compositor_service.h"
+#include "compositord/folder_status.h"
 #include "compositord/shared_border_reconciler.h"
 #include "compositord/shared_spacing_reconciler.h"
 #include "wallpaper/transition_policy.h"
@@ -4900,7 +4901,7 @@ private slots:
                     authority->initializeResult = {.success = true, .snapshot = dirtySnapshot()};
                 }
                 return CompositorService::StartupAttempt{std::move(backend), std::move(authority), issue};
-            }, {}, {});
+            }, {});
             QVERIFY(!service.available());
             const auto reason = service.unavailableReason();
             QVERIFY(!reason.contains("usable version"));
@@ -4916,6 +4917,111 @@ private slots:
             QTRY_VERIFY_WITH_TIMEOUT(service.available(), 4500);
             QVERIFY(service.unavailableReason().isEmpty());
         }
+    }
+
+    void startupRemembersOnlyProtectedItemsAcrossFolderLinks()
+    {
+        for (const auto &relative : {"config", "config/hypr", "config/hypr/hyprshelld", "state"}) {
+            QTemporaryDir temp;
+            const auto config = temp.filePath("config/hypr");
+            const auto managed = config + "/hyprshelld";
+            const auto state = temp.filePath("state");
+            const auto link = temp.filePath(relative);
+            const auto custom = config + "/user-custom.lua";
+            const auto desired = state + "/desired.json";
+            const auto generations = managed + "/generations";
+            const auto ownership = managed + "/entrypoint-ownership.json";
+            const QStringList observed{state + "/last-good.json", state + "/activation.json",
+                state + "/pending.json", state + "/next-login.json", config + "/hyprland.lua"};
+            QVERIFY(makeDirectory(generations));
+            QVERIFY(makeDirectory(state));
+            for (const auto &file : observed + QStringList{custom, desired, ownership})
+                QVERIFY(writeFile(file, "keep"));
+            QVERIFY(QDir().rename(link, temp.filePath("backup")));
+            QVERIFY(makeSymlink(temp.filePath("backup"), link));
+            QSet<QString> remembered;
+            CompositorService service(nullptr, QDBusConnection("startup-inventory"));
+            service.startWithRecovery([&](const QSet<QString> &seen) {
+                remembered = seen;
+                return CompositorService::StartupAttempt{std::make_unique<FakeActivationBackend>(), {}};
+            }, {state, config, managed});
+            for (const auto &path : {managed, state, custom, desired, generations, ownership}) {
+                const bool behindLink = path.startsWith(link + "/");
+                const bool newRequirement = path == generations || path == ownership;
+                QCOMPARE(remembered.contains(path), !newRequirement || behindLink);
+            }
+            for (const auto &path : observed) QVERIFY(!remembered.contains(path));
+        }
+    }
+
+    void adviceDependsOnAllMissingPathsAndSurvivingMarkers()
+    {
+        QTemporaryDir temp;
+        const StorePaths paths{temp.filePath("state"), temp.filePath("hypr"),
+                               temp.filePath("hypr/hyprshelld")};
+        QVERIFY(makeDirectory(paths.managedConfigRoot));
+        QVERIFY(makeDirectory(paths.stateRoot));
+        const QStringList resettable{paths.configRoot, paths.managedConfigRoot, paths.userCustomPath()};
+        const QStringList others{paths.generationsPath(), paths.ownershipPath(), paths.desiredPath(),
+                                 paths.stateRoot};
+        for (const auto &path : resettable + others) {
+            const auto reason = missingPathMessage(paths, {path});
+            QVERIFY(reason.contains(path));
+            QVERIFY(reason.contains("Restart"));
+        }
+        for (const auto &marker : {paths.ownershipPath(), paths.lastGoodPath(),
+                                   paths.activationPath(), paths.nextLoginPath()}) {
+            QVERIFY(writeFile(marker, "saved"));
+            for (const auto &path : resettable)
+                QVERIFY(missingPathMessage(paths, {path}).contains("Restart"));
+            for (const auto &path : others) {
+                if (path == marker) continue;
+                QVERIFY(missingPathMessage(paths, {path}).contains("cannot continue without it"));
+                QVERIFY(!missingPathMessage(paths, {paths.userCustomPath(), path}).contains("Restart"));
+            }
+            QVERIFY(QFile::remove(marker));
+        }
+        QVERIFY(makeSymlink(temp.filePath("missing"), paths.ownershipPath()));
+        QVERIFY(!missingPathMessage(paths, {paths.userCustomPath()}).contains("Restart"));
+    }
+
+    void waitingForLinkedItemsSurvivesPartialCopy()
+    {
+        QTemporaryDir temp;
+        const auto config = temp.filePath("hypr");
+        const auto managed = config + "/hyprshelld";
+        const auto generations = managed + "/generations";
+        const auto ownership = managed + "/entrypoint-ownership.json";
+        const auto state = temp.filePath("state");
+        const auto backup = temp.filePath("backup");
+        QVERIFY(makeDirectory(backup + "/generations"));
+        QVERIFY(writeFile(backup + "/entrypoint-ownership.json", "original"));
+        QVERIFY(makeDirectory(config));
+        QVERIFY(makeDirectory(state));
+        QVERIFY(writeFile(state + "/last-good.json", "saved"));
+        QVERIFY(makeSymlink(backup, managed));
+        CompositorService service(nullptr, QDBusConnection("startup-copy"));
+        int attempts = 0;
+        service.startWithRecovery([&](const QSet<QString> &) {
+            auto authority = std::make_unique<FakeAuthority>();
+            authority->initializeResult = {.success = true, .snapshot = dirtySnapshot()};
+            if (++attempts == 1) authority.reset();
+            return CompositorService::StartupAttempt{std::make_unique<FakeActivationBackend>(),
+                                                      std::move(authority)};
+        }, {state, config, managed});
+        QVERIFY(QFile::remove(managed));
+        QVERIFY(makeDirectory(managed));
+        QTRY_VERIFY_WITH_TIMEOUT(service.unavailableReason().contains(generations), 4500);
+        QVERIFY(!service.available());
+        QVERIFY(QDir(managed).isEmpty());
+        QVERIFY(!service.unavailableReason().contains("Restart"));
+        QVERIFY(QDir().rename(backup + "/generations", generations));
+        QTRY_VERIFY_WITH_TIMEOUT(service.unavailableReason().contains(ownership), 4500);
+        QVERIFY(!service.available());
+        QVERIFY(!service.unavailableReason().contains("Restart"));
+        QVERIFY(QFile::copy(backup + "/entrypoint-ownership.json", ownership));
+        QTRY_VERIFY_WITH_TIMEOUT(service.available(), 4500);
+        QCOMPARE(service.revision(), 5u);
     }
 
     void retriesFreshStartupAfterVersionFailureAndRepair()
@@ -4941,7 +5047,7 @@ private slots:
                 authority->initializeResult = {.success = true, .snapshot = dirtySnapshot()};
             }
             return CompositorService::StartupAttempt{std::move(backend), std::move(authority)};
-        }, {folder}, {});
+        }, {temp.filePath("state"), folder, folder + "/hyprshelld"});
         QCOMPARE(service.unavailableReasonCode(), QStringLiteral("RuntimeUnavailable"));
         QVERIFY(!service.writable());
         QVERIFY(seen.contains(folder));
@@ -4951,6 +5057,8 @@ private slots:
         QTest::qWait(1400);
         QCOMPARE(attempts, 1);
         QTRY_VERIFY_WITH_TIMEOUT(service.unavailableReason().contains(folder), 3500);
+        QVERIFY(service.unavailableReason().contains("Put it back"));
+        QVERIFY(service.unavailableReason().contains("Restart for Compositor settings under Desktop services"));
         QVERIFY(!service.available());
         QVERIFY(QDir().mkdir(folder));
         QTRY_VERIFY_WITH_TIMEOUT(service.available(), 4000);
@@ -4974,7 +5082,7 @@ private slots:
             auto authority = std::make_unique<FakeAuthority>();
             authority->initializeResult = {.success = true, .snapshot = dirtySnapshot()};
             return CompositorService::StartupAttempt{std::move(backend), std::move(authority)};
-        }, {}, {});
+        }, {});
         QVERIFY(!service.available());
         QCOMPARE(service.unavailableReasonCode(), QStringLiteral("RecoveryFailed"));
         QTRY_COMPARE_WITH_TIMEOUT(starts, 2, 4000);

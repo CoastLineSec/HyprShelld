@@ -246,44 +246,9 @@ StorePaths StorePaths::standard()
     };
 }
 
-QString StorePaths::desiredPath() const
-{
-    return QDir(stateRoot).filePath(QStringLiteral("desired.json"));
-}
-
-QString StorePaths::lastGoodPath() const
-{
-    return QDir(stateRoot).filePath(QStringLiteral("last-good.json"));
-}
-
-QString StorePaths::activationPath() const
-{
-    return QDir(stateRoot).filePath(QStringLiteral("activation.json"));
-}
-
-QString StorePaths::pendingPath() const
-{
-    return QDir(stateRoot).filePath(QStringLiteral("pending.json"));
-}
-
 QString StorePaths::lockPath() const
 {
     return QDir(stateRoot).filePath(QStringLiteral(".lock"));
-}
-
-QString StorePaths::userCustomPath() const
-{
-    return QDir(configRoot).filePath(QStringLiteral("user-custom.lua"));
-}
-
-QString StorePaths::stableEntrypointPath() const
-{
-    return QDir(configRoot).filePath(QStringLiteral("hyprland.lua"));
-}
-
-QString StorePaths::generationsPath() const
-{
-    return QDir(managedConfigRoot).filePath(QStringLiteral("generations"));
 }
 
 PersistentStore::PersistentStore(StorePaths paths)

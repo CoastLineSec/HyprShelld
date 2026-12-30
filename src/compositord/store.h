@@ -2,6 +2,7 @@
 
 #include <QByteArray>
 #include <QByteArrayView>
+#include <QDir>
 #include <QSet>
 #include <QString>
 
@@ -42,14 +43,22 @@ struct StorePaths final {
 
     [[nodiscard]] static StorePaths standard();
 
-    [[nodiscard]] QString desiredPath() const;
-    [[nodiscard]] QString lastGoodPath() const;
-    [[nodiscard]] QString activationPath() const;
-    [[nodiscard]] QString pendingPath() const;
+    [[nodiscard]] QString desiredPath() const { return QDir(stateRoot).filePath(QStringLiteral("desired.json")); }
+    [[nodiscard]] QString lastGoodPath() const { return QDir(stateRoot).filePath(QStringLiteral("last-good.json")); }
+    [[nodiscard]] QString activationPath() const { return QDir(stateRoot).filePath(QStringLiteral("activation.json")); }
+    [[nodiscard]] QString pendingPath() const { return QDir(stateRoot).filePath(QStringLiteral("pending.json")); }
     [[nodiscard]] QString lockPath() const;
-    [[nodiscard]] QString userCustomPath() const;
-    [[nodiscard]] QString stableEntrypointPath() const;
-    [[nodiscard]] QString generationsPath() const;
+    [[nodiscard]] QString userCustomPath() const { return QDir(configRoot).filePath(QStringLiteral("user-custom.lua")); }
+    [[nodiscard]] QString stableEntrypointPath() const { return QDir(configRoot).filePath(QStringLiteral("hyprland.lua")); }
+    [[nodiscard]] QString generationsPath() const { return QDir(managedConfigRoot).filePath(QStringLiteral("generations")); }
+    [[nodiscard]] QString ownershipPath() const
+    {
+        return QDir(managedConfigRoot).filePath(QStringLiteral("entrypoint-ownership.json"));
+    }
+    [[nodiscard]] QString nextLoginPath() const
+    {
+        return QDir(stateRoot).filePath(QStringLiteral("next-login.json"));
+    }
 };
 
 enum class StoreReadStatus {

@@ -18,8 +18,11 @@ have permissions `0700` (private to you). Special bits such as an inherited
 setgid bit are allowed. The same checks apply to custom XDG paths.
 
 Back up your files before correcting the named path. HyprShelld does not
-replace links or change permissions. Settings retries automatically within
-about 30 seconds once the folder is ready.
+replace links or change permissions. Move all your files back, including
+saved settings and generated folders. When a path is missing at startup,
+Settings waits for it and retries automatically within about 30 seconds
+after you restore it. If you removed it intentionally, use **Restart** for
+**Compositor settings** under **Desktop services** only when prompted.
 
 ## Before the first change (take control)
 

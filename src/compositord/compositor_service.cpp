@@ -1,4 +1,5 @@
 #include "compositor_service.h"
+#include "folder_status.h"
 #include "wallpaper/transition_policy.h"
 #include <QFile>
 #include <fcntl.h>
@@ -183,11 +184,17 @@ void CompositorService::handleDisplayOwnerLoss(const QString &owner) {
 }
 
 void CompositorService::startWithRecovery(
-    StartupFactory factory, QStringList requiredIfSeen, const QStringList &observedFiles) {
+    StartupFactory factory, const StorePaths &paths) {
   Q_ASSERT(!activationBackend_ && !authority_ && !startupFactory_);
   startupFactory_ = std::move(factory);
-  protectedPaths_ = std::move(requiredIfSeen);
-  watchPaths_ = protectedPaths_ + observedFiles;
+  startupPaths_ = paths;
+  if (!paths.configRoot.isEmpty()) {
+    protectedPaths_ = {paths.configRoot, paths.managedConfigRoot, paths.stateRoot,
+                       paths.userCustomPath(), paths.desiredPath()};
+    watchPaths_ = protectedPaths_ + QStringList{
+        paths.generationsPath(), paths.ownershipPath(), paths.stableEntrypointPath(),
+        paths.lastGoodPath(), paths.activationPath(), paths.pendingPath(), paths.nextLoginPath()};
+  }
   retryStartup();
 }
 
@@ -203,11 +210,14 @@ void CompositorService::startupUnavailable(const QString &code, const QString &m
 
 void CompositorService::retryStartup() {
   if (!startupFactory_ || displayConfirmation_) return;
-  // Only watch metadata. Never follow an intermediate link, including while
-  // the owner is moving directories back into place. The store independently
-  // enforces the no-recreation rule at the point of each creation.
-  QString missing;
-  const auto sample = [this, &missing] {
+  // Frequent sampling stops at the first link, even while a move is in progress.
+  QStringList missing;
+  QStringList behindLink;
+  QString link;
+  const auto sample = [&] {
+    missing.clear();
+    behindLink.clear();
+    link.clear();
     QByteArray stamp;
     QDataStream data(&stamp, QIODevice::WriteOnly);
     for (const auto &path : watchPaths_) {
@@ -219,8 +229,9 @@ void CompositorService::retryStartup() {
         const auto name = QFile::encodeName(component);
         struct stat st {};
         if (::fstatat(fd, name.constData(), &st, AT_SYMLINK_NOFOLLOW) != 0) {
-          if (errno == ENOENT && missing.isEmpty() && seenPaths_.contains(prefix))
-            missing = prefix;
+          if (errno == ENOENT && (seenPaths_.contains(prefix) || seenPaths_.contains(path))
+              && !missing.contains(prefix))
+            missing.append(prefix);
           break;
         }
         if (protectedPaths_.contains(path)) seenPaths_.insert(prefix);
@@ -228,6 +239,12 @@ void CompositorService::retryStartup() {
              << quint32(st.st_mode) << quint32(st.st_uid);
         if (prefix == path)
           data << qint64(st.st_ctim.tv_sec) << qint64(st.st_ctim.tv_nsec);
+        if (S_ISLNK(st.st_mode) && prefix != path) {
+          if (link.isEmpty()) link = prefix;
+          if ((protectedPaths_.contains(path) && path != startupPaths_.configRoot)
+              || path == startupPaths_.generationsPath() || path == startupPaths_.ownershipPath())
+            behindLink.append(path);
+        }
         if (prefix == path || !S_ISDIR(st.st_mode)) break;
         const int next = ::openat(fd, name.constData(),
                                   O_PATH | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
@@ -249,6 +266,13 @@ void CompositorService::retryStartup() {
     authority_.reset();
     activationBackend_.reset();
     unsupportedRuntime_ = false;
+    // One metadata-only inventory per attempt. This is evidence for a later
+    // move, never permission to initialize through the link.
+    for (const auto &path : std::as_const(behindLink)) {
+      struct stat info {};
+      if (::lstat(QFile::encodeName(path).constData(), &info) == 0)
+        seenPaths_.insert(path);
+    }
     auto attempt = startupFactory_(seenPaths_);
     activationBackend_ = std::move(attempt.backend);
     Q_ASSERT(activationBackend_);
@@ -263,9 +287,14 @@ void CompositorService::retryStartup() {
       else
         startupUnavailable(QStringLiteral("RuntimeUnavailable"),
                            QStringLiteral("Hyprland did not return a usable version."));
-    } else if (!missing.isEmpty()) {
+    } else if (!link.isEmpty()) {
       startupUnavailable(QStringLiteral("Unavailable"),
-                         QStringLiteral("Waiting for the missing path %1.").arg(missing));
+                         QStringLiteral("%1 is a symbolic link. Use a real folder.").arg(link));
+    } else if (!missing.isEmpty()) {
+      AuthoritySnapshot unavailable;
+      unavailable.applyState = QStringLiteral("failed");
+      acceptState(unavailable, {}, false, QStringLiteral("Unavailable"),
+                  missingPathMessage(startupPaths_, missing));
     } else {
       QString error;
       if (!initializeAuthority(std::move(attempt.authority), error))

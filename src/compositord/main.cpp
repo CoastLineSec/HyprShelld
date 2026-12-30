@@ -171,7 +171,7 @@ int main(int argc, char *argv[])
         auto publisher = std::make_unique<AtomicEntrypointPublisher>(
             paths.stateRoot, paths.configRoot, paths.managedConfigRoot,
             paths.stableEntrypointPath(),
-            QDir(paths.managedConfigRoot).filePath(QStringLiteral("entrypoint-ownership.json"))
+            paths.ownershipPath()
         );
         auto runtime = std::make_unique<HyprlandIpcRuntime>(
             qEnvironmentVariable("XDG_RUNTIME_DIR"),
@@ -211,10 +211,6 @@ int main(int argc, char *argv[])
             std::make_unique<ConfigurationTransaction>(
                 guarded, contracts.catalog, contracts.actions, std::move(diagnostic))
         };
-    }, {paths.configRoot, paths.managedConfigRoot, paths.stateRoot,
-        paths.userCustomPath(), paths.desiredPath()},
-       {paths.stableEntrypointPath(), paths.lastGoodPath(), paths.activationPath(),
-        paths.pendingPath(), paths.generationsPath(),
-        QDir(paths.managedConfigRoot).filePath(QStringLiteral("entrypoint-ownership.json"))});
+    }, paths);
     return application.exec();
 }

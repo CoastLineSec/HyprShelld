@@ -934,8 +934,17 @@ GenerationResult GenerationStore::initialize()
         return failure(QStringLiteral("generation.unsafe-managed-root"),
                        QStringLiteral("The managed compositor root is no longer named by the config root"));
     }
-    if (::mkdirat(store_.managedDirectoryFd(), "generations",
-                  mutableDirectoryMode) != 0 && errno != EEXIST) {
+    const auto &paths = store_.paths();
+    if (paths.previouslyPresent.contains(paths.ownershipPath())) {
+        struct stat info {};
+        if (::fstatat(store_.managedDirectoryFd(), "entrypoint-ownership.json",
+                      &info, AT_SYMLINK_NOFOLLOW) != 0)
+            return failure(QStringLiteral("generation.ownership-missing"),
+                           QStringLiteral("Waiting for %1").arg(paths.ownershipPath()));
+    }
+    if (!paths.previouslyPresent.contains(paths.generationsPath())
+        && ::mkdirat(store_.managedDirectoryFd(), "generations",
+                     mutableDirectoryMode) != 0 && errno != EEXIST) {
         return failure(QStringLiteral("generation.create-root-failed"),
                        QStringLiteral("Cannot create the immutable generations root"));
     }

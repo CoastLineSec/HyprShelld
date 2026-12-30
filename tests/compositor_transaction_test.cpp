@@ -726,7 +726,7 @@ private slots:
         const auto original = readBytes(paths.desiredPath());
         const auto custom = readBytes(paths.userCustomPath());
         paths.previouslyPresent = {paths.configRoot, paths.managedConfigRoot, paths.stateRoot,
-                                    paths.desiredPath(), paths.userCustomPath()};
+                                    paths.desiredPath(), paths.userCustomPath(), paths.generationsPath()};
         for (const auto &path : std::as_const(paths.previouslyPresent)) {
             const auto saved = path + ".away";
             QVERIFY(QDir().rename(path, saved));
@@ -737,6 +737,16 @@ private slots:
             QCOMPARE(readBytes(paths.desiredPath()), original);
             QCOMPARE(readBytes(paths.userCustomPath()), custom);
         }
+    }
+
+    void retryDoesNotReplaceMissingOwnership()
+    {
+        StoreFixture fixture;
+        auto &paths = fixture.paths;
+        QVERIFY(transaction(paths)->initialize().success);
+        paths.previouslyPresent.insert(paths.ownershipPath());
+        QVERIFY(!transaction(paths)->initialize().success);
+        QVERIFY(!QFileInfo::exists(paths.ownershipPath()));
     }
 
     void failedCloseCheckpointStillAllowsSettings()

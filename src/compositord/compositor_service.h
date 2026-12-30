@@ -4,6 +4,7 @@
 #include "configuration_authority.h"
 #include "shared_border_reconciler.h"
 #include "shared_spacing_reconciler.h"
+#include "store.h"
 #include "shared_visual_source.h"
 
 #include <QByteArray>
@@ -82,8 +83,7 @@ public:
         RuntimeContextIssue contextIssue = RuntimeContextIssue::None;
     };
     using StartupFactory = std::function<StartupAttempt(const QSet<QString> &)>;
-    void startWithRecovery(StartupFactory factory, QStringList requiredIfSeen,
-                           const QStringList &observedFiles);
+    void startWithRecovery(StartupFactory factory, const StorePaths &paths);
     [[nodiscard]] bool initializeAuthority(
         std::unique_ptr<ConfigurationAuthority> authority,
         QString &error
@@ -352,6 +352,7 @@ private:
     );
 
     StartupFactory startupFactory_;
+    StorePaths startupPaths_;
     QStringList protectedPaths_;
     QStringList watchPaths_;
     QSet<QString> seenPaths_;
