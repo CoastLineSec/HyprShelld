@@ -45,6 +45,10 @@ again to turn the schedule off.
 
 ## When a contact is incomplete
 
+Online contacts can use any part of a name, a nickname, an organization,
+an email address or a phone number as their label. A contact without
+a usable label stays on the server and appears in the skipped count.
+
 An **Incomplete · Read only** card shows the details Contacts could read
 or the last available copy. Its edits stay on this device so a sync cannot
 remove fields from the server. Other contacts continue to sync.

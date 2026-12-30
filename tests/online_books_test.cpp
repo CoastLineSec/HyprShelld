@@ -72,6 +72,94 @@ class OnlineBooksTest : public QObject {
   };
 
 private slots:
+  void onlineLabels_data() {
+    QTest::addColumn<Map>("fields");
+    QTest::newRow("email") << person("");
+    QTest::newRow("phone") << Map{{"phones", QVariantList{Map{{"value", "123"}}}}};
+    for (const auto *kind : {"prefix", "suffix", "middleName", "nickname"})
+      QTest::newRow(kind) << Map{{"details", QVariantList{
+          Map{{"type", kind}, {"value", "Label"}}}}};
+  }
+
+  void onlineLabels() {
+    QFETCH(Map, fields);
+    QTemporaryDir dir;
+    Server server;
+    server.data.clear();
+    const auto path = dir.filePath("private");
+    auto store = std::make_unique<ContactStore>(path);
+    QString key;
+    auto run = [&](QString action, Map args = {}) {
+      args["key"] = key;
+      args["action"] = action;
+      return store->online(args, [&](const auto &op) { return server.call(op); });
+    };
+    const auto info = [&] { return run("books").value("books").toList().value(0).toMap(); };
+    const auto row = [&] { return run("listOnline").value("items").toList().value(0).toMap(); };
+    key = info().value("key").toString();
+    QVERIFY(run("sync").value("ok").toBool());
+    QVERIFY(run("saveOnline", {{"card", fields}}).value("ok").toBool());
+    for (int i = 0; i < 2; ++i)
+      QVERIFY(run("sync").value("ok").toBool());
+    QCOMPARE(info().value("skippedCount").toInt(), 0);
+    auto card = row();
+    QVERIFY(!card.isEmpty() && !card.value("incomplete").toBool() &&
+            !card.value("pending").toBool());
+    card["notes"] = "Offline edit";
+    QVERIFY(run("saveOnline", {{"card", card}}).value("ok").toBool());
+    const auto original = server.data;
+    const auto remote = server.data.firstKey();
+    server.data[remote] = Map{{"remote", remote}, {"etag", "etag2"}, {"skipped", true}};
+    QVERIFY(run("sync").value("ok").toBool());
+    QVERIFY(row().value("incomplete").toBool() && row().value("pending").toBool());
+    QCOMPARE(server.writes, 1);
+    store = std::make_unique<ContactStore>(path);
+    server.data = original;
+    for (int i = 0; i < 2; ++i)
+      QVERIFY(run("sync").value("ok").toBool());
+    QCOMPARE(server.writes, 2);
+    card = row();
+    QVERIFY(!card.value("incomplete").toBool() && !card.value("pending").toBool()
+            && !card.value("conflict").toBool());
+    QVERIFY(server.data.first().toMap().value("card").toMap().value("notes") == "Offline edit");
+    QVERIFY(run("deleteOnline", card).value("ok").toBool());
+    QVERIFY(run("sync").value("ok").toBool());
+    QVERIFY(server.data.isEmpty());
+  }
+
+  void partialLabelKeepsOtherReadableFields() {
+    QTemporaryDir dir;
+    Server server;
+    ContactStore store(dir.filePath("private"));
+    QString key;
+    auto run = [&](QString action) {
+      return store.online({{"action", action}, {"key", key}},
+                          [&](const auto &op) { return server.call(op); });
+    };
+    auto partial = person("");
+    partial["phones"] = QVariantList{Map{{"value", "unknown"}}};
+    partial["jobTitle"] = "Job";
+    partial["notes"] = "Details";
+    partial["details"] = QVariantList{Map{{"type", "birthday"}, {"value", "--03-02"}}};
+    const auto item = [](QString remote, const Map &fields) {
+      return Map{{"remote", remote}, {"etag", "1"}, {"card", fields}};
+    };
+    server.data = {{"a", item("a", partial)},
+                   {"b", item("b", {{"emails", QVariantList{Map{{"value", "invalid"}}}}})}};
+    key = run("books").value("books").toList().value(0).toMap().value("key").toString();
+    QVERIFY(run("sync").value("ok").toBool());
+    const auto list = run("listOnline");
+    const auto rows = list.value("items").toList();
+    QCOMPARE(rows.size(), 1);
+    const auto card = rows.first().toMap();
+    QVERIFY(card.value("incomplete").toBool());
+    QVERIFY(card.value("jobTitle") == "Job" && card.value("notes") == "Details");
+    QCOMPARE(card.value("emails").toList().size(), 1);
+    QCOMPARE(card.value("details").toList().size(), 1);
+    QVERIFY(list.value("skippedNames").toStringList().contains("invalid"));
+    QCOMPARE(server.writes, 0);
+  }
+
   void partialRecordsCannotBeWritten_data() {
     QTest::addColumn<QString>("provider");
     for (const auto *id : {"nextcloud", "google", "microsoft", "fastmail-jmap"})
@@ -172,7 +260,7 @@ private slots:
               missing,
               partial,
               record("e", person("E")),
-              record("no-name", person(""))};
+              record("no-name", {{"notes", "No label"}})};
     QVERIFY(run("sync").value("ok").toBool());
     QCOMPARE(writes, 1);
     QVERIFY(!unsafe);

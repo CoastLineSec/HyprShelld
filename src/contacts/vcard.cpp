@@ -766,10 +766,9 @@ QVariantMap readProvider(const QByteArray &original) {
   QVariantMap result;
   if (!identity.isEmpty())
     result["uid"] = identity.value("uid");
-  if (identity.isEmpty() || cards.size() != 1 ||
-      (card.value("firstName").toString().trimmed().isEmpty() &&
-       card.value("lastName").toString().trimmed().isEmpty() &&
-       card.value("organization").toString().trimmed().isEmpty())) {
+  // readCard already requires a display label. Contactsd validates its
+  // fields with the same rules as the local editor before storing it.
+  if (identity.isEmpty() || cards.size() != 1) {
     result["skipped"] = true;
     result["name"] = name.left(256);
   } else {

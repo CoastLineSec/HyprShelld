@@ -797,7 +797,7 @@ Map readableSubset(const Map &source) {
       continue;
     auto trial = kept;
     trial[key] = source.value(key);
-    if (!ContactStore::onlineFields(trial).isEmpty())
+    if (ContactStore::validOnlinePart(trial))
       kept = trial;
   }
   for (auto key : {"details", "emails", "phones", "addresses"}) {
@@ -811,7 +811,7 @@ Map readableSubset(const Map &source) {
       rows.append(row);
       auto trial = kept;
       trial[key] = rows;
-      if (ContactStore::onlineFields(trial).isEmpty())
+      if (!ContactStore::validOnlinePart(trial))
         rows.removeLast();
       else
         kept = trial;
@@ -820,7 +820,7 @@ Map readableSubset(const Map &source) {
   if (source.contains("photo")) {
     auto trial = kept;
     trial["photo"] = source.value("photo");
-    if (!ContactStore::onlineFields(trial).isEmpty())
+    if (ContactStore::validOnlinePart(trial))
       kept = trial;
   }
   return ContactStore::onlineFields(kept);
@@ -833,6 +833,10 @@ QString skippedName(const Map &item) {
     name = str(card, "firstName") + " " + str(card, "lastName");
   if (name.trimmed().isEmpty())
     name = str(card, "organization");
+  if (name.trimmed().isEmpty())
+    name = str(card, "displayName");
+  if (name.trimmed().isEmpty())
+    name = str(card.value("emails").toList().value(0).toMap(), "value");
   name = name.simplified();
   if (name.size() > 256 || !name.isValidUtf16())
     return {};
@@ -856,17 +860,7 @@ bool prepareIncoming(Map &item) {
     card = readableSubset(source);
     item["incomplete"] = true;
   }
-  // Local cards may use a number or email as their display label.
-  // An online entry still needs a name before it can be shown.
-  bool named = !str(card, "firstName").isEmpty() ||
-               !str(card, "lastName").isEmpty() ||
-               !str(card, "organization").isEmpty();
-  const auto details = card.value("details").toList();
-  for (const auto &detail : details) {
-    const auto kind = str(detail.toMap(), "type");
-    named |= kind == "nickname" || kind == "middleName";
-  }
-  if (!named) {
+  if (card.isEmpty()) {
     item["skipped"] = true;
     return true;
   }

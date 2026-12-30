@@ -351,7 +351,7 @@ const char *normalizeExtras(QJsonObject &card, QStringList &terms) {
   return nullptr;
 }
 
-const char *normalize(QJsonObject &card, QString &search) {
+const char *normalize(QJsonObject &card, QString &search, bool requireLabel = true) {
   static const QStringList allowed{
       "id",       "revision",     "deleted",   "company",     "firstName",
       "lastName", "organization", "jobTitle",  "notes",       "favorite",
@@ -436,7 +436,7 @@ const char *normalize(QJsonObject &card, QString &search) {
     }
     card.insert(key, saved);
   }
-  if (display.isEmpty())
+  if (requireLabel && display.isEmpty())
     return "Enter a name, organization, email address or phone number.";
   card.insert("displayName", display);
   search = fold(terms.join(' '));
@@ -1236,6 +1236,15 @@ QVariantMap ContactStore::copyLocalCard(const QVariantMap &input) {
 }
 
 QString ContactStore::searchKey(const QString &input) { return fold(input); }
+
+// While projecting a damaged record, its first usable label may come
+// after its other fields. Only the final card must have a label.
+bool ContactStore::validOnlinePart(const QVariantMap &input) {
+  auto card = importFields(QJsonObject::fromVariantMap(input));
+  QString search;
+  return !normalize(card, search, false) &&
+         QJsonDocument(card).toJson(QJsonDocument::Compact).size() <= maxCardBytes - 2048;
+}
 
 QVariantMap ContactStore::onlineFields(const QVariantMap &input,
                                        QString *search) {

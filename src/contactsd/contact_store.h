@@ -20,6 +20,7 @@ public:
   using Transfer = std::function<QVariantMap(const QVariantMap &)>;
   [[nodiscard]] QVariantMap online(const QVariantMap &request,
                                    const Transfer &transfer);
+  static bool validOnlinePart(const QVariantMap &input);
   static QVariantMap onlineFields(const QVariantMap &input,
                                   QString *search = nullptr);
   static QString searchKey(const QString &input);

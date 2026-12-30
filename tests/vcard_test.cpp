@@ -128,6 +128,24 @@ private slots:
       QVERIFY(result.value("cards").toList().isEmpty());
     }
   }
+  void providerLabels() {
+    const auto read = [](const QByteArray &fields) {
+      return VCard::readProvider("BEGIN:VCARD\r\nVERSION:4.0\r\nUID:one\r\n" +
+                                 fields + "\r\nEND:VCARD\r\n");
+    };
+    for (const auto *line : {"FN:local@example.test\r\nN:;;;;\r\nEMAIL:local@example.test",
+                             "FN:123\r\nTEL:123", "NICKNAME:Only", "N:;;Only;;",
+                             "N:;;;Only;", "N:;;;;Only", "FN:Only", "ORG:Only"}) {
+      const auto record = read(line);
+      QVERIFY(!record.value("skipped").toBool());
+      QVERIFY(!record.value("incomplete").toBool());
+      QVERIFY(!record.value("card").toMap().isEmpty());
+    }
+    for (const auto *line : {"NOTE:Only", "ADR:;;Only;;;;", "BDAY:20010101",
+                             "URL:https://example.test"})
+      QVERIFY(read(line).value("skipped").toBool());
+  }
+
   void providerExtensions() {
     QImage image(40, 36, QImage::Format_RGB32);
     image.fill(Qt::cyan);
