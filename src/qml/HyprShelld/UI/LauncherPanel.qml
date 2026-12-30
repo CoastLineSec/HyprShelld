@@ -757,6 +757,7 @@ FocusScope {
                 activationPendingDesktopId:
                     root.activationPendingDesktopId
                 interactive: root.catalogUsable && !root.queryPending
+                    && root.queryErrorText.length === 0
                 animationsEnabled: root.animationsEnabled
                 layoutDirection: root.layoutDirection
                 x: root.compact

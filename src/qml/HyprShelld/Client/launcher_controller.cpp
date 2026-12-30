@@ -332,8 +332,8 @@ public:
   QString serviceStatus = QStringLiteral("initializing");
   QString serviceErrorCode = QStringLiteral("none");
   qulonglong serviceGeneration = 0;
-  qulonglong displayedGeneration = 0;
-  bool projectionLoaded = false;
+  // A usable catalog may still be showing the last result during debounce.
+  QuerySpec displayed;
 
   QString filterText;
   QString queryErrorText;
@@ -369,11 +369,23 @@ public:
            serviceGeneration != 0;
   }
 
+  [[nodiscard]] QuerySpec requestedProjection() const {
+    return {filterText, selectedCategoryId, serviceGeneration};
+  }
+
+  [[nodiscard]] bool showsCurrentProjection() const {
+    return serviceUsable() && displayed == requestedProjection();
+  }
+
   [[nodiscard]] bool catalogUsable() const {
     return (publicStatus == QStringLiteral("ready") ||
             publicStatus == QStringLiteral("degraded")) &&
-           projectionLoaded && displayedGeneration == publicGeneration &&
-           publicGeneration != 0;
+           displayed.generation == publicGeneration && publicGeneration != 0;
+  }
+
+  [[nodiscard]] bool interactive() const {
+    return catalogUsable() && !queryPending && queryErrorText.isEmpty() &&
+           showsCurrentProjection();
   }
 
   void setPublicCatalogState(QString status, const qulonglong generation,
@@ -452,10 +464,18 @@ public:
   }
 
   void clearProjection() {
-    displayedGeneration = 0;
-    projectionLoaded = false;
+    displayed = {};
     q->applicationModel_.clear();
     setSelection({}, -1);
+  }
+
+  void retireProjection() {
+    // Settings treats an idle, empty filter on a ready catalog as complete.
+    // Retire filtered rows before publishing either change.
+    if (serviceUsable())
+      setPublicCatalogState(QStringLiteral("initializing"), serviceGeneration,
+                            serviceErrorCode);
+    clearProjection();
   }
 
   void publishProjection(QList<LauncherResultItem> rows,
@@ -463,21 +483,34 @@ public:
     if (!serviceUsable() || generation != serviceGeneration)
       return;
     q->applicationModel_.replace(std::move(rows));
-    displayedGeneration = generation;
-    projectionLoaded = true;
+    displayed = requestedProjection();
     preserveSelectionAfterModelChange();
     setQueryErrorText({});
     setPublicCatalogState(serviceStatus, serviceGeneration, serviceErrorCode);
+    setQueryPending(false);
   }
 
   void failProjection(const QString &errorCode) {
-    if (projectionLoaded && displayedGeneration == serviceGeneration) {
+    if (showsCurrentProjection()) {
       setPublicCatalogState(QStringLiteral("degraded"), serviceGeneration,
                             errorCode);
       return;
     }
-    clearProjection();
     setPublicCatalogState(QStringLiteral("unavailable"), 0, errorCode);
+    clearProjection();
+  }
+
+  void failBrowse(const QString &errorCode) {
+    failProjection(errorCode);
+    setQueryPending(false);
+  }
+
+  void failQuery(const QString &message) {
+    // Keep a previous result visible but inert only within its generation.
+    if (displayed.generation != serviceGeneration)
+      failProjection(QStringLiteral("source-unavailable"));
+    setQueryErrorText(message);
+    setQueryPending(false);
   }
 
   void clearActions() {
@@ -494,13 +527,11 @@ public:
     static_cast<void>(interface->CancelQuery(activeQueryId));
   }
 
-  void invalidateQueries(const bool clearPendingState) {
+  void invalidateQueries() {
     queryDebounce->stop();
     queuedQuery.reset();
     cancelActiveQuery();
     ++projectionSerial;
-    if (clearPendingState)
-      setQueryPending(false);
   }
 
   void serviceOwnerChanged(const QString &newOwner) {
@@ -509,7 +540,7 @@ public:
     ++refreshSerial;
     ++actionSerial;
     ++activationSerial;
-    invalidateQueries(true);
+    invalidateQueries();
     activeQueryId.clear();
     activeQueryCancelSent = false;
     setRefreshPending(false);
@@ -522,20 +553,21 @@ public:
     serviceGeneration = 0;
     serviceErrorCode = newOwner.isEmpty() ? QStringLiteral("source-unavailable")
                                           : QStringLiteral("none");
-    clearProjection();
     setPublicCatalogState(serviceStatus, 0, serviceErrorCode);
+    clearProjection();
+    setQueryPending(false);
     if (!newOwner.isEmpty())
       refreshState();
   }
 
-  void refreshState() {
+  void refreshState(const qulonglong rejectedGeneration = 0) {
     const auto expectedOwnerEpoch = ownerEpoch;
     const auto requestSerial = ++stateRequestSerial;
     auto *watcher =
         new QDBusPendingCallWatcher(interface->GetApplicationCatalogState(), q);
     QObject::connect(
         watcher, &QDBusPendingCallWatcher::finished, q,
-        [this, watcher, expectedOwnerEpoch, requestSerial] {
+        [this, watcher, expectedOwnerEpoch, requestSerial, rejectedGeneration] {
           const QDBusPendingReply<QString, qulonglong, QString> reply =
               *watcher;
           watcher->deleteLater();
@@ -544,18 +576,12 @@ public:
             return;
           }
           if (reply.isError()) {
-            if (projectionLoaded && displayedGeneration == serviceGeneration &&
-                displayedGeneration != 0) {
-              setPublicCatalogState(QStringLiteral("degraded"),
-                                    displayedGeneration,
-                                    QStringLiteral("source-unavailable"));
-            } else {
-              clearProjection();
-              setPublicCatalogState(QStringLiteral("unavailable"), 0,
-                                    QStringLiteral("source-unavailable"));
-            }
+            failProjection(QStringLiteral("source-unavailable"));
             return;
           }
+          // A stale-catalog reply is only retryable with a newer catalog.
+          if (rejectedGeneration && reply.argumentAt<1>() == rejectedGeneration)
+            return;
           applyCatalogState(reply.argumentAt<0>(), reply.argumentAt<1>(),
                             reply.argumentAt<2>());
         });
@@ -563,35 +589,28 @@ public:
 
   void applyCatalogState(const QString &status, const qulonglong generation,
                          const QString &errorCode) {
+    const auto generationChanged = generation != serviceGeneration;
     if (!validCatalogState(status, generation, errorCode)) {
       serviceStatus = QStringLiteral("unavailable");
       serviceGeneration = 0;
       serviceErrorCode = QStringLiteral("invalid-catalog");
-      invalidateQueries(true);
-      activeQueryId.clear();
-      clearActions();
-      clearProjection();
-      setPublicCatalogState(QStringLiteral("unavailable"), 0,
-                            QStringLiteral("invalid-catalog"));
-      return;
+    } else {
+      serviceStatus = status;
+      serviceGeneration = generation;
+      serviceErrorCode = errorCode;
     }
-
-    const auto generationChanged = generation != serviceGeneration;
-    serviceStatus = status;
-    serviceGeneration = generation;
-    serviceErrorCode = errorCode;
 
     if (!serviceUsable()) {
-      invalidateQueries(true);
+      invalidateQueries();
       activeQueryId.clear();
       clearActions();
+      setPublicCatalogState(serviceStatus, 0, serviceErrorCode);
       clearProjection();
-      setPublicCatalogState(status, 0, errorCode);
+      setQueryPending(false);
       return;
     }
 
-    if (!generationChanged && projectionLoaded &&
-        displayedGeneration == generation) {
+    if (!generationChanged && displayed.generation == generation) {
       setPublicCatalogState(status, generation, errorCode);
       return;
     }
@@ -603,14 +622,17 @@ public:
   }
 
   void startCurrentProjection() {
-    if (!serviceUsable())
+    queryDebounce->stop();
+    if (!serviceUsable()) {
+      setQueryPending(false);
       return;
+    }
     clearActions();
 
     if (filterText.trimmed().isEmpty()) {
       queuedQuery.reset();
       cancelActiveQuery();
-      setQueryPending(false);
+      setQueryPending(!showsCurrentProjection());
       setQueryErrorText({});
       startBrowse();
       return;
@@ -620,22 +642,15 @@ public:
       queuedQuery.reset();
       cancelActiveQuery();
       ++projectionSerial;
-      setQueryPending(false);
-      q->applicationModel_.clear();
-      displayedGeneration = serviceGeneration;
-      projectionLoaded = true;
-      setSelection({}, -1);
+      clearProjection();
       setQueryErrorText(LauncherController::tr(
           "The application filter is too long or contains unsupported text."));
       setPublicCatalogState(serviceStatus, serviceGeneration, serviceErrorCode);
+      setQueryPending(false);
       return;
     }
 
-    const QuerySpec specification{
-        .text = filterText,
-        .category = selectedCategoryId,
-        .generation = serviceGeneration,
-    };
+    const auto specification = requestedProjection();
     if (!activeQueryId.isEmpty()) {
       queuedQuery = specification;
       cancelActiveQuery();
@@ -676,10 +691,9 @@ public:
             return;
           }
           if (reply.isError()) {
+            failBrowse(QStringLiteral("source-unavailable"));
             if (reply.error().name() == staleCatalogError)
-              refreshState();
-            else
-              failProjection(QStringLiteral("source-unavailable"));
+              refreshState(state->generation);
             return;
           }
 
@@ -691,14 +705,14 @@ public:
               nextOffset < state->offset ||
               (hasMore && nextOffset <= state->offset) ||
               state->rows.size() + rows.size() > maximumBrowseRows) {
-            failProjection(QStringLiteral("invalid-catalog"));
+            failBrowse(QStringLiteral("invalid-catalog"));
             return;
           }
 
           for (const auto &row : rows) {
             if (!validApplicationRow(row) ||
                 state->desktopIds.contains(row.desktopId)) {
-              failProjection(QStringLiteral("invalid-catalog"));
+              failBrowse(QStringLiteral("invalid-catalog"));
               return;
             }
             state->desktopIds.insert(row.desktopId);
@@ -711,7 +725,7 @@ public:
           }
           if (state->rows.size() >= maximumBrowseRows ||
               nextOffset > maximumBrowseOffset) {
-            failProjection(QStringLiteral("invalid-catalog"));
+            failBrowse(QStringLiteral("invalid-catalog"));
             return;
           }
           state->offset = nextOffset;
@@ -720,9 +734,7 @@ public:
   }
 
   void startQuery(const QuerySpec &specification) {
-    if (!serviceUsable() || specification.generation != serviceGeneration ||
-        specification.text != filterText ||
-        specification.category != selectedCategoryId) {
+    if (!serviceUsable() || specification != requestedProjection()) {
       setQueryPending(false);
       return;
     }
@@ -767,18 +779,15 @@ public:
             return;
           }
 
+          // A late cancellation must not settle a newer debounce or browse.
           if (serial != projectionSerial ||
-              specification.generation != serviceGeneration ||
-              specification.text != filterText ||
-              specification.category != selectedCategoryId) {
-            setQueryPending(false);
+              specification != requestedProjection()) {
             return;
           }
           if (reply.isError()) {
-            setQueryPending(false);
-            setQueryErrorText(queryErrorMessage(reply.error()));
+            failQuery(queryErrorMessage(reply.error()));
             if (reply.error().name() == staleCatalogError)
-              refreshState();
+              refreshState(specification.generation);
             return;
           }
 
@@ -789,36 +798,32 @@ public:
           decoded.reserve(rows.size());
           if (generation != specification.generation ||
               rows.size() > pageSize) {
-            setQueryPending(false);
-            setQueryErrorText(LauncherController::tr(
+            failQuery(LauncherController::tr(
                 "The application service returned an invalid filter result."));
             return;
           }
           for (const auto &row : rows) {
             if (!validQueryRow(row) || desktopIds.contains(row.desktopId)) {
-              setQueryPending(false);
-              setQueryErrorText(
-                  LauncherController::tr("The application service returned an "
-                                         "invalid filter result."));
+              failQuery(LauncherController::tr(
+                  "The application service returned an invalid filter result."));
               return;
             }
             desktopIds.insert(row.desktopId);
             decoded.append(resultItem(row));
           }
-          setQueryPending(false);
           publishProjection(std::move(decoded), generation);
         });
   }
 
   void requestActions(const QString &desktopId) {
-    if (!catalogUsable() ||
+    if (!interactive() ||
         q->applicationModel_.indexOfDesktopId(desktopId) < 0) {
       clearActions();
       return;
     }
     const auto serial = ++actionSerial;
     const auto expectedOwnerEpoch = ownerEpoch;
-    const auto generation = displayedGeneration;
+    const auto generation = displayed.generation;
     setActionState(desktopId, {});
     q->actionModel_.clear();
     setActionsPending(true);
@@ -849,7 +854,7 @@ public:
           QList<LauncherActionItem> decoded;
           decoded.reserve(rows.size());
           if (replyGeneration != generation ||
-              generation != displayedGeneration ||
+              generation != displayed.generation ||
               rows.size() > maximumActionRows) {
             setActionState(
                 desktopId,
@@ -906,7 +911,7 @@ public:
 
   void activate(const QString &desktopId, const QString &actionId,
                 const QString &activationToken) {
-    if (!activationPendingDesktopId.isEmpty() || !catalogUsable() ||
+    if (!activationPendingDesktopId.isEmpty() || !interactive() ||
         q->applicationModel_.indexOfDesktopId(desktopId) < 0 ||
         !boundedDisplayText(desktopId, maximumDesktopIdCodeUnits, false) ||
         !boundedDisplayText(actionId, maximumActionIdCodeUnits, true) ||
@@ -925,7 +930,7 @@ public:
 
     const auto serial = ++activationSerial;
     const auto expectedOwnerEpoch = ownerEpoch;
-    const auto generation = displayedGeneration;
+    const auto generation = displayed.generation;
     setActivationState(desktopId, QStringLiteral("pending"));
 
     auto *watcher = new QDBusPendingCallWatcher(
@@ -1056,33 +1061,55 @@ void LauncherController::beginSession() {
 }
 
 void LauncherController::endSession() {
-  impl_->invalidateQueries(true);
+  impl_->invalidateQueries();
+  if (!impl_->filterText.isEmpty() || !impl_->showsCurrentProjection() ||
+      impl_->queryPending) {
+    impl_->retireProjection();
+    if (!impl_->filterText.isEmpty()) {
+      impl_->filterText.clear();
+      emit filterTextChanged();
+    }
+  }
+  impl_->setQueryErrorText({});
+  impl_->setQueryPending(false);
   impl_->clearActions();
   ++impl_->activationSerial;
   impl_->setActivationState({}, {});
 }
 
 void LauncherController::requestFilter(const QString &text) {
-  if (impl_->filterText == text)
+  const bool changed = impl_->filterText != text;
+  if (!changed && (impl_->queryPending || impl_->interactive()))
     return;
+
+  impl_->invalidateQueries();
   impl_->filterText = text;
-  emit filterTextChanged();
+  impl_->setQueryPending(impl_->serviceUsable() &&
+                         !impl_->showsCurrentProjection());
   impl_->setQueryErrorText({});
   impl_->clearActions();
-  impl_->queryDebounce->start();
+  if (changed)
+    emit filterTextChanged();
+  if (impl_->queryPending)
+    impl_->queryDebounce->start();
 }
 
 void LauncherController::selectCategory(const QString &categoryId) {
   if (!validCategory(categoryId) || impl_->selectedCategoryId == categoryId) {
     return;
   }
+  impl_->invalidateQueries();
   impl_->selectedCategoryId = categoryId;
+  impl_->setQueryPending(impl_->serviceUsable() &&
+                         !impl_->showsCurrentProjection());
   emit selectedCategoryIdChanged();
   impl_->clearActions();
   impl_->startCurrentProjection();
 }
 
 void LauncherController::selectApplication(const QString &desktopId) {
+  if (!impl_->interactive())
+    return;
   const auto index = applicationModel_.indexOfDesktopId(desktopId);
   if (index < 0)
     return;
@@ -1092,7 +1119,10 @@ void LauncherController::selectApplication(const QString &desktopId) {
 }
 
 void LauncherController::cancelPendingQuery() {
-  impl_->invalidateQueries(true);
+  impl_->invalidateQueries();
+  if (impl_->queryPending && impl_->filterText.trimmed().isEmpty())
+    impl_->retireProjection();
+  impl_->setQueryPending(false);
 }
 
 void LauncherController::requestActions(const QString &desktopId) {

@@ -554,6 +554,11 @@ TestCase {
         compare(alert.visible, true);
         compare(grid.visible, true);
         compare(panel.selectedDesktopId, selectedDesktopId);
+        compare(grid.interactive, false);
+        activateSpy.clear();
+        panel.focusFilter();
+        keyClick(Qt.Key_Return);
+        compare(activateSpy.count, 0);
         verify(visibleCopy(alert).indexOf(panel.queryErrorText) >= 0);
         compare(alert.Accessible.role, Accessible.AlertMessage);
         verify(alert.Accessible.name.length > 0);
@@ -813,6 +818,26 @@ TestCase {
         tryCompare(panel, "selectedApplicationIndex", 2);
         compare(grid.keyboardNavigationActive, false);
         compare(lastArgument(selectionSpy), "org.example.Browser.desktop");
+    }
+
+    function test_enterDuringEditIsIgnoredAndNeverReplayed() {
+        const window = makeWindow();
+        const panel = window.panel;
+        setSelection(panel, 0);
+        panel.focusFilter();
+        panel.filterRequested.connect(() => { panel.queryPending = true; });
+        activateSpy.clear();
+        keyClick(Qt.Key_E);
+        keyClick(Qt.Key_Return);
+        compare(panel.queryPending, true);
+        compare(activateSpy.count, 0);
+        setSelection(panel, 1);
+        panel.queryPending = false;
+        wait(0);
+        compare(activateSpy.count, 0);
+        keyClick(Qt.Key_Return);
+        compare(activateSpy.count, 1);
+        compare(lastArgument(activateSpy, 0), "org.example.Editor.desktop");
     }
 
     function test_queryPendingSuppressesGridActivation() {

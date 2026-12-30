@@ -106,6 +106,8 @@ public:
     holdQueries_ = false;
     ignoreCancellation_ = false;
     heldQueries_.clear();
+    holdBrowse_ = false;
+    heldBrowse_ = {};
     queryRequests_.clear();
     canceledRequests_.clear();
     browseOffsets_.clear();
@@ -142,6 +144,13 @@ public:
   void setHoldQueries(const bool hold, const bool ignoreCancellation = false) {
     holdQueries_ = hold;
     ignoreCancellation_ = ignoreCancellation;
+  }
+
+  void holdBrowse() { holdBrowse_ = true; }
+
+  bool releaseBrowse() {
+    holdBrowse_ = false;
+    return connection_.send(heldBrowse_);
   }
 
   [[nodiscard]] QStringList queryRequests() const { return queryRequests_; }
@@ -237,6 +246,13 @@ public slots:
     } else if (rowFault_ == RowFault::OutOfContractNextOffset) {
       hasMore = true;
       nextOffset = 65536U;
+    }
+    if (holdBrowse_) {
+      setDelayedReply(true);
+      heldBrowse_ = message().createReply(
+          {QVariant::fromValue(rows), QVariant::fromValue(generation),
+           QVariant::fromValue(nextOffset), QVariant::fromValue(hasMore)});
+      return {};
     }
     return rows;
   }
@@ -349,6 +365,8 @@ private:
   RowFault rowFault_ = RowFault::None;
   RowFault actionFault_ = RowFault::None;
   bool holdQueries_ = false;
+  bool holdBrowse_ = false;
+  QDBusMessage heldBrowse_;
   bool ignoreCancellation_ = false;
   QHash<QString, QDBusMessage> heldQueries_;
   QStringList queryRequests_;
@@ -554,6 +572,281 @@ private slots:
              QStringLiteral("Application 9999"));
     controller.selectApplication(lastDesktopId);
     QCOMPARE(controller.selectedApplicationIndex(), applicationCount - 1);
+  }
+
+  void reopeningDropsFilteredRowsButKeepsCompleteCategory() {
+    service_.setApplications({application(1), application(2), application(3)});
+    QVERIFY(service_.start());
+    HyprShelld::LauncherController controller(clientBus_, nullptr);
+    QTRY_VERIFY(controller.catalogUsable());
+    controller.selectCategory("utilities");
+    QTRY_COMPARE(service_.browseOffsets().size(), 2);
+    QTRY_VERIFY(!controller.queryPending());
+    controller.requestFilter("Application 2");
+    QTRY_COMPARE(controller.applicationModel()->count(), 1);
+    controller.endSession();
+    QCOMPARE(controller.filterText(), QString());
+    QVERIFY(!controller.queryPending());
+    QCOMPARE(controller.applicationModel()->count(), 0);
+    QCOMPARE(controller.selectedDesktopId(), QString());
+
+    service_.holdBrowse();
+    controller.beginSession();
+    QCOMPARE(controller.selectedCategoryId(), "utilities");
+    QVERIFY(controller.queryPending());
+    controller.activate(application(2).desktopId, {}, {});
+    QTRY_COMPARE(service_.browseOffsets().size(), 3);
+    QVERIFY(service_.activationDesktopId().isEmpty());
+    QCOMPARE(service_.queryRequests().size(), 1);
+    QVERIFY(service_.releaseBrowse());
+    QTRY_COMPARE(controller.applicationModel()->count(), 3);
+    QVERIFY(!controller.queryPending());
+
+    QSignalSpy pending(&controller,
+                       &HyprShelld::LauncherController::queryPendingChanged);
+    controller.endSession();
+    service_.holdBrowse();
+    controller.beginSession();
+    QCOMPARE(controller.applicationModel()->count(), 3);
+    controller.activate(application(1).desktopId, {}, {});
+    QTRY_COMPARE(service_.activationDesktopId(), application(1).desktopId);
+    QCOMPARE(pending.count(), 0);
+    QVERIFY(service_.releaseBrowse());
+  }
+
+  void closedFilterCannotReturnWithAnotherServiceOwner() {
+    service_.setApplications({application(1), application(2)});
+    QVERIFY(service_.start());
+    HyprShelld::LauncherController controller(clientBus_, nullptr);
+    QTRY_VERIFY(controller.catalogUsable());
+    controller.requestFilter("Application 2");
+    QTRY_COMPARE(controller.applicationModel()->count(), 1);
+    service_.stop();
+    QTRY_COMPARE(controller.catalogStatus(), "unavailable");
+    controller.endSession();
+    controller.beginSession();
+    QVERIFY(!controller.queryPending());
+    QCOMPARE(controller.filterText(), QString());
+    replacement_.setApplications({application(1), application(2)});
+    QVERIFY(replacement_.start());
+    QTRY_COMPARE(controller.applicationModel()->count(), 2);
+    QVERIFY(replacement_.queryRequests().isEmpty());
+  }
+
+  void settingsNeverSeeFilteredRowsAsComplete() {
+    service_.setApplications({application(1), application(2)});
+    QVERIFY(service_.start());
+    HyprShelld::LauncherController controller(clientBus_, nullptr);
+    QTRY_VERIFY(controller.catalogUsable());
+    controller.requestFilter("Application 2");
+    QTRY_COMPARE(controller.applicationModel()->count(), 1);
+
+    // Launcher Settings and Dock share this catalog completeness decision.
+    bool incomplete = false;
+    const auto observe = [&] {
+      if ((controller.catalogStatus() == "ready" ||
+           controller.catalogStatus() == "degraded") &&
+          controller.filterText().isEmpty() && !controller.queryPending() &&
+          controller.applicationModel()->count() != 2)
+        incomplete = true;
+    };
+    connect(&controller, &HyprShelld::LauncherController::filterTextChanged,
+            this, observe);
+    connect(&controller, &HyprShelld::LauncherController::queryPendingChanged,
+            this, observe);
+    connect(&controller, &HyprShelld::LauncherController::catalogStateChanged,
+            this, observe);
+    controller.endSession();
+    observe();
+    service_.holdBrowse();
+    controller.requestFilter("");
+    controller.beginSession();
+    QTRY_COMPARE(service_.browseOffsets().size(), 2);
+    observe();
+    QVERIFY(!incomplete);
+    QVERIFY(service_.releaseBrowse());
+    QTRY_COMPARE(controller.applicationModel()->count(), 2);
+    QVERIFY(!controller.queryPending());
+    QVERIFY(!incomplete);
+  }
+
+  void canceledClearNeverPublishesPreviousRows() {
+    service_.setApplications({application(1), application(2)});
+    QVERIFY(service_.start());
+    HyprShelld::LauncherController controller(clientBus_, nullptr);
+    QTRY_VERIFY(controller.catalogUsable());
+    controller.requestFilter("Application 2");
+    QTRY_COMPARE(controller.applicationModel()->count(), 1);
+    service_.holdBrowse();
+    controller.requestFilter("");
+    QTRY_COMPARE(service_.browseOffsets().size(), 2);
+    controller.cancelPendingQuery();
+    QVERIFY(!controller.queryPending());
+    QVERIFY(!controller.catalogUsable());
+    QCOMPARE(controller.applicationModel()->count(), 0);
+    QVERIFY(service_.releaseBrowse());
+    controller.requestFilter("");
+    QTRY_COMPARE(controller.applicationModel()->count(), 2);
+    QCOMPARE(service_.browseOffsets().size(), 3);
+    QVERIFY(controller.catalogUsable());
+    QVERIFY(!controller.queryPending());
+  }
+
+  void activationWaitsForMatchingFilterAndCategory() {
+    service_.setApplications({application(1), application(2), application(3)});
+    QVERIFY(service_.start());
+    HyprShelld::LauncherController controller(clientBus_, nullptr);
+    QTRY_VERIFY(controller.catalogUsable());
+    controller.requestFilter("Application 3");
+    controller.activate(controller.selectedDesktopId(), {}, {});
+    QVERIFY(controller.queryPending());
+    QVERIFY(controller.activationPendingDesktopId().isEmpty());
+    QTRY_COMPARE(controller.selectedDesktopId(), application(3).desktopId);
+    QVERIFY(!controller.queryPending());
+    QVERIFY(service_.activationDesktopId().isEmpty());
+
+    service_.holdBrowse();
+    controller.requestFilter("");
+    QVERIFY(controller.queryPending());
+    controller.activate(controller.selectedDesktopId(), {}, {});
+    QTRY_COMPARE(service_.browseOffsets().size(), 2);
+    QVERIFY(controller.queryPending());
+    QVERIFY(service_.activationDesktopId().isEmpty());
+    QVERIFY(service_.releaseBrowse());
+    QTRY_COMPARE(controller.applicationModel()->count(), 3);
+    QVERIFY(!controller.queryPending());
+
+    service_.setApplications({application(2)});
+    service_.holdBrowse();
+    controller.selectCategory("office");
+    controller.activate(controller.selectedDesktopId(), {}, {});
+    QVERIFY(controller.queryPending());
+    QTRY_COMPARE(service_.browseOffsets().size(), 3);
+    QVERIFY(service_.activationDesktopId().isEmpty());
+    QVERIFY(service_.releaseBrowse());
+    QTRY_VERIFY(!controller.queryPending());
+    QCOMPARE(controller.selectedDesktopId(), application(2).desktopId);
+    controller.activate(controller.selectedDesktopId(), {}, {});
+    QTRY_COMPARE(service_.activationDesktopId(), application(2).desktopId);
+  }
+
+  void canceledSourceResumesSameText() {
+    service_.setApplications({application(1), application(2), application(3)});
+    QVERIFY(service_.start());
+    HyprShelld::LauncherController controller(clientBus_, nullptr);
+    QTRY_VERIFY(controller.catalogUsable());
+    controller.requestFilter("Application 3");
+    controller.cancelPendingQuery();
+    QVERIFY(!controller.queryPending());
+    controller.requestFilter("Application 3");
+    QVERIFY(controller.queryPending());
+    QTRY_COMPARE(controller.selectedDesktopId(), application(3).desktopId);
+    QVERIFY(!controller.queryPending());
+
+    service_.setHoldQueries(true, true);
+    controller.requestFilter("Application 2");
+    QTRY_COMPARE(service_.heldQueryCount(), 1);
+    controller.cancelPendingQuery();
+    QVERIFY(!controller.queryPending());
+    const auto oldRequest = service_.queryRequests().last();
+    controller.requestFilter("Application 2");
+    QVERIFY(service_.completeHeldQuery(oldRequest, {}, 1));
+    QTRY_COMPARE(service_.queryRequests().size(), 3);
+    QVERIFY(controller.queryPending());
+    const auto current = service_.queryRequests().last();
+    QVERIFY(service_.completeHeldQuery(
+        current, {queryRow(application(2), "exact-name")}, 1));
+    QTRY_VERIFY(!controller.queryPending());
+    QCOMPARE(controller.selectedDesktopId(), application(2).desktopId);
+  }
+
+  void oldRowsStayInertAfterErrorsAndLateReplies() {
+    service_.setApplications({application(1), application(2)});
+    QVERIFY(service_.start());
+    HyprShelld::LauncherController controller(clientBus_, nullptr);
+    QTRY_VERIFY(controller.catalogUsable());
+    service_.setRowFault(FakeSearch::RowFault::Malformed);
+    controller.requestFilter("Application 2");
+    QTRY_VERIFY(!controller.queryErrorText().isEmpty());
+    QVERIFY(!controller.queryPending());
+    controller.activate(application(1).desktopId, {}, {});
+    QVERIFY(controller.activationPendingDesktopId().isEmpty());
+    service_.setRowFault(FakeSearch::RowFault::None);
+    controller.requestFilter("Application 2");
+    QTRY_COMPARE(controller.applicationModel()->count(), 1);
+
+    service_.setHoldQueries(true, true);
+    controller.requestFilter("Application 1");
+    QTRY_COMPARE(service_.heldQueryCount(), 1);
+    service_.holdBrowse();
+    controller.requestFilter("");
+    QTRY_COMPARE(service_.browseOffsets().size(), 2);
+    QVERIFY(service_.completeHeldQuery(service_.queryRequests().last(), {}, 1));
+    // A subsequent signal on the same connection follows the late reply.
+    service_.setState("degraded", 1, "monitor-unavailable");
+    QTRY_COMPARE(controller.catalogStatus(), "degraded");
+    QVERIFY(controller.queryPending());
+    controller.activate(application(2).desktopId, {}, {});
+    QVERIFY(service_.activationDesktopId().isEmpty());
+    QVERIFY(service_.releaseBrowse());
+    QTRY_VERIFY(!controller.queryPending());
+    QCOMPARE(controller.applicationModel()->count(), 2);
+  }
+
+  void failedBrowseNeverPublishesAFilteredCatalog() {
+    service_.setApplications({application(1), application(2)});
+    QVERIFY(service_.start());
+    HyprShelld::LauncherController controller(clientBus_, nullptr);
+    QTRY_VERIFY(controller.catalogUsable());
+    controller.requestFilter("Application 2");
+    QTRY_COMPARE(controller.applicationModel()->count(), 1);
+    service_.setRowFault(FakeSearch::RowFault::Malformed);
+    controller.requestFilter("");
+    QTRY_COMPARE(service_.browseOffsets().size(), 2);
+    QTRY_VERIFY(!controller.queryPending());
+    controller.activate(application(2).desktopId, {}, {});
+    QVERIFY(controller.activationPendingDesktopId().isEmpty());
+    QVERIFY(!controller.catalogUsable());
+    QCOMPARE(controller.applicationModel()->count(), 0);
+    service_.setRowFault(FakeSearch::RowFault::None);
+    controller.refreshCatalog();
+    QTRY_VERIFY(controller.catalogUsable());
+    QCOMPARE(controller.applicationModel()->count(), 2);
+
+    controller.requestFilter("Application 1");
+    QTRY_COMPARE(controller.applicationModel()->count(), 1);
+    service_.setRowFault(FakeSearch::RowFault::Malformed);
+    service_.setState("ready", 2, "none");
+    QTRY_VERIFY(!controller.queryErrorText().isEmpty());
+    QVERIFY(!controller.queryPending());
+    QVERIFY(controller.catalogStatus() != "initializing");
+    controller.activate(application(1).desktopId, {}, {});
+    QVERIFY(controller.activationPendingDesktopId().isEmpty());
+  }
+
+  void pendingEndsOnInvalidTextReversionAndServiceLoss() {
+    service_.setApplications({application(1), application(2)});
+    QVERIFY(service_.start());
+    HyprShelld::LauncherController controller(clientBus_, nullptr);
+    QTRY_VERIFY(controller.catalogUsable());
+    controller.requestFilter("Application 2");
+    controller.requestFilter("");
+    QTRY_VERIFY(!controller.queryPending());
+    QCOMPARE(controller.applicationModel()->count(), 2);
+    controller.requestFilter(QString(257, 'a'));
+    QTRY_VERIFY(!controller.queryErrorText().isEmpty());
+    QVERIFY(!controller.queryPending());
+    controller.activate(application(1).desktopId, {}, {});
+    QVERIFY(controller.activationPendingDesktopId().isEmpty());
+    controller.requestFilter("Nothing matches");
+    QTRY_COMPARE(service_.queryRequests().size(), 1);
+    QTRY_VERIFY(!controller.queryPending());
+    QCOMPARE(controller.applicationModel()->count(), 0);
+    controller.requestFilter("Application 1");
+    QVERIFY(controller.queryPending());
+    service_.stop();
+    QTRY_COMPARE(controller.catalogStatus(), "unavailable");
+    QVERIFY(!controller.queryPending());
   }
 
   void cancellationStormPublishesOnlyLatestReply() {

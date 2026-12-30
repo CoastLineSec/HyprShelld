@@ -2045,6 +2045,41 @@ TestCase {
         window.destroy();
     }
 
+    function test_filteredResultNeverMarksPinnedAppsMissing() {
+        const window = createWindow();
+        const page = window.page;
+        page.active = true;
+        window.authorityFavorites = ["org.example.Terminal.desktop"];
+        page.catalogFilterText = "editor";
+        window.catalogApplications = [testCase.applications[1]];
+        page.catalogGeneration = 8;
+        tryVerify(() => !!page.applicationCache["org.example.Editor.desktop"]);
+        compare(page.fullCatalogObserved, false);
+        compare(page.missingFavoriteCount, 0);
+
+        // The controller retires the filtered catalog before clearing text.
+        page.active = false;
+        page.catalogStatus = "initializing";
+        window.catalogApplications = [];
+        page.catalogFilterText = "";
+        wait(0);
+        compare(page.fullCatalogObserved, false);
+        compare(page.missingFavoriteCount, 0);
+
+        page.catalogSession = "dock";
+        page.queryPending = true;
+        wait(0);
+        compare(page.fullCatalogObserved, false);
+        compare(page.missingFavoriteCount, 0);
+        window.catalogApplications = testCase.applications;
+        page.catalogStatus = "ready";
+        page.queryPending = false;
+        tryCompare(page, "fullCatalogObserved", true);
+        compare(page.missingFavoriteCount, 0);
+        verify(!!page.applicationCache["org.example.Terminal.desktop"]);
+        window.destroy();
+    }
+
     function test_filterAndSessionSignalsAreBoundToActiveLifetime() {
         const window = createWindow();
         const page = window.page;
