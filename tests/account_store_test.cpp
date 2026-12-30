@@ -1767,6 +1767,23 @@ private slots:
         }
     }
 
+    void bridgeVersionIsMetadataWhenLoadingAccounts() {
+        QTemporaryDir directory;
+        const AccountStore store(directory.filePath("accounts.json"));
+        auto saved = protonMailBridge();
+        for (const auto *version : {"3.25.9", "3.27.3", "3.28.0", "4.0.0", "99.0.0"}) {
+            saved.serviceConnections.first().companion->version = version;
+            QCOMPARE(store.save(saved), StoreStatus::Ready);
+            const auto loaded = store.load();
+            QCOMPARE(loaded.status, StoreStatus::Ready);
+            QCOMPARE(loaded.snapshot, saved);
+        }
+        for (const auto *version : {"", "03.27.3", "3.27", "3.27.3-rc1", "3.27.0 "}) {
+            saved.serviceConnections.first().companion->version = version;
+            QVERIFY(!validAccountSnapshot(saved));
+        }
+    }
+
     void companionGraphRejectsCredentialCopyAndAmbiguousAuthority() {
         auto mail = protonMailBridge();
         QVERIFY(validAccountSnapshot(mail));

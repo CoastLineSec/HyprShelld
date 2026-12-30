@@ -1,4 +1,5 @@
 #include "account_store.h"
+#include "companion_version.h"
 #include "component/strict_json.h"
 #include "mail_types.h"
 #include "webdav_types.h"
@@ -172,14 +173,11 @@ bool validRegisteredDetails(const RegisteredServiceDetails &details, const QStri
 
 bool validCompanionDetails(const CompanionServiceDetails &details, const QString &adapter)
 {
-    static const QRegularExpression versionPattern(QStringLiteral(
-        "\\A(?:0|[1-9][0-9]{0,5})\\.(?:0|[1-9][0-9]{0,5})"
-        "\\.(?:0|[1-9][0-9]{0,5})\\z"));
     static const QRegularExpression uidPattern(QStringLiteral("\\A(?:0|[1-9][0-9]{0,9})\\z"));
     if (details.companionId != adapter
         || !QStringList{QStringLiteral("proton-mail-bridge"),
                         QStringLiteral("proton-drive-cli")}.contains(adapter)
-        || !safeText(details.version, 96) || !versionPattern.match(details.version).hasMatch()
+        || !safeText(details.version, 96) || !validCompanionVersion(details.version)
         || !safeText(details.sessionOwnerUid, 10)
         || !uidPattern.match(details.sessionOwnerUid).hasMatch()
         || details.credentialOwner != QStringLiteral("external-companion")
@@ -191,8 +189,7 @@ bool validCompanionDetails(const CompanionServiceDetails &details, const QString
     if (!uidOk || uid > std::numeric_limits<uid_t>::max()
         || uid != static_cast<quint64>(::geteuid())) return false;
     if (adapter == QStringLiteral("proton-mail-bridge"))
-        return QStringList{QStringLiteral("3.26.0"), QStringLiteral("3.27.0")}.contains(details.version)
-            && details.sessionSlot == QStringLiteral("default")
+        return details.sessionSlot == QStringLiteral("default")
             && details.displayName == QStringLiteral("Proton Mail Bridge");
     static const QRegularExpression driveRootUid(QStringLiteral(
         "\\A(?:[A-Za-z0-9=_-]{88,108}|[A-Za-z0-9_-]{22})~"

@@ -2116,6 +2116,14 @@ private slots:
         service_.current = v4Snapshot({mail326}); QVERIFY(service_.publish(server_));
         QTRY_COMPARE(client.accounts().first().toMap().value("email").toMap()
             .value("version").toString(), QString("3.26.0"));
+        for (const QString version : {QString("3.27.3"), QString("3.25.0"), QString("4.0.0")}) {
+            mail326Connection.insert("version", version);
+            mail326.insert("email", mail326Connection);
+            service_.current = v4Snapshot({mail326});
+            QVERIFY(service_.publish(server_));
+            QTRY_COMPARE_WITH_TIMEOUT(client.accounts().first().toMap().value("email").toMap()
+                                      .value("version").toString(), version, 1000);
+        }
         service_.current = v4Snapshot({v4Account("files", driveId)}); QVERIFY(service_.publish(server_));
         QTRY_COMPARE(client.accounts().first().toMap().value("id").toString(), driveId);
         const auto files = client.accounts().first().toMap().value("files").toMap();
@@ -2147,7 +2155,7 @@ private slots:
         if (kind == "method") connection.insert("connectionMethod", "provider-api");
         else if (kind == "adapter") connection.insert("adapter", "unqualified-bridge");
         else if (kind == "companion") connection.insert("companionId", "other-companion");
-        else if (kind == "version") connection.insert("version", "99.0.0");
+        else if (kind == "version") connection.insert("version", "3.27.0-rc1");
         else if (kind == "owner-type") connection.insert("sessionOwnerUid", 1000);
         else if (kind == "owner-canonical") connection.insert("sessionOwnerUid", "01000");
         else if (kind == "owner-range") connection.insert("sessionOwnerUid", "42949672960");

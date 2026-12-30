@@ -1,4 +1,5 @@
 #include "accounts_client.h"
+#include "companion_version.h"
 
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
@@ -431,7 +432,7 @@ bool companionServiceProjection(const QJsonValue &value, const QString &provider
         return false;
     if (mail) {
         if (adapter != QStringLiteral("proton-mail-bridge") || companionId != adapter
-            || !QStringList{QStringLiteral("3.26.0"), QStringLiteral("3.27.0")}.contains(version)
+            || !validCompanionVersion(version)
             || slot != QStringLiteral("default") || binding != QStringLiteral("verified-mailbox")
             || object.value(QStringLiteral("displayName")) != QStringLiteral("Proton Mail Bridge")) return false;
         QVariantMap incoming, outgoing;
