@@ -1944,6 +1944,7 @@ SessionConfigurationObservation HyprlandIpcRuntime::sessionConfiguration(
         noncePattern.match(QString::fromLatin1(fields.at(2))).hasMatch() &&
         (fields.at(3) == QByteArrayLiteral("startup") ||
          fields.at(3) == QByteArrayLiteral("reload")) && fields.at(4).isEmpty()) {
+        result.instanceDirectory = impl_->instancePath(query.instanceSignature);
         result.selectedNonce = QString::fromLatin1(fields.at(2));
         result.loadedAtStartup = fields.at(3) == QByteArrayLiteral("startup");
     }

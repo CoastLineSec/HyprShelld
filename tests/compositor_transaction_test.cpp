@@ -2751,6 +2751,32 @@ private slots:
             .selectedNonce = selectedNonce, .loadedAtStartup = true});
         QCOMPARE(authority->snapshot().sessionConfigurationState, QStringLiteral("observed-at-startup"));
         QCOMPARE(authority->snapshot().applyState, QStringLiteral("current"));
+        const auto observed = authority->snapshot();
+        authority->observeSessionConfiguration({.success = false,
+            .errorCode = QStringLiteral("VerificationFailed")});
+        QCOMPARE(authority->snapshot(), observed);
+        authority->observeSessionConfiguration({.success = true,
+            .instanceSignature = QStringLiteral("instance-two")});
+        QCOMPARE(authority->snapshot(), observed);
+        authority->observeSessionConfiguration({.success = true,
+            .instanceSignature = QStringLiteral("instance-three"),
+            .selectedNonce = QString::fromLatin1(nonceA), .loadedAtStartup = true});
+        QCOMPARE(authority->snapshot().sessionConfigurationState, QStringLiteral("staged"));
+        authority->observeSessionConfiguration({.success = true,
+            .instanceSignature = QStringLiteral("instance-two"),
+            .selectedNonce = selectedNonce, .loadedAtStartup = true});
+        QCOMPARE(authority->snapshot(), observed);
+        authority->observeSessionConfiguration({.success = true,
+            .instanceSignature = QStringLiteral("instance-three"),
+            .selectedNonce = selectedNonce, .loadedAtStartup = true});
+        const auto previousInstance = authority->prepareAvailableApply(
+            1, QString::fromLatin1(nonceD), fixedTime(2), QStringLiteral("instance-two"));
+        QCOMPARE(previousInstance.errorCode, QStringLiteral("VerificationFailed"));
+        authority->forgetSessionConfiguration();
+        QCOMPARE(authority->snapshot().sessionConfigurationState, QStringLiteral("staged"));
+        authority->observeSessionConfiguration({.success = true,
+            .instanceSignature = QStringLiteral("instance-two"),
+            .selectedNonce = selectedNonce, .loadedAtStartup = true});
         const auto topology = oneDisplayTopology();
         const auto preview = authority->prepareDisplayApply(1, oneDisplayProfile(topology),
             topology, QString::fromLatin1(nonceD), fixedTime(2));

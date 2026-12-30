@@ -203,7 +203,11 @@ private slots:
 private:
     [[nodiscard]] QByteArray currentManagedModule(
         const char *name, const QString &observedNonce = {}) const;
-    void upgradeDefaultCloseShortcut();
+    void upgradeDefaultCloseShortcut(
+        const SessionConfigurationObservation *retry = nullptr
+    );
+    void observeStagedSession(const SessionConfigurationObservation &session);
+    void deferSessionQuery();
     struct Completion final {
         bool success = false;
         QString errorCode;
@@ -360,6 +364,12 @@ private:
     AuthoritySnapshot snapshot_;
     bool unsupportedRuntime_ = false;
     ManagementStatus management_;
+    struct SessionObservation {
+        QString instanceDirectory;
+        QDeadlineTimer retry;
+        int delayMs = 1000;
+        bool retryShortcut = false;
+    } sessionObservation_;
     QFileSystemWatcher managementWatcher_;
     QTimer managementPollTimer_;
     QString managementWatchPath_;

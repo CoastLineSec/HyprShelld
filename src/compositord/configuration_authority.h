@@ -154,6 +154,12 @@ struct SessionConfigurationObservation final {
   QString instanceSignature;
   QString selectedNonce;
   bool loadedAtStartup = false;
+  // Local liveness hint from the authenticated runtime, never proof.
+  QString instanceDirectory;
+
+  [[nodiscard]] bool conclusive() const {
+    return success && !instanceSignature.isEmpty() && !selectedNonce.isEmpty();
+  }
 };
 
 class ConfigurationAuthority {
@@ -212,6 +218,7 @@ public:
   [[nodiscard]] virtual bool recordCloseShortcutAttempt(
       const QString &) { return false; }
   virtual void discardUnsentCloseShortcutAttempt() {}
+  virtual void forgetSessionConfiguration() {}
   virtual void observeSessionConfiguration(
       const SessionConfigurationObservation &observation)
   {

@@ -62,6 +62,7 @@ public:
     ) override;
     [[nodiscard]] bool recordCloseShortcutAttempt(const QString &generation) override;
     void discardUnsentCloseShortcutAttempt() override;
+    void forgetSessionConfiguration() override;
     void observeSessionConfiguration(
         const SessionConfigurationObservation &observation
     ) override;

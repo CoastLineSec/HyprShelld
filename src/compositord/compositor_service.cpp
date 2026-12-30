@@ -145,8 +145,10 @@ CompositorService::CompositorService(
   displayConfirmationTimer_.setTimerType(Qt::PreciseTimer);
   connect(&managementPollTimer_, &QTimer::timeout, this,
           &CompositorService::refreshManagementStatus);
-  connect(&managementWatcher_, &QFileSystemWatcher::fileChanged, this,
-          [this] { refreshManagementStatus(); });
+  connect(&managementWatcher_, &QFileSystemWatcher::fileChanged, this, [this] {
+    sessionObservation_.retry.setRemainingTime(0);
+    refreshManagementStatus();
+  });
   connect(&managementWatcher_, &QFileSystemWatcher::directoryChanged, this,
           [this] { refreshManagementStatus(); });
   connect(
@@ -336,7 +338,8 @@ bool CompositorService::initializeAuthority(
     // An inventory-compatible compositor can still lack support for our Lua
     // catalog. Keep Settings from offering takeover or saving unusable drafts.
     unsupportedRuntime_ = observed.errorCode == QStringLiteral("UnsupportedVersion");
-    if (staged) authority_->observeSessionConfiguration(observed);
+    sessionObservation_ = {};
+    if (staged) observeStagedSession(observed);
     acceptState(authority_->snapshot(), startup.status);
   }
   if (!available()) return true;
@@ -441,7 +444,27 @@ bool CompositorService::wallpaperTransitionRulesReady() const {
   return currentManagedModule("60-rules.lua").contains(wallpaperTransitionLayerRules);
 }
 
-void CompositorService::upgradeDefaultCloseShortcut() {
+void CompositorService::deferSessionQuery() {
+  sessionObservation_.retry.setRemainingTime(sessionObservation_.delayMs);
+  sessionObservation_.delayMs = std::min(60000, sessionObservation_.delayMs * 2);
+}
+
+void CompositorService::observeStagedSession(
+    const SessionConfigurationObservation &session) {
+  if (!session.conclusive()) {
+    deferSessionQuery();
+    return;
+  }
+  authority_->observeSessionConfiguration(session);
+  sessionObservation_ = {.instanceDirectory = session.instanceDirectory,
+                         .retry = QDeadlineTimer(QDeadlineTimer::Forever)};
+}
+
+void CompositorService::upgradeDefaultCloseShortcut(
+    const SessionConfigurationObservation *retry) {
+  if (sessionObservation_.retryShortcut
+      && !sessionObservation_.retry.hasExpired()) return;
+  sessionObservation_.retryShortcut = false;
   // Defaults are rendered into immutable generations. An old editor also
   // wrote unchanged defaults as overrides. Require exact record provenance
   // from the verified authority before treating such a line as inherited.
@@ -457,14 +480,18 @@ void CompositorService::upgradeDefaultCloseShortcut() {
   // authority has matched the compositor's startup marker to its journal.
   SessionConfigurationObservation session;
   if (observed) {
-    session = activationBackend_->sessionConfiguration();
-    if (!session.success || !session.loadedAtStartup || session.instanceSignature.isEmpty()) return;
-    authority_->observeSessionConfiguration(session);
+    session = retry ? *retry : activationBackend_->sessionConfiguration();
+    if (!retry) observeStagedSession(session);
+    if (!session.conclusive()) {
+      sessionObservation_.retryShortcut = true;
+      return;
+    }
     const auto confirmed = authority_->snapshot();
     if (confirmed != snapshot_) {
       acceptState(confirmed, activationBackend_->status());
       return;
     }
+    if (!session.loadedAtStartup) return;
   }
   const auto bytes = currentManagedModule("70-keybinds.lua", session.selectedNonce);
   if (bytes.isEmpty()) return;
@@ -481,6 +508,7 @@ void CompositorService::upgradeDefaultCloseShortcut() {
   QString error;
   if (!sharedVisualActivationAllowed(snapshot_.desiredState, error)) return;
   const auto failed = [this, &generation](const QString &code) {
+    if (failedCloseGeneration_ == generation) return;
     failedCloseGeneration_ = generation;
     publishProperties({{QStringLiteral("LoadState"), loadState()}});
     qWarning() << "Could not refresh the default close shortcut:" << code;
@@ -489,7 +517,12 @@ void CompositorService::upgradeDefaultCloseShortcut() {
   // not consume the one reload attempt. Startup sessions were checked above.
   if (!observed) {
     session = activationBackend_->sessionConfiguration();
-    if (!session.success) return failed(session.errorCode);
+    if (!session.success) {
+      checkedCloseGeneration_.clear();
+      deferSessionQuery();
+      sessionObservation_.retryShortcut = true;
+      return failed(session.errorCode);
+    }
   }
   const auto nonce = activationNonce();
   if (!authority_->beginCloseShortcutUpdate(generation, nonce))
@@ -1051,6 +1084,18 @@ qulonglong CompositorService::PreviewDisplayConfiguration(
 
   const auto liveManagement = activationBackend_->status();
   if (liveManagement != management_) acceptState(snapshot_, liveManagement);
+  if (snapshot_.stagedRevision != 0 && management_.state == ManagementState::Managed) {
+    // A cached observation informs Settings, never a display transaction.
+    const auto session = activationBackend_->sessionConfiguration();
+    observeStagedSession(session);
+    if (!session.conclusive()) {
+      reportError(QStringLiteral("VerificationFailed"),
+                  QStringLiteral("Cannot verify the current managed display baseline"));
+      return revision();
+    }
+    const auto confirmed = authority_->snapshot();
+    if (confirmed != snapshot_) acceptState(confirmed, liveManagement);
+  }
   const auto exactBaseline = management_.state == ManagementState::Managed
       && snapshot_.applyState == QStringLiteral("current")
       && snapshot_.revision == snapshot_.appliedRevision
@@ -1158,6 +1203,7 @@ qulonglong CompositorService::PreviewDisplayConfiguration(
     return revision();
   }
 
+  sessionObservation_.retry.setRemainingTime(0);
   auto activated = activationBackend_->activate(generation);
   struct PreviewCleanup final {
     bool success = false;
@@ -2752,15 +2798,20 @@ AuthorityResult CompositorService::prepareSessionApply(const quint64 expectedRev
     return authority_->prepareApply(expectedRevision, activationNonce(),
                                     QDateTime::currentDateTimeUtc());
   const auto observed = activationBackend_->sessionConfiguration();
-  if (!observed.success || observed.instanceSignature.isEmpty())
+  if (snapshot_.stagedRevision != 0) observeStagedSession(observed);
+  if (!observed.success || observed.instanceSignature.isEmpty()
+      || (snapshot_.sessionConfigurationState == "observed-at-startup"
+          && !observed.conclusive()))
     return {.success = false,
         .errorCode = observed.errorCode.isEmpty() ? QStringLiteral("ActivationRequired") : observed.errorCode,
         .errorMessage = observed.errorMessage.isEmpty()
             ? QStringLiteral("Cannot identify the current compositor session for next-sign-in staging")
             : observed.errorMessage,
         .snapshot = snapshot_};
-  authority_->observeSessionConfiguration(observed);
-  acceptState(authority_->snapshot(), activationBackend_->status());
+  const auto current = authority_->snapshot();
+  const auto status = activationBackend_->status();
+  if (current != snapshot_ || authorityBoundManagement(current, status) != management_)
+    acceptState(current, status);
   return authority_->prepareAvailableApply(expectedRevision, activationNonce(),
       QDateTime::currentDateTimeUtc(), observed.instanceSignature);
 }
@@ -2890,6 +2941,7 @@ CompositorService::Completion CompositorService::completePrepared(
     };
     checkpoint.discardUnsent = [this] { authority_->discardUnsentCloseShortcutAttempt(); };
   }
+  sessionObservation_.retry.setRemainingTime(0);
   auto activated =
       adoption ? activationBackend_->adopt(generation, expectedEntrypointDigest)
                : activationBackend_->activate(generation, checkpoint);
@@ -3216,13 +3268,37 @@ void CompositorService::refreshManagementStatus() {
     return;
   }
   const auto status = activationBackend_->status();
-  if (snapshot_.stagedRevision != 0 && status.state == ManagementState::Managed) {
-    authority_->observeSessionConfiguration(activationBackend_->sessionConfiguration(250));
-    acceptState(authority_->snapshot(), status);
-  }
   const auto live = authorityBoundManagement(snapshot_, status);
-  if (live != management_) {
+  if (snapshot_.stagedRevision != 0) {
+    // Keep checking the entrypoint locally. An authenticated observation
+    // survives an inconclusive query, but never its own runtime directory.
+    const auto &directory = sessionObservation_.instanceDirectory;
+    const bool lost = !directory.isEmpty() && !QFileInfo(directory).isDir();
+    if (lost) {
+      authority_->forgetSessionConfiguration();
+      sessionObservation_ = {};
+    }
+    const bool retryShortcut = sessionObservation_.retryShortcut;
+    SessionConfigurationObservation observed;
+    if (live.state == ManagementState::Managed
+        && (live != management_ || sessionObservation_.retry.hasExpired())) {
+      observed = activationBackend_->sessionConfiguration(250);
+      observeStagedSession(observed);
+    }
+    if (lost || observed.conclusive() || live != management_) {
+      auto current = authority_->snapshot();
+      if (unsupportedRuntime_) current.writable = false;
+      if (current != snapshot_ || live != management_) {
+        acceptState(current, status);
+      } else if (retryShortcut && observed.conclusive()) {
+        upgradeDefaultCloseShortcut(&observed);
+      }
+    }
+  } else if (live != management_) {
     acceptState(snapshot_, live);
+  } else if (sessionObservation_.retryShortcut && sessionObservation_.retry.hasExpired()
+             && live.state == ManagementState::Managed) {
+    upgradeDefaultCloseShortcut();
   }
   rearmManagementWatch();
 }

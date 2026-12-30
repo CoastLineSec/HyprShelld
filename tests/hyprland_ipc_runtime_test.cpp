@@ -711,6 +711,7 @@ private slots:
             QVERIFY(::chmod(QFile::encodeName(path).constData(), 0600) == 0);
             observed = runtime->sessionConfiguration();
             QVERIFY2(observed.success, qPrintable(observed.errorMessage));
+            QCOMPARE(observed.instanceDirectory, instance);
             QCOMPARE(observed.instanceSignature, QString::fromLatin1(signature));
             QCOMPARE(observed.selectedNonce, QString::fromLatin1(nonce));
             QCOMPARE(observed.loadedAtStartup, phase == QByteArrayLiteral("startup"));

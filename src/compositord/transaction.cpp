@@ -1932,13 +1932,18 @@ void ConfigurationTransaction::discardUnsentCloseShortcutAttempt() {
     qWarning() << "Could not clear the unsent shortcut update marker";
 }
 
-void ConfigurationTransaction::observeSessionConfiguration(
-    const SessionConfigurationObservation &observation) {
+void ConfigurationTransaction::forgetSessionConfiguration() {
   if (!impl_->initialized || impl_->failed || impl_->pending) return;
   impl_->observedState.reset();
   impl_->observedInstance.clear();
-  if (!observation.success || !observation.loadedAtStartup
-      || observation.instanceSignature.isEmpty() || !impl_->nextLogin
+}
+
+void ConfigurationTransaction::observeSessionConfiguration(
+    const SessionConfigurationObservation &observation) {
+  if (!impl_->initialized || impl_->failed || impl_->pending
+      || !observation.conclusive()) return;
+  forgetSessionConfiguration();
+  if (!observation.loadedAtStartup || !impl_->nextLogin
       || observation.selectedNonce != impl_->nextLogin->generation.nonce)
     return;
   QString error;
