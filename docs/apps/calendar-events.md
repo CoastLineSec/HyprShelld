@@ -39,6 +39,10 @@ Moving the start of a single-weekday event this way, or of a monthly or yearly
 event, also moves the repeat end date by the same number of days. Review both
 dates before saving. An end date or count you choose yourself takes priority.
 
+For an existing series that ends in 9999, an automatic shift stops at
+31 December 9999. A timed series cannot run past the last second of
+that day in UTC, which may exclude a late event west of UTC.
+
 When opening a repeating event, choose whether to edit **Only this occurrence**
 or **The entire series**. Switching scope with an unsaved draft asks before
 discarding that draft. Deleting a repeating event also asks which scope to remove.

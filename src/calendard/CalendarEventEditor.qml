@@ -143,8 +143,10 @@ ShellAppDialog {
         wrapMode: Text.Wrap
     }
 
-    function dayOffset(key, amount) {
+    function dayOffset(key, amount, capRepeatEnd = false) {
         const value = new Date(civilDate(key) + amount * 86400000);
+        if (capRepeatEnd && value.getUTCFullYear() > 9999)
+            return "9999-12-31";
         return String(value.getUTCFullYear()).padStart(4, "0") + "-" + String(value.getUTCMonth() + 1).padStart(2, "0") + "-" + String(value.getUTCDate()).padStart(2, "0");
     }
     function sourceLabel(source) {
@@ -174,7 +176,7 @@ ShellAppDialog {
                 repeat.weekdays = [weekday(value)];
             if (repeat.end === "until" && !repeatEndEdited
                     && (followWeekday || repeat.frequency === "monthly" || repeat.frequency === "yearly"))
-                repeat.until = dayOffset(value, repeatSpan);
+                repeat.until = dayOffset(value, repeatSpan, activeRecord.recurrence?.until?.startsWith("9999-"));
             next.recurrence = repeat;
         }
         draft = next;

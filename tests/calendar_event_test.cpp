@@ -531,6 +531,84 @@ private slots:
         QVERIFY2(lastDay, qPrintable(error));
         QCOMPARE(recurrenceSettings(lastDay, QTimeZone::UTC).value("until").toString(), QStringLiteral("9999-12-31"));
     }
+    void existingLastYearSeriesStaysBounded_data() {
+        QTest::addColumn<QByteArray>("zone");
+        QTest::addColumn<QByteArray>("frequency");
+        QTest::addColumn<QByteArray>("until");
+        QTest::addColumn<int>("shift");
+        for (const QByteArray zone : {"America/New_York", "Europe/Berlin", "Asia/Tokyo", ""}) {
+            const auto label = zone.isEmpty() ? QByteArray("all-day") : zone;
+            QTest::newRow((label + "-daily").constData()) << zone << QByteArray("DAILY") << QByteArray("99991231T235959Z") << 1;
+            QTest::newRow((label + "-weekly").constData()) << zone << QByteArray("WEEKLY") << QByteArray("99991231") << 1;
+            QTest::newRow((label + "-monthly").constData()) << zone << QByteArray("MONTHLY") << QByteArray("99991215") << 20;
+            QTest::newRow((label + "-yearly").constData()) << zone << QByteArray("YEARLY") << QByteArray("99991130") << 60;
+        }
+    }
+    void existingLastYearSeriesStaysBounded() {
+        QFETCH(QByteArray, zone); QFETCH(QByteArray, frequency); QFETCH(QByteArray, until); QFETCH(int, shift);
+        const bool allDay = zone.isEmpty();
+        const auto times = allDay ? QByteArray("DTSTART;VALUE=DATE:20260303\r\nDTEND;VALUE=DATE:20260304")
+            : "DTSTART;TZID=" + zone + ":20260303T080000\r\nDTEND;TZID=" + zone + ":20260303T110000";
+        const auto rule = "RRULE:FREQ=" + frequency + ";UNTIL=" + until;
+        const auto text = "BEGIN:VEVENT\r\nUID:series\r\n" + times + "\r\nSUMMARY:Series\r\n" + rule + "\r\nEND:VEVENT\r\n";
+        g_autoptr(ICalComponent) original = i_cal_component_new_from_string(text.constData());
+        const QTimeZone viewer("Asia/Tokyo");
+        const auto event = projectEvent(original, viewer).event;
+        const auto end = QDate::fromString(QString::fromLatin1(until.left(8)), "yyyyMMdd");
+        const auto repeat = event.value("recurrence").toMap();
+        QCOMPARE(repeat.value("until").toString(), end.toString(Qt::ISODate));
+        QString error;
+        auto title = event;
+        title["title"] = "Updated";
+        g_autoptr(ICalComponent) unchanged = buildEvent(title, original, viewer, &error);
+        QVERIFY2(unchanged, qPrintable(error));
+        g_autofree gchar *raw = i_cal_component_as_ical_string(unchanged);
+        QVERIFY(QByteArray(raw).contains(rule));
+
+        for (const int delta : {-1, shift}) {
+            auto moved = event;
+            const auto start = QDate(2026, 3, 3).addDays(delta);
+            moved["eventStartDate"] = start.toString(Qt::ISODate);
+            moved["eventEndDate"] = start.addDays(allDay ? 1 : 0).toString(Qt::ISODate);
+            g_autoptr(ICalComponent) changed = buildEvent(moved, original, viewer, &error);
+            QVERIFY2(changed, qPrintable(error));
+            const auto expected = frequency == "DAILY" || delta > 0 ? QDate(9999, 12, 31) : end.addDays(-1);
+            QCOMPARE(recurrenceSettings(changed, viewer)["until"].toString(), expected.toString(Qt::ISODate));
+            g_autofree gchar *written = i_cal_component_as_ical_string(changed);
+            if (allDay)
+                QVERIFY(QByteArray(written).contains("UNTIL=" + expected.toString("yyyyMMdd").toLatin1() + "\r\n"));
+            else if (zone == "America/New_York" && expected == QDate(9999, 12, 31))
+                QVERIFY(QByteArray(written).contains("UNTIL=99991231T235959Z"));
+            const auto expanded = expandSeries({changed}, start, start.addDays(7), viewer, nullptr, nullptr);
+            QVERIFY(!expanded.events.isEmpty());
+            QCOMPARE(expanded.events.first().toMap()["eventStartDate"].toString(), start.toString(Qt::ISODate));
+        }
+        auto reviewed = event;
+        auto adjusted = repeat;
+        adjusted["interval"] = 2;
+        adjusted["until"] = "9999-12-31";
+        reviewed["recurrence"] = adjusted;
+        reviewed["repeatDatesReviewed"] = true;
+        reviewed["eventStartTime"] = "09:00";
+        reviewed["timeZone"] = "America/New_York";
+        g_autoptr(ICalComponent) saved = buildEvent(reviewed, original, viewer, &error);
+        QVERIFY2(saved, qPrintable(error));
+        QCOMPARE(recurrenceSettings(saved, viewer)["until"].toString(), QString("9999-12-31"));
+    }
+    void earlierSeriesStillRejectsUnrepresentableEnd() {
+        g_autoptr(ICalComponent) original = i_cal_component_new_from_string(
+            "BEGIN:VEVENT\r\nUID:daily\r\nDTSTART;TZID=America/New_York:20260303T080000\r\n"
+            "DTEND;TZID=America/New_York:20260303T110000\r\nSUMMARY:Daily\r\n"
+            "RRULE:FREQ=DAILY;UNTIL=99981231T235959Z\r\nEND:VEVENT\r\n");
+        auto event = projectEvent(original, QTimeZone::UTC).event;
+        auto repeat = event.value("recurrence").toMap();
+        repeat["until"] = "9999-12-31";
+        event["recurrence"] = repeat;
+        QString error;
+        g_autoptr(ICalComponent) rejected = buildEvent(event, original, QTimeZone::UTC, &error);
+        QVERIFY(!rejected);
+        QVERIFY(error.contains("repeat end date"));
+    }
     void cachedRecurrenceEndDoesNotChangeRevision() {
         const QByteArray original = "BEGIN:VEVENT\r\nUID:standup\r\nDTSTART:20261207T090000Z\r\n"
             "DTEND:20261207T093000Z\r\nRRULE:FREQ=DAILY;COUNT=4\r\nSUMMARY:Standup\r\nEND:VEVENT\r\n";

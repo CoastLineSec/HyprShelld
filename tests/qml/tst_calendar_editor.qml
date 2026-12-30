@@ -263,6 +263,22 @@ TestCase {
         window.editor.save();
         compare(window.calendar.savedDraft.recurrence.until, data.end);
     }
+    function test_lastYearSeriesEndStopsAtLastRepresentableDate() {
+        const window = openWindow();
+        const original = repeatingEvent();
+        original.seriesDraft.recurrence = recurrence({end: "until", until: "9999-12-31"});
+        window.editor.edit(original);
+        window.editor.selectScope("series");
+        window.editor.setField("startDate", "2026-09-05");
+        window.editor.setField("endDate", "2026-09-05");
+        compare(window.editor.draft.recurrence.until, "9999-12-31");
+        verify(window.editor.valid);
+        window.editor.setField("startDate", "2026-09-02");
+        window.editor.setField("endDate", "2026-09-02");
+        compare(window.editor.draft.recurrence.until, "9999-12-30");
+        window.editor.save();
+        compare(window.calendar.savedDraft.recurrence.until, "9999-12-30");
+    }
     function test_newWeeklyFollowsUntilManualChoice() {
         const window = openWindow();
         window.editor.createForDate("2026-09-24", 60);

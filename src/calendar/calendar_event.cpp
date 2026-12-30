@@ -11,6 +11,8 @@
 
 namespace HyprShelld::Calendar {
 namespace {
+const QDate lastRepeatDate(9999, 12, 31);
+
 template<typename T> using Object = std::unique_ptr<T, decltype(&g_object_unref)>;
 template<typename T> Object<T> owned(T *value) { return {value, g_object_unref}; }
 
@@ -182,6 +184,8 @@ QVariantMap recurrenceSettings(ICalComponent *component, const QTimeZone &zone) 
         if (start && !i_cal_time_is_date(start.get()) && !i_cal_time_is_date(until.get())
             && untilDate > date(start.get()) && cutoff < clock(start.get()))
             untilDate = untilDate.addDays(-1);
+        // The last UTC instant can fall on 1 January 10000 east of UTC.
+        untilDate = std::min(untilDate, lastRepeatDate);
         result[QStringLiteral("end")] = QStringLiteral("until"); result[QStringLiteral("until")] = untilDate.toString(Qt::ISODate);
     }
     return result;
@@ -567,6 +571,10 @@ ICalComponent *buildEvent(const QVariantMap &draft, ICalComponent *original,
     const auto oldDate = QDate::fromString(wallField(previous, QStringLiteral("startDate")), Qt::ISODate);
     auto days = recurrence.value(QStringLiteral("weekdays")).toList();
     const auto oldDays = oldRepeat.value(QStringLiteral("weekdays")).toList();
+    const auto oldUntil = QDate::fromString(oldRepeat.value(QStringLiteral("until")).toString(), Qt::ISODate);
+    // The editor may already have shifted the submitted end. Only a
+    // series that previously ended in the final year can use the ceiling.
+    const bool lastYear = oldUntil.year() == lastRepeatDate.year();
     const bool moved = original && startDate != oldDate;
     if ((!original || recurrence != oldRepeat || allDay != previous.value(QStringLiteral("allDay")).toBool()
          || id != previous.value(QStringLiteral("timeZone")).toString()
@@ -585,8 +593,8 @@ ICalComponent *buildEvent(const QVariantMap &draft, ICalComponent *original,
                 && recurrence.value(QStringLiteral("end")) == QStringLiteral("until")
                 && oldRepeat.value(QStringLiteral("end")) == QStringLiteral("until")
                 && recurrence.value(QStringLiteral("until")) == oldRepeat.value(QStringLiteral("until"))) {
-                const auto lastDate = QDate::fromString(oldRepeat.value(QStringLiteral("until")).toString(), Qt::ISODate);
-                recurrence[QStringLiteral("until")] = lastDate.addDays(oldDate.daysTo(startDate)).toString(Qt::ISODate);
+                const auto shifted = oldUntil.addDays(oldDate.daysTo(startDate));
+                recurrence[QStringLiteral("until")] = (lastYear ? std::min(shifted, lastRepeatDate) : shifted).toString(Qt::ISODate);
             }
         }
         const QMap<QString, ICalRecurrenceFrequency> frequencies {{QStringLiteral("daily"), I_CAL_DAILY_RECURRENCE},
@@ -633,15 +641,16 @@ ICalComponent *buildEvent(const QVariantMap &draft, ICalComponent *original,
                 if (!until.isValid() || until < startDate || until.year() > 9999) return fail(QStringLiteral("The repeat end date must be on or after the first event."));
                 // This is a date boundary, not a user-entered wall time.
                 // endOfDay includes the final hour even when it occurs twice.
-                const auto untilInstant = until.endOfDay(eventZone).toUTC();
+                auto untilInstant = until.endOfDay(eventZone).toUTC();
+                if (lastYear && untilInstant.date() > lastRepeatDate)
+                    untilInstant = QDateTime(lastRepeatDate, QTime(23, 59, 59), QTimeZone::UTC);
                 if (!allDay && id != QStringLiteral("floating") && (!untilInstant.isValid() || untilInstant.date().year() > 9999))
                     return fail(QStringLiteral("The repeat end date cannot be stored in this time zone. Choose an earlier date."));
                 const auto text = allDay ? until.toString(QStringLiteral("yyyyMMdd"))
                     : id == QStringLiteral("floating") ? until.toString(QStringLiteral("yyyyMMdd")) + QStringLiteral("T235959")
                     : untilInstant.toString(QStringLiteral("yyyyMMdd'T'HHmmss'Z'"));
                 auto untilTime = owned(i_cal_time_new_from_string(text.toUtf8().constData()));
-                // The last local day of 9999 can end in year 10000 UTC. A null
-                // UNTIL would silently turn a bounded series into an endless one.
+                // A null UNTIL would silently turn a bounded series into an endless one.
                 if (!untilTime || i_cal_time_is_null_time(untilTime.get()) || !i_cal_time_is_valid_time(untilTime.get()))
                     return fail(QStringLiteral("The repeat end date cannot be stored in this time zone. Choose an earlier date."));
                 i_cal_recurrence_set_until(rule.get(), untilTime.get());
