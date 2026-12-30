@@ -614,6 +614,44 @@ private slots:
     QVERIFY(service_.releaseBrowse());
   }
 
+  void closingWhileClearingFilterDoesNotCertifyStaleRows() {
+    service_.setApplications({application(1), application(2)});
+    QVERIFY(service_.start());
+    HyprShelld::LauncherController controller(clientBus_, nullptr);
+    QTRY_VERIFY(controller.catalogUsable());
+    controller.requestFilter("Application 2");
+    QTRY_COMPARE(controller.applicationModel()->count(), 1);
+    service_.holdBrowse();
+    controller.requestFilter("");
+    QTRY_COMPARE(service_.browseOffsets().size(), 2);
+    controller.endSession();
+    const auto staleCatalog = [&] {
+      return controller.catalogUsable() && !controller.queryPending() &&
+             controller.filterText().isEmpty() &&
+             controller.applicationModel()->count() != 2;
+    };
+    QVERIFY(!staleCatalog());
+    QVERIFY(service_.releaseBrowse());
+    controller.beginSession();
+    QVERIFY(!staleCatalog());
+    QTRY_COMPARE(controller.applicationModel()->count(), 2);
+    QTRY_VERIFY(!controller.queryPending());
+  }
+
+  void unusableCatalogReleasesPendingFilter() {
+    service_.setApplications({application(1), application(2)});
+    QVERIFY(service_.start());
+    HyprShelld::LauncherController controller(clientBus_, nullptr);
+    QTRY_VERIFY(controller.catalogUsable());
+    service_.setHoldQueries(true, true);
+    controller.requestFilter("Application 2");
+    QTRY_COMPARE(service_.heldQueryCount(), 1);
+    QVERIFY(controller.queryPending());
+    service_.setState("unavailable", 0, "source-unavailable");
+    QTRY_COMPARE(controller.catalogStatus(), "unavailable");
+    QVERIFY(!controller.queryPending());
+  }
+
   void closedFilterCannotReturnWithAnotherServiceOwner() {
     service_.setApplications({application(1), application(2)});
     QVERIFY(service_.start());
