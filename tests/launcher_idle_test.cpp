@@ -3,9 +3,12 @@
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QSGRendererInterface>
 #include <QTest>
+#include <QThread>
 #include <QTimer>
 
+#include <atomic>
 #include <sys/resource.h>
 
 namespace {
@@ -113,11 +116,15 @@ private slots:
         QFETCH(QString, phase);
         QFETCH(int, visibleMs);
         QFETCH(int, endMs);
+        std::atomic_bool renderedOffMainThread = false;
         QQmlApplicationEngine engine;
         engine.loadData(fixture);
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
         QVERIFY(window);
+        connect(window, &QQuickWindow::beforeRendering, window, [&] {
+            renderedOffMainThread = !QThread::isMainThread();
+        }, Qt::DirectConnection);
         if (visibleMs) {
             window->show();
             QVERIFY(QTest::qWaitForWindowExposed(window));
@@ -150,6 +157,12 @@ private slots:
         QVERIFY(!hasSpinner(window));
         window->setProperty("phase", phase.startsWith("compact") ? "compact" : "");
         window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        const auto api = window->rendererInterface()->graphicsApi();
+        QVERIFY2(api != QSGRendererInterface::Software && api != QSGRendererInterface::Unknown,
+                 "launcher-idle requires Qt Quick RHI, not the software scene graph");
+        QTRY_VERIFY2_WITH_TIMEOUT(renderedOffMainThread.load(),
+                                  "launcher-idle requires a separate render thread", 2000);
         QVERIFY(QMetaObject::invokeMethod(window, "focusField"));
         QTRY_VERIFY(window->activeFocusItem());
         QVERIFY(!hasSpinner(window));

@@ -3174,7 +3174,8 @@ add_test(NAME launcher-idle
         -- "${CMAKE_COMMAND}" -E env
         "QT_QPA_PLATFORM=offscreen"
         "QT_QPA_PLATFORMTHEME=generic"
-        "QT_QUICK_BACKEND=software"
+        "QT_QUICK_BACKEND=rhi"
+        "QSG_RHI_BACKEND=null"
         "QT_QUICK_CONTROLS_STYLE=Fusion"
         "QSG_RENDER_LOOP=threaded"
         "QML_IMPORT_PATH=${QT_QML_OUTPUT_DIRECTORY}"
