@@ -531,6 +531,7 @@ struct Copy {
                 return ESTALE;
             if (::unlinkat(target, name.constData(), 0))
                 return errno;
+            item.staged = {};
             if (!refreshStat(from.fd, first->name, remaining)
                 || !unchanged(first->staged, remaining, afterRename(stagedCheck)))
                 return ESTALE;

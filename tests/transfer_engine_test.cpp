@@ -8,6 +8,7 @@
 #include <QtEndian>
 #include <QUuid>
 
+#include <cstdarg>
 #include <csignal>
 #include <fcntl.h>
 #include <sys/wait.h>
@@ -48,6 +49,8 @@ struct Failures {
     struct statx cached{};
     int forcedError = 0;
     bool reusedInode = false, concealedRemove = false, missingCount = false;
+    int splitError = 0;
+    bool leaveForeign = false;
     bool cacheLink = false, hideCount = false;
     QByteArray cachedName;
     struct stat beforeLink{};
@@ -103,6 +106,28 @@ int lostSetAsideReply()
 }
 
 } // namespace
+
+extern "C" int openat(int dir, const char *name, int flags, ...) noexcept
+{
+    mode_t mode = 0;
+    if ((flags & O_CREAT) || (flags & O_TMPFILE) == O_TMPFILE) {
+        va_list args;
+        va_start(args, flags);
+        mode = va_arg(args, mode_t);
+        va_end(args);
+    }
+    if (faults.splitError && (flags & O_CREAT) && !faults.cachedName.isEmpty()
+        && (!strcmp(name, "one") || !strcmp(name, "two"))) {
+        if (faults.leaveForeign) {
+            const int fd = ::syscall(SYS_openat, dir, name, flags, 0600);
+            if (fd < 0 || ::write(fd, "other", 5) != 5)
+                ::abort();
+            ::close(fd);
+        }
+        return refused(std::exchange(faults.splitError, 0));
+    }
+    return ::syscall(SYS_openat, dir, name, flags, mode);
+}
 
 extern "C" int fchmod(int fd, mode_t mode) noexcept
 {
@@ -1736,6 +1761,46 @@ private slots:
         QCOMPARE(readFile(source), incoming);
         QCOMPARE(readFile(target), "old");
         QCOMPARE(contents(small.path()), QStringList{"target"});
+    }
+
+    void failedSplit_data()
+    {
+        QTest::addColumn<int>("error");
+        QTest::addColumn<bool>("foreign");
+        QTest::newRow("full") << ENOSPC << false;
+        QTest::newRow("permissions") << EACCES << false;
+        QTest::newRow("changed") << ESTALE << false;
+        QTest::newRow("claimed") << EEXIST << true;
+    }
+
+    void failedSplit()
+    {
+        QFETCH(int, error);
+        QFETCH(bool, foreign);
+        QTemporaryDir dir;
+        const auto tree = dir.filePath("tree");
+        QVERIFY(QDir().mkdir(tree));
+        QVERIFY(writeFile(tree + "/one", "original"));
+        QVERIFY(!::link(QFile::encodeName(tree + "/one"), QFile::encodeName(tree + "/two")));
+        const auto task = request("copy", tree, dir.path(), "out");
+        const auto stage = dir.filePath(".hyprshelld-transfer-" + task["token"].toString());
+        faults.hideCount = true;
+        faults.splitError = error;
+        faults.leaveForeign = foreign;
+        const auto result = perform(task);
+        QCOMPARE(faults.splitError, 0);
+        QCOMPARE(result["status"], "error");
+        const auto text = result["message"].toString();
+        QVERIFY(text.contains(error == ENOSPC ? "space" : error == EACCES ? "permissions" : "changed"));
+        QCOMPARE(QFile::exists(stage), foreign);
+        QCOMPARE(text.contains(stage), foreign);
+        if (foreign) {
+            const auto kept = contents(stage + "/item");
+            QCOMPARE(kept.size(), 1);
+            QCOMPARE(readFile(stage + "/item/" + kept.first()), "other");
+        }
+        QCOMPARE(readFile(tree + "/one"), "original");
+        QCOMPARE(readFile(tree + "/two"), "original");
     }
 
     void hardlinksWithCachedAttributes_data()
