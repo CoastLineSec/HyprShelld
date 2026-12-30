@@ -321,6 +321,8 @@ bool CompositorService::initializeAuthority(
     unavailable.applyState = QStringLiteral("failed");
     auto conflict = startup.status;
     conflict.state = ManagementState::Conflict;
+    if (!conflict.entrypointProblem.isEmpty())
+      startup.errorMessage = conflict.entrypointProblem;
     acceptState(unavailable, conflict, false,
                 boundedErrorCode(startup.errorCode, QStringLiteral("RecoveryFailed")),
                 withAdvice(startup.errorMessage.isEmpty()
@@ -3070,7 +3072,9 @@ void CompositorService::acceptState(const AuthoritySnapshot &next,
     reason = QStringLiteral("A compositor change could not be confirmed or restored.");
   } else if (reason.isEmpty() && boundManagement.state == ManagementState::Conflict) {
     reasonCode = QStringLiteral("EntrypointChanged");
-    reason = QStringLiteral("Check hyprland.lua and the current managed generation before continuing.");
+    reason = boundManagement.entrypointProblem.isEmpty()
+        ? QStringLiteral("Check hyprland.lua and the current managed generation before continuing.")
+        : boundManagement.entrypointProblem;
   }
   if (!nextAvailable && reasonCode == QStringLiteral("RecoveryRequired"))
     reason = withAdvice(reason, QStringLiteral("Restart Compositor settings under Desktop services."));
@@ -3163,7 +3167,9 @@ void CompositorService::configureManagementMonitoring() {
 }
 
 void CompositorService::rearmManagementWatch() {
-  if (managementWatchPath_.isEmpty()) {
+  // Keep using the descriptor-based poll while a name is unsafe. Adding
+  // a path watch through a replacement symlink would follow its target.
+  if (management_.state == ManagementState::Conflict || managementWatchPath_.isEmpty()) {
     return;
   }
   const auto addFile = [this](const QString &path) {

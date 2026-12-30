@@ -56,6 +56,33 @@ StoreOperationResult failure(QString code, QString message)
     return true;
 }
 
+[[nodiscard]] QString directoryProblem(
+    const QString &path,
+    const struct stat &info,
+    const bool requirePrivate,
+    const bool systemAncestor = false
+)
+{
+    if (S_ISLNK(info.st_mode)) {
+        return QStringLiteral("%1 is a symbolic link. Use a real folder.").arg(path);
+    }
+    if (!S_ISDIR(info.st_mode)) {
+        return QStringLiteral("%1 is not a folder.").arg(path);
+    }
+    if (!systemAncestor && info.st_uid != ::geteuid()) {
+        return QStringLiteral("%1 is owned by another user.").arg(path);
+    }
+    if ((info.st_mode & 0022) && !(systemAncestor && (info.st_mode & S_ISVTX))) {
+        return requirePrivate
+            ? QStringLiteral("%1 is writable by the group or others. Use mode 0700.").arg(path)
+            : QStringLiteral("%1 is writable by the group or others.").arg(path);
+    }
+    if (requirePrivate && (info.st_mode & 07777) != privateDirectoryMode) {
+        return QStringLiteral("%1 must have mode 0700.").arg(path);
+    }
+    return {};
+}
+
 [[nodiscard]] int openDirectoryTree(
     const QString &path,
     const bool create,
@@ -71,6 +98,7 @@ StoreOperationResult failure(QString code, QString message)
         return -1;
     }
 
+    error.clear();
     int current = ::open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (current < 0) {
         error = QStringLiteral("Cannot open the filesystem root: %1")
@@ -85,6 +113,8 @@ StoreOperationResult failure(QString code, QString message)
         return -1;
     }
     const auto rootOwner = rootInfo.st_uid;
+    const auto home = QDir::homePath();
+    bool inUserTree = false;
     const auto components = path.split(QLatin1Char('/'), Qt::SkipEmptyParts);
     QString prefix;
     for (const auto &component : components) {
@@ -99,7 +129,7 @@ StoreOperationResult failure(QString code, QString message)
             if (::mkdirat(current, encoded.constData(), privateDirectoryMode)
                 != 0 && errno != EEXIST) {
                 error = QStringLiteral("Cannot create directory %1: %2")
-                            .arg(path, QString::fromLocal8Bit(std::strerror(errno)));
+                            .arg(prefix, QString::fromLocal8Bit(std::strerror(errno)));
                 ::close(current);
                 return -1;
             }
@@ -109,29 +139,41 @@ StoreOperationResult failure(QString code, QString message)
                 O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
             );
         }
+        // O_NOFOLLOW | O_DIRECTORY can report ENOTDIR for a link. Inspect
+        // the name itself even if openat failed, without following it.
+        const auto openError = errno;
+        struct stat named {};
+        const bool haveName = ::fstatat(current, encoded.constData(), &named,
+                                         AT_SYMLINK_NOFOLLOW) == 0;
+        if (haveName) {
+            // Permit system ancestors such as /home and sticky /tmp only
+            // before reaching the user's home or first user-owned folder.
+            inUserTree = inUserTree || prefix == home
+                || (named.st_uid == ::geteuid() && named.st_uid != rootOwner);
+            const bool systemAncestor = !inUserTree && prefix != path
+                && named.st_uid == rootOwner;
+            error = directoryProblem(prefix, named, requirePrivate && prefix == path,
+                                     systemAncestor);
+        }
         if (next < 0) {
-            error = QStringLiteral("Cannot safely open directory %1: %2")
-                        .arg(path, QString::fromLocal8Bit(std::strerror(errno)));
+            if (error.isEmpty()) {
+                error = QStringLiteral("Cannot safely open directory %1: %2")
+                            .arg(prefix, QString::fromLocal8Bit(std::strerror(openError)));
+            }
             ::close(current);
+            errno = openError;
             return -1;
         }
         struct stat opened {};
-        struct stat named {};
         // A sibling mkdir/rmdir changes the parent link count without replacing it.
-        const auto ancestrySafe = ::fstat(next, &opened) == 0
-            && ::fstatat(current, encoded.constData(), &named,
-                         AT_SYMLINK_NOFOLLOW) == 0
-            && S_ISDIR(opened.st_mode) && S_ISDIR(named.st_mode)
+        const auto ancestrySafe = haveName && error.isEmpty()
+            && ::fstat(next, &opened) == 0 && S_ISDIR(opened.st_mode)
             && opened.st_dev == named.st_dev && opened.st_ino == named.st_ino
-            && opened.st_mode == named.st_mode
-            && opened.st_uid == named.st_uid
-            && (opened.st_uid == rootOwner || opened.st_uid == ::geteuid())
-            && (((opened.st_mode & 0022) == 0)
-                || (opened.st_uid == rootOwner
-                    && (opened.st_mode & S_ISVTX) != 0));
+            && opened.st_mode == named.st_mode && opened.st_uid == named.st_uid;
         if (!ancestrySafe) {
-            error = QStringLiteral("Directory ancestry for %1 is writable, foreign-owned, or changed while opening")
-                        .arg(path);
+            if (error.isEmpty()) {
+                error = QStringLiteral("Directory %1 changed while opening.").arg(prefix);
+            }
             ::close(next);
             ::close(current);
             errno = EPERM;
@@ -139,7 +181,7 @@ StoreOperationResult failure(QString code, QString message)
         }
         if (create && (!retryFsync(next) || !retryFsync(current))) {
             error = QStringLiteral("Cannot durably create directory %1: %2")
-                        .arg(path, QString::fromLocal8Bit(std::strerror(errno)));
+                        .arg(prefix, QString::fromLocal8Bit(std::strerror(errno)));
             ::close(next);
             ::close(current);
             return -1;
@@ -149,14 +191,10 @@ StoreOperationResult failure(QString code, QString message)
     }
 
     struct stat info {};
-    if (::fstat(current, &info) != 0 || !S_ISDIR(info.st_mode)
-        || info.st_uid != ::geteuid()
-        || (requirePrivate
-            ? ((info.st_mode & 0777) != privateDirectoryMode)
-            : ((info.st_mode & 0022) != 0))) {
-        error = requirePrivate
-            ? QStringLiteral("Directory %1 must be owned by this user with mode 0700").arg(path)
-            : QStringLiteral("Directory %1 must be user-owned and not group/world writable").arg(path);
+    error = ::fstat(current, &info) == 0
+        ? directoryProblem(path, info, requirePrivate)
+        : QStringLiteral("Cannot verify directory %1.").arg(path);
+    if (!error.isEmpty()) {
         ::close(current);
         errno = EPERM;
         return -1;
@@ -344,7 +382,7 @@ StoreOperationResult PersistentStore::initialize()
         ) != 0 && errno != EEXIST) {
         return failAndClose(failure(
             QStringLiteral("store.unsafe-state-root"),
-            QStringLiteral("Cannot create the private compositor state root")
+            QStringLiteral("Cannot create the private folder %1.").arg(paths_.stateRoot)
         ));
     }
     stateDirectoryFd_ = ::openat(
@@ -353,25 +391,28 @@ StoreOperationResult PersistentStore::initialize()
     );
     struct stat stateOpened {};
     struct stat stateNamed {};
-    const auto stateRootSafe = stateDirectoryFd_ >= 0
-        && ::fstat(stateDirectoryFd_, &stateOpened) == 0
-        && ::fstatat(
-               stateParentDirectoryFd_, stateRootName_.constData(),
-               &stateNamed, AT_SYMLINK_NOFOLLOW
-           ) == 0
-        && S_ISDIR(stateOpened.st_mode) && S_ISDIR(stateNamed.st_mode)
+    const auto stateNamedValid = ::fstatat(
+        stateParentDirectoryFd_, stateRootName_.constData(),
+        &stateNamed, AT_SYMLINK_NOFOLLOW
+    ) == 0;
+    if (stateNamedValid) {
+        error = directoryProblem(paths_.stateRoot, stateNamed, true);
+    }
+    const auto stateRootSafe = stateDirectoryFd_ >= 0 && stateNamedValid
+        && error.isEmpty() && ::fstat(stateDirectoryFd_, &stateOpened) == 0
+        && S_ISDIR(stateOpened.st_mode)
         && stateOpened.st_dev == stateNamed.st_dev
         && stateOpened.st_ino == stateNamed.st_ino
         && stateOpened.st_mode == stateNamed.st_mode
-        && stateOpened.st_uid == stateNamed.st_uid
-        && stateOpened.st_uid == ::geteuid()
-        && (stateOpened.st_mode & 0777) == privateDirectoryMode;
+        && stateOpened.st_uid == stateNamed.st_uid;
     if (!stateRootSafe
         || !retryFsync(stateDirectoryFd_)
         || !retryFsync(stateParentDirectoryFd_)) {
         return failAndClose(failure(
             QStringLiteral("store.unsafe-state-root"),
-            QStringLiteral("The compositor state root is unsafe or not durable")
+            error.isEmpty()
+                ? QStringLiteral("Cannot safely open or sync %1.").arg(paths_.stateRoot)
+                : error
         ));
     }
 
@@ -458,7 +499,7 @@ StoreOperationResult PersistentStore::initialize()
     if (!managedDirectoryStillNamed()) {
         return failAndClose(failure(
             QStringLiteral("store.unsafe-managed-root"),
-            QStringLiteral("The managed compositor root changed while opening")
+            QStringLiteral("Directory %1 changed while opening.").arg(paths_.managedConfigRoot)
         ));
     }
     return {.success = true};
@@ -480,7 +521,7 @@ bool PersistentStore::managedDirectoryStillNamed() const
         || managedOpened.st_mode != named.st_mode
         || managedOpened.st_uid != named.st_uid
         || managedOpened.st_uid != ::geteuid()
-        || (managedOpened.st_mode & 0777) != privateDirectoryMode) {
+        || (managedOpened.st_mode & 07777) != privateDirectoryMode) {
         return false;
     }
 
@@ -556,7 +597,7 @@ bool PersistentStore::leaseStillNamed() const
         || stateOpened.st_mode != stateNamed.st_mode
         || stateOpened.st_uid != stateNamed.st_uid
         || stateOpened.st_uid != ::geteuid()
-        || (stateOpened.st_mode & 0777) != privateDirectoryMode) {
+        || (stateOpened.st_mode & 07777) != privateDirectoryMode) {
         return false;
     }
     QString canonicalError;

@@ -400,6 +400,32 @@ class CompositorEntrypointPublisherTest final : public QObject
     Q_OBJECT
 
 private slots:
+    void neverManagedUnsafeEntrypointNamesThePathAndReason()
+    {
+        PublisherTree tree;
+        QVERIFY(tree.valid());
+        auto publisher = tree.publisher();
+        QVERIFY(publisher->initialize(tree.context()).success);
+        const auto target = tree.temporary.filePath("original.lua");
+        QVERIFY(writeNew(target, "-- personal", 0644));
+        QVERIFY(QFile::link(target, tree.stableEntrypoint));
+        auto status = publisher->status();
+        QCOMPARE(status.state, ManagementState::Conflict);
+        QCOMPARE(status.entrypointKind, EntrypointKind::Unsafe);
+        QVERIFY(status.entrypointProblem.contains(tree.stableEntrypoint));
+        QVERIFY(status.entrypointProblem.contains("symbolic link"));
+        QVERIFY(QFile::remove(tree.stableEntrypoint));
+        QVERIFY(writeNew(tree.stableEntrypoint, "-- second", 0664));
+        status = publisher->status();
+        QCOMPARE(status.state, ManagementState::Conflict);
+        QVERIFY(status.entrypointProblem.contains("writable"));
+        QVERIFY(::chmod(QFile::encodeName(tree.stableEntrypoint).constData(), 0644) == 0);
+        QCOMPARE(publisher->status().state, ManagementState::Unmanaged);
+        QCOMPARE(readBytes(target), QByteArray("-- personal"));
+        QCOMPARE(readBytes(tree.stableEntrypoint), QByteArray("-- second"));
+        QVERIFY(!QFileInfo::exists(tree.ownershipRecord));
+    }
+
     void activeV1PublisherBytesMatchDormantRecoveryCodecs()
     {
         const auto bridgePath = [](const PublisherTree &tree) {

@@ -1690,7 +1690,24 @@ ManagementStatus AtomicEntrypointPublisher::status() const
         return conflictStatus({.kind = SafeFileKind::Unsafe});
     }
     const auto stable = impl_->stable();
-    if (stable.kind == SafeFileKind::Unsafe) return conflictStatus(stable);
+    if (stable.kind == SafeFileKind::Unsafe) {
+        auto result = conflictStatus(stable);
+        const auto &path = impl_->expectedStable;
+        struct stat st {};
+        if (::fstatat(impl_->filesystem.configDirectoryFd, stableName, &st,
+                      AT_SYMLINK_NOFOLLOW) != 0) {
+            result.entrypointProblem = QStringLiteral("Cannot safely inspect %1.").arg(path);
+        } else if (S_ISLNK(st.st_mode)) {
+            result.entrypointProblem = QStringLiteral("%1 is a symbolic link. Use a regular file.").arg(path);
+        } else if (st.st_uid != ::geteuid()) {
+            result.entrypointProblem = QStringLiteral("%1 is owned by another user.").arg(path);
+        } else if (st.st_mode & 0022) {
+            result.entrypointProblem = QStringLiteral("%1 is writable by the group or others.").arg(path);
+        } else {
+            result.entrypointProblem = QStringLiteral("Check that %1 is a readable regular file with one link.").arg(path);
+        }
+        return result;
+    }
     const auto bridge = impl_->bridge();
     if (bridge.kind != SafeFileKind::Missing) return conflictStatus(stable);
     const auto stored = impl_->ownership();

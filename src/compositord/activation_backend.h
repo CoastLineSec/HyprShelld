@@ -35,6 +35,9 @@ struct ManagementStatus final {
     QString managedGeneration;
     QString managedNonce;
 
+    // Local diagnosis only. An unsafe file is never evidence of absence.
+    QString entrypointProblem;
+
     friend bool operator==(const ManagementStatus &, const ManagementStatus &)
         = default;
 };

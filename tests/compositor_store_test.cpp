@@ -427,6 +427,66 @@ private slots:
         QVERIFY2(initialized.success, qPrintable(initialized.errorMessage));
     }
 
+    void unsafeDirectoryIdentifiesTheOffendingComponent_data()
+    {
+        QTest::addColumn<QString>("relative");
+        QTest::addColumn<int>("mode");
+        QTest::addColumn<QString>("reason");
+        for (const auto &name : {
+                 "config", "config/hypr", "config/hypr/hyprshelld",
+                 "state", "state/hyprshelld", "state/hyprshelld/compositor",
+             }) {
+            const auto relative = QString::fromLatin1(name);
+            QTest::addRow("%s-link", name) << relative << -1 << QStringLiteral("symbolic link");
+            QTest::addRow("%s-writable", name)
+                << relative << 0775 << QStringLiteral("writable by");
+            if (relative == QStringLiteral("config/hypr/hyprshelld")
+                || relative == QStringLiteral("state/hyprshelld/compositor")) {
+                QTest::addRow("%s-public", name)
+                    << relative << 0755 << QStringLiteral("0700");
+                QTest::addRow("%s-sticky", name)
+                    << relative << 01700 << QStringLiteral("0700");
+            }
+        }
+    }
+
+    void unsafeDirectoryIdentifiesTheOffendingComponent()
+    {
+        QFETCH(QString, relative);
+        QFETCH(int, mode);
+        QFETCH(QString, reason);
+        StoreFixture fixture;
+        QVERIFY(fixture.temporary.isValid());
+        const auto path = fixture.temporary.filePath(relative);
+        const auto encoded = QFile::encodeName(path);
+        const auto target = fixture.temporary.filePath(QStringLiteral("dotfiles"));
+        if (mode < 0) {
+            QVERIFY(makeDirectory(target));
+            QVERIFY(makeDirectory(QFileInfo(path).absolutePath()));
+            QCOMPARE(::symlink(QFile::encodeName(target).constData(), encoded.constData()), 0);
+        } else {
+            QVERIFY(makeDirectory(path, mode));
+        }
+
+        const auto before = metadata(path);
+        PersistentStore store(fixture.paths);
+        const auto result = store.initialize();
+        QVERIFY(!result.success);
+        QVERIFY2(result.errorMessage.contains(path)
+                     && !result.errorMessage.contains(path + QLatin1Char('/'))
+                     && result.errorMessage.contains(reason),
+                 qPrintable(result.errorMessage));
+        QVERIFY(sameIdentity(before, metadata(path)));
+        QCOMPARE(metadata(path).st_mode, before.st_mode);
+        if (mode < 0) {
+            QVERIFY(QDir(target).isEmpty(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot));
+            QCOMPARE(::unlink(encoded.constData()), 0);
+        }
+        QVERIFY(makeDirectory(path));
+        const auto repaired = store.initialize();
+        QVERIFY2(repaired.success, qPrintable(repaired.errorMessage));
+    }
+
     void symlinkedRootsFailClosedWithoutTouchingTargets()
     {
         StoreFixture fixture;
