@@ -336,6 +336,8 @@ private slots:
   void migratesProfileV10WithoutGuessingReplyHeaders();
   void imapBatchesRollbackAndEnforceBounds();
   void imapAuthorityGenerationAndProfileIsolation();
+  void selectedFolderMayRewind_data();
+  void selectedFolderMayRewind();
   void imapUidValidityResetIsTransactional();
   void imapInventoryAndPageCommitTogether();
   void pagesLargeMailboxAcrossMigration();
@@ -6468,6 +6470,84 @@ void EmaildStorageTest::imapAuthorityGenerationAndProfileIsolation() {
                                     second.bindingGeneration)
                .error,
            StorageError::Conflict);
+}
+
+void EmaildStorageTest::selectedFolderMayRewind_data() {
+  QTest::addColumn<QString>("mode");
+  for (const auto *mode : {"forward", "background", "older", "exact", "modseq", "listing"})
+    QTest::newRow(mode) << QString::fromLatin1(mode);
+}
+
+void EmaildStorageTest::selectedFolderMayRewind() {
+  QFETCH(QString, mode);
+  QTemporaryDir temp;
+  EmailStorage storage(temp.filePath("mail"));
+  const auto profile = binding();
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  auto folder = imapFolder();
+  const auto key = folder.folderId;
+  auto lower = imapMessage(71, u"lower");
+  auto upper = imapMessage(99, u"upper");
+  auto batch = imapBatch(key, {lower, upper}, 41, u"100");
+  batch.firstUid = 71;
+  batch.uidNext = batch.endUid = 100;
+  const auto commit = [&] {
+    return storage.applyImapSync(scope.profileId, scope.bindingReceipt, 1, {folder}, batch);
+  };
+  QVERIFY(commit().ok());
+  const auto read = [&](const auto &item) { return storage.readMessage(scope, key, item.messageId); };
+  const auto due = (QDateTime::currentMSecsSinceEpoch() / 60000 + 5) * 60000;
+  for (const auto &item : {lower, upper}) {
+    QVERIFY(storage.cacheMessageText(scope, read(item).source, u"cached").ok());
+    QVERIFY(storage.setSnooze(scope, key, item.messageId, 0, due).ok());
+  }
+  const auto state = [&] {
+    return storage.queryImapFolders(scope.profileId, scope.bindingReceipt, 1).folders.first();
+  };
+  folder.uidNext = mode == "modseq" ? 101 : 80;
+  folder.highestModSequence = 250;
+  if (mode == "listing") {
+    folder.totalMessages = folder.unreadMessages = 0;
+    QVERIFY(storage.replaceImapFolderInventory(scope.profileId, scope.bindingReceipt, 1, {folder}).ok());
+    QCOMPARE(state().syncCursor, QStringLiteral("100"));
+    QVERIFY(read(upper).cachedText.has_value());
+    return;
+  }
+  batch.older = mode == "older";
+  batch.exactLookup = mode == "exact";
+  batch.background = mode == "background";
+  batch.firstUid = mode == "modseq" ? 100 : 79;
+  batch.uidNext = batch.endUid = folder.uidNext;
+  batch.cursor = batch.older ? QStringLiteral("100") : QString::number(batch.endUid);
+  batch.highestModSequence = folder.highestModSequence;
+  batch.messages = {imapMessage(batch.firstUid, u"fresh")};
+  QVERIFY(commit().ok());
+  QCOMPARE(state().folder.highestModSequence, 250ULL);
+  QCOMPARE(state().syncCursor, QString::number(batch.uidNext));
+  QVERIFY(read(lower).cachedText.has_value());
+  QVERIFY(storage.queryImapMessages(scope.profileId, scope.bindingReceipt, 1, {}, 20,
+      0, {}, u"snoozed").messages.size() == (mode == "modseq" ? 2 : 1));
+  if (mode == "modseq") {
+    QVERIFY(read(upper).cachedText.has_value());
+    return;
+  }
+  QVERIFY(!read(upper).ok());
+  auto reused = upper;
+  reused.rfcMessageId = QStringLiteral("<replacement@example.test>");
+  auto duplicate = imapMessage(81, u"duplicate");
+  duplicate.rfcMessageId = upper.rfcMessageId;
+  folder.uidNext = 100;
+  batch = imapBatch(key, {duplicate, reused}, 41, u"100");
+  batch.background = true;
+  batch.firstUid = 80;
+  batch.uidNext = batch.endUid = 100;
+  const auto restored = commit();
+  QVERIFY(restored.ok());
+  QCOMPARE(restored.newMessageIds, QStringList{reused.messageId});
+  QVERIFY(read(reused).ok() && !read(reused).cachedText);
+  QVERIFY(commit().newMessageIds.isEmpty());
 }
 
 void EmaildStorageTest::imapUidValidityResetIsTransactional() {

@@ -119,6 +119,17 @@ namespace {
           QStringLiteral("local-storage-unavailable")};
 }
 
+// Sync needs a retryable local error for a conflicting cache row. Do not
+// change the cancellation semantics of submission and scheduling races.
+[[nodiscard]] EmailSyncOutcome checkFailure(const StorageResult &result,
+                                             GCancellable *cancel) {
+  if (result.error == StorageError::Conflict && !cancelled(cancel) &&
+      result.detail != u"imap-sync-cancelled" && result.detail != u"profile-not-active" &&
+      result.detail != u"binding-receipt-mismatch" && result.detail != u"binding-generation-mismatch")
+    return {QStringLiteral("degraded"), QStringLiteral("local-storage-unavailable")};
+  return storageFailure(result, cancel);
+}
+
 [[nodiscard]] std::optional<quint64> parseCursor(const QString &cursor) {
   if (cursor.isEmpty())
     return std::nullopt;
@@ -346,7 +357,8 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
   };
   auto inventory = readFolders();
   if (!inventory.ok())
-    return storageFailure(inventory, cancellable);
+    return target.read || target.submission ? storageFailure(inventory, cancellable)
+                                            : checkFailure(inventory, cancellable);
   const auto selected = [&](const ImapFolderSnapshot &folder) {
     return (group ? folder.matchesRole(target.id)
                   : folder.folder.selectable && folder.folder.folderId == target.id) &&
@@ -566,7 +578,7 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
           {binding.profileId, binding.bindingReceipt, binding.bindingGeneration},
           valid ? *result.identities : QList<SendingIdentity>{}, valid, mailboxFingerprint(binding, lease));
       if (!replaced.ok())
-        return storageFailure(replaced, cancellable);
+        return partial(checkFailure(replaced, cancellable));
     }
     if (saved.state != u"metadata-ready" || !group ||
         (result.status == ImapSyncStatus::FolderUnavailable && visited.isEmpty()))
@@ -576,7 +588,7 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
       visited.insert(folderId(binding.profileId, result.selectedFolder->serverIdentity));
     inventory = readFolders();
     if (!inventory.ok())
-      return partial(storageFailure(inventory, cancellable));
+      return partial(checkFailure(inventory, cancellable));
   }
   // Only the explicit text-preview option can extend a header check. Use
   // the same incoming lease and bounded, non-marking reader for one message.
@@ -1066,7 +1078,7 @@ EmailSyncOutcome ImapSyncCoordinator::savePage(
         binding.profileId, binding.bindingReceipt, binding.bindingGeneration,
         folders, [cancellable] { return cancelled(cancellable); }, mailboxFingerprint(binding, lease));
     return saved.ok() ? EmailSyncOutcome{QStringLiteral("metadata-ready"), {}}
-                      : storageFailure(saved, cancellable);
+                      : checkFailure(saved, cancellable);
   }
   const auto selectedId =
       folderId(binding.profileId, result.selectedFolder->serverIdentity);
@@ -1134,7 +1146,8 @@ EmailSyncOutcome ImapSyncCoordinator::savePage(
       binding.profileId, binding.bindingReceipt, binding.bindingGeneration,
       folders, batch, [cancellable] { return cancelled(cancellable); }, mailboxFingerprint(binding, lease));
   if (!applied.ok())
-    return storageFailure(applied, cancellable);
+    return request.sent ? storageFailure(applied, cancellable)
+                        : checkFailure(applied, cancellable);
   EmailSyncOutcome outcome{QStringLiteral("metadata-ready"), {}};
   outcome.newMessageIds = applied.newMessageIds;
   return outcome;

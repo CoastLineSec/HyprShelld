@@ -39,6 +39,11 @@ verification.
   needs attention, review the account in Online Accounts, fix the connection
   and try **Sync inbox**. A successful Inbox refresh resets the retry delay.
 
+If an IMAP server rolls back after a restore, Emaild resumes from the
+position confirmed when it opens the folder. Cached messages above the
+restored range, including their text and snoozes, are removed. A lower
+change counter alone does not remove mail.
+
 Choose **Manual** and save to stop automatic checks. Pausing an account,
 revoking background access or replacing the connection clears its schedule.
 After restoring access, choose the interval again.

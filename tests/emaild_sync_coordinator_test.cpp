@@ -132,6 +132,7 @@ class EmaildSyncCoordinatorTest final : public QObject {
 
 private slots:
   void persistsBoundedNewestMetadataWithoutCredentialMaterial();
+  void inventoryConflictIsRetryable();
   void resumesFromThePersistedNumericCursor();
   void opaqueMailboxIdentity_data();
   void opaqueMailboxIdentity();
@@ -796,6 +797,42 @@ void EmaildSyncCoordinatorTest::nativeAliasFoldersRefreshTogetherAndSurviveResta
   QVERIFY(!storage.readIdentities(senderScope).available);
   QCOMPARE(folders().size(), 1);
   QVERIFY(!storedBytes(storage.rootPath()).contains(secretSentinel));
+}
+
+void EmaildSyncCoordinatorTest::inventoryConflictIsRetryable() {
+  QTemporaryDir temp;
+  EmailStorage storage(temp.filePath("mail"));
+  const auto profile = binding();
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  auto selected = inbox();
+  ImapSyncCoordinator worker(storage, {
+    .acquireLease = [](auto request, int) { return leaseFor(request); },
+    .sync = [&](const auto &, auto, const ImapPageRequest &, auto *) {
+      auto result = page(15, 16);
+      result.folders = {selected};
+      return result;
+    }}, {});
+  const auto check = [&](QStringView expected) {
+    std::optional<EmailSyncOutcome> done;
+    QVERIFY(worker.request(profile, [&](auto result) { done = result; }));
+    QTRY_VERIFY(done.has_value());
+    QCOMPARE(done->state, expected);
+    if (expected == u"degraded")
+      QCOMPARE(done->errorCode, QStringLiteral("local-storage-unavailable"));
+  };
+  check(u"metadata-ready");
+  // A local record with the selected folder ID but a different identity.
+  const auto folders = storage.queryImapFolders(profile.profileId, profile.bindingReceipt, profile.bindingGeneration);
+  QCOMPARE(folders.folders.size(), 1);
+  auto conflict = folders.folders.first().folder;
+  conflict.specialUse = QStringLiteral("none");
+  conflict.serverIdentity = QStringLiteral("other");
+  QVERIFY(storage.replaceImapFolderInventory(profile.profileId, profile.bindingReceipt, profile.bindingGeneration,
+      {ImapFolderInventoryEntry{.folderId = id(), .serverIdentity = QStringLiteral("INBOX"),
+        .selectable = true, .specialUse = QStringLiteral("inbox")}}).ok());
+  QVERIFY(storage.replaceImapFolderInventory(profile.profileId, profile.bindingReceipt, profile.bindingGeneration, {conflict}).ok());
+  check(u"degraded");
 }
 
 void EmaildSyncCoordinatorTest::resumesFromThePersistedNumericCursor() {

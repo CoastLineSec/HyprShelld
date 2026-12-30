@@ -5091,7 +5091,11 @@ StorageResult writeImapInventory(
                          existingUidValidity != folder.uidValidity;
     if (batch && batch->folderId == folder.folderId)
       selectedReset = changed;
-    if (changed || folder.totalMessages == 0 || !folder.selectable) {
+    // A LIST/STATUS count may lag behind SELECT. It is not proof of
+    // disappearance, and cannot discard an unselected folder's cursor.
+    const bool confirmedEmpty = batch && batch->folderId == folder.folderId &&
+                                folder.totalMessages == 0;
+    if (changed || confirmedEmpty || !folder.selectable) {
       Statement removeMessages;
       if (!removeMessages.prepare(
               database.get(),
@@ -5158,8 +5162,7 @@ StorageResult writeImapInventory(
         sqlite3_bind_int64(upsert.get(), 15, updated) != SQLITE_OK ||
         !bindText(upsert.get(), 16, folder.displayPath) ||
         sqlite3_bind_int(upsert.get(), 17, changed || !folder.selectable) != SQLITE_OK ||
-        sqlite3_bind_int(upsert.get(), 18, changed || !folder.selectable ||
-                         folder.totalMessages == 0) != SQLITE_OK ||
+        sqlite3_bind_int(upsert.get(), 18, changed || !folder.selectable || confirmedEmpty) != SQLITE_OK ||
         sqlite3_step(upsert.get()) != SQLITE_DONE)
       return {StorageError::StorageFailure, sqliteDetail(database.get())};
   }
@@ -5340,8 +5343,23 @@ ImapEnvelopeBatchResult writeImapEnvelopes(
   const auto role = readTextColumn(folder.get(), 5);
   const bool inbox = role == u"inbox" ||
                      (role == u"none" && sqlite3_column_int(folder.get(), 6) == 1);
-  const qint64 previousMark = result.uidValidityReset ? -1 : sqlite3_column_int64(folder.get(), 7);
+  qint64 previousMark = result.uidValidityReset ? -1 : sqlite3_column_int64(folder.get(), 7);
   const bool native = batch.apiPage != ImapEnvelopeBatch::ApiPage::None;
+  // Only an opened IMAP folder can authorize rewinding. Keep delivery
+  // fingerprints even when a restored server starts reusing old UIDs.
+  const bool rewind = !native && completeRange && !result.uidValidityReset &&
+                      batch.uidNext && batch.uidNext < storedUidNext;
+  if (rewind) {
+    Statement drop;
+    if (!drop.prepare(database.get(), "DELETE FROM messages WHERE folder_id=? "
+                                     "AND binding_generation=? AND imap_uid>=?") ||
+        !bindText(drop.get(), 1, batch.folderId) ||
+        !bindUnsigned(drop.get(), 2, bindingGeneration) ||
+        !bindUnsigned(drop.get(), 3, batch.uidNext) ||
+        sqlite3_step(drop.get()) != SQLITE_DONE)
+      return fail(StorageError::StorageFailure, sqliteDetail(database.get()));
+    previousMark = std::min(previousMark, qint64(batch.uidNext - 1));
+  }
   const bool forward = !batch.older && !batch.exactLookup &&
                        batch.apiPage != ImapEnvelopeBatch::ApiPage::Older;
   // API UIDs are hashes. Compare delivery times, allowing multiple new
@@ -5356,7 +5374,7 @@ ImapEnvelopeBatchResult writeImapEnvelopes(
   const bool partialRefresh = partialHead && batch.background;
   bool overlaps = false;
   QStringList junkIds;
-  if (!result.uidValidityReset &&
+  if (!completeRange && !result.uidValidityReset &&
       ((batch.uidNext != 0 && storedUidNext != 0 &&
         batch.uidNext < storedUidNext) ||
        (batch.highestModSequence != 0 && storedHighestModSequence != 0 &&
@@ -5564,9 +5582,11 @@ ImapEnvelopeBatchResult writeImapEnvelopes(
   // Retain the continuation reached by Load Older when the new page
   // overlaps the cache. After a burst with no overlap, fill the gap first.
   const bool resume = partialRefresh && overlaps && storedCursor.startsWith(u"api:");
-  const auto cursor = paged && !batch.exactLookup && !resume
+  auto cursor = paged && !batch.exactLookup && !resume
                           ? batch.cursor
                           : result.uidValidityReset ? QString{} : storedCursor;
+  if (rewind && cursor.toULongLong() > batch.uidNext)
+    cursor = QString::number(batch.uidNext);
   Statement updateFolder;
   if (!updateFolder.prepare(
           database.get(),
