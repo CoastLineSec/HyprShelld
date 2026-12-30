@@ -1186,6 +1186,22 @@ TestCase {
         window.page.serviceModelVersion = 3;
         compare(window.page.providerKinds("proton", false).length, 0);
     }
+    function test_protonMissingBridgeExplanation() {
+        const window = make(); window.page.serviceModelVersion = 4;
+        window.page.protonMailAvailable = false;
+        window.page.openAdd("");
+        const picker = control(window, "onlineAccountsProvider");
+        picker.currentIndex = picker.providers.indexOf("proton");
+        mouseClick(control(window, "onlineAccountsReview"));
+        const dialog = control(window, "onlineAccountsProtonDialog"); tryCompare(dialog, "opened", true);
+        const warning = textChildContaining(dialog.contentItem, "3.26.0");
+        verify(warning !== null && warning.visible);
+        verify(warning.text.includes("Proton Mail Bridge was not found as a trusted system executable."));
+        compare(warning.Accessible.role, Accessible.AlertMessage);
+        verify(!control(window, "onlineAccountsProtonConnect").enabled);
+        window.page.protonMailAvailable = true;
+        tryCompare(warning, "visible", false);
+    }
     function test_protonMailChooserSubmissionNormalizesFingerprintAndClearsSecrets() {
         const window = make(); window.page.serviceModelVersion = 4; window.page.protonMailAvailable = true;
         window.page.openAdd("");

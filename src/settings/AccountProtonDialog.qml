@@ -144,7 +144,7 @@ SettingsDialog {
             Label {
                 Layout.fillWidth: true
                 visible: root.emailMode && !root.mailAvailable
-                text: qsTr("Use an official Proton Mail Bridge 3.x final release from 3.26.0 onward. Install it and sign in to Bridge first, then return here.")
+                text: qsTr("Proton Mail Bridge was not found as a trusted system executable. Install an official 3.x final release from 3.26.0 onward and sign in to it, then return here.")
                 color: ShellTheme.warning
                 wrapMode: Text.Wrap
                 Accessible.role: Accessible.AlertMessage
