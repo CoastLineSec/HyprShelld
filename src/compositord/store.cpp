@@ -854,6 +854,41 @@ StoreOperationResult PersistentStore::remove(const StoreFile file)
         return failure(QStringLiteral("store.remove-failed"),
                        QStringLiteral("Cannot remove persistent transaction state"));
     }
+    return syncRemoval(file);
+}
+
+StoreOperationResult PersistentStore::closeDisplayPreview(
+    const QByteArrayView preparedJournal,
+    const bool alreadyUnlinked
+)
+{
+    constexpr auto file = StoreFile::Pending;
+    const auto journal = read(file);
+    // Unlike ordinary idempotent removal, absence is proof only after
+    // this process unlinked the exact prepared transaction under its lease.
+    if (alreadyUnlinked ? journal.status != StoreReadStatus::Missing
+                        : !journal.present() || journal.bytes != preparedJournal) {
+        return failure(QStringLiteral("store.unexpected-journal"),
+                       QStringLiteral("The display preview journal changed"));
+    }
+    if (!alreadyUnlinked && ::unlinkat(stateDirectoryFd_, fileName(file), 0) != 0) {
+        return failure(QStringLiteral("store.remove-failed"),
+                       QStringLiteral("Cannot remove the display preview journal"));
+    }
+    const auto synced = syncRemoval(file);
+    if (synced.success && read(file).status != StoreReadStatus::Missing) {
+        return {
+            .success = false,
+            .committedButNotDurable = true,
+            .errorCode = QStringLiteral("store.unexpected-journal"),
+            .errorMessage = QStringLiteral("Cannot verify display journal removal"),
+        };
+    }
+    return synced;
+}
+
+StoreOperationResult PersistentStore::syncRemoval(const StoreFile file)
+{
     const auto injectedPostRemove = paths_.faultHook
         && paths_.faultHook(
             StoreFaultPoint::AfterRemoveBeforeDirectorySync, file

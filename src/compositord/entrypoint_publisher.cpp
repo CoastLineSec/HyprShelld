@@ -1282,14 +1282,24 @@ void cleanPreparedTemporary(
 }
 
 [[nodiscard]] bool removeBridgeDurably(
-    const int managedDirectory,
+    const int managedDirectory, const SafeFile &expected, bool &unlinked,
     const std::function<bool(EntrypointFaultPoint)> &hook,
     const std::function<bool()> &rootsGuard
 )
 {
-    if (faulted(hook, EntrypointFaultPoint::BeforeBridgeRemoval)
-        || !rootsGuard()) return false;
-    if (::unlinkat(managedDirectory, bridgeName, 0) != 0) return false;
+    if (!unlinked) {
+        if (faulted(hook, EntrypointFaultPoint::BeforeBridgeRemoval)
+            || !rootsGuard()) return false;
+        const auto current = readSafeFileAt(
+            managedDirectory, QByteArrayLiteral(bridgeName),
+            maximumMetadataBytes, managedFileMode
+        );
+        if (current.kind != SafeFileKind::Regular
+            || current.bytes != expected.bytes
+            || !sameNode(current.info, expected.info)
+            || ::unlinkat(managedDirectory, bridgeName, 0) != 0) return false;
+        unlinked = true;
+    }
     if (faulted(
             hook,
             EntrypointFaultPoint::AfterBridgeRemovalBeforeDirectorySync
@@ -1466,6 +1476,14 @@ struct AtomicEntrypointPublisher::Impl final {
     std::function<bool(EntrypointFaultPoint)> faultHook;
     ActivationFilesystemContext filesystem;
     bool initialized = false;
+
+    // Keep the exact journal until directory sync and the final checks
+    // succeed. A missing file alone never proves that we removed it.
+    struct RollbackClosure {
+        SafeFile journal;
+        bool unlinked = false;
+    };
+    std::optional<RollbackClosure> rollbackClosure;
 
     // An interrupted change keeps the original v1 bytes for ownership CAS
     // and temporary-file cleanup. Bind its file checks once at startup so a
@@ -1883,7 +1901,7 @@ EntrypointPublishResult AtomicEntrypointPublisher::publish(
         return result;
     }
     const auto bridgeBefore = impl_->bridge();
-    if (bridgeBefore.kind != SafeFileKind::Missing) {
+    if (bridgeBefore.kind != SafeFileKind::Missing || impl_->rollbackClosure) {
         result.errorCode = QStringLiteral("ApplyFailed");
         result.errorMessage = QStringLiteral(
             "A live activation bridge is already pending"
@@ -2430,7 +2448,21 @@ BackendResult AtomicEntrypointPublisher::finalize(
         result.status = conflictStatus({.kind = SafeFileKind::Unsafe});
         return result;
     }
-    const auto stored = impl_->bridge();
+    auto stored = impl_->bridge();
+    const bool syncOnly = impl_->rollbackClosure && impl_->rollbackClosure->unlinked;
+    if (impl_->rollbackClosure) {
+        const auto &journal = impl_->rollbackClosure->journal;
+        const bool same = syncOnly ? stored.kind == SafeFileKind::Missing
+            : stored.kind == SafeFileKind::Regular && stored.bytes == journal.bytes
+                && sameNode(stored.info, journal.info);
+        if (target || !same) {
+            result.errorCode = QStringLiteral("EntrypointChanged");
+            result.errorMessage = QStringLiteral("The rollback journal path changed");
+            result.status = conflictStatus(impl_->stable());
+            return result;
+        }
+        stored = journal;
+    }
     const auto bridge = stored.kind == SafeFileKind::Regular
         ? parseBridge(stored.bytes) : std::nullopt;
     if (!bridge || bridge->token.toLatin1() != receipt.rollbackToken) {
@@ -2454,6 +2486,19 @@ BackendResult AtomicEntrypointPublisher::finalize(
         return result;
     }
 
+    const auto exactPrior = [&](const SafeFile &live) {
+        if (!exactBefore(files, live)
+            || !exactOwnershipState(impl_->ownership(), bridge->beforeOwnership))
+            return false;
+        if (bridge->beforeGeneration.isEmpty()) return true;
+        const auto prior = parseOwnership(bridge->beforeOwnership);
+        return prior && validateOwnershipRecord(
+            impl_->boundOwnership(*prior, stored, false), live,
+            impl_->filesystem.managedDirectoryFd,
+            impl_->filesystem.generationsDirectoryFd,
+            impl_->expectedManagedRoot
+        );
+    };
     const auto swapName = QFile::encodeName(bridge->swapName);
     auto swapped = readSafeFileAt(
         impl_->filesystem.managedDirectoryFd, swapName,
@@ -2607,21 +2652,7 @@ BackendResult AtomicEntrypointPublisher::finalize(
             return result;
         }
     } else {
-        const auto priorOwnership = impl_->ownership();
-        auto priorOwnershipValid = exactOwnershipState(
-            priorOwnership, bridge->beforeOwnership
-        );
-        if (priorOwnershipValid && !bridge->beforeGeneration.isEmpty()) {
-            const auto parsedPrior = parseOwnership(bridge->beforeOwnership);
-            priorOwnershipValid = parsedPrior
-                && validateOwnershipRecord(
-                    impl_->boundOwnership(*parsedPrior, stored, false), stable,
-                    impl_->filesystem.managedDirectoryFd,
-                    impl_->filesystem.generationsDirectoryFd,
-                    impl_->expectedManagedRoot
-                );
-        }
-        if (!priorOwnershipValid || !impl_->rootsStillNamed()) {
+        if (!exactPrior(stable) || !impl_->rootsStillNamed()) {
             result.errorCode = QStringLiteral("EntrypointChanged");
             result.errorMessage = QStringLiteral(
                 "Rollback ownership or its immutable generation no longer matches the journal"
@@ -2629,11 +2660,13 @@ BackendResult AtomicEntrypointPublisher::finalize(
             result.status = conflictStatus(stable);
             return result;
         }
+        if (!impl_->rollbackClosure)
+            impl_->rollbackClosure = Impl::RollbackClosure{.journal = stored};
         if (swapped.kind != SafeFileKind::Missing) {
             const auto removableCandidate = exactStagedTarget(
                 files, swapped
             );
-            if (!removableCandidate
+            if (syncOnly || !removableCandidate
                 || !removeAndSync(
                     impl_->filesystem.managedDirectoryFd, swapName, false,
                     [this] { return impl_->rootsStillNamed(); }
@@ -2647,15 +2680,17 @@ BackendResult AtomicEntrypointPublisher::finalize(
             }
         }
     }
-    if (!removeReadyTemporary(
-            impl_->filesystem.managedDirectoryFd, bridge->token,
-            bridgeBytes(stagingBridge),
-            expectedReadyTemporary,
-            [this] { return impl_->rootsStillNamed(); }
-        ) || !removeBridgeDurably(
-            impl_->filesystem.managedDirectoryFd, impl_->faultHook,
-            [this] { return impl_->rootsStillNamed(); }
-        )) {
+    bool unlinked = syncOnly;
+    const auto closed = (syncOnly || removeReadyTemporary(
+        impl_->filesystem.managedDirectoryFd, bridge->token,
+        bridgeBytes(stagingBridge), expectedReadyTemporary,
+        [this] { return impl_->rootsStillNamed(); }
+    )) && removeBridgeDurably(
+        impl_->filesystem.managedDirectoryFd, stored, unlinked,
+        impl_->faultHook, [this] { return impl_->rootsStillNamed(); }
+    );
+    if (!target) impl_->rollbackClosure->unlinked = unlinked;
+    if (!closed) {
         result.errorCode = QStringLiteral("PersistenceFailed");
         result.errorMessage = QStringLiteral(
             "The live activation bridge could not be finalized durably"
@@ -2667,7 +2702,8 @@ BackendResult AtomicEntrypointPublisher::finalize(
     if (target
         ? result.status.state != ManagementState::Managed
             || result.status.managedGeneration != bridge->targetGeneration
-        : result.status.state != (bridge->beforeGeneration.isEmpty()
+        : !exactPrior(impl_->stable()) || !impl_->rootsStillNamed()
+            || result.status.state != (bridge->beforeGeneration.isEmpty()
                 ? ManagementState::Unmanaged : ManagementState::Managed)
             || (!bridge->beforeGeneration.isEmpty()
                 && result.status.managedGeneration
@@ -2679,6 +2715,7 @@ BackendResult AtomicEntrypointPublisher::finalize(
         result.status = conflictStatus(impl_->stable());
         return result;
     }
+    impl_->rollbackClosure.reset();
     result.success = true;
     return result;
 }

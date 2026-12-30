@@ -141,6 +141,10 @@ CompositorService::CompositorService(
   }
   managementPollTimer_.setInterval(1000);
   managementPollTimer_.setSingleShot(false);
+  displayRestoreTimer_.setSingleShot(true);
+  displayRestoreTimer_.setTimerType(Qt::PreciseTimer);
+  connect(&displayRestoreTimer_, &QTimer::timeout, this,
+          &CompositorService::retryDisplayRestore);
   displayConfirmationTimer_.setSingleShot(true);
   displayConfirmationTimer_.setTimerType(Qt::PreciseTimer);
   connect(&managementPollTimer_, &QTimer::timeout, this,
@@ -162,7 +166,7 @@ CompositorService::CompositorService(
 }
 
 void CompositorService::handleDisplayConfirmationTimeout() {
-  if (!displayConfirmation_) return;
+  if (!displayConfirmation_ || displayConfirmation_->terminationStarted) return;
   QString error;
   static_cast<void>(revertDisplayConfirmation(
       DisplayTerminalAction::Expired, error
@@ -170,7 +174,8 @@ void CompositorService::handleDisplayConfirmationTimeout() {
 }
 
 void CompositorService::handleDisplayOwnerLoss(const QString &owner) {
-  if (!displayConfirmation_ || displayConfirmation_->owner != owner) return;
+  if (!displayConfirmation_ || displayConfirmation_->terminationStarted
+      || displayConfirmation_->owner != owner) return;
   QString error;
   static_cast<void>(revertDisplayConfirmation(
       DisplayTerminalAction::Reverted, error
@@ -1158,104 +1163,57 @@ qulonglong CompositorService::PreviewDisplayConfiguration(
     );
     return revision();
   }
+  // A preview can fail before a client capability exists. Keep the same
+  // receipt and closing protocol in that case, with no confirmable token.
+  const auto cancelPreview = [this, &prepared](const ActivationResult &activation,
+                                               QString &error) {
+    if (!prepared.prepared) {
+      acceptUnreconciled(prepared.snapshot, activationBackend_->status());
+      return false;
+    }
+    DisplayConfirmation cleanup;
+    cleanup.generation = prepared.prepared->id;
+    cleanup.receipt = activation.receipt;
+    cleanup.liveRolledBack = !activation.activationMayHaveOccurred;
+    if (cleanup.liveRolledBack) cleanup.rolledBackStatus = activation.status;
+    displayConfirmation_ = std::move(cleanup);
+    return revertDisplayConfirmation(DisplayTerminalAction::Reverted, error);
+  };
   if (!validatePreparedGeneration(prepared, verificationError)) {
-    AuthorityResult aborted;
-    const auto canAbort = prepared.prepared.has_value();
-    if (canAbort) {
-      aborted = authority_->abortApply(prepared.prepared->id);
-    }
-    if (canAbort && aborted.success) {
-      acceptState(aborted.snapshot, activationBackend_->status());
-    } else {
-      acceptUnreconciled(
-          canAbort ? aborted.snapshot : prepared.snapshot,
-          activationBackend_->status()
-      );
-    }
-    reportError(
-        canAbort && aborted.success
-            ? QStringLiteral("VerificationFailed")
-            : QStringLiteral("ApplyFailed"),
-        canAbort && !aborted.success && !aborted.errorMessage.isEmpty()
-            ? aborted.errorMessage : verificationError
-    );
+    QString cleanupError;
+    const auto aborted = cancelPreview({.status = activationBackend_->status()}, cleanupError);
+    reportError(aborted ? QStringLiteral("VerificationFailed") : QStringLiteral("ApplyFailed"),
+                cleanupError.isEmpty() ? verificationError : cleanupError);
     return revision();
   }
   const auto generation = *prepared.prepared;
-  const auto abortPrepared = [this, &generation]() {
-    return authority_->abortApply(generation.id);
-  };
   if (generation.requirement != ActivationRequirement::Reload
       || !activationBackend_->canSatisfy(generation.requirement)) {
-    const auto aborted = abortPrepared();
-    if (aborted.success) {
-      acceptState(aborted.snapshot, activationBackend_->status());
-    } else {
-      acceptUnreconciled(aborted.snapshot, activationBackend_->status());
-    }
-    reportError(
-        aborted.success ? QStringLiteral("ActivationRequired")
-                        : QStringLiteral("ApplyFailed"),
-        aborted.success
-            ? QStringLiteral("Display preview requires exact reload activation")
-            : aborted.errorMessage
-    );
+    QString cleanupError;
+    const auto aborted = cancelPreview({.status = activationBackend_->status()}, cleanupError);
+    reportError(aborted ? QStringLiteral("ActivationRequired") : QStringLiteral("ApplyFailed"),
+                aborted ? QStringLiteral("Display preview requires exact reload activation")
+                        : cleanupError);
     return revision();
   }
 
   sessionObservation_.retry.setRemainingTime(0);
   auto activated = activationBackend_->activate(generation);
-  struct PreviewCleanup final {
-    bool success = false;
-    AuthoritySnapshot snapshot;
-    ManagementStatus management;
-    QString error;
-  };
-  const auto rollbackAndAbort = [this, &activated, &abortPrepared]() {
-    PreviewCleanup cleanup{
-        .snapshot = snapshot_,
-        .management = activated.status,
-    };
-    if (activated.activationMayHaveOccurred) {
-      const auto rolledBack = activationBackend_->rollback(activated.receipt);
-      cleanup.management = rolledBack.status;
-      if (!rolledBack.success) {
-        cleanup.error = rolledBack.errorMessage.isEmpty()
-            ? QStringLiteral("The display preview could not be rolled back")
-            : rolledBack.errorMessage;
-        return cleanup;
-      }
-    }
-    const auto aborted = abortPrepared();
-    cleanup.snapshot = aborted.snapshot;
-    if (!aborted.success) {
-      cleanup.error = aborted.errorMessage.isEmpty()
-          ? QStringLiteral("The display preview journal could not be aborted")
-          : aborted.errorMessage;
-      return cleanup;
-    }
-    cleanup.success = true;
-    return cleanup;
-  };
   if (!activated.success || !activated.activationMayHaveOccurred
       || activated.generation != generation.id
       || activated.confirmedRequirement != ActivationRequirement::Reload
       || activated.runtimeIdentity != beforeTopology.runtimeIdentity) {
-    const auto cleanup = rollbackAndAbort();
-    if (cleanup.success) {
-      acceptState(cleanup.snapshot, cleanup.management);
-    } else {
-      acceptUnreconciled(cleanup.snapshot, cleanup.management);
-    }
+    QString cleanupError;
+    const auto restored = cancelPreview(activated, cleanupError);
     reportError(
-        cleanup.success
+        restored
             ? boundedErrorCode(activated.errorCode,
                                QStringLiteral("VerificationFailed"))
             : QStringLiteral("ApplyFailed"),
-        cleanup.success && !activated.errorMessage.isEmpty()
+        restored && !activated.errorMessage.isEmpty()
             ? activated.errorMessage
-            : !cleanup.error.isEmpty()
-                ? cleanup.error
+            : !cleanupError.isEmpty()
+                ? cleanupError
                 : QStringLiteral("The display preview could not be safely activated")
     );
     return revision();
@@ -1275,19 +1233,14 @@ qulonglong CompositorService::PreviewDisplayConfiguration(
   if (!displayTopologyStillExact(
           confirmation, verificationError, -1, &provedTopology
       )) {
-    const auto cleanup = rollbackAndAbort();
-    if (cleanup.success) {
-      acceptState(cleanup.snapshot, cleanup.management);
-    } else {
-      acceptUnreconciled(cleanup.snapshot, cleanup.management);
-    }
+    QString cleanupError;
+    const auto restored = cancelPreview(activated, cleanupError);
     reportError(
-        cleanup.success ? QStringLiteral("DisplayTopologyChanged")
-                        : QStringLiteral("ApplyFailed"),
-        cleanup.success ? verificationError
-                        : !cleanup.error.isEmpty()
-                            ? cleanup.error
-                            : QStringLiteral("The unsafe preview could not be rolled back")
+        restored ? QStringLiteral("DisplayTopologyChanged") : QStringLiteral("ApplyFailed"),
+        restored ? verificationError
+                 : !cleanupError.isEmpty()
+                     ? cleanupError
+                     : QStringLiteral("The unsafe preview could not be rolled back")
     );
     return revision();
   }
@@ -1419,8 +1372,8 @@ QString CompositorService::GetPendingDisplayConfirmation(
   deadlineMs = 0;
   previewGenerationDigest.clear();
   const auto owner = callerIdentity();
-  if (!displayConfirmation_ || owner.isEmpty()
-      || displayConfirmation_->owner != owner) {
+  if (!displayConfirmation_ || displayConfirmation_->terminationStarted
+      || owner.isEmpty() || displayConfirmation_->owner != owner) {
     reportError(QStringLiteral("NoDisplayConfirmation"),
                 QStringLiteral("No display confirmation is available"));
     return {};
@@ -1665,6 +1618,11 @@ qulonglong CompositorService::RevertDisplayConfiguration(
                 QStringLiteral("No matching display confirmation is available"));
     return revision();
   }
+  if (displayConfirmation_->terminationStarted) {
+    reportError(QStringLiteral("NoDisplayConfirmation"),
+                QStringLiteral("Display restoration is already in progress"));
+    return revision();
+  }
   QString error;
   if (!revertDisplayConfirmation(DisplayTerminalAction::Reverted, error)) {
     reportError(QStringLiteral("ApplyFailed"), error);
@@ -1883,6 +1841,36 @@ bool CompositorService::displayTopologyStillExact(
   return true;
 }
 
+void CompositorService::retryDisplayRestore() {
+  if (!displayConfirmation_ || !displayConfirmation_->terminationStarted) return;
+  displayRestoreTimer_.stop();
+  QString error;
+  static_cast<void>(revertDisplayConfirmation(restoreAction_, error));
+}
+
+void CompositorService::deferDisplayRestore(
+    const AuthoritySnapshot &snapshot, const QString &code) {
+  const bool restored = displayConfirmation_->liveRolledBack;
+  QString reason = restored
+      ? QStringLiteral("Keeping the previous display settings. Retrying the final cleanup.")
+      : QStringLiteral("Restoring the previous displays. Compositor settings will retry automatically.");
+  if (code == QStringLiteral("EntrypointChanged"))
+    reason = QStringLiteral("Restoring the previous displays is paused. Check hyprland.lua against the previous or tested loader.");
+  if (displayConfirmationState_ != QStringLiteral("failed") || reason_ != reason) {
+    auto unavailable = snapshot;
+    unavailable.available = false;
+    unavailable.writable = false;
+    unavailable.loadState = QStringLiteral("unavailable");
+    unavailable.applyState = QStringLiteral("failed");
+    displayConfirmationState_ = QStringLiteral("failed");
+    const ManagementStatus status{
+        .state = ManagementState::Conflict, .entrypointKind = EntrypointKind::Unsafe};
+    acceptState(unavailable, status, true, QStringLiteral("DisplayRestorePending"), reason);
+  }
+  displayRestoreTimer_.start(displayRestoreDelayMs_);
+  displayRestoreDelayMs_ = std::min(30000, displayRestoreDelayMs_ * 2);
+}
+
 bool CompositorService::revertDisplayConfirmation(
     const DisplayTerminalAction action,
     QString &error
@@ -1892,10 +1880,17 @@ bool CompositorService::revertDisplayConfirmation(
     error = QStringLiteral("No display confirmation is pending");
     return false;
   }
-  displayConfirmation_->terminationStarted = true;
-  displayConfirmationState_ = QStringLiteral("reverting");
-  publishDisplayProperties();
   auto &pending = *displayConfirmation_;
+  const bool retry = pending.terminationStarted;
+  if (!retry) {
+    pending.terminationStarted = true;
+    restoreAction_ = action;
+    displayRestoreDelayMs_ = 1500;
+    displayConfirmationTimer_.stop();
+    clearDisplayOwnerWatch();
+    displayConfirmationState_ = QStringLiteral("reverting");
+    if (!pending.token.isEmpty()) publishDisplayProperties();
+  }
   ManagementStatus restoredStatus = pending.rolledBackStatus.value_or(
       management_
   );
@@ -1903,23 +1898,28 @@ bool CompositorService::revertDisplayConfirmation(
     const auto rolledBack = activationBackend_->rollback(pending.receipt);
     restoredStatus = rolledBack.status;
     if (!rolledBack.success) {
-      displayConfirmationState_ = QStringLiteral("failed");
       error = rolledBack.errorMessage.isEmpty()
           ? QStringLiteral("The display preview could not be rolled back")
           : rolledBack.errorMessage;
-      acceptUnreconciled(snapshot_, rolledBack.status);
+      deferDisplayRestore(snapshot_, rolledBack.errorCode);
       return false;
     }
     pending.liveRolledBack = true;
     pending.rolledBackStatus = rolledBack.status;
   }
+  // Revalidate a previous successful restoration before retrying only the
+  // journal close. A new conflict must not be mistaken for the prior side.
+  if (retry && activationBackend_->status() != restoredStatus) {
+    error = QStringLiteral("The previous display loader has changed");
+    deferDisplayRestore(snapshot_, QStringLiteral("EntrypointChanged"));
+    return false;
+  }
   const auto aborted = authority_->abortApply(pending.generation);
   if (!aborted.success) {
-    displayConfirmationState_ = QStringLiteral("failed");
     error = aborted.errorMessage.isEmpty()
         ? QStringLiteral("The display preview journal could not be aborted")
         : aborted.errorMessage;
-    acceptUnreconciled(aborted.snapshot, restoredStatus);
+    deferDisplayRestore(aborted.snapshot, aborted.errorCode);
     return false;
   }
 
@@ -1934,7 +1934,8 @@ bool CompositorService::revertDisplayConfirmation(
   clearDisplayOwnerWatch();
   displayConfirmation_.reset();
   displayConfirmationState_ = QStringLiteral("idle");
-  displayTerminal_ = terminal;
+  displayRestoreTimer_.stop();
+  if (!terminal.token.isEmpty()) displayTerminal_ = terminal;
   acceptState(aborted.snapshot, restoredStatus, true);
   return true;
 }
@@ -3249,6 +3250,7 @@ void CompositorService::refreshManagementStatus() {
     return;
   }
   if (displayConfirmation_) {
+    if (displayConfirmation_->terminationStarted) return;
     const auto target = activationBackend_->verifyPendingTarget(
         displayConfirmation_->receipt, displayConfirmation_->generation
     );

@@ -1,5 +1,7 @@
 #include "activation_backend.h"
 
+#include <QDBusConnection>
+#include <QScopeGuard>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -668,6 +670,17 @@ void configureInputDiscoveryPolicy(HyprlandIpcRuntime &runtime)
 }
 
 } // namespace
+
+class SessionManagerFixture final : public QObject {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.freedesktop.systemd1.Manager")
+    Q_PROPERTY(QStringList Environment READ environment)
+public:
+    QStringList environment() const
+    {
+        return {QStringLiteral("HYPRLAND_INSTANCE_SIGNATURE=") + QString::fromLatin1(signature)};
+    }
+};
 
 class HyprlandIpcRuntimeTest final : public QObject {
     Q_OBJECT
@@ -1630,6 +1643,40 @@ private slots:
         runtime->cancel(session);
     }
 
+    void rollbackUsesTheCurrentManagerEnvironmentProperty()
+    {
+        // Only the explicitly spawned private broker receives the fake name.
+        QProcess broker;
+        broker.start("dbus-daemon", {"--session", "--nofork", "--nopidfile", "--print-address=1"});
+        QVERIFY(broker.waitForReadyRead());
+        const auto stop = qScopeGuard([&] {
+            broker.terminate();
+            broker.waitForFinished(3000);
+        });
+        const auto address = QString::fromUtf8(broker.readLine().trimmed());
+        QVERIFY(address.startsWith("unix:"));
+        const QString connection = QStringLiteral("rollback-fixture");
+        auto bus = QDBusConnection::connectToBus(address, connection);
+        const auto disconnect = qScopeGuard([&] { QDBusConnection::disconnectFromBus(connection); });
+        SessionManagerFixture manager;
+        QVERIFY(bus.registerObject("/org/freedesktop/systemd1", &manager,
+                                   QDBusConnection::ExportAllProperties));
+        QVERIFY(bus.registerService("org.freedesktop.systemd1"));
+
+        FakePeer peer;
+        QVERIFY2(peer.start(), qPrintable(peer.error));
+        QProcess probe;
+        auto environment = QProcessEnvironment::systemEnvironment();
+        environment.insert("DBUS_SESSION_BUS_ADDRESS", address);
+        probe.setProcessEnvironment(environment);
+        probe.start(QCoreApplication::applicationFilePath(),
+                    {"--rollback-probe", peer.runtimeRoot, peer.stableEntrypoint});
+        QVERIFY(probe.waitForStarted());
+        QTRY_COMPARE_WITH_TIMEOUT(probe.state(), QProcess::NotRunning, 5000);
+        QCOMPARE(probe.exitStatus(), QProcess::NormalExit);
+        QVERIFY2(probe.exitCode() == 0, probe.readAllStandardError().constData());
+    }
+
     void perPrepareSignatureRefreshIsAuthoritativeAndSessionPinned()
     {
         for (const auto &startup : {QString(), QStringLiteral("stale-instance")}) {
@@ -1811,6 +1858,15 @@ int main(int argc, char **argv)
         return runFakeHyprland();
     }
     QCoreApplication application(argc, argv);
+    if (argc == 4 && QByteArray(argv[1]) == "--rollback-probe") {
+        HyprlandIpcRuntime runtime(QString::fromLocal8Bit(argv[2]), "stale-instance",
+                                   QString::fromLocal8Bit(argv[3]), 2500);
+        configureInputDiscoveryPolicy(runtime);
+        const auto session = prepareOrReport(runtime, RuntimeActivationMode::ManagedRollback);
+        if (session.token.isEmpty()) return 1;
+        runtime.cancel(session);
+        return session.instanceSignature == QString::fromLatin1(signature) ? 0 : 2;
+    }
     HyprlandIpcRuntimeTest test;
     return QTest::qExec(&test, argc, argv);
 }

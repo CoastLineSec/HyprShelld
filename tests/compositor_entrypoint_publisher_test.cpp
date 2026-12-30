@@ -829,6 +829,76 @@ private slots:
         }
     }
 
+    void rollbackClosureRetriesOnlyItsOwnMissingDirectorySync()
+    {
+        PublisherTree tree;
+        QVERIFY(tree.valid());
+        const auto first = tree.generation(
+            QString::fromLatin1(nonceA), QByteArrayLiteral("A")
+        );
+        const auto second = tree.generation(
+            QString::fromLatin1(nonceB), QByteArrayLiteral("B")
+        );
+        bool armed = false;
+        int syncAttempts = 0;
+        int unlinkAttempts = 0;
+        auto publisher = tree.publisher([&](const EntrypointFaultPoint point) {
+            if (!armed) return false;
+            if (point == EntrypointFaultPoint::BeforeBridgeRemoval)
+                return ++unlinkAttempts == 1;
+            if (point == EntrypointFaultPoint::AfterBridgeRemovalBeforeDirectorySync)
+                return ++syncAttempts < 3;
+            return false;
+        });
+        QVERIFY(publisher->initialize(tree.context()).success);
+        const auto adopted = adoptAbsent(*publisher, first);
+        QVERIFY(adopted.success);
+        QVERIFY(publisher->finalize(adopted.receipt, true).success);
+        const auto update = publisher->publish(
+            second, false, {}, QByteArrayLiteral("[]"), QStringLiteral("lua")
+        );
+        QVERIFY(update.success);
+        QVERIFY(publisher->rollback(update.receipt).success);
+        QVERIFY(publisher->verifyTransition(update.receipt, false).success);
+        armed = true;
+        const auto journal = QDir(tree.managedRoot).filePath(
+            QStringLiteral("live-activation.pending.json")
+        );
+        const auto bytes = readBytes(journal);
+        QVERIFY(!publisher->finalize(update.receipt, false).success);
+        const auto held = journal + QStringLiteral(".held");
+        QVERIFY(QFile::rename(journal, held));
+        QVERIFY(writeNew(journal, bytes));
+        QVERIFY(!publisher->finalize(update.receipt, false).success);
+        QCOMPARE(readBytes(journal), bytes);
+        QCOMPARE(unlinkAttempts, 1);
+        QVERIFY(QFile::remove(journal));
+        QVERIFY(QFile::rename(held, journal));
+        QVERIFY(!publisher->finalize(update.receipt, false).success);
+        QVERIFY(!QFileInfo::exists(journal));
+
+        // A new bridge, even byte-identical, is not ours to unlink.
+        QVERIFY(writeNew(journal, bytes));
+        QVERIFY(!publisher->finalize(update.receipt, false).success);
+        QCOMPARE(readBytes(journal), bytes);
+        QVERIFY(QFile::remove(journal));
+        QVERIFY(!publisher->finalize({QByteArrayLiteral("wrong")}, false).success);
+        const auto parked = tree.stableEntrypoint + QStringLiteral(".parked");
+        QVERIFY(QFile::rename(tree.stableEntrypoint, parked));
+        QVERIFY(writeNew(tree.stableEntrypoint, readBytes(parked)));
+        QVERIFY(!publisher->finalize(update.receipt, false).success);
+        QVERIFY(QFile::remove(tree.stableEntrypoint));
+        QVERIFY(QFile::rename(parked, tree.stableEntrypoint));
+        QCOMPARE(syncAttempts, 1);
+        QVERIFY(!publisher->finalize(update.receipt, false).success);
+        QCOMPARE(syncAttempts, 2);
+        QVERIFY(publisher->finalize(update.receipt, false).success);
+        QCOMPARE(syncAttempts, 3);
+        QCOMPARE(unlinkAttempts, 2);
+        QCOMPARE(publisher->status().managedGeneration, first.id);
+        QVERIFY(!publisher->finalize(update.receipt, false).success);
+    }
+
     void managedTargetFinalizeIsRestartIdempotent()
     {
         PublisherTree tree;

@@ -408,8 +408,9 @@ ManagementStatus LiveActivationBackend::status() const
         && current.managedGeneration == committedGeneration_;
     const auto exactUnmanaged = current.state == ManagementState::Unmanaged
         && committedGeneration_.isEmpty();
-    if (finalizationFailed_ || (!exactManaged && !exactUnmanaged
-                               && current.state != ManagementState::Conflict)) {
+    if (finalizationFailed_ || provenRollback_
+        || (!exactManaged && !exactUnmanaged
+            && current.state != ManagementState::Conflict)) {
         current.state = ManagementState::Conflict;
         current.managedGeneration.clear();
         current.managedNonce.clear();
@@ -675,6 +676,20 @@ ActivationResult LiveActivationBackend::rollback(
             status()
         );
     }
+    // The runtime and prior side have already been proved. Finalization
+    // can fail even after unlinking the bridge, so do not require a visible
+    // journal or repeat the successful reload on a cleanup retry.
+    if (provenRollback_) {
+        if (provenRollback_->receipt.rollbackToken != receipt.rollbackToken
+            || provenRollback_->priorGeneration != committedGeneration_
+            || finalizationFailed_) {
+            return activationFailure(
+                QStringLiteral("EntrypointChanged"),
+                QStringLiteral("The confirmed rollback receipt changed"), status()
+            );
+        }
+        return finishRollback(receipt);
+    }
     const auto pending = publisher_->pendingReconciliation();
     if (!pending.success || !pending.value
         || pending.value->receipt.rollbackToken != receipt.rollbackToken) {
@@ -739,6 +754,14 @@ ActivationResult LiveActivationBackend::rollback(
             exact.errorMessage, exact.status, true, receipt
         );
     }
+    provenRollback_ = *pending.value;
+    return finishRollback(receipt);
+}
+
+ActivationResult LiveActivationBackend::finishRollback(
+    const ActivationReceipt &receipt
+)
+{
     const auto finalized = publisher_->finalize(receipt, false);
     if (!finalized.success) {
         return activationFailure(
@@ -748,6 +771,7 @@ ActivationResult LiveActivationBackend::rollback(
             finalized.errorMessage, finalized.status, true, receipt
         );
     }
+    provenRollback_.reset();
     return {
         .success = true,
         .activationMayHaveOccurred = false,

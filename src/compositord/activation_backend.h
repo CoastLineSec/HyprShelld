@@ -571,6 +571,7 @@ public:
     ) const override;
 
 private:
+    [[nodiscard]] ActivationResult finishRollback(const ActivationReceipt &receipt);
     [[nodiscard]] ActivationResult publishAndActivate(
         const ActivationGeneration &prepared,
         bool adoption,
@@ -584,6 +585,7 @@ private:
     bool versionPolicyConfigured_ = false;
     bool filesystemBound_ = false;
     QString committedGeneration_;
+    std::optional<EntrypointReconciliation> provenRollback_;
     bool finalizationFailed_ = false;
 };
 

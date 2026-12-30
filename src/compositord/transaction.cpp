@@ -653,6 +653,8 @@ struct ConfigurationTransaction::Impl final {
   GenerationStore generations;
   bool initialized = false;
   bool failed = false;
+  enum class DisplayAbort { None, RemoveJournal, SyncRemoval };
+  DisplayAbort displayAbort = DisplayAbort::None;
   QString loadState = QStringLiteral("unavailable");
   DesiredState desired;
   QByteArray desiredBytes;
@@ -691,10 +693,11 @@ struct ConfigurationTransaction::Impl final {
 
   [[nodiscard]] AuthoritySnapshot snapshot() const {
     AuthoritySnapshot result;
-    if (!initialized || failed || desiredBytes.isEmpty()) {
-      result.loadState = failed ? QStringLiteral("unavailable") : loadState;
+    const bool unavailable = failed || displayAbort != DisplayAbort::None;
+    if (!initialized || unavailable || desiredBytes.isEmpty()) {
+      result.loadState = unavailable ? QStringLiteral("unavailable") : loadState;
       result.applyState =
-          failed ? QStringLiteral("failed") : QStringLiteral("unavailable");
+          unavailable ? QStringLiteral("failed") : QStringLiteral("unavailable");
       // Losing desired-state authority does not erase the last durable
       // applied tuple. Preserve it so GenerationDigest remains empty
       // exactly when no managed generation has ever been activated.
@@ -1975,7 +1978,8 @@ AuthorityResult ConfigurationTransaction::prepareDisplayApply(
 
 AuthorityResult
 ConfigurationTransaction::commitApply(const QString &generation) {
-  if (!impl_->initialized || impl_->failed || !impl_->pending)
+  if (!impl_->initialized || impl_->failed || !impl_->pending
+      || impl_->displayAbort != Impl::DisplayAbort::None)
     return impl_->fail(
         QStringLiteral("ApplyFailed"),
         QStringLiteral("No prepared compositor transaction exists"));
@@ -2113,18 +2117,30 @@ ConfigurationTransaction::abortApply(const QString &generation) {
         QStringLiteral("ApplyFailed"),
         QStringLiteral("A confirmed commit decision cannot be aborted"));
   }
+  // Once a display rollback is confirmed, only its closing step may
+  // repeat. Never clear a failed or possibly committed transaction.
+  const bool display = impl_->pending->kind == PendingKind::DisplayPreview;
+  if (display && impl_->displayAbort == Impl::DisplayAbort::None)
+    impl_->displayAbort = Impl::DisplayAbort::RemoveJournal;
   QString verificationError;
   if (!impl_->persistentStateMatchesBefore(*impl_->pending,
                                            verificationError)) {
-    impl_->failed = true;
+    if (!display) impl_->failed = true;
     return impl_->fail(QStringLiteral("ApplyFailed"), verificationError);
   }
-  const auto removed = impl_->store.remove(StoreFile::Pending);
+  const auto removed = display
+      ? impl_->store.closeDisplayPreview(
+            pendingBytes(*impl_->pending),
+            impl_->displayAbort == Impl::DisplayAbort::SyncRemoval)
+      : impl_->store.remove(StoreFile::Pending);
   if (!removed.success) {
-    impl_->failed = true;
+    if (!display) impl_->failed = true;
+    else if (removed.committedButNotDurable)
+      impl_->displayAbort = Impl::DisplayAbort::SyncRemoval;
     return impl_->fail(QStringLiteral("PersistenceFailed"),
                        removed.errorMessage);
   }
+  impl_->displayAbort = Impl::DisplayAbort::None;
   const auto nonce = impl_->pending->after.nonce;
   impl_->pending.reset();
   if (nonce == impl_->closeUpdateNonce) {

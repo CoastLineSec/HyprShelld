@@ -196,6 +196,7 @@ signals:
 private slots:
     // Named slot keeps timeout ordering testable through QMetaObject without
     // exposing the confirmation timer or adding a production-only clock API.
+    void retryDisplayRestore();
     void handleDisplayConfirmationTimeout();
     void handleDisplayOwnerLoss(const QString &owner);
     void reconcileSharedVisual();
@@ -325,6 +326,7 @@ private:
         QString &error
     );
     void acceptCompletion(const Completion &completion);
+    void deferDisplayRestore(const AuthoritySnapshot &snapshot, const QString &code);
     void acceptUnreconciled(
         const AuthoritySnapshot &snapshot,
         ManagementStatus management
@@ -373,6 +375,9 @@ private:
     QFileSystemWatcher managementWatcher_;
     QTimer managementPollTimer_;
     QString managementWatchPath_;
+    QTimer displayRestoreTimer_;
+    int displayRestoreDelayMs_ = 1500;
+    DisplayTerminalAction restoreAction_ = DisplayTerminalAction::Reverted;
     QTimer displayConfirmationTimer_;
     std::unique_ptr<QDBusServiceWatcher> displayOwnerWatcher_;
     std::optional<DisplayConfirmation> displayConfirmation_;

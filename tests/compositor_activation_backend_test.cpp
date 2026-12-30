@@ -649,6 +649,53 @@ private slots:
         QCOMPARE(harness.runtime->cancelCalls, 1);
     }
 
+    void provenRollbackRetriesOnlyTheFinalization()
+    {
+        LiveHarness harness(managedStatus(QString::fromLatin1(oldGeneration)));
+        QVERIFY(harness.start(QString::fromLatin1(oldGeneration)).success);
+        configurePriorRollback(harness);
+        const auto receipt = harness.publisher->pendingResult.value->receipt;
+        const auto final = harness.publisher->finalizePriorResult;
+        harness.publisher->finalizePriorResult = {
+            .success = false, .errorCode = QStringLiteral("PersistenceFailed")
+        };
+        QVERIFY(!harness.backend->rollback(receipt).success);
+        QCOMPARE(harness.runtime->proofCalls, 1);
+
+        // A failed directory sync can leave no journal visible. The same
+        // receipt must reach finalize again without another live operation.
+        harness.publisher->pendingResult = {.success = true};
+        harness.runtime->prepareResult = {};
+        QVERIFY(!harness.backend->rollback({QByteArrayLiteral("foreign")}).success);
+        QCOMPARE(harness.publisher->finalizeCalls, 1);
+        QVERIFY(!harness.backend->rollback(receipt).success);
+        QCOMPARE(harness.publisher->finalizeCalls, 2);
+        harness.publisher->finalizePriorResult = final;
+        QVERIFY(harness.backend->rollback(receipt).success);
+        QCOMPARE(harness.publisher->finalizeCalls, 3);
+        QCOMPARE(harness.runtime->prepareCalls, 1);
+        QCOMPARE(harness.runtime->proofCalls, 1);
+        QCOMPARE(harness.publisher->rollbackCalls, 1);
+        QCOMPARE(harness.publisher->verifyCalls, 1);
+        QVERIFY(!harness.backend->rollback(receipt).success);
+    }
+
+    void failedProofCannotSkipLiveRollback()
+    {
+        LiveHarness harness(managedStatus(QString::fromLatin1(oldGeneration)));
+        QVERIFY(harness.start(QString::fromLatin1(oldGeneration)).success);
+        configurePriorRollback(harness);
+        const auto receipt = harness.publisher->pendingResult.value->receipt;
+        harness.publisher->verifyPriorResult.success = false;
+        QVERIFY(!harness.backend->rollback(receipt).success);
+        QCOMPARE(harness.publisher->finalizeCalls, 0);
+        harness.publisher->verifyPriorResult.success = true;
+        QVERIFY(harness.backend->rollback(receipt).success);
+        QCOMPARE(harness.runtime->proofCalls, 2);
+        QCOMPARE(harness.publisher->rollbackCalls, 2);
+        QCOMPARE(harness.publisher->finalizeCalls, 1);
+    }
+
     void rollbackRefusesBridgeWhosePriorIsNotAuthorityBound()
     {
         LiveHarness harness(managedStatus(QString::fromLatin1(oldGeneration)));

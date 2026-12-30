@@ -3124,6 +3124,91 @@ private slots:
         )));
     }
 
+    void displayAbortRequiresTheExactPreparedJournalBeforeUnlink()
+    {
+        StoreFixture fixture;
+        QVERIFY(fixture.temporary.isValid());
+        auto authority = transaction(fixture.paths);
+        QVERIFY(initializeAppliedDefault(*authority));
+        const auto baseline = authority->snapshot();
+        const auto topology = oneDisplayTopology();
+        const auto preview = authority->prepareDisplayApply(
+            0, oneDisplayProfile(topology), topology,
+            QString::fromLatin1(nonceB), fixedTime(1)
+        );
+        QVERIFY(preview.success);
+        const auto id = preview.prepared->id;
+        const auto path = fixture.paths.pendingPath();
+        const auto original = readBytes(path);
+        const auto other = original + QByteArrayLiteral("invalid");
+        QVERIFY(replaceBytes(path, other));
+        QVERIFY(!authority->abortApply(id).success);
+        QCOMPARE(readBytes(path), other);
+        QVERIFY(!authority->commitApply(id).success);
+        QVERIFY(QFile::remove(path));
+        QVERIFY(!authority->abortApply(id).success);
+        QVERIFY(writeNew(path, original));
+        QVERIFY(!authority->abortApply(QStringLiteral("wrong-generation")).success);
+        QCOMPARE(readBytes(path), original);
+        const auto result = authority->abortApply(id);
+        QVERIFY2(result.success, qPrintable(result.errorMessage));
+        QCOMPARE(result.snapshot, baseline);
+        QVERIFY(!QFileInfo::exists(path));
+    }
+
+    void displayAbortRetriesDirectorySyncOnlyAfterItsOwnUnlink()
+    {
+        StoreFixture fixture;
+        QVERIFY(fixture.temporary.isValid());
+        int attempts = 0;
+        bool inject = false;
+        fixture.paths.faultHook = [&](StoreFaultPoint point, StoreFile file) {
+            return inject && file == StoreFile::Pending
+                && point == StoreFaultPoint::AfterRemoveBeforeDirectorySync
+                && ++attempts <= 2;
+        };
+        auto authority = transaction(fixture.paths);
+        QVERIFY(initializeAppliedDefault(*authority));
+        const auto baseline = authority->snapshot();
+        const auto topology = oneDisplayTopology();
+        const auto preview = authority->prepareDisplayApply(
+            0, oneDisplayProfile(topology), topology,
+            QString::fromLatin1(nonceB), fixedTime(1)
+        );
+        QVERIFY(preview.success);
+        const auto id = preview.prepared->id;
+        const auto path = fixture.paths.pendingPath();
+        const auto original = readBytes(path);
+        inject = true;
+        QVERIFY(!authority->abortApply(id).success);
+        QCOMPARE(attempts, 1);
+        QVERIFY(!QFileInfo::exists(path));
+        QVERIFY(!authority->commitApply(id).success);
+
+        // Never remove a journal that appeared after our unlink.
+        QVERIFY(writeNew(path, original));
+        QVERIFY(!authority->abortApply(id).success);
+        QCOMPARE(readBytes(path), original);
+        QVERIFY(QFile::remove(path));
+        const auto lock = fixture.paths.lockPath();
+        QVERIFY(QFile::rename(lock, lock + ".old"));
+        QVERIFY(!authority->abortApply(id).success);
+        QVERIFY(QFile::rename(lock + ".old", lock));
+        const auto desired = fixture.paths.desiredPath();
+        const auto bytes = readBytes(desired);
+        QVERIFY(replaceBytes(desired, QByteArrayLiteral("changed")));
+        QVERIFY(!authority->abortApply(id).success);
+        QVERIFY(replaceBytes(desired, bytes));
+        QCOMPARE(attempts, 1);
+        QVERIFY(!authority->abortApply(id).success);
+        QCOMPARE(attempts, 2);
+        const auto result = authority->abortApply(id);
+        QVERIFY2(result.success, qPrintable(result.errorMessage));
+        QCOMPARE(attempts, 3);
+        QCOMPARE(result.snapshot, baseline);
+        QVERIFY(!QFileInfo::exists(path));
+    }
+
     void displayPreviewStagesOnlyMonitorsAtNPlusOne()
     {
         StoreFixture fixture;
@@ -3366,6 +3451,7 @@ private slots:
             QVERIFY(!committed.commitDecisionDurable);
             QVERIFY(committed.commitDecisionMayExist);
             QVERIFY(!committed.snapshot.available);
+            QVERIFY(!authority->abortApply(previewGeneration).success);
             pending = objectFromBytes(readBytes(fixture.paths.pendingPath()));
             QCOMPARE(pending.value(QStringLiteral("kind")).toString(),
                      QStringLiteral("display-preview"));

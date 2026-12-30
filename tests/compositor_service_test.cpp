@@ -6307,6 +6307,115 @@ private slots:
         QVERIFY(harness.service->displayConfirmationGeneration().isEmpty());
     }
 
+    void failedDisplayRestoreRetainsOnlyTheOutstandingStep_data()
+    {
+        QTest::addColumn<QString>("trigger");
+        for (const auto *name : {"revert", "timeout", "owner", "cleanup",
+                                 "drift", "abort", "cleanup-abort"})
+            QTest::newRow(name) << QString::fromLatin1(name);
+    }
+
+    void failedDisplayRestoreRetainsOnlyTheOutstandingStep()
+    {
+        QFETCH(QString, trigger);
+        const bool cleanup = trigger.startsWith("cleanup");
+        const bool abort = trigger.endsWith("abort");
+        auto initial = committedSnapshot();
+        initial.generationDigest = QStringLiteral("old-generation");
+        ServiceHarness harness(initial);
+        auto &service = *harness.service;
+        auto &backend = *harness.backend;
+        auto &authority = *harness.authority;
+        const auto topology = connectedDisplayTopology();
+        configureDisplayPreview(harness, initial, topology);
+        const auto rollbackSuccess = backend.rollbackResult;
+        const auto abortSuccess = authority.abortResult;
+        if (abort) {
+            authority.abortResult = {
+                .success = false, .errorCode = "PersistenceFailed",
+                .snapshot = unavailableSnapshot(initial),
+            };
+        } else {
+            backend.rollbackResult = {
+                .success = false, .errorCode = "RuntimeUnavailable",
+                .errorMessage = "No reply",
+            };
+        }
+        if (cleanup) backend.activationResult.success = false;
+        QString token, generation;
+        qulonglong deadline = 0;
+        QCOMPARE(service.PreviewDisplayConfiguration(
+                     initial.revision, initial.catalogDigest, initial.actionCatalogDigest,
+                     displayProfileBytes(topology), 10, token, deadline, generation),
+                 cleanup ? 0u : 6u);
+        if (trigger == "owner") {
+            QVERIFY(QMetaObject::invokeMethod(&service, "handleDisplayOwnerLoss",
+                    Qt::DirectConnection, Q_ARG(QString, QStringLiteral("in-process"))));
+        } else if (trigger == "timeout") {
+            QVERIFY(QMetaObject::invokeMethod(&service, "handleDisplayConfirmationTimeout",
+                                             Qt::DirectConnection));
+        } else if (trigger == "drift") {
+            backend.verifyPendingResult.success = false;
+            QString confirmed;
+            QCOMPARE(service.ConfirmDisplayConfiguration(token, confirmed), 0u);
+        } else if (!cleanup) {
+            QCOMPARE(service.RevertDisplayConfiguration(token), 0u);
+        }
+        QCOMPARE(backend.rollbackCalls, 1);
+        QCOMPARE(authority.abortCalls, abort ? 1 : 0);
+        QVERIFY(!service.available());
+        QCOMPARE(service.displayConfirmationState(), QStringLiteral("failed"));
+        QVERIFY(service.unavailableReason().contains("previous display"));
+        QString confirmed;
+        QCOMPARE(service.ConfirmDisplayConfiguration(token, confirmed), 0u);
+        QCOMPARE(authority.commitCalls, 0);
+        QCOMPARE(service.Apply(initial.revision, initial.catalogDigest,
+                               initial.actionCatalogDigest, generation), initial.appliedRevision);
+        QCOMPARE(backend.activateCalls, 1);
+        QSignalSpy events(&service, &CompositorService::propertiesPublished);
+        QTest::qWait(100);
+        QCOMPARE(backend.rollbackCalls, 1);
+        if (trigger == "revert") {
+            // Expiry, owner loss and a repeated request must not bypass backoff.
+            QCOMPARE(service.RevertDisplayConfiguration(token), 0u);
+            QCOMPARE(backend.rollbackCalls, 1);
+            QVERIFY(QMetaObject::invokeMethod(&service, "retryDisplayRestore", Qt::DirectConnection));
+            QCOMPARE(backend.rollbackCalls, 2);
+            QCOMPARE(service.displayConfirmationState(), QStringLiteral("failed"));
+        }
+        if (trigger == "abort") {
+            // A separate editor may have changed the loader after the
+            // display was restored but before journal cleanup succeeded.
+            backend.statusValue.state = ManagementState::Conflict;
+            QVERIFY(QMetaObject::invokeMethod(&service, "retryDisplayRestore", Qt::DirectConnection));
+            QCOMPARE(authority.abortCalls, 1);
+            QCOMPARE(backend.rollbackCalls, 1);
+            backend.statusValue = managedStatus();
+            events.clear();
+        }
+        backend.rollbackResult = rollbackSuccess;
+        authority.abortResult = abortSuccess;
+        if (trigger == "timeout") {
+            QTRY_VERIFY_WITH_TIMEOUT(service.available(), 2600);
+        } else {
+            QVERIFY(QMetaObject::invokeMethod(&service, "retryDisplayRestore", Qt::DirectConnection));
+        }
+        QVERIFY(service.available());
+        QVERIFY(service.unavailableReason().isEmpty());
+        QCOMPARE(service.displayConfirmationState(), QStringLiteral("idle"));
+        QCOMPARE(service.revision(), initial.revision);
+        for (const auto &signal : events) {
+            const auto properties = signal.first().toMap();
+            if (properties.contains("DisplayConfirmationState"))
+                QCOMPARE(properties.value("DisplayConfirmationState").toString(), QStringLiteral("idle"));
+        }
+        QVERIFY(QMetaObject::invokeMethod(&service, "retryDisplayRestore", Qt::DirectConnection));
+        QCOMPARE(backend.rollbackCalls, abort ? 1 : trigger == "revert" ? 3 : 2);
+        QCOMPARE(backend.lastRollbackToken, QByteArray("display-rollback-token"));
+        QCOMPARE(authority.abortCalls, abort ? 2 : 1);
+        QCOMPARE(authority.commitCalls, 0);
+    }
+
     void serverTimeoutRevertsExactlyOnce()
     {
         auto initial = committedSnapshot();

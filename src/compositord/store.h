@@ -102,6 +102,9 @@ public:
         QByteArrayView bytes
     );
     [[nodiscard]] StoreOperationResult remove(StoreFile file);
+    [[nodiscard]] StoreOperationResult closeDisplayPreview(
+        QByteArrayView preparedJournal, bool alreadyUnlinked
+    );
 
     [[nodiscard]] bool initialized() const { return leaseFd_ >= 0; }
     [[nodiscard]] const StorePaths &paths() const { return paths_; }
@@ -114,6 +117,7 @@ public:
 private:
     [[nodiscard]] const char *fileName(StoreFile file) const;
     [[nodiscard]] bool leaseStillNamed() const;
+    [[nodiscard]] StoreOperationResult syncRemoval(StoreFile file);
 
     StorePaths paths_;
     QByteArray stateRootName_;

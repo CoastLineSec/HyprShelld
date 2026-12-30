@@ -8,6 +8,7 @@
 #include <QDeadlineTimer>
 #include <QDBusConnection>
 #include <QDBusMessage>
+#include <QDBusVariant>
 #include <QDBusReply>
 #include <QDir>
 #include <QFile>
@@ -525,12 +526,16 @@ struct SignatureLookup final {
         result.error = QStringLiteral("The user D-Bus is unavailable.");
         return result;
     }
-    const auto request = QDBusMessage::createMethodCall(
+    // The manager exposes Environment as a property. A stale inherited
+    // signature cannot identify a compositor started during a rollback.
+    auto request = QDBusMessage::createMethodCall(
         QStringLiteral("org.freedesktop.systemd1"),
         QStringLiteral("/org/freedesktop/systemd1"),
-        QStringLiteral("org.freedesktop.systemd1.Manager"),
-        QStringLiteral("GetEnvironment")
+        QStringLiteral("org.freedesktop.DBus.Properties"),
+        QStringLiteral("Get")
     );
+    request << QStringLiteral("org.freedesktop.systemd1.Manager")
+            << QStringLiteral("Environment");
     const auto reply = bus.call(
         request, QDBus::Block, timeoutMilliseconds
     );
@@ -540,8 +545,9 @@ struct SignatureLookup final {
         );
         return result;
     }
-    const QDBusReply<QStringList> environment(reply);
-    if (!environment.isValid()) {
+    const QDBusReply<QDBusVariant> environment(reply);
+    if (!environment.isValid()
+        || environment.value().variant().metaType().id() != QMetaType::QStringList) {
         result.state = SignatureLookupState::Invalid;
         result.error = QStringLiteral(
             "The systemd user manager returned a malformed environment."
@@ -549,7 +555,7 @@ struct SignatureLookup final {
         return result;
     }
     constexpr auto prefix = "HYPRLAND_INSTANCE_SIGNATURE=";
-    for (const auto &entry : environment.value()) {
+    for (const auto &entry : environment.value().variant().toStringList()) {
         if (!entry.startsWith(QLatin1StringView(prefix))) continue;
         if (result.state == SignatureLookupState::Resolved) {
             result.state = SignatureLookupState::Invalid;
