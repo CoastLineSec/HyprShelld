@@ -3,6 +3,7 @@
 #include "email_attachments.h"
 
 #include <QCryptographicHash>
+#include <QSet>
 #include <QSignalSpy>
 #include <QUuid>
 
@@ -190,12 +191,111 @@ private slots:
     void unresolvedTimeHasNoDayAction()
     {
         for (const auto fields : {"DTSTART;TZID=Unknown/Zone:20260301T110000",
+                                  "DTSTART;TZID=Eastern Standard Time:20260308T023000",
+                                  "DTSTART;TZID=Eastern Standard Time:20261101T013000",
                                   "DTSTART;TZID=America/New_York:20260308T023000",
                                   "DTSTART;TZID=America/New_York:20261101T013000"}) {
             const auto item = calendarPreview(fixtureEvent(fields));
             QVERIFY(!item.value(u"time"_s).toString().isEmpty());
             QVERIFY(item.value(u"date"_s).toString().isEmpty());
             QVERIFY(calendarMailDraft(fixtureEvent(fields)).isEmpty());
+        }
+    }
+
+    void windowsInvitationMatchesLocalZone_data()
+    {
+        QTest::addColumn<QByteArray>("fields");
+        QTest::addColumn<QByteArray>("definition");
+        const QByteArray eastern = "BEGIN:VTIMEZONE\r\nTZID:Eastern Standard Time\r\n"
+            "BEGIN:DAYLIGHT\r\nDTSTART:19700308T020000\r\nTZOFFSETFROM:-0500\r\n"
+            "TZOFFSETTO:-0400\r\nRRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU\r\n"
+            "END:DAYLIGHT\r\nEND:VTIMEZONE\r\n";
+        QTest::newRow("summer") << QByteArray("DTSTART;TZID=Eastern Standard Time:20270701T170000") << eastern;
+        QTest::newRow("winter") << QByteArray("DTSTART;TZID=\"Eastern Standard Time\":20270101T170000\r\n"
+                                              "DTEND:20270101T233000Z") << eastern;
+        QTest::newRow("different-zones") << QByteArray("DTSTART;TZID=Eastern Standard Time:20270701T120000\r\n"
+            "DTEND;TZID=GMT Standard Time:20270701T183000") << QByteArray{};
+        QTest::newRow("only-end") << QByteArray("DTSTART;TZID=Europe/London:20270701T120000\r\n"
+            "DTEND;TZID=Eastern Standard Time:20270701T090000") << eastern;
+        QTest::newRow("crossing") << QByteArray("DTSTART;TZID=Eastern Standard Time:20260307T120000\r\n"
+            "DURATION:P1D") << eastern;
+    }
+
+    void windowsInvitationMatchesLocalZone()
+    {
+        QFETCH(QByteArray, fields);
+        QFETCH(QByteArray, definition);
+        const auto request = fixtureEvent(fields + "\r\nORGANIZER:mailto:host@example.test\r\n"
+            "ATTENDEE:mailto:guest@example.test").replace("BEGIN:VEVENT", definition + "BEGIN:VEVENT");
+        const auto twin = QByteArray(request).replace("Eastern Standard Time", "America/New_York")
+            .replace("GMT Standard Time", "Europe/London");
+        QVERIFY(validMailEvent(calendarMailDraft(request)));
+        QVERIFY(calendarPreview(request) == calendarPreview(twin));
+        QVERIFY(calendarMailDraft(request) == calendarMailDraft(twin));
+        QVERIFY(calendarReplyOptions(request) == calendarReplyOptions(twin));
+        for (const auto &choice : {u"accept"_s, u"tentative"_s, u"decline"_s})
+            QVERIFY(!calendarReply(request, u"guest@example.test"_s, choice).isEmpty());
+        const auto update = [](QByteArray data) {
+            return data.replace("BEGIN:VEVENT\r\n", "BEGIN:VEVENT\r\nSEQUENCE:2\r\n");
+        };
+        QVERIFY(validMailEvent(calendarMailChange(update(request))));
+        QVERIFY(calendarMailChange(update(request)) == calendarMailChange(update(twin)));
+    }
+
+    void windowsZoneNeedsConsistentOffsets()
+    {
+        const QByteArray start = "DTSTART;TZID=Eastern Standard Time:20260307T120000\r\nDURATION:P1D";
+        const QByteArray definition = "BEGIN:VTIMEZONE\r\nTZID:Eastern Standard Time\r\n"
+            "BEGIN:STANDARD\r\nDTSTART:20250101T000000\r\nTZOFFSETTO:-0500\r\n"
+            "END:STANDARD\r\nEND:VTIMEZONE\r\n";
+        auto unknown = [&](const QByteArray &fields, const QByteArray &block) {
+            const auto request = fixtureEvent(fields + "\r\nORGANIZER:mailto:host@example.test\r\n"
+                "ATTENDEE:mailto:guest@example.test").replace("BEGIN:VEVENT", block + "BEGIN:VEVENT");
+            const auto preview = calendarPreview(request);
+            QVERIFY(preview.value("time").toString().contains(u"Unknown time zone"));
+            QVERIFY(preview.value("date").toString().isEmpty());
+            QVERIFY(calendarMailDraft(request).isEmpty());
+            QVERIFY(calendarReplyOptions(request).isEmpty());
+            QVERIFY(calendarReply(request, u"guest@example.test"_s, u"accept"_s).isEmpty());
+        };
+        unknown(start, definition);
+        unknown(start, QByteArray(definition).replace("-0500", "-0400"));
+        unknown("DTSTART:20260308T120000Z\r\nDTEND;TZID=Eastern Standard Time:20260308T130000", definition);
+        const QByteArray winter = "DTSTART;TZID=Eastern Standard Time:20270101T150000";
+        unknown(winter, definition + definition);
+        unknown(winter, QByteArray(definition).replace("TZOFFSETTO:-0500\r\n", ""));
+        unknown(winter, QByteArray(definition).replace("-0500", "-0460"));
+        unknown(winter, QByteArray(definition).replace("-0500", ""));
+        unknown("DTSTART:20260308T120000Z\r\nDTEND;TZID=Customized Time Zone:20260308T130000", {});
+        unknown("DTSTART;TZID=eastern standard time:20270101T150000", {});
+        unknown("DTSTART;TZID=Customized Time Zone:20270101T150000", {});
+        const auto iana = fixtureEvent(start).replace("BEGIN:VEVENT", definition + "BEGIN:VEVENT")
+            .replace("Eastern Standard Time", "America/New_York");
+        QVERIFY(validMailEvent(calendarMailDraft(iana)));
+        const auto huge = fixtureEvent(start).replace("BEGIN:VEVENT", definition.repeated(32) + "BEGIN:VEVENT");
+        QVERIFY(calendarPreview(huge).isEmpty());
+    }
+
+    void windowsZoneTableUsesAvailableCalendarIds()
+    {
+        QSet<QByteArray> ids;
+        const auto available = QTimeZone::availableTimeZoneIds();
+        for (const auto &iana : available) {
+            const auto id = QTimeZone::ianaIdToWindowsId(iana);
+            if (!id.isEmpty())
+                ids.insert(id);
+        }
+        QVERIFY(ids.contains("Eastern Standard Time"));
+        for (const auto &id : ids) {
+            // UTC is already understood and retains its original calendar identity.
+            const auto expected = id == "UTC" || available.contains(id) ? id : QTimeZone::windowsIdToDefaultIanaId(id);
+            const auto draft = calendarMailDraft(fixtureEvent("DTSTART;TZID=\"" + id + "\":20270701T120000"));
+            if (expected != "UTC" && !available.contains(expected)) {
+                QVERIFY(draft.isEmpty());
+                continue;
+            }
+            QVERIFY(validMailEvent(draft));
+            QCOMPARE(draft.value("timeZone").toByteArray(), expected);
         }
     }
 

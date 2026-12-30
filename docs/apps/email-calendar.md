@@ -31,7 +31,12 @@ and duplicate handling. Save the original separately if needed.
 **View day in Calendard** opens that day using the local time zone. Only
 the date goes to Calendard. The preview leaves your calendar untouched and
 sends no reply. An all-day event or a floating time keeps its original
-date. An ambiguous time or an unknown time zone disables the date button.
+date. Emaild recognizes exact Windows time zone names when it can map
+them to an installed time zone. If the invitation defines that Windows
+zone, its offsets must agree at both ends of the event. An ambiguous
+start time or an unknown time zone disables the date button. Check with
+the organizer before adding or answering an invitation with an uncertain
+time.
 
 For a meeting request, **Accept…**, **Tentative…** and **Decline…** appear
 when the organizer matches the message sender and an invited address matches
