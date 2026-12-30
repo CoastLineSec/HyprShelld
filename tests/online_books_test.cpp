@@ -72,6 +72,280 @@ class OnlineBooksTest : public QObject {
   };
 
 private slots:
+  void partialRecordsCannotBeWritten_data() {
+    QTest::addColumn<QString>("provider");
+    for (const auto *id : {"nextcloud", "google", "microsoft", "fastmail-jmap"})
+      QTest::newRow(id) << QString::fromLatin1(id);
+  }
+
+  void partialRecordsCannotBeWritten() {
+    QFETCH(QString, provider);
+    QTemporaryDir dir;
+    const auto path = dir.filePath("private");
+    auto store = std::make_unique<ContactStore>(path);
+    const Map book{{"id", "work"}, {"selected", true}, {"writable", true}};
+    Map account{{"id", "a"},
+                {"provider", provider},
+                {"generation", "1"},
+                {"books", QVariantList{book}}};
+    auto record = [&](QString id, Map card) {
+      Map r{{"remote", id}, {"card", card}, {"etag", "1"}};
+      if (provider == "fastmail-jmap")
+        r["books"] = QStringList{"work"};
+      return r;
+    };
+    const bool jmap = provider == "fastmail-jmap";
+    auto clean = record("a", person("A"));
+    auto waiting = record("b", person("B"));
+    auto skipped = record("c", person("C"));
+    QVariantList server{clean, waiting, skipped};
+    int writes = 0;
+    bool delta = false, removed = false, unsafe = false;
+    QString key;
+    auto run = [&](QString action, Map input = {}) {
+      input["action"] = action;
+      input["key"] = key;
+      return store->online(input, [&](const Map &op) -> Map {
+        if (op.value("action") == "status")
+          return {{"ok", true}, {"accounts", QVariantList{account}}};
+        if (op.value("action") == "pull") {
+          Map reply{{"ok", true},
+                    {"records", server},
+                    {"writable", true},
+                    {"groups", QVariantList{}}};
+          if (!jmap)
+            reply["cursor"] = "position";
+          if (delta) {
+            reply["delta"] = true;
+            if (removed)
+              reply["removed"] = QStringList{"c", "no-name"};
+          }
+          return reply;
+        }
+        ++writes;
+        if (op.value("remote") != "a") {
+          unsafe = true;
+          return failure("unexpected write");
+        }
+        clean["card"] = op.value("card");
+        clean["etag"] = "2";
+        server[0] = clean;
+        return {
+            {"ok", true}, {"record", clean}, {"remote", "a"}, {"etag", "2"}};
+      });
+    };
+    auto info = [&] {
+      return run("books").value("books").toList().value(0).toMap();
+    };
+    key = info().value("key").toString();
+    auto row = [&](const QString &name) {
+      const auto list = run("listOnline").value("items").toList();
+      for (const auto &item : list)
+        if (item.toMap().value("firstName") == name)
+          return item.toMap();
+      return Map{};
+    };
+    QVERIFY(run("sync").value("ok").toBool());
+    for (const auto name : {"A", "B"}) {
+      auto card = row(name);
+      card["jobTitle"] = "Draft";
+      QVERIFY(run("saveOnline", {{"card", card}}).value("ok").toBool());
+    }
+    auto invalid = person("D");
+    auto channels = invalid.value("emails").toList();
+    channels.append(Map{{"value", "invalid"}});
+    invalid["emails"] = channels;
+    invalid["phones"] =
+        QVariantList{Map{{"value", "bad"}}, Map{{"value", "123"}}};
+    invalid["notes"] = QString(8193, 'x');
+    auto partial = record("d", invalid);
+    auto bad = invalid;
+    bad["firstName"] = "B";
+    bad["jobTitle"] = "Draft";
+    waiting["card"] = bad; // Its readable subset must not confirm a send.
+    auto missing = skipped;
+    missing["skipped"] = true;
+    missing["name"] = "C";
+    missing.remove("card");
+    server = {clean,
+              waiting,
+              missing,
+              partial,
+              record("e", person("E")),
+              record("no-name", person(""))};
+    QVERIFY(run("sync").value("ok").toBool());
+    QCOMPARE(writes, 1);
+    QVERIFY(!unsafe);
+    QVERIFY(!row("E").isEmpty());
+    QVERIFY(row("B").value("pending").toBool());
+    QVERIFY(!row("B").value("conflict").toBool());
+    QVERIFY(row("C").value("incomplete").toBool());
+    QCOMPARE(info().value("skippedCount").toInt(), 2);
+    QVERIFY(
+        run("listOnline").value("skippedNames").toStringList().contains("C"));
+    auto limited = row("D");
+    QVERIFY(limited.value("incomplete").toBool());
+    QCOMPARE(limited.value("emails").toList().size(), 1);
+    QCOMPARE(limited.value("phones").toList().size(), 1);
+    QVERIFY(limited.value("notes").toString().isEmpty());
+    if (!jmap) {
+      delta = true;
+      server.clear();
+    }
+    store.reset();
+    store = std::make_unique<ContactStore>(path);
+    QVERIFY(run("sync").value("ok").toBool());
+    QCOMPARE(info().value("skippedCount").toInt(), 2);
+    limited = row("D");
+    limited.remove("incomplete"); // The store, not the client, owns the guard.
+    limited["jobTitle"] = "Another edit";
+    limited["groups"] = QStringList{"new"};
+    auto blocked = [](const Map &result) {
+      return !result.value("ok").toBool() &&
+             result.value("error").toString().contains("incomplete");
+    };
+    QVERIFY(blocked(run("saveOnline", {{"card", limited}})));
+    QVERIFY(blocked(run("deleteOnline", limited)));
+    limited["choice"] = "local";
+    QVERIFY(blocked(run("resolveOnline", limited)));
+    if (provider == "microsoft")
+      QVERIFY(blocked(run("startMoveOnline", limited)));
+    QVERIFY(run("sync").value("ok").toBool());
+    QCOMPARE(writes, 1);
+    QVERIFY(!unsafe);
+    QVERIFY(row("B").value("pending").toBool());
+    removed = true;
+    auto repaired = record("d", person("D"));
+    if (!jmap)
+      server = {repaired};
+    else
+      server = {clean, waiting, repaired, record("e", person("E"))};
+    QVERIFY(run("sync").value("ok").toBool());
+    QVERIFY(!row("D").value("incomplete").toBool());
+    QVERIFY(row("C").isEmpty());
+    QCOMPARE(info().value("skippedCount").toInt(), 0);
+    QVERIFY(!unsafe);
+  }
+
+  void incompleteGoogleReplacementPreservesOlderCard() {
+    QTemporaryDir dir;
+    const auto path = dir.filePath("private");
+    auto store = std::make_unique<ContactStore>(path);
+    const Map book{{"id", "work"}, {"selected", true}, {"writable", true}};
+    const Map account{{"id", "a"},
+                      {"generation", "1"},
+                      {"provider", "google"},
+                      {"books", QVariantList{book}}};
+    Map server{{"ok", true},
+               {"cursor", "C"},
+               {"writable", true},
+               {"groups", QVariantList{}},
+               {"records", QVariantList{Map{{"remote", "id1"},
+                                            {"etag", "v1"},
+                                            {"card", person("Before")}}}}};
+    QString key;
+    auto run = [&](QString action) {
+      return store->online(
+          {{"key", key}, {"action", action}}, [&](const Map &r) -> Map {
+            if (r.value("action") == "status")
+              return {{"ok", true}, {"accounts", QVariantList{account}}};
+            if (r.value("action") == "pull")
+              return server;
+            return failure("Unexpected upload");
+          });
+    };
+    key = run("books")
+              .value("books")
+              .toList()
+              .value(0)
+              .toMap()
+              .value("key")
+              .toString();
+    auto first = [&] {
+      return run("listOnline").value("items").toList().value(0).toMap();
+    };
+    QVERIFY(run("sync").value("ok").toBool());
+    QVERIFY(!first().isEmpty());
+    server["delta"] = true;
+    server["removed"] = QStringList{"id1"};
+    server["records"] = QVariantList{Map{{"remote", "id2"},
+                                         {"etag", "v2"},
+                                         {"skipped", true},
+                                         {"previous", QStringList{"id1"}}}};
+    QVERIFY(run("sync").value("ok").toBool());
+    QVERIFY(first().value("incomplete").toBool());
+    server.remove("removed");
+    server["records"] = QVariantList{};
+    store.reset();
+    store = std::make_unique<ContactStore>(path);
+    QVERIFY(run("sync").value("ok").toBool());
+    QVERIFY(first().value("incomplete").toBool());
+    server["records"] = QVariantList{
+        Map{{"remote", "id2"}, {"etag", "v3"}, {"card", person("After")}}};
+    QVERIFY(run("sync").value("ok").toBool());
+    QCOMPARE(run("listOnline").value("items").toList().size(), 1);
+    QVERIFY(!first().value("incomplete").toBool());
+    QVERIFY(first().value("firstName") == "After");
+  }
+
+  void skippedNeverCompletesAnUncertainWrite() {
+    QTemporaryDir dir;
+    Server server;
+    auto engine = std::make_unique<ContactStore>(dir.filePath("private"));
+    QString key;
+    auto run = [&](QString action, Map args = Map{}) {
+      args["key"] = key;
+      args["action"] = action;
+      return engine->online(args,
+                            [&](const Map &op) { return server.call(op); });
+    };
+    auto info = [&] {
+      return run("books").value("books").toList().value(0).toMap();
+    };
+    key = info().value("key").toString();
+    auto current = [&] {
+      return run("listOnline").value("items").toList().value(0).toMap();
+    };
+    QVERIFY(run("sync").value("ok").toBool());
+    auto row = current();
+    row["jobTitle"] = "Draft";
+    QVERIFY(run("saveOnline", {{"card", row}}).value("ok").toBool());
+    server.interrupt = true;
+    QVERIFY(!run("sync").value("ok").toBool());
+    QCOMPARE(server.writes, 1);
+    server.interrupt = false;
+    const auto good = server.data.first().toMap();
+    auto partial = good;
+    partial["incomplete"] = true;
+    server.data["a.vcf"] = partial;
+    QVERIFY(run("sync").value("ok").toBool());
+    QVERIFY(current().value("incomplete").toBool());
+    QVERIFY(current().value("pending").toBool());
+    QVERIFY(!current().value("conflict").toBool());
+    partial.remove("card");
+    partial.remove("incomplete");
+    partial["skipped"] = true;
+    server.data["a.vcf"] = partial;
+    server.data["b.vcf"] =
+        Map{{"remote", "b.vcf"}, {"etag", "v1"}, {"skipped", true}};
+    engine.reset();
+    engine = std::make_unique<ContactStore>(dir.filePath("private"));
+    QVERIFY(run("sync").value("ok").toBool());
+    QVERIFY(current().value("pending").toBool());
+    QVERIFY(!current().value("conflict").toBool());
+    QCOMPARE(info().value("skippedCount").toInt(), 2);
+    server.data["a.vcf"] = good;
+    QVERIFY(run("sync").value("ok").toBool());
+    QCOMPARE(server.writes, 1);
+    QVERIFY(!current().value("pending").toBool());
+    QVERIFY(!current().value("incomplete").toBool());
+    QCOMPARE(info().value("skippedCount").toInt(), 1);
+    server.selected = false;
+    QVERIFY(info().isEmpty());
+    server.selected = true;
+    QCOMPARE(info().value("skippedCount").toInt(), 0);
+  }
+
   void serverDeletesWhileOffline() {
     QTemporaryDir dir;
     Server server;

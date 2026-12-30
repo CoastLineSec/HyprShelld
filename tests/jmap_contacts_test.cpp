@@ -59,6 +59,7 @@ struct Mock {
                {"addressBookIds", Object{{"main", true}}},
                {"name", Object{{"full", "Conference"}}},
                {"members", Object{{"abc", true}, {"another", true}}}};
+  Object extra;
   Object mutation;
   int requests = 0;
   bool mismatch = false, lost = false, stale = false, badResponse = false;
@@ -92,6 +93,8 @@ struct Mock {
             Array rows;
             if (ids.contains("person"))
               rows.append(person);
+            if (ids.contains("second"))
+              rows.append(extra);
             if (ids.contains("teamgroup"))
               rows.append(group);
             result["list"] = rows;
@@ -101,9 +104,9 @@ struct Mock {
             valid &= args[u"filter"_s][u"inAddressBook"_s] == "main" &&
                      args["limit"] == 1;
             const auto position = args["position"].toInt();
-            result["ids"] = Array{position ? "teamgroup" : "person"};
+            result["ids"] = Array{position == 2 ? "second" : position ? "teamgroup" : "person"};
             result["position"] = position;
-            result["total"] = 2;
+            result["total"] = extra.isEmpty() ? 2 : 3;
             result["queryState"] = "q1";
           } else if (name == "ContactCard/set") {
             mutation = args;
@@ -258,6 +261,65 @@ private slots:
     QCOMPARE(work[u"address"_s].toString(), "new@example.com");
     server.person["emails"] = Object{{"work", "malformed"}};
     QVERIFY(!server.run(args("pull")).value("ok").toBool());
+  }
+
+  void partialImportCannotAuthorizeWrites_data() {
+    QTest::addColumn<QString>("issue");
+    for (const auto *issue : {"payload", "missing-uid", "oversized-field", "extra-rows"})
+      QTest::newRow(issue) << QString::fromLatin1(issue);
+  }
+
+  void partialImportCannotAuthorizeWrites() {
+    QFETCH(QString, issue);
+    Mock server;
+    server.extra = server.person;
+    server.extra["id"] = "second";
+    server.extra["uid"] = "other";
+    if (issue == "payload")
+      server.person["opaque"] = QString(97 * 1024, QChar(u'x'));
+    if (issue == "missing-uid")
+      server.person.remove("uid");
+    if (issue == "oversized-field")
+      server.person["phones"] = Object{{"x", Object{{"number", QString(129, QChar(u'1'))}}}};
+    if (issue == "extra-rows") {
+      Object phones;
+      for (int i = 0; i < 129; ++i)
+        phones[QString::number(i)] = Object{{"number", "555"}};
+      server.person["phones"] = phones;
+    }
+    const auto result = server.run(args("pull"));
+    QVERIFY(result.value("ok").toBool());
+    const auto rows = result.value("records").toList();
+    QCOMPARE(rows.size(), 2);
+    auto record = rows.first().toMap();
+    QCOMPARE(record.value("books").toStringList(), QStringList{"main"});
+    QVERIFY(!record.contains("raw"));
+    QVERIFY(!record.value("etag").toString().isEmpty());
+    if (issue == "missing-uid") {
+      QVERIFY(record.value("skipped").toBool());
+      QVERIFY(!record.value("name").toString().isEmpty());
+    } else {
+      QVERIFY(record.value("incomplete").toBool());
+      QVERIFY(!record.value("card").toMap().value("firstName").toString().isEmpty());
+    }
+    auto edit = [&](Map row) {
+      auto request = args("put");
+      request.insert(row);
+      auto card = row.value("card").toMap();
+      card["jobTitle"] = "Updated";
+      request["card"] = card;
+      return request;
+    };
+    const auto changed = edit(record);
+    QVERIFY(!server.run(changed).value("ok").toBool());
+    auto remove = changed;
+    remove["action"] = "delete";
+    QVERIFY(!server.run(remove).value("ok").toBool());
+    QVERIFY(server.mutation.isEmpty());
+    const auto other = rows.last().toMap();
+    QVERIFY(other.contains("raw"));
+    QVERIFY(server.run(edit(other)).value("ok").toBool());
+    QVERIFY(!server.mutation.value("update").toObject().contains("person"));
   }
 
   void createAndDeduplicate() {

@@ -335,6 +335,68 @@ private slots:
              put.body);
   }
 
+  void unreadableEntryRetainsItsIdentity() {
+    auto old = original;
+    old.replace("VERSION:3.0", "VERSION:2.1");
+    auto noUid = original;
+    noUid.replace("UID:my-uid\r\n", "");
+    for (const auto &raw : QList<QByteArray>{
+             "malformed", original + original, old, noUid,
+             "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:one\r\nEND:VCARD\r\n"}) {
+      Mock server;
+      server.replies = {describe(), inventory(), report(raw)};
+      const auto result = server.run(request("pull"));
+      QVERIFY(result.value("ok").toBool());
+      const auto row = result.value("records").toList().value(0).toMap();
+      QVERIFY(row.value("skipped").toBool());
+      QVERIFY(row.value("remote") == "a.vcf");
+      QVERIFY(!row.contains("raw"));
+    }
+  }
+
+  void oversizedDetailsAndGroups() {
+    auto person = original;
+    auto group = original;
+    group.replace("UID:my-uid", "UID:group-id\r\nKIND:group");
+    group.replace("END:VCARD",
+                  QByteArray("MEMBER:urn:uuid:member\r\n").repeated(4000) +
+                      "END:VCARD");
+    person.replace("END:VCARD", QByteArray("TEL:12345\r\n").repeated(40) +
+                                    "PHOTO;ENCODING=b:" +
+                                    QByteArray(90000, 'A') + "\r\nEND:VCARD");
+    const auto second = path + "b.vcf";
+    Mock server;
+    server.replies = {
+        describe(),
+        response(item(path, types) + item(resource, tag) + item(second, tag)),
+        response(item(resource,
+                      tag + "<c:address-data>" + person + "</c:address-data>") +
+                 item(second,
+                      tag + "<c:address-data>" + group + "</c:address-data>"))};
+    const auto result = server.run(request("pull"));
+    QVERIFY(result.value("ok").toBool());
+    const auto list = result.value("records").toList();
+    QCOMPARE(list.size(), 1);
+    const auto row = list.first().toMap();
+    QVERIFY(row.value("incomplete").toBool());
+    QVERIFY(!row.contains("raw"));
+    QVERIFY(!row.value("card").toMap().value("firstName").toString().isEmpty());
+    QVERIFY(!HyprShelld::Contacts::VCard::parse(person).value("ok").toBool());
+  }
+
+  void incompleteStillCountsTowardResponseLimit() {
+    auto card = original;
+    card.replace("END:VCARD",
+                 "PHOTO;ENCODING=b:" + QByteArray(11520 * 1024, 'A') +
+                     "\r\nEND:VCARD");
+    Mock server;
+    server.replies = {describe(), inventory(), report(card)};
+    QVERIFY(server.replies.last().body.size() < 12 * 1024 * 1024);
+    const auto result = server.run(request("pull"));
+    QVERIFY(!result.value("ok").toBool());
+    QVERIFY(!result.contains("records"));
+  }
+
   void rejectIncomplete() {
     const auto injection = QByteArray("<!DOCTYPE doc [<!ENTITY x 'ignored'>]>");
     auto manipulated = describe();
@@ -352,8 +414,6 @@ private slots:
              {describe(), inventory(), mismatch},
              {describe(), inventory(), response({})},
              {describe(), inventory(), denied},
-             {describe(), inventory(), report("malformed")},
-             {describe(), inventory(), report(original + original)},
              {describe(), inventory(),
               response(item("/books/user/shared/a.vcf", tag))},
              {describe(), inventory(), {507, {}, {}, {}}}}) {
@@ -505,6 +565,18 @@ private slots:
     args["cursor"] = "urn:example:old";
     const auto gone = tombstone(path + "gone.vcf");
     const auto change = gone + item(resource, tag) + current;
+    Mock unreadable;
+    unreadable.replies = {syncBook(), response(change), report("invalid")};
+    const auto partial = unreadable.run(args);
+    QVERIFY(partial.value("ok").toBool());
+    QVERIFY(partial.value("records")
+                .toList()
+                .value(0)
+                .toMap()
+                .value("skipped")
+                .toBool());
+    QVERIFY(partial.value("removed").toStringList() == QStringList{"gone.vcf"});
+    QVERIFY(partial.value("cursor") == "urn:example:now");
     auto mismatch = report();
     mismatch.body.replace("first", "newer");
     for (const auto &replies : QList<QList<Reply>>{
@@ -519,7 +591,6 @@ private slots:
              {response(gone + truncated + firstPage), {401, {}, {}, {}}},
              {response(change), response({})},
              {response(change), mismatch},
-             {response(change), report("invalid")},
              {response(change), {507, {}, {}, {}}},
              {response(change), response(item("/other/book/a.vcf", tag))}}) {
       Mock server;

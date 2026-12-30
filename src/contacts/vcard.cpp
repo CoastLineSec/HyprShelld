@@ -247,8 +247,8 @@ QString dateValue(QString value) {
                                                               : QString{};
 }
 
-QVariantMap readCard(const QList<Field> &fields, bool &loss,
-                     qint64 &pixelsLeft) {
+QVariantMap readCard(const QList<Field> &fields, bool &loss, qint64 &pixelsLeft,
+                     bool *partial) {
   QString fn, version;
   QVariantMap card;
   QVariantList details;
@@ -306,6 +306,8 @@ QVariantMap readCard(const QList<Field> &fields, bool &loss,
         }
       }
       loss = true;
+      if (partial)
+        *partial = true;
     } else if (key == "EMAIL" || key == "TEL" || key == "ADR") {
       const QString target = key == "EMAIL" ? "emails"
                              : key == "TEL" ? "phones"
@@ -339,16 +341,24 @@ QVariantMap readCard(const QList<Field> &fields, bool &loss,
         add(type, value, label);
     }
   }
-  if (version.isEmpty() || details.size() > 64)
+  if (version.isEmpty() || (!partial && details.size() > 64))
     return {};
+  if (details.size() > 64) {
+    *partial = true;
+    details.resize(64);
+  }
   card["details"] = details;
   for (auto it = channels.begin(); it != channels.end(); ++it) {
     auto &rows = it.value();
-    if (rows.size() > 32)
+    if (!partial && rows.size() > 32)
       return {};
     std::stable_sort(
         rows.begin(), rows.end(),
         [](const auto &a, const auto &b) { return a.first < b.first; });
+    if (rows.size() > 32) {
+      *partial = true;
+      rows.resize(32);
+    }
     QVariantList values;
     for (const auto &row : rows)
       values.append(row.second);
@@ -381,7 +391,7 @@ void fold(QByteArray &output, const QString &line) {
 }
 } // namespace
 
-QVariantMap parse(const QByteArray &data) {
+static QVariantMap parseCards(const QByteArray &data, bool *partial) {
   auto fail = [](const QString &message) -> QVariantMap {
     return {{"ok", false},
             {"error", message},
@@ -408,7 +418,7 @@ QVariantMap parse(const QByteArray &data) {
     if (!active)
       return false;
     if (line.compare("END:VCARD", Qt::CaseInsensitive) == 0) {
-      const auto card = readCard(fields, loss, pixelsLeft);
+      const auto card = readCard(fields, loss, pixelsLeft, partial);
       if (card.isEmpty())
         return false;
       cards.append(card);
@@ -471,6 +481,8 @@ QVariantMap parse(const QByteArray &data) {
                                         "unavailable photos were skipped.")
                        : QString{}}};
 }
+
+QVariantMap parse(const QByteArray &data) { return parseCards(data, nullptr); }
 
 QByteArray write(const QVariantMap &card, int version) {
   const auto fn = display(card);
@@ -684,6 +696,88 @@ QVariantMap providerIdentity(const QByteArray &original) {
   if (!version || uid.isEmpty())
     return {};
   return {{"uid", uid}, {"version", version}, {"group", group}};
+}
+
+QVariantMap readProvider(const QByteArray &original) {
+  auto identity = providerIdentity(original);
+  auto data = original;
+  const bool reduced = identity.isEmpty();
+  QString name;
+  if (reduced) {
+    // The DAV response already has an aggregate byte limit. Scan even a
+    // large group for its identity without retaining a list of members.
+    // Reserve space for structural fields regardless of their position.
+    auto unfolded = original;
+    unfolded.replace("\r\n", "\n").replace("\n ", "").replace("\n\t", "");
+    data.clear();
+    int kept = 0;
+    bool member = false;
+    for (qsizetype i = 0; i < unfolded.size();) {
+      auto end = unfolded.indexOf('\n', i);
+      if (end < 0)
+        end = unfolded.size();
+      const auto line = QByteArrayView(unfolded).sliced(i, end - i);
+      i = end + 1;
+      if (line.isEmpty())
+        continue;
+      const auto separator = line.indexOf(':');
+      if (separator <= 0)
+        return {{"skipped", true}, {"name", name}};
+      const auto key = line.first(separator)
+                           .toByteArray()
+                           .split(';')
+                           .first()
+                           .split('.')
+                           .last()
+                           .toUpper();
+      if (key == "MEMBER" || key == "X-ADDRESSBOOKSERVER-MEMBER") {
+        member = true;
+        continue;
+      }
+      if (key == "FN" && line.size() <= 1024) {
+        Field field;
+        if (readField(line.toByteArray(), field))
+          name = splitText(field.raw).first();
+      }
+      const bool essential = key == "VERSION" || key == "BEGIN" ||
+                             key == "END" || key == "UID" || key == "FN" ||
+                             key == "N" || key == "KIND" ||
+                             key == "X-ADDRESSBOOKSERVER-KIND";
+      if (!essential && (key == "PHOTO" || kept >= 496 ||
+                         data.size() + line.size() > maxCardSize - 8192))
+        continue;
+      if (data.size() + line.size() + 2 > maxCardSize)
+        return {{"skipped", true}, {"name", name}};
+      data.append(line).append("\r\n");
+      ++kept;
+    }
+    identity = providerIdentity(data);
+    if (member && !identity.isEmpty())
+      identity["group"] = true;
+  }
+  if (identity.value("group").toBool())
+    return identity;
+  bool partial = reduced;
+  const auto parsed = parseCards(data, &partial);
+  const auto cards = parsed.value("cards").toList();
+  const auto card = cards.value(0).toMap();
+  if (name.isEmpty())
+    name = card.value("displayName").toString();
+  QVariantMap result;
+  if (!identity.isEmpty())
+    result["uid"] = identity.value("uid");
+  if (identity.isEmpty() || cards.size() != 1 ||
+      (card.value("firstName").toString().trimmed().isEmpty() &&
+       card.value("lastName").toString().trimmed().isEmpty() &&
+       card.value("organization").toString().trimmed().isEmpty())) {
+    result["skipped"] = true;
+    result["name"] = name.left(256);
+  } else {
+    result["card"] = card;
+    if (partial)
+      result["incomplete"] = true;
+  }
+  return result;
 }
 
 QByteArray writeProvider(const QVariantMap &card, int version,

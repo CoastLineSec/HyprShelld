@@ -494,6 +494,7 @@ struct Session {
   QMap<QString, Object> cards;
   QMap<QString, Object> groups;
   QMap<QString, QString> byUid;
+  QSet<QString> incomplete;
 
   Session(const QString &account, const std::atomic_bool &cancelled,
           const Exchange &exchange)
@@ -626,7 +627,7 @@ struct Session {
     for (const auto &item : list) {
       const auto source = item.toObject();
       const auto key = text(source, "id"), uid = text(source, "uid");
-      if (!ids.contains(key) || !safe(uid) || byUid.contains(uid) ||
+      if (!ids.contains(key) || byUid.contains(uid) ||
           cards.contains(key) || groups.contains(key) ||
           !booleanSet(source[u"addressBookIds"_s]) ||
           !source[u"addressBookIds"_s][book].toBool() ||
@@ -634,9 +635,10 @@ struct Session {
           (source.contains("@type") && source[u"@type"_s] != "Card") ||
           (source.contains("version") && source[u"version"_s] != "1.0"))
         return false;
-      byUid[uid] = key;
+      if (!uid.isEmpty())
+        byUid[uid] = key;
       if (source[u"kind"_s] == "group") {
-        if (groups.size() >= 256 ||
+        if (!safe(uid) || groups.size() >= 256 ||
             !safe(formatted(source[u"name"_s].toObject()), 256) ||
             (source.contains("members") &&
              !booleanSet(source[u"members"_s], false)))
@@ -644,22 +646,23 @@ struct Session {
         groups[key] = source;
       } else {
         if (encode(source).size() > 96 * 1024)
-          return false;
+          incomplete.insert(key);
         for (const auto &field : QStringList{
                  "emails", "phones", "addresses", "titles", "organizations",
                  "links", "notes", "nicknames", "anniversaries"}) {
           if (!source.contains(field))
             continue;
           const auto rows = source[field].toObject();
-          if (!source[field].isObject() || rows.size() > 128)
+          if (!source[field].isObject())
             return false;
+          if (rows.size() > 128)
+            incomplete.insert(key);
           for (const auto &row : rows) {
             if (!row.isObject())
               return false;
-            if (field == "emails" && !safe(row[u"address"_s].toString(), 254))
-              return false;
-            if (field == "phones" && !safe(row[u"number"_s].toString(), 128))
-              return false;
+            if ((field == "emails" && !safe(row[u"address"_s].toString(), 254)) ||
+                (field == "phones" && !safe(row[u"number"_s].toString(), 128)))
+              incomplete.insert(key);
           }
         }
         cards[key] = source;
@@ -730,15 +733,26 @@ struct Session {
       const auto uid = text(source, "uid");
       const auto visibleBooks = memberships(source, selected);
       const auto member = groupIds(groups, uid);
-      auto raw = source;
-      raw[u"addressBookIds"_s] = setOf(visibleBooks);
       Map record{{"remote", it.key()},
-                 {"uid", uid},
-                 {"card", decodeCard(source)},
-                 {"groups", member},
                  {"books", visibleBooks},
-                 {"etag", version(source, member)},
-                 {"raw", QString::fromLatin1(encode(raw).toBase64())}};
+                 {"etag", version(source, member)}};
+      if (!safe(uid)) {
+        record["skipped"] = true;
+        const auto name = formatted(source[u"name"_s].toObject());
+        if (safe(name, 256))
+          record["name"] = name;
+      } else {
+        record["uid"] = uid;
+        record["card"] = decodeCard(source);
+        record["groups"] = member;
+        if (incomplete.contains(it.key())) {
+          record["incomplete"] = true;
+        } else {
+          auto raw = source;
+          raw[u"addressBookIds"_s] = setOf(visibleBooks);
+          record["raw"] = QString::fromLatin1(encode(raw).toBase64());
+        }
+      }
       total += encode(Object::fromVariantMap(record)).size() + 1;
       if (total > 15 * 1024 * 1024)
         return failure("incomplete");
@@ -842,6 +856,11 @@ struct Session {
                            {"addressBookIds", Object{{book, true}}}};
       return commit({{"new", created}}, {}, {}, {});
     }
+    // This adapter fetches the original again for each write. The presence
+    // of a matching version alone must not authorize a partial projection.
+    if (!create && !source.isEmpty() &&
+        (!safe(uid) || incomplete.contains(remote)))
+      return failure("unsupported");
     const auto priorGroups = groupIds(groups, uid);
     if (!create && (source.isEmpty() || etag.isEmpty() ||
                     etag != version(source, priorGroups)))

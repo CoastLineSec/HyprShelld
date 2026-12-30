@@ -43,6 +43,16 @@ again to turn the schedule off.
   **Sync now** to check the result. Manual sync bypasses scheduling and
   power restrictions while respecting **Download only**.
 
+## When a contact is incomplete
+
+An **Incomplete · Read only** card shows the details Contacts could read
+or the last available copy. Its edits stay on this device so a sync cannot
+remove fields from the server. Other contacts continue to sync.
+
+The book shows a count of skipped contacts and their names when available.
+Check those entries in the provider's address book, then **Sync now** after
+correcting them. Review any pending changes once the full card is available.
+
 ## Review pending changes
 
 Book edits and deletions are queued locally, including across restarts.

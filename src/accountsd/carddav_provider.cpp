@@ -610,29 +610,34 @@ public:
       const auto tag = row.props.value(u"d:getetag");
       if (name.isEmpty() || tag.isEmpty() || tags.take(name) != tag)
         return failure();
-      auto raw = row.props.value(u"c:address-data").toUtf8();
+      const auto *data = row.props.one(u"c:address-data");
+      if (!data || !data->children.isEmpty())
+        return failure();
+      auto raw = data->text.trimmed().toUtf8();
       raw.replace("\r\n", "\n").replace("\n", "\r\n");
       raw.append("\r\n");
-      const auto identity = Contacts::VCard::providerIdentity(raw);
-      const auto uid = identity.value("uid").toString();
-      if (uid.isEmpty() || ids.contains(uid))
-        return failure();
-      ids.insert(uid);
-      if (identity.value("group").toBool()) {
+      auto record = Contacts::VCard::readProvider(raw);
+      const auto uid = record.value("uid").toString();
+      if (!uid.isEmpty()) {
+        if (ids.contains(uid))
+          return failure();
+        ids.insert(uid);
+      }
+      if (record.value("group").toBool()) {
         // A resource that used to be a person can now represent a group.
         if (delta)
           removed.append(name);
         continue;
       }
-      auto parsed = Contacts::VCard::parse(raw);
-      const auto cards = parsed.value("cards").toList();
-      if (!parsed.value("ok").toBool() || cards.size() != 1)
-        return failure();
-      const QVariantMap record{{"remote", name},
-                               {"etag", tag},
-                               {"uid", uid},
-                               {"card", cards.first()},
-                               {"raw", QString::fromLatin1(raw.toBase64())}};
+      record["remote"] = name;
+      record["etag"] = tag;
+      if (!record.value("skipped").toBool() &&
+          !record.value("incomplete").toBool())
+        record["raw"] = QString::fromLatin1(raw.toBase64());
+      else
+        // Even an omitted original counts against the snapshot limit.
+        total += 4 * ((raw.size() + 2) / 3) + 9; // base64 plus ,"raw":""
+
       total += QJsonDocument::fromVariant(record)
                    .toJson(QJsonDocument::Compact)
                    .size() +

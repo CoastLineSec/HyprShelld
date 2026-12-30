@@ -197,7 +197,8 @@ QSet<QString> memberships(const Object &person) {
   return ids;
 }
 
-Map record(const Object &person, const QSet<QString> &groups) {
+Map record(const Object &person, const QSet<QString> &groups,
+           bool forPull = false) {
   const auto name = person["resourceName"].toString();
   const auto source = sourceOf(person);
   if (!resource(name) || source.isEmpty() ||
@@ -223,17 +224,20 @@ Map record(const Object &person, const QSet<QString> &groups) {
     }
   }
   const auto raw = encode(person);
-  if (raw.size() > 128 * 1024)
-    return {};
   auto member = (memberships(person) & groups).values();
   member.sort();
-  if (member.size() > 256)
+  const bool partial = raw.size() > 128 * 1024 || member.size() > 256;
+  if (partial && !forPull)
     return {};
   Map result{{"remote", name},
              {"etag", source["etag"].toString()},
              {"card", decodeCard(person)},
-             {"raw", QString::fromLatin1(raw.toBase64())},
-             {"groups", member}};
+             {"groups", member.mid(0, 256)}};
+  // A projected row cannot supply the original for a patch or a delete.
+  if (partial)
+    result["incomplete"] = true;
+  else
+    result["raw"] = QString::fromLatin1(raw.toBase64());
   for (const auto &data : person["clientData"].toArray())
     if (data[u"key"_s] == marker && uuid(data[u"value"_s].toString()))
       result["uid"] = data[u"value"_s].toString();
@@ -510,11 +514,13 @@ struct Session {
         if (ids.size() >= maxContacts)
           return failure("too-large");
         ids.insert(name);
+        QStringList previous;
         for (const auto &old : metadata[u"previousResourceNames"_s].toArray()) {
           if (cursor.isEmpty() || !resource(old.toString()) ||
-              removed.size() >= maxContacts)
+              removed.size() >= maxContacts || previous.size() >= maxContacts)
             return failure("incomplete");
           removed.insert(old.toString());
+          previous.append(old.toString());
         }
         if (metadata[u"deleted"_s].toBool()) {
           if (cursor.isEmpty())
@@ -522,10 +528,15 @@ struct Session {
           removed.insert(name);
           continue;
         }
-        const auto row = record(person, userGroups);
+        auto row = record(person, userGroups, true);
         if (row.isEmpty())
           return failure("incomplete");
-        total += encode(Object::fromVariantMap(row)).size() + 1;
+        // A partial replacement cannot prove that its earlier copy was deleted.
+        if (!previous.isEmpty())
+          row["previous"] = previous;
+        const auto size = encode(Object::fromVariantMap(row)).size();
+        total += (row.contains("raw") ? size
+                                      : qMax(size, encode(person).size())) + 1;
         if (total > 15 * 1024 * 1024)
           return failure("too-large");
         records.append(row);

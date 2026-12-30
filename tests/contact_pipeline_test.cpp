@@ -2,6 +2,7 @@
 #include "accountsd/contact_accounts.h"
 #include "accountsd/google_contacts.h"
 #include "accountsd/google_crypto.h"
+#include "accountsd/jmap_contacts.h"
 #include "accountsd/microsoft_contacts.h"
 #include "contactsd/contact_store.h"
 #include "contactsd/protocol.h"
@@ -84,7 +85,7 @@ private slots:
     QTemporaryDir dir;
     auto vault = std::make_shared<TestVault>();
     ContactCancellation cancel;
-    int reads = 0, writes = 0, changes = 0;
+    int reads = 0, writes = 0, changes = 0, external = 0;
     const bool tokens = provider == "nextcloud";
     QByteArray item =
         "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:sample-1\r\n"
@@ -137,7 +138,8 @@ private slots:
             url,
             resource +
                 (tokens ? "<d:sync-token>urn:batch:" +
-                              QByteArray::number(writes) + "</d:sync-token>"
+                              QByteArray::number(writes + external) +
+                              "</d:sync-token>"
                         : QByteArray{}) +
                 "<d:displayname>Example</d:displayname>"
                 "<d:current-user-privilege-set><d:privilege><d:read/></"
@@ -150,7 +152,8 @@ private slots:
         ++reads;
         if (request.body.contains("sync-collection")) {
           ++changes;
-          auto token = "<d:sync-token>urn:batch:" + QByteArray::number(writes) +
+          auto token = "<d:sync-token>urn:batch:" +
+                       QByteArray::number(writes + external) +
                        "</d:sync-token>";
           if (request.body.contains(token))
             return multi(token);
@@ -250,6 +253,26 @@ private slots:
     QVERIFY(item.contains("X-ABLabel:Studio"));
     QVERIFY(item.contains("Updated at work"));
     QVERIFY(!current().value("conflict").toBool());
+    // A later server update adds a field the editor cannot represent.
+    // A caller cannot turn the partial download into a writable baseline.
+    const auto complete = item;
+    item.replace("END:VCARD", "TEL:unknown\r\nEND:VCARD");
+    tag = "\"partial\"";
+    ++external;
+    QVERIFY(run("sync").value("ok").toBool());
+    auto reduced = current();
+    QVERIFY(reduced.value("incomplete").toBool());
+    reduced.remove("incomplete");
+    reduced["notes"] = "Unsent";
+    QVERIFY(!run("saveOnline", {{"card", reduced}}).value("ok").toBool());
+    QVERIFY(run("sync").value("ok").toBool());
+    QVERIFY(item.contains("TEL:unknown"));
+    QCOMPARE(writes, 1);
+    item = complete;
+    tag = "\"restored\"";
+    ++external;
+    QVERIFY(run("sync").value("ok").toBool());
+    QVERIFY(!current().value("incomplete").toBool());
     QVERIFY(run("deleteOnline", current()).value("ok").toBool());
     QVERIFY(run("sync").value("ok").toBool());
     QVERIFY(item.isEmpty());
@@ -286,7 +309,8 @@ private slots:
     };
     QByteArray name = "Avery", tag = "one";
     QString after;
-    bool deleted = false;
+    bool deleted = false, partial = false;
+    int patches = 0;
     auto mock = [&](const QByteArray &method, const QUrl &url,
                     const QByteArray &body) -> GoogleContacts::Reply {
       if (url.host() != "people.googleapis.com")
@@ -301,7 +325,9 @@ private slots:
                "\",\"metadata\":{\"sources\":[{\"type\":\"CONTACT\",\"id\":"
                "\"1\",\"etag\":\"" +
                tag + "\"}]},\"names\":[{\"givenName\":\"" + name +
-               "\"}],\"emailAddresses\":[{\"value\":\"work@example.test\","
+               "\"}],\"emailAddresses\":[{\"value\":\"" +
+               (partial ? "invalid" : "work@example.test") +
+               "\","
                "\"type\":\"work\"}]}";
       };
       if (url.path() == "/v1/people/me/connections" && method == "GET" &&
@@ -322,6 +348,7 @@ private slots:
         return {200, person()};
       if (url.path() == "/v1/people/c1:updateContact" && method == "PATCH" &&
           body.contains("Rowan") && body.contains("one")) {
+        ++patches;
         name = "Rowan";
         tag = "two";
         return {200, person()};
@@ -382,9 +409,19 @@ private slots:
     QCOMPARE(after, "batch1");
     QCOMPARE(name, "Rowan");
     QCOMPARE(meta().value("pending").toInt(), 0);
-    deleted = true;
+    partial = true;
+    tag = "three";
     QVERIFY(run("sync").value("ok").toBool());
     QCOMPARE(after, "batch2");
+    auto reduced = run("listOnline").value("items").toList().value(0).toMap();
+    QVERIFY(reduced.value("incomplete").toBool());
+    reduced["jobTitle"] = "Draft";
+    QVERIFY(!run("saveOnline", {{"card", reduced}}).value("ok").toBool());
+    QVERIFY(run("sync").value("ok").toBool());
+    QCOMPARE(patches, 1);
+    deleted = true;
+    QVERIFY(run("sync").value("ok").toBool());
+    QCOMPARE(after, "batch4");
     QCOMPARE(run("listOnline").value("total").toInt(), 0);
   }
 
@@ -414,6 +451,7 @@ private slots:
     const QString folders = "/v1.0/me/contactFolders",
                   contacts = folders + "/B/contacts";
     QString name = "Avery", version = "one";
+    bool partial = false;
     auto record = [&]() {
       return Map{
           {"id", "person"},
@@ -423,7 +461,8 @@ private slots:
           {"givenName", name},
           {"displayName", name},
           {"emailAddresses",
-           List{Map{{"name", "Avery"}, {"address", "work@example.test"}}}}};
+           List{Map{{"name", "Avery"},
+                    {"address", partial ? "invalid" : "work@example.test"}}}}};
     };
     int pulls = 0, writes = 0;
     auto mock = [&](const QByteArray &method, const QUrl &url,
@@ -454,7 +493,8 @@ private slots:
                           "?$deltatoken=" + QString::number(++pulls);
         return {200, Contacts::encode(
                          {{"@odata.deltaLink", next},
-                          {"value", pulls == 1 ? List{record()} : List{}}})};
+                          {"value",
+                           pulls == 1 || partial ? List{record()} : List{}}})};
       }
       if (path == contacts + "/person") {
         if (method == "GET")
@@ -524,6 +564,106 @@ private slots:
     QCOMPARE(pulls, 2);
     QVERIFY(!first().value("pending").toBool());
     QCOMPARE(first().value("firstName"), "Rowan");
+    partial = true;
+    version = "three";
+    QVERIFY(run("sync").value("ok").toBool());
+    auto reduced = first();
+    QVERIFY(reduced.value("incomplete").toBool());
+    reduced["jobTitle"] = "Draft";
+    QVERIFY(!run("saveOnline", {{"card", reduced}}).value("ok").toBool());
+    QVERIFY(run("sync").value("ok").toBool());
+    QCOMPARE(writes, 1);
+  }
+
+  void fastmailIncompleteCard() {
+    QTemporaryDir dir;
+    Contacts::ContactStore store(dir.filePath("private"));
+    std::atomic_bool stopped = false;
+    int mutations = 0;
+    const QString uri = "urn:ietf:params:jmap:contacts";
+    auto exchange = [&](const QUrl &,
+                        const QByteArray &body) -> JmapContacts::Reply {
+      if (body.isEmpty())
+        return {200,
+                Contacts::encode(
+                    {{"apiUrl", "https://api.fastmail.com/jmap/api/"},
+                     {"capabilities",
+                      Map{{"urn:ietf:params:jmap:core", Map{}}, {uri, Map{}}}},
+                     {"primaryAccounts", Map{{uri, "p"}}},
+                     {"accounts", Map{{"p", Map{{"isPersonal", true},
+                                                {"isReadOnly", false},
+                                                {"accountCapabilities",
+                                                 Map{{uri, Map{}}}}}}}}})};
+      const auto parts = QJsonDocument::fromJson(body)
+                             .object()
+                             .toVariantMap()
+                             .value("methodCalls")
+                             .toList()
+                             .value(0)
+                             .toList();
+      const auto method = parts.value(0).toString();
+      Map response{{"accountId", "p"}};
+      if (method == "AddressBook/get")
+        response["list"] =
+            List{Map{{"id", "main"},
+                     {"name", "Main"},
+                     {"myRights", Map{{"mayRead", true}, {"mayWrite", true}}}}};
+      else if (method == "ContactCard/query")
+        response.insert(Map{{"ids", List{"one"}},
+                            {"total", 1},
+                            {"position", 0},
+                            {"queryState", "Q"}});
+      else if (method == "ContactCard/get") {
+        response["state"] = "S";
+        response["notFound"] = List{};
+        const Map remote{
+            {"id", "one"},
+            {"uid", "uid1"},
+            {"name", Map{{"full", "Example"}}},
+            {"addressBookIds", Map{{"main", true}}},
+            {"phones", Map{{"home", Map{{"number", "unusable"}}}}}};
+        response["list"] =
+            parts.value(1).toMap().value("ids").toList().isEmpty()
+                ? List{}
+                : List{remote};
+      } else {
+        ++mutations;
+        return {};
+      }
+      return {200, Contacts::encode(
+                       {{"methodResponses",
+                         List{QVariant(List{method, response, "sync"})}}})};
+    };
+    const Map book{{"id", "main"}, {"selected", true}, {"writable", true}};
+    const Map account{{"id", "a"},
+                      {"generation", "1"},
+                      {"provider", "fastmail-jmap"},
+                      {"books", List{book}}};
+    QString key;
+    auto run = [&](QString action, Map input = {}) {
+      input["key"] = key;
+      input["action"] = action;
+      return store.online(input, [&](Map request) -> Map {
+        if (request.value("action") == "status")
+          return {{"ok", true}, {"accounts", List{account}}};
+        request["selected"] = QStringList{"main"};
+        return wire(JmapContacts::transfer(request, "p", stopped, exchange));
+      });
+    };
+    key = run("books")
+              .value("books")
+              .toList()
+              .value(0)
+              .toMap()
+              .value("key")
+              .toString();
+    QVERIFY(run("sync").value("ok").toBool());
+    auto view = run("listOnline").value("items").toList().value(0).toMap();
+    QVERIFY(view.value("incomplete").toBool());
+    view["jobTitle"] = "Edit";
+    QVERIFY(!run("saveOnline", {{"card", view}}).value("ok").toBool());
+    QVERIFY(run("sync").value("ok").toBool());
+    QCOMPARE(mutations, 0);
   }
 
   void sharingThroughAccountLifecycle_data() {

@@ -740,7 +740,8 @@ Item {
                                         Layout.fillWidth: true
                                         Layout.minimumWidth: 0
                                         font.pixelSize: 12
-                                        text: person.modelData.bookLabel || person.modelData.lists?.[0] || person.modelData.organization !== person.modelData.displayName && person.modelData.organization
+                                        text: person.modelData.incomplete ? qsTr("Incomplete · Read only")
+                                            : person.modelData.bookLabel || person.modelData.lists?.[0] || person.modelData.organization !== person.modelData.displayName && person.modelData.organization
                                             || person.modelData.emails[0]?.value || person.modelData.phones[0]?.value || ""
                                         visible: !!text && text !== person.modelData.displayName
                                         elide: Text.ElideRight
@@ -846,7 +847,8 @@ Item {
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
                             elide: Text.ElideRight
-                            text: [root.selected?.accountLabel, root.selected?.bookLabel].filter(Boolean).join(" · ")
+                            text: [root.selected?.incomplete ? qsTr("Incomplete · Read only") : "",
+                                root.selected?.accountLabel, root.selected?.bookLabel].filter(Boolean).join(" · ")
                             textFormat: Text.PlainText
                             color: ShellTheme.onSurfaceMuted
                         }

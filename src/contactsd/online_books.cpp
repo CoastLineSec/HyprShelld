@@ -137,6 +137,8 @@ Map updateBooks(sqlite3 *db, const Map &status) {
         // An unselected book loses its complete baseline. Re-enabling it
         // must restore the missing cards even if the server hasn't changed.
         info.remove("cursor");
+        info.remove("replacements");
+        info.remove("skipped");
         info.remove("groups");
         info.remove("siblings");
         info.remove("lastSync");
@@ -281,8 +283,9 @@ Map books(sqlite3 *db) {
   int state;
   while ((state = read.step()) == SQLITE_ROW) {
     auto info = decode(read.text());
-    for (auto key : {"book", "id", "generation", "cursor"})
+    for (auto key : {"book", "id", "generation", "cursor", "replacements"})
       info.remove(key);
+    info["skippedCount"] = info.take("skipped").toMap().size();
     info["pending"] = read.number(1);
     info["conflicts"] = read.number(2);
     rows.append(info);
@@ -356,6 +359,8 @@ Map publicCard(const Map &record) {
   card["id"] = record.value("id");
   card["revision"] = record.value("revision");
   card["deleted"] = has(record, "deleted");
+  if (has(record, "incomplete"))
+    card["incomplete"] = true;
   card["pending"] = pending(record);
   card["conflict"] = has(record, "conflict");
   return card;
@@ -416,11 +421,12 @@ QString moveState(sqlite3 *db, const Map &source, const Map &row) {
   const auto move = row.value("move").toMap();
   const auto dest = str(move, "key");
   if (!sameMailbox(source, loadBook(db, dest)) || has(row, "conflict") ||
+      has(row, "incomplete") ||
       str(row.value("base").toMap(), "etag") != str(move, "etag"))
     return "unavailable";
   const auto copy = loadRecord(db, dest, str(move, "id"));
   if (has(copy, "conflict") || has(copy, "deleted") ||
-      copy.value("card") != row.value("card"))
+      has(copy, "incomplete") || copy.value("card") != row.value("card"))
     return "unavailable";
   if (pending(copy))
     return copy.contains("moveFrom") ? "copying" : "unavailable";
@@ -497,7 +503,15 @@ Map listing(sqlite3 *db, const QString &key, const Map &request) {
   }
   if (state != SQLITE_DONE && state != SQLITE_ROW)
     return storageError();
-  return {{"ok", true}, {"items", rows}, {"total", count.number()}};
+  const auto skipped = loadBook(db, key).value("skipped").toMap();
+  QStringList names;
+  for (const auto &name : skipped)
+    if (!name.toString().isEmpty())
+      names.append(name.toString());
+  return {{"ok", true},
+          {"items", rows},
+          {"total", count.number()},
+          {"skippedNames", names}};
 }
 
 Map fresh(const Map &card) {
@@ -509,6 +523,11 @@ Map fresh(const Map &card) {
           {"card", card}};
 }
 
+Map incompleteNotice() {
+  return failed("This contact is incomplete and read-only. Check it on the "
+                "server and sync again.");
+}
+
 Map moveOnline(sqlite3 *db, const Map &book, const Map &request) {
   if (str(book, "provider") != "microsoft")
     return failed("Choose a Microsoft contact folder.");
@@ -518,6 +537,8 @@ Map moveOnline(sqlite3 *db, const Map &book, const Map &request) {
     return storageError();
   auto rollback = qScopeGuard([&] { execute(db, "ROLLBACK"); });
   auto row = loadRecord(db, key, str(request, "id"));
+  if (has(row, "incomplete") && action != "cancelMoveOnline")
+    return incompleteNotice();
   if (row.isEmpty() || has(row, "conflict") || has(row, "attempted") ||
       row.value("revision").toInt() != request.value("revision").toInt())
     return stale();
@@ -572,6 +593,8 @@ Map received(const Map &server, const Map &existing) {
             {"card", server.value("card")},
             {"id", existing.value("id", uuid())},
             {"revision", existing.value("revision").toInt() + 1}};
+  if (has(server, "incomplete"))
+    saved["incomplete"] = true;
   if (existing.contains("move"))
     saved["move"] = existing.value("move");
   for (auto field : {"groups", "books"})
@@ -601,6 +624,8 @@ Map localEdit(sqlite3 *db, const Map &book, const Map &request) {
     if (row.isEmpty() ||
         row.value("revision").toInt() != ref.value("revision").toInt())
       return stale();
+    if (has(row, "incomplete"))
+      return incompleteNotice();
     if (action != "resolveOnline" &&
         (row.contains("move") || belongsToMove(db, row)))
       return failed("Finish or cancel the move before changing the contact.");
@@ -708,13 +733,13 @@ bool updateSiblings(sqlite3 *db, const Map &book, const Rows &incoming) {
        SELECT r.book,r.record,json_extract(b.info,'$.book')
        FROM records r JOIN books b ON r.book=b.key
        WHERE b.active AND r.book!=?1 AND json_extract(b.info,'$.generation')=?2
-          AND (?3 OR r.pending=0) AND json_extract(b.info,'$.id')=?4
-          AND r.remote IN (SELECT value FROM json_each(?5))
+          AND json_extract(b.info,'$.id')=?3
+          AND r.remote IN (SELECT value FROM json_each(?4))
     )SQL");
     if (!read.bind(1, str(book, "key").toUtf8()) ||
         !read.bind(2, str(book, "generation").toUtf8()) ||
-        !read.bind(3, moved) || !read.bind(4, str(book, "id").toUtf8()) ||
-        !read.bind(5, QJsonDocument(QJsonArray::fromStringList(incoming.keys()))
+        !read.bind(3, str(book, "id").toUtf8()) ||
+        !read.bind(4, QJsonDocument(QJsonArray::fromStringList(incoming.keys()))
                           .toJson(QJsonDocument::Compact)))
       return false;
     int state;
@@ -725,9 +750,17 @@ bool updateSiblings(sqlite3 *db, const Map &book, const Rows &incoming) {
         continue;
       const auto key = QString::fromUtf8(read.text());
       const auto books = ids(*it, "books");
-      if (moved && pending(previous)) {
+      if (has(*it, "incomplete") || has(*it, "skipped")) {
+        if (has(previous, "incomplete"))
+          continue;
+        previous["incomplete"] = true;
+        previous["revision"] = previous.value("revision").toInt() + 1;
+      } else if (!moved && pending(previous)) {
+        continue;
+      } else if (moved && pending(previous)) {
         // A contact moved in Outlook. Preserve any unsent source edits.
-        if (has(previous, "conflict") &&
+        if (!previous.take("incomplete").toBool() &&
+            has(previous, "conflict") &&
             previous.value("theirs").toMap().isEmpty())
           continue;
         previous["conflict"] = true;
@@ -754,11 +787,103 @@ bool updateSiblings(sqlite3 *db, const Map &book, const Rows &incoming) {
   return true;
 }
 
+// Only a provider pull may project a read-only subset. Use the same
+// strict validation for each addition as for local edits and persisted cards.
+Map readableSubset(const Map &source) {
+  Map kept;
+  for (auto key : {"firstName", "lastName", "organization", "company",
+                   "jobTitle", "notes"}) {
+    if (!source.contains(key))
+      continue;
+    auto trial = kept;
+    trial[key] = source.value(key);
+    if (!ContactStore::onlineFields(trial).isEmpty())
+      kept = trial;
+  }
+  for (auto key : {"details", "emails", "phones", "addresses"}) {
+    QVariantList rows;
+    const auto values = source.value(key).toList();
+    const int limit = QLatin1String(key) == "details" ? 64 : 32;
+    int inspected = 0;
+    for (const auto &row : values) {
+      if (rows.size() >= limit || ++inspected > 512)
+        break;
+      rows.append(row);
+      auto trial = kept;
+      trial[key] = rows;
+      if (ContactStore::onlineFields(trial).isEmpty())
+        rows.removeLast();
+      else
+        kept = trial;
+    }
+  }
+  if (source.contains("photo")) {
+    auto trial = kept;
+    trial["photo"] = source.value("photo");
+    if (!ContactStore::onlineFields(trial).isEmpty())
+      kept = trial;
+  }
+  return ContactStore::onlineFields(kept);
+}
+
+QString skippedName(const Map &item) {
+  const auto card = item.value("card").toMap();
+  auto name = str(item, "name");
+  if (name.isEmpty())
+    name = str(card, "firstName") + " " + str(card, "lastName");
+  if (name.trimmed().isEmpty())
+    name = str(card, "organization");
+  name = name.simplified();
+  if (name.size() > 256 || !name.isValidUtf16())
+    return {};
+  for (const auto c : name)
+    if (!c.isPrint())
+      return {};
+  return name;
+}
+
+bool prepareIncoming(Map &item) {
+  const auto remote = str(item, "remote");
+  if (remote.isEmpty() || remote.size() > 4096 || str(item, "etag").isEmpty())
+    return false;
+  if (has(item, "skipped"))
+    return true;
+  if (item.value("card").typeId() != QMetaType::QVariantMap)
+    return false;
+  const auto source = item.value("card").toMap();
+  auto card = ContactStore::onlineFields(source);
+  if (card.isEmpty()) {
+    card = readableSubset(source);
+    item["incomplete"] = true;
+  }
+  // Local cards may use a number or email as their display label.
+  // An online entry still needs a name before it can be shown.
+  bool named = !str(card, "firstName").isEmpty() ||
+               !str(card, "lastName").isEmpty() ||
+               !str(card, "organization").isEmpty();
+  const auto details = card.value("details").toList();
+  for (const auto &detail : details) {
+    const auto kind = str(detail.toMap(), "type");
+    named |= kind == "nickname" || kind == "middleName";
+  }
+  if (!named) {
+    item["skipped"] = true;
+    return true;
+  }
+  item["card"] = card;
+  if (has(item, "incomplete") || encode(item).size() > 240 * 1024) {
+    item.remove("raw");
+    item["incomplete"] = true;
+  }
+  return encode(item).size() <= 240 * 1024;
+}
+
 bool normalizeRecord(Map &item) {
   const auto remote = str(item, "remote");
   const auto fields = ContactStore::onlineFields(item.value("card").toMap());
-  if (fields.isEmpty() || remote.isEmpty() || remote.size() > 4096 ||
-      str(item, "etag").isEmpty() || encode(item).size() > 240 * 1024)
+  if (has(item, "skipped") || has(item, "incomplete") || fields.isEmpty() ||
+      remote.isEmpty() || remote.size() > 4096 || str(item, "etag").isEmpty() ||
+      encode(item).size() > 240 * 1024)
     return false;
   item["card"] = fields;
   return true;
@@ -797,11 +922,16 @@ Map applySnapshot(sqlite3 *db, Map &book, const Map &result,
     }
   }
   Rows incoming;
+  auto replacements = book.value("replacements").toMap();
+  auto skipped = delta ? book.value("skipped").toMap() : Map{};
+  for (const auto &remote : deleted)
+    skipped.remove(remote);
   QMap<QString, QString> uidToId;
   for (const auto &entry : result.value("records").toList()) {
     auto item = entry.toMap();
     const auto remote = str(item, "remote");
-    if (!normalizeRecord(item) || incoming.contains(remote) ||
+    const auto previous = item.take("previous").toStringList();
+    if (!prepareIncoming(item) || incoming.contains(remote) ||
         deleted.contains(remote))
       return failed("An invalid or duplicate card stopped this sync. The "
                     "previous book is intact.");
@@ -815,7 +945,38 @@ Map applySnapshot(sqlite3 *db, Map &book, const Map &result,
       if (!uid.isEmpty())
         uidToId.insert(uid, remote);
     }
+    if (str(book, "provider") == "google" &&
+        (has(item, "incomplete") || has(item, "skipped"))) {
+      for (const auto &old : previous)
+        if (deleted.contains(old))
+          replacements[old] = remote;
+    }
+    if (has(item, "skipped"))
+      skipped[remote] = skippedName(item);
+    else
+      skipped.remove(remote);
     incoming.insert(remote, item);
+  }
+  // Google may retire a resource ID in the same delta as its replacement.
+  // Until we can read that replacement, a tombstone for the old ID does
+  // not prove a deletion. Keep the old card and any pending edit frozen.
+  for (auto it = replacements.begin(); it != replacements.end();) {
+    const auto old = it.key();
+    const auto target = it.value().toString();
+    if (incoming.contains(old)) {
+      it = replacements.erase(it);
+      continue;
+    }
+    const auto next = incoming.value(target);
+    if (has(next, "incomplete") || has(next, "skipped") ||
+        (delta && next.isEmpty() && !deleted.contains(target))) {
+      deleted.remove(old);
+      incoming.insert(old, Map{{"remote", old}, {"skipped", true}});
+      ++it;
+    } else {
+      deleted.insert(old);
+      it = replacements.erase(it);
+    }
   }
   // The new cursor and all of its pages commit together. Omission only
   // means deletion for a complete snapshot, never a changes feed.
@@ -845,10 +1006,27 @@ Map applySnapshot(sqlite3 *db, Map &book, const Map &result,
       if (base.isEmpty() && has(row, "attempted") && !incoming.contains(remote))
         remote = uidToId.value(remote.chopped(4), remote);
       const auto server = incoming.take(remote);
+      // A partial view is neither a deletion nor a delivery receipt.
+      // Preserve the actual edit, its baseline and any uncertain attempt.
+      if (has(server, "skipped") ||
+          (has(server, "incomplete") && pending(row))) {
+        if (skipped.contains(remote) &&
+            skipped.value(remote).toString().isEmpty())
+          skipped[remote] = skippedName(row);
+        if (!has(row, "incomplete") || remote != str(row, "remote")) {
+          row["incomplete"] = true;
+          row["remote"] = remote;
+          row["revision"] = row.value("revision").toInt() + 1;
+          updates.append(row);
+        }
+        continue;
+      }
+      const bool wasIncomplete = row.take("incomplete").toBool();
       if (!pending(row)) {
         if (server.isEmpty())
           removed.append(row);
-        else if (has(row, "refresh") ||
+        else if (wasIncomplete != has(server, "incomplete") ||
+                 has(row, "refresh") ||
                  str(base, "etag") != str(server, "etag") ||
                  ids(row, "groups") != ids(server, "groups") ||
                  ids(row, "books") != ids(server, "books"))
@@ -867,13 +1045,17 @@ Map applySnapshot(sqlite3 *db, Map &book, const Map &result,
         updates.append(received(server, row));
         continue;
       }
-      if (!has(row, "attempted") && !has(row, "conflict") &&
-          str(server, "etag") == str(base, "etag") &&
-          ids(server, "groups") == ids(base, "groups") &&
-          ids(server, "books") == ids(base, "books"))
+      if ((!has(row, "attempted") && !has(row, "conflict") &&
+           str(server, "etag") == str(base, "etag") &&
+           ids(server, "groups") == ids(base, "groups") &&
+           ids(server, "books") == ids(base, "books")) ||
+          (has(row, "conflict") && row.value("theirs").toMap() == server)) {
+        if (wasIncomplete) {
+          row["revision"] = row.value("revision").toInt() + 1;
+          updates.append(row);
+        }
         continue;
-      if (has(row, "conflict") && row.value("theirs").toMap() == server)
-        continue;
+      }
       row["conflict"] = true;
       if (!server.isEmpty())
         row["remote"] = str(server, "remote");
@@ -891,7 +1073,7 @@ Map applySnapshot(sqlite3 *db, Map &book, const Map &result,
     if (!saveRow(db, key, row))
       return storageError();
   for (const auto &row : std::as_const(incoming))
-    if (!saveRow(db, key, received(row, {})))
+    if (!has(row, "skipped") && !saveRow(db, key, received(row, {})))
       return storageError();
   auto updated = book;
   if (grouped(book)) {
@@ -900,6 +1082,14 @@ Map applySnapshot(sqlite3 *db, Map &book, const Map &result,
       return failed("Incomplete address book groups.");
     updated["groups"] = result.value("groups");
   }
+  if (replacements.isEmpty())
+    updated.remove("replacements");
+  else
+    updated["replacements"] = replacements;
+  if (skipped.isEmpty())
+    updated.remove("skipped");
+  else
+    updated["skipped"] = skipped;
   updated["serverWritable"] = has(result, "writable");
   updated["writable"] = has(result, "writable") && !has(book, "downloadOnly");
   updated["error"] = QString();
@@ -929,6 +1119,7 @@ Map synchronize(sqlite3 *db, Map book, const ContactStore::Transfer &transfer) {
       // Recovery after interruption needs to see even an unchanged server
       // record. An empty delta can never prove whether a write succeeded.
       Statement check(db, "SELECT 1 FROM records WHERE book=?1 AND pending=1 "
+                          "AND json_extract(record,'$.incomplete') IS NOT 1 "
                           "AND json_extract(record,'$.attempted')=1 LIMIT 1");
       if (!check.bind(1, key.toUtf8()))
         return storageError();
@@ -958,8 +1149,10 @@ Map synchronize(sqlite3 *db, Map book, const ContactStore::Transfer &transfer) {
     return ok();
   QList<Map> queue;
   {
-    Statement read(db, "SELECT record FROM records WHERE book=?1 AND pending=1 "
-                       "AND conflict=0 ORDER BY id LIMIT 50");
+    Statement read(
+        db, "SELECT record FROM records WHERE book=?1 AND pending=1 "
+            "AND conflict=0 AND json_extract(record,'$.incomplete') IS NOT 1 "
+            "ORDER BY id LIMIT 50");
     if (!read.bind(1, key.toUtf8()))
       return storageError();
     int state;
@@ -981,11 +1174,22 @@ Map synchronize(sqlite3 *db, Map book, const ContactStore::Transfer &transfer) {
     // contact, too, was moved remotely. Never send a stale queued revision.
     if (loadRecord(db, key, str(row, "id")) != row)
       return fail(stale());
+    if (row.contains("moveFrom")) {
+      const auto from = row.value("moveFrom").toMap();
+      if (has(loadRecord(db, str(from, "key"), str(from, "id")), "incomplete"))
+        continue;
+    }
     if (row.contains("move")) {
       // Recheck the destination after the confirmation and before the
       // deletion. Losing access or changing either copy blocks removal.
-      const auto target = str(row.value("move").toMap(), "key");
+      const auto move = row.value("move").toMap();
+      const auto target = str(move, "key");
       auto destination = loadBook(db, target);
+      auto blocked = [&] {
+        return has(loadRecord(db, target, str(move, "id")), "incomplete");
+      };
+      if (blocked())
+        continue;
       if (moveState(db, book, row) != "removing")
         return fail(failed("The destination changed. The original was kept."));
       auto snapshot = transfer({{"action", "pull"},
@@ -996,8 +1200,12 @@ Map synchronize(sqlite3 *db, Map book, const ContactStore::Transfer &transfer) {
       if (!has(snapshot, "ok") ||
           !has(applySnapshot(db, destination, snapshot,
                              !str(destination, "cursor").isEmpty()),
-               "ok") ||
-          moveState(db, book, row) != "removing" ||
+               "ok"))
+        return fail(
+            failed("Could not verify both copies. The original was kept."));
+      if (blocked())
+        continue;
+      if (moveState(db, book, row) != "removing" ||
           loadRecord(db, key, str(row, "id")) != row)
         return fail(
             failed("Could not verify both copies. The original was kept."));
@@ -1179,6 +1387,7 @@ QVariantMap ContactStore::online(const Map &request, const Transfer &transfer) {
         return failed("Check this address book before scheduling a refresh.");
       Statement review(db_,
                        "SELECT 1 FROM records WHERE book=?1 AND pending=1 AND "
+                       "json_extract(record,'$.incomplete') IS NOT 1 AND "
                        "(conflict OR json_extract(record,'$.attempted')=1 OR "
                        "json_type(record,'$.move') IS NOT NULL OR "
                        "json_type(record,'$.moveFrom') IS NOT NULL) LIMIT 1");

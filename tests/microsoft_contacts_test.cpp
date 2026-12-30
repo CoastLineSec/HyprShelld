@@ -246,6 +246,45 @@ private slots:
     }
   }
 
+  void overLimitBookStaysRejectedAfterProjection() {
+    Mock mock;
+    auto first = person(), second = person(folder, "other");
+    first["opaque"] = second["opaque"] = QString(8 * 1024 * 1024, QChar(u'x'));
+    mock.replies = {response({{"value", Array{first}},
+                              {"@odata.nextLink", endpoint + "?$skiptoken=more"}}),
+                    page({second})};
+    const auto result = mock.run("pull");
+    QCOMPARE(result.value("code").toString(), "too-large");
+    QVERIFY(!result.contains("records"));
+    QVERIFY(!result.contains("cursor"));
+  }
+
+  void partialImportCannotAuthorizeWrites() {
+    Mock mock;
+    auto large = person();
+    large["personalNotes"] = QString(129 * 1024, QChar(u'x'));
+    mock.replies = {page({large, person(folder, "other")})};
+    const auto result = mock.run("pull", {{"cursor", cursor}});
+    QVERIFY(result.value("ok").toBool());
+    QVERIFY(result.value("delta").toBool());
+    QVERIFY(result.value("removed").toList().isEmpty());
+    const auto rows = result.value("records").toList();
+    QCOMPARE(rows.size(), 2);
+    QVERIFY(rows.last().toMap().contains("raw"));
+    auto record = rows.first().toMap();
+    QVERIFY(record.value("incomplete").toBool());
+    QVERIFY(!record.contains("raw"));
+    QVERIFY(!record.value("etag").toString().isEmpty());
+    auto card = record.value("card").toMap();
+    QVERIFY(!card.value("firstName").toString().isEmpty());
+    card["jobTitle"] = "Updated";
+    record["card"] = card;
+    const auto before = mock.calls.size();
+    QVERIFY(!mock.run("put", record).value("ok").toBool());
+    QVERIFY(!mock.run("delete", record).value("ok").toBool());
+    QCOMPARE(mock.calls.size(), before);
+  }
+
   void conditionalWrites() {
     Mock mock;
     auto row = mock.record();

@@ -708,6 +708,25 @@ TestCase {
         verify(!fake.actions.includes("sync"));
     }
 
+    function test_partialContactIsReadOnly() {
+        const window = setup();
+        const books = showBook(window);
+        const control = suffix => findChild(books, "online" + suffix);
+        books.card = Object.assign({}, books.card, {incomplete: true});
+        verify(!control("Edit").visible);
+        verify(!control("Delete").visible);
+        verify(!control("Move").visible);
+        verify(books.writable);
+        verify(control("Incomplete").visible);
+        books.edit(books.card);
+        verify(!books.editing);
+        books.card = Object.assign({}, books.card, {conflict: true, pending: true});
+        verify(!control("KeepLocal").visible);
+        verify(!control("KeepBoth").visible);
+        verify(!control("Merge").visible);
+        verify(books.status(Object.assign({}, books.book, {skippedCount: 3})).includes("3 skipped"));
+    }
+
     function test_offlineEdit() {
         const window = setup();
         const fake = window.client;

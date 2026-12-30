@@ -211,7 +211,7 @@ Map decode(const Object &source) {
   return card;
 }
 
-Map record(const Object &item, const QString &book) {
+Map record(const Object &item, const QString &book, bool forPull = false) {
   const auto id = item["id"].toString();
   const auto parent = item["parentFolderId"].toString();
   const auto etag = item["@odata.etag"].toString();
@@ -230,13 +230,15 @@ Map record(const Object &item, const QString &book) {
               : !entry.isString())
         return {};
   }
-  auto raw = encode(item);
-  if (raw.size() > 128 * 1024)
+  const auto raw = encode(item);
+  if (raw.size() > 128 * 1024 && !forPull)
     return {};
-  return {{"remote", id},
-          {"etag", etag},
-          {"card", decode(item)},
-          {"raw", QString::fromLatin1(raw.toBase64())}};
+  Map result{{"remote", id}, {"etag", etag}, {"card", decode(item)}};
+  if (raw.size() > 128 * 1024)
+    result["incomplete"] = true;
+  else
+    result["raw"] = QString::fromLatin1(raw.toBase64());
+  return result;
 }
 
 Map details(const Map &card) {
@@ -519,12 +521,14 @@ struct Session {
           removed.insert(id);
           incoming.remove(id);
         } else {
-          const auto row = record(item, folder);
+          const auto row = record(item, folder, true);
           if (row.isEmpty())
             return failure("incomplete");
           removed.remove(id);
           incoming.insert(id, row);
-          total += encode(Object::fromVariantMap(row)).size() + 1;
+          const auto size = encode(Object::fromVariantMap(row)).size();
+          total += (row.contains("raw") ? size
+                                        : qMax(size, encode(item).size())) + 1;
         }
         if (incoming.size() + removed.size() > maxContacts ||
             total > 15 * 1024 * 1024)

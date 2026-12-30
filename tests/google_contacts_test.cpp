@@ -157,6 +157,8 @@ private slots:
     QCOMPARE(removed, QStringList({"people/c1", "people/c2"}));
     QCOMPARE(mock.calls.last().query("syncToken"), token);
     QCOMPARE(delta.value("records").toList().size(), 1);
+    QCOMPARE(delta.value("records").toList().first().toMap()
+                 .value("previous").toStringList(), QStringList{"people/c1"});
   }
 
   void expiryAndIncomplete() {
@@ -189,6 +191,50 @@ private slots:
       QVERIFY(!result.contains("cursor"));
       QVERIFY(!result.contains("records"));
     }
+  }
+
+  void overLimitBookStaysRejectedAfterProjection() {
+    Mock mock;
+    auto first = person("1"), second = person("2");
+    first["opaque"] = second["opaque"] = QString(8 * 1024 * 1024, QChar(u'x'));
+    mock.replies = {groups, response({{"connections", Array{first}},
+                                      {"nextPageToken", "more"}}),
+                    page(second)};
+    const auto result = mock.run("pull");
+    QCOMPARE(result.value("code").toString(), "too-large");
+    QVERIFY(!result.contains("records"));
+    QVERIFY(!result.contains("cursor"));
+  }
+
+  void partialImportCannotAuthorizeWrites() {
+    Mock mock;
+    auto large = person("1");
+    auto metadata = large["metadata"].toObject();
+    metadata["previousResourceNames"] = Array{"people/old"};
+    large["metadata"] = metadata;
+    large["biographies"] = Array{Object{{"value", QString(129 * 1024, QChar(u'x'))}}};
+    mock.replies = {groups, response({{"connections", Array{large, person("2")}},
+                                     {"nextSyncToken", "new"}})};
+    const auto result = mock.run("pull", {{"cursor", "old"}});
+    QVERIFY(result.value("ok").toBool());
+    QVERIFY(result.value("delta").toBool());
+    QCOMPARE(result.value("removed").toStringList(), QStringList{"people/old"});
+    const auto rows = result.value("records").toList();
+    QCOMPARE(rows.size(), 2);
+    QVERIFY(rows.last().toMap().contains("raw"));
+    auto record = rows.first().toMap();
+    QCOMPARE(record.value("previous").toStringList(), QStringList{"people/old"});
+    QVERIFY(record.value("incomplete").toBool());
+    QVERIFY(!record.contains("raw"));
+    QVERIFY(!record.value("etag").toString().isEmpty());
+    auto card = record.value("card").toMap();
+    QVERIFY(!card.value("firstName").toString().isEmpty());
+    card["jobTitle"] = "Updated";
+    record["card"] = card;
+    const auto before = mock.calls.size();
+    QVERIFY(!mock.run("put", record).value("ok").toBool());
+    QVERIFY(!mock.run("delete", record).value("ok").toBool());
+    QCOMPARE(mock.calls.size(), before);
   }
 
   void updateContact() {

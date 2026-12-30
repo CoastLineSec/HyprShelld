@@ -18,6 +18,8 @@ ShellAppDialog {
     property bool refreshPending: false
     property string key: ""
     property var items: []
+    property var skippedNames: []
+    onKeyChanged: skippedNames = []
     property int total: 0
     property int offset: 0
     property var previous: []
@@ -40,7 +42,7 @@ ShellAppDialog {
     readonly property var destinations: microsoft ? (book.siblings || []).filter(folder =>
         folder.writable && !!folder.key && folder.key !== key) : []
     readonly property bool moving: microsoft && !!card?.moveState
-    readonly property bool canMove: microsoft && writable && !!card && !card.conflict && !card.deleted
+    readonly property bool canMove: microsoft && cardWritable && !!card && !card.conflict && !card.deleted
         && !card.pending && !card.moveCopy && !moving && destinations.length > 0
     readonly property var groups: grouped ? book.groups || [] : []
     property string groupFilterId: ""
@@ -50,6 +52,7 @@ ShellAppDialog {
     readonly property bool shared: jmap && (card?.books?.length > 1 || memberBooks.length > 1)
     readonly property bool connected: !!book && !book.removed && !book.paused && !book.reconnectRequired
     readonly property bool writable: connected && !!book.writable
+    readonly property bool cardWritable: writable && !card?.incomplete
     readonly property bool pair: !!card?.conflict && !!card.remoteCard && !card.deleted
     readonly property bool listing: !!book && !card && !editing
     readonly property string account: book ? [book.accountLabel, book.label].join(" · ") : ""
@@ -134,7 +137,7 @@ ShellAppDialog {
     }
 
     function edit(record) {
-        if (!ready || !writable)
+        if (!ready || !writable || record?.incomplete)
             return;
         error = notice = "";
         server = false;
@@ -267,6 +270,7 @@ ShellAppDialog {
                 return;
             }
             items = reply.items;
+            skippedNames = reply.skippedNames || [];
             total = reply.total;
             if (!items.length && offset) {
                 firstPage();
@@ -316,6 +320,7 @@ ShellAppDialog {
             entry.key === defaultKey ? qsTr("Default") : "",
             entry.intervalMinutes && !entry.removed ? qsTr("Scheduled") : "",
             entry.shared ? qsTr("Shared") : "",
+            entry.skippedCount ? qsTr("%1 skipped").arg(entry.skippedCount) : "",
             entry.pending ? qsTr("%1 pending").arg(entry.pending) : "",
             entry.conflicts === 1 ? qsTr("1 conflict") : entry.conflicts ? qsTr("%1 conflicts").arg(entry.conflicts) : "",
             stamp && !isNaN(stamp) ? qsTr("Last sync %1").arg(ShellTime.formatDateTime(stamp, false))
@@ -556,6 +561,24 @@ ShellAppDialog {
                     onClicked: { groupName.clear(); createGroup.open(); }
                 }
             }
+            Flickable {
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(50, skippedLabel.implicitHeight)
+                visible: !!root.book?.skippedCount
+                contentWidth: width
+                contentHeight: skippedLabel.implicitHeight
+                boundsBehavior: Flickable.StopAtBounds
+                clip: true
+                ScrollBar.vertical: ShellScrollBar {}
+                Line {
+                    id: skippedLabel
+                    objectName: "onlineSkipped"
+                    width: parent.width - 10
+                    text: qsTr("%1 skipped").arg(root.book?.skippedCount || 0)
+                        + (root.skippedNames.length ? " · " + root.skippedNames.join(" · ") : "")
+                    color: ShellTheme.onSurfaceMuted
+                }
+            }
             ShellSearchField {
                 id: search
                 objectName: "onlineSearch"
@@ -582,7 +605,8 @@ ShellAppDialog {
                 delegate: Entry {
                     objectName: "onlinePerson" + index
                     heading: modelData.displayName
-                    detail: modelData.conflict ? qsTr("Review conflict")
+                    detail: modelData.incomplete ? qsTr("Incomplete · Read only")
+                        : modelData.conflict ? qsTr("Review conflict")
                         : modelData.moveCopy || modelData.moveState ? root.moveNote(modelData)
                         : modelData.deleted ? qsTr("Deletion pending")
                         : modelData.pending ? qsTr("Sync pending") : modelData.emails?.[0]?.value || modelData.organization || ""
@@ -633,10 +657,14 @@ ShellAppDialog {
             Layout.fillWidth: true
             Layout.fillHeight: true
             Line {
-                visible: !!root.card && (!!root.card.pending || root.moving || !!root.card.moveCopy)
+                objectName: "onlineIncomplete"
+                visible: !!root.card && (!!root.card.incomplete || !!root.card.pending || root.moving || !!root.card.moveCopy)
                 maximumLineCount: 4
                 elide: Text.ElideRight
-                text: (root.moving || root.card?.moveCopy) && !root.card?.conflict ? root.moveNote(root.card)
+                text: root.card?.incomplete
+                    ? (root.card.pending ? qsTr("Incomplete · Read only. Your changes are saved here. Check the contact on the server and sync again.")
+                        : qsTr("Incomplete · Read only. Some details could not be read. Check the contact on the server and sync again."))
+                    : (root.moving || root.card?.moveCopy) && !root.card?.conflict ? root.moveNote(root.card)
                     : root.card?.conflict ? (root.card.deleted ? qsTr("You deleted a card the server changed.")
                     : !root.card.remoteCard ? qsTr("The server deleted your edited contact.") : qsTr("Both versions changed. Compare them before choosing."))
                     : root.card?.deleted ? qsTr("Deletion pending") : qsTr("Sync pending")
@@ -672,7 +700,7 @@ ShellAppDialog {
             GridLayout {
                 Layout.fillWidth: true
                 columns: width < 480 ? 2 : 4
-                visible: !!root.card?.conflict && root.writable
+                visible: !!root.card?.conflict && root.cardWritable
                 Action {
                     objectName: "onlineUseServer"
                     text: qsTr("Use server…")
@@ -702,7 +730,7 @@ ShellAppDialog {
                 Action {
                     objectName: "onlineFinishMove"
                     text: qsTr("Finish move…")
-                    visible: root.writable && root.card?.moveState === "ready" && !root.card.pending
+                    visible: root.cardWritable && root.card?.moveState === "ready" && !root.card.pending
                     onClicked: confirm.show(qsTr("Remove original on next sync?"),
                         qsTr("The copy in %1 contains only supported visible fields. Photos and other extra data may be lost when the next sync removes the original. Check the saved copy before continuing.").arg(root.card.moveLabel),
                         root.editRequest("finishMoveOnline"))
@@ -718,7 +746,7 @@ ShellAppDialog {
             GridLayout {
                 Layout.fillWidth: true
                 columns: root.width < 390 ? 2 : 3
-                visible: root.writable && !root.card?.conflict && !root.moving && !root.card?.moveCopy
+                visible: root.cardWritable && !root.card?.conflict && !root.moving && !root.card?.moveCopy
                 Action {
                     objectName: "onlineEdit"
                     text: root.card?.deleted ? qsTr("Undo deletion") : qsTr("Edit")
@@ -746,7 +774,7 @@ ShellAppDialog {
                 }
             }
             Action {
-                visible: !!root.card?.pending && !root.writable
+                visible: !!root.card?.pending && !root.cardWritable
                 objectName: "onlineRecover"
                 text: qsTr("Save a local copy")
                 onClicked: root.request(root.editRequest("recoverOnline"))
