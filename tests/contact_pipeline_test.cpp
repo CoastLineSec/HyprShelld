@@ -4,6 +4,7 @@
 #include "accountsd/google_crypto.h"
 #include "accountsd/jmap_contacts.h"
 #include "accountsd/microsoft_contacts.h"
+#include "contacts/vcard.h"
 #include "contactsd/contact_store.h"
 #include "contactsd/protocol.h"
 #include <QTemporaryDir>
@@ -56,6 +57,70 @@ Map wire(const Map &input) {
 class ContactPipelineTest : public QObject {
   Q_OBJECT
 private slots:
+  void retainedPhotoFitsBeforeSaving() {
+    using namespace Contacts;
+    QTemporaryDir dir;
+    ContactStore store(dir.filePath("private"));
+    const QByteArray prefix = "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:sample\r\nFN:Label\r\n";
+    const QByteArray end = "\r\nEND:VCARD\r\n";
+    const auto raw = prefix + "PHOTO:data:image/webp;base64," + QByteArray(63200, 'A') + end;
+    // A complete stored original may predate the current provider reader.
+    auto card = VCard::parse(raw).value("cards").toList().value(0).toMap();
+    Map row{{"remote", "a.vcf"}, {"card", card}, {"etag", "1"},
+                  {"raw", QString::fromLatin1(raw.toBase64())}};
+    const Map book{{"id", "work"}, {"selected", true}, {"writable", true}};
+    const Map account{{"id", "a"}, {"provider", "nextcloud"},
+                      {"generation", "1"}, {"books", List{book}}};
+    int writes = 0;
+    QString key;
+    auto run = [&](QString action, Map args = {}) {
+      args["key"] = key;
+      args["action"] = action;
+      return store.online(args, [&](const Map &op) -> Map {
+        if (op.value("action") == "status")
+          return {{"ok", true}, {"accounts", List{account}}};
+        if (op.value("action") == "pull")
+          return {{"ok", true}, {"records", List{row}}, {"writable", true}};
+        ++writes;
+        return Contacts::failure("Unexpected upload");
+      });
+    };
+    key = run("books").value("books").toList().value(0).toMap().value("key").toString();
+    QVERIFY(run("sync").value("ok").toBool());
+    auto current = [&] { return run("listOnline").value("items").toList().value(0).toMap(); };
+    card = current();
+    QVERIFY(!card.isEmpty() && !card.value("incomplete").toBool());
+    // A single inline pixel becomes a normal editor JPEG.
+    const auto png = prefix + "PHOTO:data:image/png;base64,"
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" + end;
+    card["photo"] = VCard::parse(png).value("cards").toList().value(0).toMap().value("photo");
+    QVERIFY(!card.value("photo").toString().isEmpty());
+    QVERIFY(!ContactStore::onlineFields(card).isEmpty());
+    QVERIFY(!run("saveOnline", {{"card", card}}).value("ok").toBool());
+    QVERIFY(!current().value("pending").toBool());
+    QVERIFY(run("sync").value("ok").toBool());
+    QCOMPARE(writes, 0);
+
+    // A concurrent edit can supply a larger original while our picture
+    // is waiting. Reject merging the two without destroying either one.
+    row["raw"] = QString::fromLatin1((prefix + "PHOTO:" + end).toBase64());
+    row["etag"] = "2";
+    QVERIFY(run("sync").value("ok").toBool());
+    const auto photo = card.value("photo");
+    card = current();
+    card["photo"] = photo;
+    QVERIFY(run("saveOnline", {{"card", card}}).value("ok").toBool());
+    row["raw"] = QString::fromLatin1(raw.toBase64());
+    row["etag"] = "3";
+    QVERIFY(run("sync").value("ok").toBool());
+    auto choice = current();
+    QVERIFY(choice.value("conflict").toBool());
+    choice["choice"] = "local";
+    QVERIFY(!run("resolveOnline", choice).value("ok").toBool());
+    QVERIFY(current().value("conflict").toBool());
+    QCOMPARE(writes, 0);
+  }
+
   void cardDavLifecycle_data() {
     QTest::addColumn<QString>("provider");
     QTest::addColumn<QString>("server");
@@ -91,6 +156,7 @@ private slots:
         "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:sample-1\r\n"
         "N:Stone;Avery;;;\r\nFN:Avery Stone\r\n"
         "item1.EMAIL;TYPE=WORK:work@example.test\r\nitem1.X-ABLabel:Studio\r\n"
+        "PHOTO;VALUE=URI:https://example.test/hidden\r\n"
         "X-PROVIDER:retained\r\nEND:VCARD\r\n";
     QByteArray tag = "\"v1\"";
     bool deny = false, oversized = false;
@@ -184,7 +250,7 @@ private slots:
         return {};
       ++writes;
       tag = "\"v2\"";
-      return {204, {}, tag, {}};
+      return {204, {}, tokens ? tag : QByteArray{}, {}};
     };
     auto route = [&](const Map &op, const QString &login,
                      const QByteArray &password,
@@ -237,6 +303,8 @@ private slots:
     };
     auto card = current();
     QCOMPARE(card.value("displayName"), "Avery Stone");
+    QVERIFY(!card.value("incomplete").toBool());
+    card["photo"] = "";
     card["notes"] = "Updated at work";
     QVERIFY(run("saveOnline", {{"card", card}}).value("ok").toBool());
     deny = true;
@@ -249,6 +317,7 @@ private slots:
     oversized = false;
     QVERIFY(run("sync").value("ok").toBool());
     QCOMPARE(writes, 1);
+    QVERIFY(item.contains("PHOTO;VALUE=URI:https://example.test/hidden"));
     QVERIFY(item.contains("X-PROVIDER:retained"));
     QVERIFY(item.contains("X-ABLabel:Studio"));
     QVERIFY(item.contains("Updated at work"));

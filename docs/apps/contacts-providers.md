@@ -47,6 +47,12 @@ CardDAV group records stay on the server. They do not appear as people
 or editable groups here. Existing provider extensions stay with their
 source when you edit a supported card.
 
+Contacts displays the first readable inline JPEG or PNG. It never follows
+photo links. Adding, changing or removing a picture keeps other photos
+stored with the card. Removing one picture can reveal the next one.
+If a new picture would take the card over 64 KiB, choose a smaller one
+before saving.
+
 ## Google Contacts
 
 The Google book contains saved contacts. Email suggestions learned from

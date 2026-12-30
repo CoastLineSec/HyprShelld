@@ -1,4 +1,5 @@
 #include "contact_sql.h"
+#include "contacts/vcard.h"
 #include "contact_store.h"
 #include "protocol.h"
 
@@ -698,6 +699,23 @@ Map localEdit(sqlite3 *db, const Map &book, const Map &request) {
       }
     }
   }
+  // A CardDAV upload merges with the complete original, including any
+  // pictures the editor could not show. Check the actual payload before
+  // committing an edit, including when using the local side of a conflict.
+  if (!remove && !has(row, "deleted") && !incremental(book) &&
+      !multipleBooks(book)) {
+    const auto base = row.value("base").toMap();
+    const auto card = row.value("card").toMap();
+    const auto photo = str(card, "photo");
+    if (!photo.isEmpty() && photo != str(base.value("card").toMap(), "photo") &&
+        !str(base, "raw").isEmpty()) {
+      const auto raw = QByteArray::fromBase64(str(base, "raw").toLatin1(),
+                                             QByteArray::AbortOnBase64DecodingErrors);
+      if (raw.isEmpty() || VCard::writeProvider(card, 4, raw, {}).isEmpty())
+        return failed("The photo does not fit with the original contact. "
+                      "Choose a smaller photo or remove it.");
+    }
+  }
   if (!remove && !has(row, "deleted") && pending(row) &&
       !memberships(book, input, row))
     return failed("Review group and address book permissions.");
@@ -1031,10 +1049,14 @@ Map applySnapshot(sqlite3 *db, Map &book, const Map &result,
         removed.append(row);
         continue;
       }
+      // Older pending edits may carry the editor's empty photo field.
+      auto edited = row.value("card").toMap();
+      if (str(edited, "photo").isEmpty())
+        edited.remove("photo");
       if (!server.isEmpty() && !has(row, "deleted") &&
           ids(row, "groups") == ids(server, "groups") &&
           ids(row, "books") == ids(server, "books") &&
-          (server.value("card") == row.value("card") ||
+          (server.value("card") == edited ||
            str(server, "etag") == str(row, "confirmed"))) {
         updates.append(received(server, row));
         continue;

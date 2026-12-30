@@ -248,7 +248,8 @@ QString dateValue(QString value) {
 }
 
 QVariantMap readCard(const QList<Field> &fields, bool &loss, qint64 &pixelsLeft,
-                     bool *partial) {
+                     bool *partial, int *shownPhoto) {
+  int photoIndex = 0;
   QString fn, version;
   QVariantMap card;
   QVariantList details;
@@ -298,16 +299,19 @@ QVariantMap readCard(const QList<Field> &fields, bool &loss, qint64 &pixelsLeft,
       card["company"] =
           value.toLower() == "org" || value.toLower() == "company";
     else if (key == "PHOTO") {
+      const int index = photoIndex++;
       if (!card.contains("photo")) {
         const auto photo = photoData(value, field.base64, pixelsLeft);
         if (!photo.isEmpty()) {
           card["photo"] = photo;
+          if (shownPhoto)
+            *shownPhoto = index;
           continue;
         }
       }
+      // Imports omit unsupported photos, but provider edits can carry
+      // their complete original lines without decoding them.
       loss = true;
-      if (partial)
-        *partial = true;
     } else if (key == "EMAIL" || key == "TEL" || key == "ADR") {
       const QString target = key == "EMAIL" ? "emails"
                              : key == "TEL" ? "phones"
@@ -391,7 +395,8 @@ void fold(QByteArray &output, const QString &line) {
 }
 } // namespace
 
-static QVariantMap parseCards(const QByteArray &data, bool *partial) {
+static QVariantMap parseCards(const QByteArray &data, bool *partial,
+                              int *shownPhoto = nullptr) {
   auto fail = [](const QString &message) -> QVariantMap {
     return {{"ok", false},
             {"error", message},
@@ -418,7 +423,7 @@ static QVariantMap parseCards(const QByteArray &data, bool *partial) {
     if (!active)
       return false;
     if (line.compare("END:VCARD", Qt::CaseInsensitive) == 0) {
-      const auto card = readCard(fields, loss, pixelsLeft, partial);
+      const auto card = readCard(fields, loss, pixelsLeft, partial, shownPhoto);
       if (card.isEmpty())
         return false;
       cards.append(card);
@@ -796,7 +801,9 @@ QByteArray writeProvider(const QVariantMap &card, int version,
   if (identity.isEmpty() || identity.value("group").toBool())
     return {};
   version = identity.value("version").toInt();
-  const auto previous = parse(original).value("cards").toList();
+  int shownPhoto = -1;
+  const auto previous =
+      parseCards(original, nullptr, &shownPhoto).value("cards").toList();
   if (previous.size() != 1)
     return {};
   const auto canonical = properties(write(previous.first().toMap(), version));
@@ -810,13 +817,25 @@ QByteArray writeProvider(const QVariantMap &card, int version,
     if (before.value(name) != after.value(name))
       changed.insert(name);
 
-  QByteArray output;
+  auto source = properties(original);
   QSet<QString> groups;
-  for (const auto &row : properties(original)) {
-    if (row.name == "END" || changed.contains(row.category))
+  int photoIndex = 0;
+  for (auto &row : source) {
+    if (row.name == "PHOTO" && photoIndex++ != shownPhoto)
+      row.category.clear(); // This photo was never part of the editor's value.
+    if (row.name != "X-ABLABEL" && !changed.contains(row.category))
+      groups.insert(row.group);
+  }
+  QByteArray output;
+  QByteArray hiddenPhotos;
+  for (const auto &row : source) {
+    if (row.name == "END" ||
+        (changed.contains(row.category) &&
+         !(row.name == "X-ABLABEL" && groups.contains(row.group))))
       continue;
-    groups.insert(row.group);
-    fold(output, QString::fromUtf8(row.line));
+    const bool defer = changed.contains("PHOTO") &&
+                       (row.name == "PHOTO" || row.category == "PHOTO");
+    fold(defer ? hiddenPhotos : output, QString::fromUtf8(row.line));
   }
   QMap<QString, QString> replacements;
   int counter = 0;
@@ -838,6 +857,9 @@ QByteArray writeProvider(const QVariantMap &card, int version,
     }
     fold(output, QString::fromUtf8(line));
   }
+  // The reader shows the first decodable picture. Keep the replacement
+  // ahead of any additional pictures, including other readable ones.
+  output += hiddenPhotos;
   output += "END:VCARD\r\n";
   if (output.size() > maxCardSize || providerIdentity(output) != identity ||
       parse(output).value("cards").toList().size() != 1)

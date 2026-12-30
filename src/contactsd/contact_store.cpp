@@ -1256,6 +1256,8 @@ QVariantMap ContactStore::onlineFields(const QVariantMap &input,
     return {};
   if (search)
     *search = key;
+  if (card.value("photo").toString().isEmpty())
+    card.remove("photo");
   for (auto field :
        {"id", "revision", "deleted", "favorite", "lists", "privateNote"})
     card.remove(field);

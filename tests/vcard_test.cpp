@@ -180,6 +180,54 @@ private slots:
     }
   }
 
+  void unshownPhotosStayOnTheServer() {
+    const auto photo = [](int width, Qt::GlobalColor color) {
+      QImage image(width, 16, QImage::Format_RGB32);
+      image.fill(color);
+      QBuffer buffer;
+      buffer.open(QIODevice::WriteOnly);
+      if (!image.save(&buffer, "PNG"))
+        return QByteArray{};
+      return "PHOTO;ENCODING=b;TYPE=PNG:" + buffer.data().toBase64() + "\r\n";
+    };
+    const auto original = photo(16, Qt::blue);
+    const auto second = photo(16, Qt::red);
+    const QByteArray prefix = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:one\r\nFN:Label\r\n";
+    const QByteArray end = "END:VCARD\r\n";
+    const auto chosen = first(VCard::parse(prefix + photo(16, Qt::green) + end)).value("photo");
+    QVERIFY(!chosen.toString().isEmpty());
+    const QByteArray hidden = "item7.PHOTO;VALUE=URI:https://example.test/icon\r\n"
+                              "item7.X-ABLabel:Other\r\nPHOTO:\r\n"
+                              "PHOTO:data:image/webp;base64,UklGRg==\r\n" +
+                              photo(3000, Qt::yellow);
+    for (const bool shown : {false, true}) {
+      const auto raw = prefix + hidden + (shown ? original + second : QByteArray{}) + end;
+      const auto record = VCard::readProvider(raw);
+      QVERIFY(!record.value("incomplete").toBool());
+      auto card = record.value("card").toMap();
+      QCOMPARE(card.contains("photo"), shown);
+      card["notes"] = "Edit";
+      auto kept = VCard::writeProvider(card, 3, raw, {});
+      QVERIFY(kept.replace("\r\n ", "").contains(hidden));
+      if (shown)
+        QVERIFY(kept.contains(original + second));
+      card["photo"] = chosen;
+      auto replaced = VCard::writeProvider(card, 3, raw, {});
+      QVERIFY(first(VCard::parse(replaced)).value("photo") == chosen);
+      replaced.replace("\r\n ", "");
+      QVERIFY(replaced.contains(hidden));
+      QVERIFY(replaced.indexOf("PHOTO;ENCODING=b;TYPE=JPEG:") < replaced.indexOf(hidden));
+      QVERIFY(!replaced.contains(original));
+      QCOMPARE(replaced.contains(second), shown);
+      card["photo"] = "";
+      auto cleared = VCard::writeProvider(card, 3, raw, {});
+      cleared.replace("\r\n ", "");
+      QVERIFY(cleared.contains(hidden));
+      QVERIFY(!cleared.contains(original));
+      QCOMPARE(cleared.contains(second), shown);
+    }
+  }
+
   void photos() {
     for (int width : {100, 2049}) {
       QImage image(width, 80, QImage::Format_RGB32);
