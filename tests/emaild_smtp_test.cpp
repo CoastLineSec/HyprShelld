@@ -230,6 +230,7 @@ private slots:
     QTest::addColumn<QString>("mode");
     QTest::addColumn<Outcome>("expected");
     QTest::addColumn<bool>("marker");
+    QTest::newRow("queue-progress") << u"slow-queue"_s << Outcome::Accepted << true;
     QTest::newRow("progress") << u"slow-body"_s << Outcome::Accepted << true;
     QTest::newRow("drop-before") << u"drop-body"_s << Outcome::TemporaryFailure << false;
     QTest::newRow("stall-before") << u"stall-body"_s << Outcome::TemporaryFailure << false;

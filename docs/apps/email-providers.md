@@ -63,7 +63,8 @@ app password, then sync again. For **Proton Mail Bridge**, keep Bridge running.
 Emaild authenticates again before sending. The server must support implicit
 TLS or mandatory STARTTLS and password authentication using PLAIN or LOGIN.
 Emaild sends blind recipients separately from the message. The copy it
-saves in Sent omits Bcc.
+saves in Sent omits Bcc. On slow connections, Emaild gives the message
+time to leave this computer before starting the wait for acceptance.
 
 Your IMAP server must identify one selectable Sent folder using the `\Sent`
 attribute. Emaild checks it for the matching message ID and sender. After

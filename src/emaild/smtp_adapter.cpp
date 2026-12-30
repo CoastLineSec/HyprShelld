@@ -12,6 +12,8 @@
 #include <QSslSocket>
 #include <QTimer>
 
+#include <linux/sockios.h>
+#include <sys/ioctl.h>
 #include <utility>
 
 namespace HyprShelld::Emaild {
@@ -194,7 +196,15 @@ public:
       if (!write(bytes, true))
         return interruptedUpload();
     }
-    if (stopped() || socket_.bytesAvailable() ||
+    // Leave the kernel's congestion window alone, but allow most of
+    // the body still waiting locally to drain before handing over DATA's
+    // terminator. In-flight bytes need not wait for a round trip.
+    if (!wait([&] {
+          int pending = 0;
+          return socket_.bytesAvailable() ||
+                 ioctl(socket_.socketDescriptor(), SIOCOUTQNSD, &pending) != 0 ||
+                 pending <= 64 * 1024;
+        }, false, true) || socket_.bytesAvailable() ||
         socket_.state() != QAbstractSocket::ConnectedState)
       return interruptedUpload();
 
@@ -213,9 +223,18 @@ private:
   }
 
   template <typename Done>
-  bool wait(Done done, bool finalAnswer = false) {
+  bool wait(Done done, bool finalAnswer = false, bool uploading = false) {
+    int previous = 0;
     idle_.setRemainingTime(timeouts_.inactivityMs);
     while (!done()) {
+      // A full TCP send queue can be draining for seconds without a
+      // writable signal. Only count a measured reduction as progress.
+      int queued = 0;
+      if (uploading && ioctl(socket_.socketDescriptor(), SIOCOUTQ, &queued) == 0) {
+        if (queued < previous)
+          idle_.setRemainingTime(timeouts_.inactivityMs);
+        previous = queued;
+      }
       if (stopped() || (!finalAnswer && idle_.hasExpired()) ||
           socket_.state() == QAbstractSocket::UnconnectedState)
         return false;
@@ -234,7 +253,7 @@ private:
       return (content && socket_.bytesAvailable()) ||
              (socket_.bytesToWrite() == 0 &&
               (!socket_.isEncrypted() || socket_.encryptedBytesToWrite() == 0));
-    }) && (!content || !socket_.bytesAvailable());
+    }, false, content) && (!content || !socket_.bytesAvailable());
   }
 
   Outcome interruptedUpload() {
