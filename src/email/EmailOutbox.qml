@@ -16,7 +16,12 @@ ShellSectionBackground {
     readonly property bool active: visible && !!scope && mail.available && !lifecycleBlocked
     readonly property bool small: width < 560 || height < 445
     readonly property bool confirming: confirmation.visible || cancelDialog.visible
-    readonly property bool waiting: pending === "sendOutbox" && mail.sendCountdown > 0
+    // Unlike local requests, this one belongs to the window even when the
+    // user leaves this folder. Only the Undo interval locks navigation.
+    property var submission: null
+    readonly property bool waiting: submission?.operation === "sendOutbox" && mail.sendCountdown > 0
+    readonly property bool busy: !!pending || waiting
+    signal submissionFeedback(string text, bool warning)
     property string pending: ""
     property string pendingId: ""
     property string notice: ""
@@ -31,7 +36,7 @@ ShellSectionBackground {
     objectName: "emailOutbox"
 
     function reload(start = offset, status = "", warning = "") {
-        if (!active || pending || confirming)
+        if (!active || busy || confirming)
             return;
         refreshQueued = false;
         offset = start;
@@ -62,7 +67,8 @@ ShellSectionBackground {
     }
 
     function change(operation, entry) {
-        if (!active || pending || confirming || entry.activity)
+        if (!active || busy || confirming || entry.activity || entry.outboxId === submission?.id
+                || (submission && ["reviewOutbox", "checkSubmission"].includes(operation)))
             return;
         if (operation === "reviewOutbox") {
             if (!provider || !entry.canSend || entry.state !== "queued")
@@ -85,8 +91,12 @@ ShellSectionBackground {
         }
         error = "";
         notice = "";
-        pendingId = entry.outboxId;
-        pending = operation;
+        if (operation === "checkSubmission")
+            submission = {operation, scope, provider, id: entry.outboxId};
+        else {
+            pendingId = entry.outboxId;
+            pending = operation;
+        }
         mail.requestDraft(operation, scope, {outboxId: entry.outboxId});
     }
 
@@ -95,6 +105,8 @@ ShellSectionBackground {
             return;
         // Stopping the timer comes first. Even if restoring the draft fails,
         // the expired confirmation must never be dispatched.
+        pendingId = submission.id;
+        submission = null;
         pending = "cancelOutbox";
         notice = qsTr("Send stopped. Returning the message to drafts…");
         mail.requestDraft(pending, scope, {outboxId: pendingId});
@@ -115,13 +127,12 @@ ShellSectionBackground {
         account: root.profile.accountName || ""
         finalSend: true
         sendingProvider: root.provider
-        queuing: !!root.pending
+        queuing: root.busy || !!root.submission
         onSendRequested: {
-            if (!opened || root.pending || scheduling || draft.scheduleId || !root.currentReview(draft))
+            if (!opened || root.busy || root.submission || scheduling || draft.scheduleId || !root.currentReview(draft))
                 return;
             const request = {outboxId: draft.outboxId, confirmation: draft.confirmation};
-            root.pendingId = request.outboxId;
-            root.pending = "sendOutbox";
+            root.submission = {operation: "sendOutbox", scope: root.scope, provider: root.provider, id: request.outboxId};
             close();
             root.mail.requestDraft("sendOutbox", root.scope, request);
         }
@@ -202,10 +213,8 @@ ShellSectionBackground {
 
     function reset() {
         refreshQueued = false;
-        if (waiting && mail.stopPendingSend()) {
-            pending = "";
-            pendingId = "";
-        }
+        if (waiting && mail.stopPendingSend())
+            submission = null;
         if (confirming) {
             confirmation.close();
             cancelDialog.close();
@@ -234,6 +243,24 @@ ShellSectionBackground {
             }
         }
         function onDraftFinished(operation, scope, result, error) {
+            if (root.submission?.operation === operation && root.submission.scope === scope) {
+                const job = root.submission;
+                root.submission = null;
+                const confirmed = !error && job.id === result.outboxId;
+                const state = confirmed ? result.state : "";
+                const notice = state === "complete" ? qsTr("%1 accepted the message. A copy is in Sent.").arg(job.provider)
+                    : state === "accepted" ? qsTr("%1 accepted the message. Check status to sync Sent.").arg(job.provider) : "";
+                const warning = !confirmed ? error || qsTr("Check the Outbox and Sent before sending again.")
+                    : state === "unknown" ? qsTr("Sending is unconfirmed. Check status before sending a new copy.")
+                    : state === "delivery-failed" ? qsTr("Some recipients may not have received the message. Check %1.").arg(job.provider)
+                    : state === "retryable" ? qsTr("The message was not sent. Retry checks it again without sending.")
+                    : state === "user-action" ? qsTr("%1 rejected the message. Return it to drafts for review.").arg(job.provider) : "";
+                if (root.active && scope === root.scope && !root.pending)
+                    root.reload(root.offset, notice, warning);
+                else
+                    root.submissionFeedback(warning || notice, !!warning);
+                return;
+            }
             if (!root.pending || root.pending !== operation)
                 return;
             const id = root.pendingId;
@@ -243,20 +270,7 @@ ShellSectionBackground {
                 root.reset();
                 return;
             }
-            if (operation === "sendOutbox" || operation === "checkSubmission") {
-                if (error || id !== result.outboxId) {
-                    root.reload(root.offset, "", error || qsTr("Check the Outbox and Sent before sending again."));
-                    return;
-                }
-                const state = result.state;
-                const notice = state === "complete" ? qsTr("%1 accepted the message. A copy is in Sent.").arg(root.provider)
-                    : state === "accepted" ? qsTr("%1 accepted the message. Check status to sync Sent.").arg(root.provider) : "";
-                const warning = state === "unknown" ? qsTr("Sending is unconfirmed. Check status before sending a new copy.")
-                    : state === "delivery-failed" ? qsTr("Some recipients may not have received the message. Check %1.").arg(root.provider)
-                    : state === "retryable" ? qsTr("The message was not sent. Retry checks it again without sending.")
-                    : state === "user-action" ? qsTr("%1 rejected the message. Return it to drafts for review.").arg(root.provider) : "";
-                root.reload(root.offset, notice, warning);
-            } else if (operation === "reviewOutbox") {
+            if (operation === "reviewOutbox") {
                 if (error || id !== result.outboxId || !root.currentReview(result))
                     root.reload(root.offset, "", error || qsTr("Review unavailable. Check the Outbox."));
                 else
@@ -351,11 +365,11 @@ ShellSectionBackground {
         Detail {
             objectName: "emailOutboxNotice"
             visible: !root.waiting
-            text: root.pending === "sendOutbox" ? qsTr("Sending with %1…").arg(root.provider)
-                : root.pending === "checkSubmission" ? qsTr("Checking %1 and syncing Sent…").arg(root.provider)
+            text: root.submission?.operation === "sendOutbox" ? qsTr("Sending with %1…").arg(root.submission.provider)
+                : root.submission ? qsTr("Checking %1 and syncing Sent…").arg(root.submission.provider)
                 : root.notice || (root.provider ? qsTr("Review a message to send it through %1.").arg(root.provider)
                     : qsTr("Messages stay on this device. Return a message to drafts to edit it."))
-            color: root.notice || root.pending === "sendOutbox" || root.pending === "checkSubmission"
+            color: root.notice || root.submission
                 ? ShellTheme.accentText : ShellTheme.onSurfaceMuted
             wrapMode: Text.Wrap
         }
@@ -376,7 +390,7 @@ ShellSectionBackground {
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             model: root.rows
-            enabled: root.active && !root.pending && !root.confirming
+            enabled: root.active && !root.busy && !root.confirming
             activeFocusOnTab: count > 0 || activeFocus
             keyNavigationEnabled: true
             Accessible.role: Accessible.List
@@ -399,11 +413,11 @@ ShellSectionBackground {
                 required property int index
                 readonly property string entryState: modelData.state
                 readonly property string activity: modelData.activity || (!working || root.waiting ? ""
-                    : root.pending === "sendOutbox" ? "sending" : root.pending === "checkSubmission" ? "checking" : "")
+                    : root.submission.operation === "sendOutbox" ? "sending" : "checking")
                 readonly property bool editable: !activity && ["queued", "user-action", "retryable"].includes(entryState)
-                readonly property bool canSend: !activity && !!root.provider && !!modelData.canSend && entryState === "queued"
-                readonly property bool canCheck: !activity && !!root.provider && !!modelData.canCheck && ["accepted", "unknown"].includes(entryState)
-                readonly property bool working: modelData.outboxId === root.pendingId
+                readonly property bool canSend: !activity && !root.submission && !!root.provider && !!modelData.canSend && entryState === "queued"
+                readonly property bool canCheck: !activity && !root.submission && !!root.provider && !!modelData.canCheck && ["accepted", "unknown"].includes(entryState)
+                readonly property bool working: modelData.outboxId === root.submission?.id
                 readonly property bool scheduled: !!modelData.scheduleId
                 width: list.width - bar.implicitWidth - 6
                 spacing: root.small ? 6 : 8
@@ -512,7 +526,7 @@ ShellSectionBackground {
         }
         RowLayout {
             visible: root.offset > 0 || root.more
-            enabled: root.active && !root.pending
+            enabled: root.active && !root.busy
             Layout.fillWidth: true
             EmailButton {
                 objectName: "emailOutboxPrevious"

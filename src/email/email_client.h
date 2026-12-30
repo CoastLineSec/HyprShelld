@@ -88,6 +88,7 @@ public:
     [[nodiscard]] bool organizing() const { return batch_ && batch_->organization; }
     [[nodiscard]] bool canUndoOrganization() const;
     [[nodiscard]] bool changingSnooze() const { return snoozeCall_ != nullptr; }
+    [[nodiscard]] bool submitting() const { return submissionCall_ != nullptr; }
     [[nodiscard]] bool busy() const { return batch_.has_value() || refreshing_ || saving_ || pendingSend_ || draftCall_ || mailboxLoading_ || settingInbox_ || changingSnooze() || !identityCalls_.isEmpty(); }
     [[nodiscard]] QString errorMessage() const { return error_.isEmpty() ? mailboxError_ : error_; }
     [[nodiscard]] QString notice() const;
@@ -267,6 +268,8 @@ private:
     bool applyMailbox(const QVariantMap &mailbox, const QString &requestedFolder, uint limit);
     void dispatchSync();
     void updateSyncStatus();
+    [[nodiscard]] bool sendingOn(const QString &profile) const;
+    void finishSubmission(const QVariantMap &result, const QString &error);
     void finishDraft(const QVariantMap &result, const QString &error);
     void finishTemplates(const QDBusMessage &reply, const QVariantMap &change);
     void cancelUnavailableDraft();
@@ -303,6 +306,10 @@ private:
     std::optional<PendingSend> pendingSend_;
     QTimer sendTimer_;
     int sendCountdown_ = 0;
+    QDBusPendingCallWatcher *submissionCall_ = nullptr;
+    QString submissionOperation_;
+    QString submissionScope_;
+    QString submissionId_;
     QDBusPendingCallWatcher *draftCall_ = nullptr;
     QString draftOperation_;
     QString draftScope_;

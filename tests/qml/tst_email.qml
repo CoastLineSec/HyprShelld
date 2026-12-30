@@ -1943,6 +1943,47 @@ TestCase {
         verify(!undo.visible);
     }
 
+    function test_submitLeavesDraftsUsable_data() {
+        return ["sendOutbox", "checkSubmission"].map(operation => ({tag: operation, operation}));
+    }
+
+    function test_submitLeavesDraftsUsable(data) {
+        const window = draftWindow();
+        const mail = window.mail;
+        const list = findChild(window, "emailOutboxList");
+        window.preferences.undoSendSeconds = 0;
+        if (data.operation === "sendOutbox") {
+            const row = providerOutbox(window, "SMTP");
+            const dialog = reviewForSend(window, row);
+            findChild(dialog, "emailSendNow").click();
+            tryCompare(dialog, "visible", false);
+        } else {
+            providerOutbox(window, "SMTP", "unknown");
+            tryVerify(() => !!findChild(list, "emailOutboxCheck-0")?.visible);
+            findChild(list, "emailOutboxCheck-0").click();
+        }
+        verify(!window.view.requestClose());
+        window.view.selectLocalDrafts();
+        tryCompare(window.view, "showDrafts", true);
+        window.view.selectLocalOutbox();
+        tryCompare(window.view, "showOutbox", true);
+        tryVerify(() => mail.writes[mail.writes.length - 1].operation === "outbox");
+        mail.draftFinished("outbox", "local", {items: [{outboxId: "first", state: "unknown", canCheck: true}], hasMore: false}, "");
+        tryVerify(() => !!findChild(list, "emailOutboxCheck-0"));
+        verify(!findChild(list, "emailOutboxCheck-0").visible);
+        window.view.selectLocalDrafts();
+        compose(window);
+        draftControl(window, "Body").text = "Edit";
+        verify(!window.view.requestClose());
+        const notice = findChild(window, "emailMailboxNotice");
+        tryVerify(() => notice.visible && notice.text.includes("Closing"));
+        compare(draftControl(window, "Body").text, "Edit");
+        mail.draftFinished(data.operation, "local", {outboxId: "first", state: "complete"}, "");
+        tryVerify(() => notice.visible && notice.text.includes("Sent"));
+        compare(draftControl(window, "Body").text, "Edit");
+        compare(mail.writes.filter(entry => entry.operation === data.operation).length, 1);
+    }
+
     function test_undoSendFailedRestore() {
         const window = draftWindow();
         const mail = window.mail;

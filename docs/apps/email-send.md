@@ -26,6 +26,12 @@ Emaild checks the selected From address again before sending. If an alias
 was removed or lost verification, sync the Inbox, return the message to
 drafts and choose an available address.
 
+After the countdown, you can switch accounts, read and search mail or
+save drafts while a message sends. Mail that needs downloading from the
+same account waits for the send. Use another account for sync and mailbox
+changes in the meantime. Leave Emaild open until the send or status check
+finishes. Its result appears even if you switch folders.
+
 ## Send later
 
 Emaild schedules delivery on **this computer**. The window can be closed.

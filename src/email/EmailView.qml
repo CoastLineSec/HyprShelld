@@ -47,7 +47,7 @@ Item {
         selectedProfile.unified ? profiles.filter(item => item.syncEligible && !item.unified)
             .map(item => item.draftScope).sort() : selectedProfile.draftScope])
     readonly property bool localBusy: snooze.visible || snooze.pending || messageList.filtering || changingFlags
-        || organization.pending || organization.visible || drafts.discarding || !!outbox.pending || outbox.confirming
+        || organization.pending || organization.visible || drafts.discarding || outbox.busy || outbox.confirming
     readonly property bool navigationBlocked: lifecycleBlocked || unsavedChanges || localBusy || readerModal
         || downloading || drafts.editing || drafts.confirmingDiscard || drafts.selecting || drafts.sortOpen
         || !!drafts.pending || messageList.selecting || messagePicker.visible || preferencesDialog.visible
@@ -62,7 +62,8 @@ Item {
         && (!drafts.pending || drafts.pending === "list") && !drafts.confirmingDiscard && !previewLoader.active
         && !preferencesDialog.visible && !readingDialog.visible && !closeDialog.visible
     readonly property EmailMessagePreview preview: previewLoader.item as EmailMessagePreview
-    readonly property bool canClose: !messagePicker.visible && !preview?.busy && !readerModal
+    readonly property bool submitting: !!outbox.submission && !outbox.waiting
+    readonly property bool canClose: !submitting && !messagePicker.visible && !preview?.busy && !readerModal
         && !lifecycleBlocked && !preferences.busy && !mail.busy && !preferencesDialog.awaitingSave
     property alias preferencesEditor: preferencesDialog
     // Qt exposes the client's QVariantList properties as array-like sequences.
@@ -112,7 +113,8 @@ Item {
     readonly property bool showDrafts: drafts.editing || (localDrafts && (!compact || compactPage === 1))
     readonly property bool syncTarget: !snoozed && !localDrafts && !localOutbox && selectedProfile.syncEligible === true
     readonly property bool syncing: selectedProfile.syncing === true
-    readonly property bool readingPending: mail.reading?.state === "loading" || downloading || readerModal
+    readonly property bool readingPending: (mail.reading?.state === "loading" && !mail.reading.waitingForSend)
+        || downloading || readerModal
     readonly property var selectedFolder: folderById(selectedProfileId, selectedFolderId)
     readonly property bool showMessages: !!selectedFolder.folderId || (syncTarget && mail.searchActive === true)
     readonly property var visibleMessages: showMessages && selectedProfile.profileId
@@ -494,7 +496,27 @@ Item {
         return true;
     }
 
+    property string submissionNotice: ""
+    property bool submissionWarning: false
+    Timer {
+        id: feedbackTimer
+        interval: 12000
+        onTriggered: root.submissionNotice = ""
+    }
+    function showSubmissionNotice(text, warning) {
+        submissionNotice = text;
+        submissionWarning = warning;
+        feedbackTimer.restart();
+    }
+    function guardSubmission() {
+        if (submitting)
+            showSubmissionNotice(qsTr("Closing Emaild would stop the send or status check. Wait for it to finish."), true);
+        return submitting;
+    }
+
     function requestClose() {
+        if (guardSubmission())
+            return false;
         notification.target = null;
         if (drafts.editing) {
             drafts.finishAndClose();
@@ -655,12 +677,13 @@ Item {
         Rectangle {
             Layout.fillWidth: true
             id: banner
+            readonly property bool feedback: !!root.submissionNotice
             readonly property bool retry: !!root.failedFlags && (!root.failedFlags.reader || !(reader.visible || readingDialog.visible))
-            readonly property bool warning: retry || root.originalMailUnavailable || !!organization.failed || !!root.mail.errorMessage || !!root.mail.searchError
+            readonly property bool warning: feedback ? root.submissionWarning : retry || root.originalMailUnavailable || !!organization.failed || !!root.mail.errorMessage || !!root.mail.searchError
             readonly property bool undo: organization.canUndo && !organization.pending
             implicitHeight: Math.min(Math.max(statusText.implicitHeight, retry || undo || organization.canRetry ? 36 : 0)
                 + 20, root.height / 4)
-            visible: !root.showDrafts && !root.showOutbox && !root.showStatus && statusText.text.length > 0
+            visible: feedback || (!root.showDrafts && !root.showOutbox && !root.showStatus && statusText.text.length > 0)
             radius: ControlMetrics.fieldRadius
             color: warning ? ShellTheme.errorContainer : ShellTheme.infoContainer
             border.color: warning ? ShellTheme.errorOutline : ShellTheme.infoOutline
@@ -682,11 +705,11 @@ Item {
                         width: statusScroll.availableWidth
                         height: Math.max(implicitHeight, statusScroll.availableHeight)
                         verticalAlignment: Text.AlignVCenter
-                        text: banner.retry ? root.failedFlags?.error || ""
+                        text: root.submissionNotice || (banner.retry ? root.failedFlags?.error || ""
                             : root.originalMailUnavailable ? qsTr("Cannot open the original email. Check your account and mailbox access.")
                             : organization.failed?.error || root.mail.searchError || root.mail.errorMessage
                             || (organization.showingResult ? organization.notice : "") || root.mail.notice
-                            || (banner.undo ? organization.notice || qsTr("Last move saved.") : "")
+                            || (banner.undo ? organization.notice || qsTr("Last move saved.") : ""))
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
                         color: banner.warning ? ShellTheme.errorContainerForeground : ShellTheme.infoContainerForeground
@@ -766,7 +789,7 @@ Item {
                 previewOpen: root.openingDraft || previewLoader.active || replyDialog.visible || mailtoDialog.visible
                 compactRows: root.preferences.density === "compact"
                 onEditingChanged: if (!editing) Qt.callLater(root.reconcileSelection)
-                onCloseRequested: root.closeRequested()
+                onCloseRequested: if (!root.guardSubmission()) root.closeRequested()
                 onOutboxRequested: root.selectLocalOutbox()
             }
             EmailOutbox {
@@ -777,6 +800,8 @@ Item {
                 mail: root.mail
                 profile: root.selectedProfile
                 lifecycleBlocked: root.lifecycleBlocked || !!drafts.pending
+                onSubmissionFeedback: (text, warning) => root.showSubmissionNotice(text, warning)
+                onSubmissionChanged: if (!outbox.submission) root.submissionNotice = ""
                 onReturned: {
                     drafts.resetQuery();
                     root.selectLocalDrafts();
@@ -1379,6 +1404,6 @@ Item {
         modal: true
         closePolicy: Popup.CloseOnEscape
         standardButtons: Dialog.Cancel | Dialog.Discard
-        onDiscarded: if (root.canClose) root.closeRequested()
+        onDiscarded: if (!root.guardSubmission() && root.canClose) root.closeRequested()
     }
 }

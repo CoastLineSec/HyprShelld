@@ -4332,6 +4332,88 @@ private slots:
         QVERIFY(runtime.submissions.isEmpty());
     }
 
+    void sendingLeavesDraftsAndOutboxAvailable()
+    {
+        auto state = snapshot();
+        auto options = preferences();
+        options["undoSendSeconds"] = 0;
+        state["preferences"] = options;
+        FakeEmailRuntime runtime(state);
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy done(&client, &EmailClient::draftFinished);
+        client.start();
+        QTRY_VERIFY(client.available() && !client.busy());
+        const auto scope = client.profiles().first().toMap().value("draftScope").toString();
+        const auto key = client.newDraftId();
+        const QVariantMap send{{"outboxId", key}, {"confirmation", client.newDraftId()}};
+        runtime.delaySave = true;
+        client.requestDraft("sendOutbox", scope, send);
+        QTRY_COMPARE(runtime.submissions.size(), 1);
+        const auto delivery = runtime.delayed;
+        runtime.delaySave = false;
+        QVERIFY(!client.busy());
+        client.requestDraft("sendOutbox", scope, send);
+        const auto draft = client.newDraftId();
+        client.requestDraft("save", scope, draftValues(draft));
+        QTRY_COMPARE(done.size(), 1);
+        QVERIFY(done.first()[3].toString().isEmpty());
+        QCOMPARE(runtime.draft["draftId"], draft);
+        runtime.page = {{"items", QVariantList{}}, {"hasMore", false}};
+        client.requestDraft("outbox", scope, {{"offset", 50}});
+        QTRY_COMPARE(done.size(), 2);
+        QVERIFY(done.last()[3].toString().isEmpty());
+        const QVariantMap reply{{"outboxId", key}, {"state", "complete"}};
+        QVERIFY(QDBusConnection::sessionBus().send(delivery.createReply(QVariant(reply))));
+        QTRY_COMPARE(done.size(), 3);
+        QCOMPARE(done.last()[2].toMap(), reply);
+        QCOMPARE(runtime.submissions.size(), 1);
+    }
+
+    void busySenderYieldsToOtherProfilesAndQueuesReads()
+    {
+        auto state = imapSnapshot(2);
+        auto options = preferences();
+        options["undoSendSeconds"] = 0;
+        state["preferences"] = options;
+        FakeEmailRuntime runtime(state);
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        client.start();
+        QTRY_VERIFY(!client.busy() && client.messages().size() == 1);
+        QString scope;
+        for (const auto &value : client.profiles())
+            if (value.toMap().value("profileId") == profileId)
+                scope = value.toMap().value("draftScope").toString();
+        QVERIFY(!scope.isEmpty());
+        const auto key = client.newDraftId();
+        runtime.delaySave = true;
+        client.requestDraft("sendOutbox", scope, {{"outboxId", key}, {"confirmation", client.newDraftId()}});
+        QTRY_COMPARE(runtime.submissions.size(), 1);
+        const auto delivery = runtime.delayed;
+        QVERIFY(client.submitting());
+        QSignalSpy flags(&client, &EmailClient::messageFlagsFinished);
+        client.setMessageFlag({messageId}, "star");
+        QCOMPARE(flags.size(), 1);
+        QVERIFY(flags.first().last().toString().contains("busy"));
+        QVERIFY(runtime.flagRequests.isEmpty());
+        client.synchronize("unified-inbox");
+        QTRY_COMPARE(runtime.syncRequests.size(), 1);
+        QVERIFY(!runtime.syncRequests.contains(profileId));
+        runtime.delayReading = true;
+        client.selectMessage(messageId);
+        QTRY_COMPARE(runtime.bodyRequests.size(), 1);
+        QVERIFY(client.reading().value("waitingForSend").toBool());
+        const QVariantMap sent{{"outboxId", key}, {"state", "complete"}};
+        QVERIFY(QDBusConnection::sessionBus().send(delivery.createReply(QVariant(sent))));
+        QTRY_VERIFY(!client.submitting());
+        QVERIFY(!client.reading().value("waitingForSend").toBool());
+        const QVariantMap body{{"version", 1u}, {"profileId", profileId}, {"folderId", inboxId},
+                               {"messageId", messageId}, {"state", "loaded"}, {"plainText", "test"}};
+        QVERIFY(QDBusConnection::sessionBus().send(runtime.delayed.createReply(QVariant(body))));
+        QTRY_COMPARE(client.reading().value("state").toString(), "loaded");
+    }
+
     void sendingRejectsUnknownScopesAndLateResults()
     {
         FakeEmailRuntime runtime(imapSnapshot());

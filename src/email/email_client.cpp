@@ -1954,6 +1954,9 @@ bool EmailClient::calendarEligible(const MessageSource &source) const
 QVariantMap EmailClient::reading() const
 {
     auto result = reading_;
+    if (result.value(u"state"_s) == u"loading"_s
+        && sendingOn(messageSources_.value(result.value(u"messageId"_s).toString()).profile))
+        result.insert(u"waitingForSend"_s, true);
     if (result.contains(u"attachments"_s) || result.contains(u"calendarSuggestion"_s) || result.contains(u"calendarStatus"_s))
         result.insert(u"calendarEligible"_s, calendarEligible(messageSources_.value(result.value(u"messageId"_s).toString())));
     if (result.contains(u"calendarSuggestion"_s)) {
@@ -2226,6 +2229,12 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
 void EmailClient::processDraft(const QString &operation, const QString &scope,
                                const QVariantMap &values, bool afterDelay)
 {
+    if (submitting() && submissionRequest(operation))
+        return;
+    if (submitting() && scope == submissionScope_ && values.value(u"outboxId"_s) == submissionId_) {
+        emit draftFinished(operation, scope, {}, tr("Wait for this Outbox message to finish."));
+        return;
+    }
     if ((operation == u"sendOutbox" && pendingSend_)
         || ((operation == u"sendOutbox" || operation == u"scheduleOutbox" || operation == u"cancelSchedule")
             && draftOperation_ == operation))
@@ -2501,10 +2510,41 @@ void EmailClient::processDraft(const QString &operation, const QString &scope,
         QString::fromLatin1(interface), method);
     call.setAutoStartService(false);
     call.setArguments(arguments);
+    if (submissionRequest(operation)) {
+        // Submission is owned by the window, independent of the current
+        // draft editor, selection or account displayed during the upload.
+        submissionOperation_ = operation;
+        submissionScope_ = scope;
+        submissionId_ = outboxId.toString();
+        submissionCall_ = new QDBusPendingCallWatcher(connection_.asyncCall(call, submissionTimeout), this);
+        connect(submissionCall_, &QDBusPendingCallWatcher::finished, this,
+            [this, outboxId](QDBusPendingCallWatcher *watcher) {
+                if (watcher != submissionCall_)
+                    return;
+                const auto reply = watcher->reply();
+                const auto name = reply.errorName();
+                const auto fields = reply.type() == QDBusMessage::ReplyMessage && reply.arguments().size() == 1
+                    ? normalizedMap(variantMap(reply.arguments().first())) : QVariantMap{};
+                if (submissionOperation_ == u"sendOutbox" && name == u"org.hyprshelld.Email1.Error.InvalidRequest") {
+                    finishSubmission({}, tr("This confirmation expired or changed. Review the Outbox message again."));
+                    return;
+                }
+                const auto state = fields.value(u"state"_s);
+                if (fields.size() == 2 && validUuid(fields.value(u"outboxId"_s)) && fields.value(u"outboxId"_s) == outboxId
+                    && boundedText(state, 16, false)
+                    && QStringList{u"complete"_s, u"accepted"_s, u"unknown"_s, u"retryable"_s,
+                                   u"user-action"_s, u"delivery-failed"_s}.contains(state.toString()))
+                    finishSubmission(fields, {});
+                else
+                    finishSubmission({}, tr("Couldn’t confirm the result. Check the Outbox and Sent before sending again."));
+            });
+        updateSyncStatus();
+        emit changed();
+        return;
+    }
     draftOperation_ = operation;
     draftScope_ = scope;
-    const auto deadline = submissionRequest(operation) ? submissionTimeout : timeout;
-    draftCall_ = new QDBusPendingCallWatcher(connection_.asyncCall(call, deadline), this);
+    draftCall_ = new QDBusPendingCallWatcher(connection_.asyncCall(call, timeout), this);
     connect(draftCall_, &QDBusPendingCallWatcher::finished, this,
         [this, draftId, outboxId, expected, copyId, submittedFiles, imported, thread, sender, signature,
          templateChange, sendingEnabled, queried = method == u"QueryDrafts"](QDBusPendingCallWatcher *watcher) {
@@ -2535,28 +2575,13 @@ void EmailClient::processDraft(const QString &operation, const QString &scope,
                                 tr("Couldn’t confirm the schedule change. Check the Outbox and Local drafts before trying again."));
                 return;
             }
-            if (draftOperation_ == u"reviewOutbox" || submissionRequest(draftOperation_)) {
+            if (draftOperation_ == u"reviewOutbox") {
                 const auto fields = reply.type() == QDBusMessage::ReplyMessage && reply.arguments().size() == 1
                     ? normalizedMap(variantMap(reply.arguments().first())) : QVariantMap{};
-                if (draftOperation_ == u"reviewOutbox") {
-                    if (validSendReview(fields, outboxId))
-                        finishDraft(fields, {});
-                    else
-                        finishDraft({}, tr("Cannot review this message. Sync your account or return to drafts to check the From address."));
-                    return;
-                }
-                if (draftOperation_ == u"sendOutbox" && name == u"org.hyprshelld.Email1.Error.InvalidRequest") {
-                    finishDraft({}, tr("This confirmation expired or changed. Review the Outbox message again."));
-                    return;
-                }
-                const auto state = fields.value(u"state"_s);
-                if (fields.size() == 2 && validUuid(fields.value(u"outboxId"_s)) && fields.value(u"outboxId"_s) == outboxId
-                    && boundedText(state, 16, false)
-                    && QStringList{u"complete"_s, u"accepted"_s, u"unknown"_s, u"retryable"_s,
-                                   u"user-action"_s, u"delivery-failed"_s}.contains(state.toString()))
+                if (validSendReview(fields, outboxId))
                     finishDraft(fields, {});
                 else
-                    finishDraft({}, tr("Couldn’t confirm the result. Check the Outbox and Sent before sending again."));
+                    finishDraft({}, tr("Cannot review this message. Sync your account or return to drafts to check the From address."));
                 return;
             }
             if (name == u"org.hyprshelld.Email1.Error.RevisionConflict"
@@ -2686,6 +2711,25 @@ void EmailClient::finishTemplates(const QDBusMessage &reply, const QVariantMap &
     }
 }
 
+bool EmailClient::sendingOn(const QString &profile) const
+{
+    return submitting() && mailboxScopes_.value(profile) == submissionScope_;
+}
+
+void EmailClient::finishSubmission(const QVariantMap &result, const QString &error)
+{
+    submissionCall_->deleteLater();
+    submissionCall_ = nullptr;
+    const auto operation = std::exchange(submissionOperation_, {});
+    const auto scope = std::exchange(submissionScope_, {});
+    submissionId_.clear();
+    updateSyncStatus();
+    emit draftFinished(operation, scope, result, error);
+    if (readCall_)
+        emit readingChanged();
+    emit changed();
+}
+
 void EmailClient::finishDraft(const QVariantMap &result, const QString &error)
 {
     draftCall_->deleteLater();
@@ -2698,6 +2742,8 @@ void EmailClient::finishDraft(const QVariantMap &result, const QString &error)
 
 void EmailClient::cancelUnavailableDraft()
 {
+    if (submitting() && (!available() || !draftBindings_.contains(submissionScope_)))
+        finishSubmission({}, tr("Account access changed. Check the Outbox and Sent before sending again."));
     if (pendingSend_ && (!available() || !draftBindings_.contains(pendingSend_->scope)
         || sendingProvider(pendingSend_->scope) != pendingSend_->provider)) {
         const auto scope = pendingSend_->scope;
@@ -2714,8 +2760,6 @@ void EmailClient::cancelUnavailableDraft()
             finishDraft({{u"unconfirmed"_s, true}}, tr("Account access changed. Check the Outbox before scheduling again."));
         else if (draftOperation_ == u"queue")
             finishDraft({{u"unconfirmed"_s, true}}, tr("Access changed before Emaild confirmed the move. Check the Outbox and Local drafts."));
-        else if (submissionRequest(draftOperation_))
-            finishDraft({}, tr("Account access changed. Check the Outbox and Sent before sending again."));
         else
             finishDraft({}, tr("Emaild or account access changed. Check your local drafts before retrying."));
     }
@@ -3361,6 +3405,10 @@ void EmailClient::undoOrganization()
 {
     if (batch_)
         return;
+    if (std::ranges::any_of(undoGroups_, [&](const auto &group) { return sendingOn(group.source.profile); })) {
+        emit organizationFinished(u"undo"_s, {}, tr("This account is busy sending or checking mail."), false, 0);
+        return;
+    }
     if (!canUndoOrganization() || busy() || readCall_ || transferCall_ || !verifyOwner()) {
         emit organizationFinished(u"undo"_s, {}, tr("Undo is unavailable. Check the mailbox."), false, 0);
         return;
@@ -3386,6 +3434,14 @@ void EmailClient::startChange(const QStringList &messageIds, const QString &acti
 {
     if (batch_)
         return;
+    if (std::ranges::any_of(messageIds, [&](const auto &id) { return sendingOn(messageSources_.value(id).profile); })) {
+        const auto error = tr("This account is busy sending or checking mail.");
+        if (organization)
+            emit organizationFinished(action, messageIds, error, false, 0);
+        else
+            emit messageFlagsFinished(action, messageIds, error);
+        return;
+    }
     const auto reject = [&] {
         const auto error = tr("Check the selection and sync the folder again.");
         if (organization)
@@ -3851,7 +3907,10 @@ void EmailClient::requestMessage(const QString &messageId, bool check)
         QString::fromLatin1(interface), check ? u"CheckAttachments"_s : u"ReadMessage"_s);
     call.setAutoStartService(false);
     call.setArguments(draftBindings_.value(scope) + QVariantList{source.folder, messageId});
-    auto *watcher = new QDBusPendingCallWatcher(connection_.asyncCall(call, readTimeout), this);
+    // Cached bodies still return immediately. The engine queues a remote
+    // read behind the same account's send, which can exceed the read limit.
+    const auto deadline = readTimeout + (sendingOn(source.profile) ? submissionTimeout : 0);
+    auto *watcher = new QDBusPendingCallWatcher(connection_.asyncCall(call, deadline), this);
     readCall_ = watcher;
     connect(watcher, &QDBusPendingCallWatcher::finished, this,
         [this, watcher, source, messageId, scope, previous, priorSource, generation = ownerGeneration_] {
@@ -4668,7 +4727,8 @@ void EmailClient::updateSyncStatus()
             : syncRequests_.contains(id) || state == u"synchronizing"
                 || std::ranges::any_of(syncQueue_, [&](const auto &job) { return job.profile == id; });
         row[u"syncing"_s] = syncing;
-        row[u"statusText"_s] = syncing ? tr("Syncing headers…")
+        row[u"statusText"_s] = sendingOn(id) ? tr("Busy sending or checking mail…")
+            : syncing ? tr("Syncing headers…")
             : isUnified(id) ? QString{}
             : state == u"more-mail" ? tr("More mail to fetch")
             : state == u"catching-up" ? tr("Checking more mail…")
@@ -4710,15 +4770,20 @@ void EmailClient::queueSync(const QString &profileId, bool older)
     for (const auto &value : std::as_const(profiles_)) {
         const auto row = value.toMap();
         const auto id = row.value(u"profileId"_s).toString();
-        if (mailboxScopes_.contains(id) && (!role.isEmpty() || profileId == id)
+        if (!sendingOn(id) && mailboxScopes_.contains(id) && (!role.isEmpty() || profileId == id)
             && (!older || role.isEmpty() || olderProfiles_.contains(id))
             && !row.value(u"syncing"_s).toBool()) {
             syncQueue_.append({id, target, older});
             added = true;
         }
     }
-    if (!added)
+    if (!added) {
+        if (sendingOn(profileId)) {
+            mailboxError_ = tr("This account is busy sending or checking mail.");
+            emit changed();
+        }
         return;
+    }
     mailboxError_.clear();
     // Hold the current page until all participating accounts finish.
     if (older)

@@ -53,7 +53,8 @@ Rectangle {
         if (!headersOnly)
             return plainText || reading.attachments?.length ? "" : qsTr("This message is empty.");
         switch (readState) {
-        case "loading": return qsTr("Loading message…");
+        case "loading": return reading.waitingForSend
+            ? qsTr("Waiting for this account to finish sending or checking…") : qsTr("Loading message…");
         case "no-plain-text": return qsTr("This message has no readable text. Remote content stays blocked.");
         case "too-large": return qsTr("This message is too large to display safely.");
         case "needs-sync": return qsTr("Sync this mailbox, then open the message again.");
