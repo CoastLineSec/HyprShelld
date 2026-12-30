@@ -729,7 +729,10 @@ private slots:
     void shellModePreservesDesktopProvider()
     {
         using namespace HyprShelld;
-        QVERIFY(bus_.registerService(service));
+        const auto incumbent = bus_.interface()->registerService(service,
+            QDBusConnectionInterface::DontQueueService, QDBusConnectionInterface::AllowReplacement);
+        QVERIFY(incumbent.isValid());
+        QCOMPARE(incumbent.value(), QDBusConnectionInterface::ServiceRegistered);
         daemon_.start(program_, {"--shell"});
         QVERIFY(daemon_.waitForStarted(3000));
         qputenv("HYPRSHELLD_TEST_NOTIFICATION_PID", QByteArray::number(daemon_.processId()));
