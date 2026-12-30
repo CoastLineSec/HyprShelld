@@ -78,17 +78,13 @@ AbstractButton {
             ? ShellTheme.primary : ShellTheme.outline
 
         Behavior on color {
-            ColorAnimation {
-                duration: root.animationsEnabled
-                    ? ShellTheme.transitionDuration : 0
-            }
+            enabled: root.animationsEnabled && !!root.Window.window?.visible
+            ColorAnimation { duration: ShellTheme.transitionDuration }
         }
 
         Behavior on border.color {
-            ColorAnimation {
-                duration: root.animationsEnabled
-                    ? ShellTheme.transitionDuration : 0
-            }
+            enabled: root.animationsEnabled && !!root.Window.window?.visible
+            ColorAnimation { duration: ShellTheme.transitionDuration }
         }
     }
 

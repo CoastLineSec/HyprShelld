@@ -32,6 +32,11 @@ Window {
     width: 960
     height: 720
     property string phase: ""
+    property bool cleared: false
+    readonly property var matches: ["example", "editor", "browser", "music"].map(id => ({
+        desktopId: id + ".desktop", name: id, genericName: "",
+        comment: "", iconSource: "", hasActions: true
+    }))
     readonly property bool compact: phase.startsWith("compact")
     function focusField() {
         if (compact)
@@ -49,8 +54,9 @@ Window {
         anchors.fill: parent
         visible: !host.compact
         categoryModel: [{categoryId: "all", name: "All", iconSource: ""}]
-        applicationModel: [{desktopId: "example.desktop", name: "Example",
-                            genericName: "", comment: "", iconSource: "", hasActions: true}]
+        applicationModel: host.cleared ? [] : host.matches
+        selectedApplicationIndex: host.cleared ? -1 : 0
+        selectedDesktopId: host.cleared ? "" : "example.desktop"
         actionModel: []
         shellBorderEnabled: true
         shellBorderWidth: 1
@@ -61,7 +67,8 @@ Window {
         fileQueryPending: host.phase === "files-search"
         actionsPending: host.phase === "drawer"
         onActionsPendingChanged: if (actionsPending) openActions("example.desktop", "Example")
-        activationPendingDesktopId: host.phase === "starting" ? "example.desktop" : ""
+        activationPendingDesktopId: host.phase === "starting" || host.phase === "typed"
+            ? "example.desktop" : ""
     }
     SearchBarPanel {
         id: bar
@@ -101,6 +108,7 @@ private slots:
         QTest::addColumn<QString>("phase");
         QTest::addColumn<int>("visibleMs");
         QTest::addColumn<int>("endMs");
+        QTest::newRow("typed-launch") << QString("typed") << 350 << -1;
         QTest::newRow("never-opened") << QString("catalog") << 0 << 100;
         QTest::newRow("filter-start") << QString("filter") << 120 << 0;
         QTest::newRow("filter-running") << QString("filter") << 500 << -1;
@@ -132,14 +140,20 @@ private slots:
         window->setProperty("phase", phase);
         if (visibleMs) {
             settle(visibleMs);
-            if (phase != "starting")
+            if (phase != "starting" && phase != "typed")
                 QVERIFY(hasSpinner(window));
         }
         if (endMs < -1) {
             window->setProperty("phase", "");
             settle(-endMs);
         }
+        // Activation completes, the surface hides and endSession retires
+        // the filtered tiles in the same turn, before the next frame.
+        if (phase == "typed")
+            window->setProperty("phase", "");
         window->hide();
+        if (phase == "typed")
+            window->setProperty("cleared", true);
         if (endMs >= 0) {
             settle(endMs);
             window->setProperty("phase", "");
@@ -155,6 +169,7 @@ private slots:
         qInfo("Hidden voluntary context switches/s: %.2f", rate);
         QVERIFY(rate < 15);
         QVERIFY(!hasSpinner(window));
+        window->setProperty("cleared", false);
         window->setProperty("phase", phase.startsWith("compact") ? "compact" : "");
         window->show();
         QVERIFY(QTest::qWaitForWindowExposed(window));
