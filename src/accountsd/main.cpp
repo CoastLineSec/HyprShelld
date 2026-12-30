@@ -8,9 +8,34 @@
 #include <QDBusConnection>
 #include <QDebug>
 
+#include <QSocketNotifier>
+#include <csignal>
+#include <sys/eventfd.h>
+#include <unistd.h>
+
+namespace {
+volatile std::sig_atomic_t stopEvent = -1;
+void requestStop(int)
+{
+    const int saved = errno;
+    const uint64_t signal = 1;
+    static_cast<void>(::write(stopEvent, &signal, sizeof(signal)));
+    errno = saved;
+}
+}
+
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("hyprshelld-accountsd"));
+    // Let the lease server retire its own socket on a normal service stop.
+    const int fd = ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    std::unique_ptr<QSocketNotifier> stop;
+    if (fd >= 0) {
+        stopEvent = fd;
+        stop = std::make_unique<QSocketNotifier>(fd, QSocketNotifier::Read);
+        QObject::connect(stop.get(), &QSocketNotifier::activated, &app, &QCoreApplication::quit);
+        std::signal(SIGTERM, requestStop);
+    }
     auto bus = QDBusConnection::sessionBus();
     if (!bus.isConnected() || !bus.registerService(QStringLiteral("org.hyprshelld.Accounts1"))) {
         qCritical() << "Cannot own the Accounts1 session service.";
@@ -52,9 +77,6 @@ int main(int argc, char **argv) {
         [&service](const auto &request, auto completed) {
             return service.requestEmailApiLease(request, std::move(completed));
         });
-    if (!credentialLeases.start()) {
-        qCritical() << "Cannot create the private Emaild credential lease channel.";
-        return 1;
-    }
+    credentialLeases.start();
     return app.exec();
 }

@@ -338,6 +338,64 @@ private slots:
         QCOMPARE(st.st_mode & 07777, 0700);
     }
 
+    void leaseNeverUnlinksAReplacement()
+    {
+        QTemporaryDir runtime;
+        QVERIFY(runtime.isValid());
+        const auto path = runtime.filePath("lease.sock");
+        const auto makeServer = [&] {
+            return std::make_unique<EmailCredentialLeaseServer>(
+                path, std::make_unique<FakeEvidenceProvider>(),
+                [] { return AccountSnapshot{}; }, std::make_shared<FakeVault>());
+        };
+        QFile obstacle(path);
+        QVERIFY(obstacle.open(QIODevice::WriteOnly));
+        obstacle.close();
+        QVERIFY(!makeServer()->start());
+        QVERIFY(obstacle.exists());
+        QVERIFY(obstacle.remove());
+        QVERIFY(QFile::link(runtime.filePath("missing"), path));
+        QVERIFY(!makeServer()->start());
+        QVERIFY(QFileInfo(path).isSymLink());
+        QVERIFY(obstacle.remove());
+        QVERIFY(QDir().mkdir(path));
+        QVERIFY(!makeServer()->start());
+        QVERIFY(QDir().rmdir(path));
+        {
+            auto running = makeServer();
+            QVERIFY(running->start());
+            QVERIFY(obstacle.remove());
+            QVERIFY(obstacle.open(QIODevice::WriteOnly));
+            obstacle.close();
+        }
+        QVERIFY(obstacle.exists());
+        QVERIFY(obstacle.remove());
+        QVERIFY(makeServer()->start());
+        QVERIFY(!obstacle.exists());
+    }
+
+    void failedChannelRestartsOnTheSameObject()
+    {
+        QTemporaryDir runtime;
+        QVERIFY(runtime.isValid());
+        const auto path = runtime.filePath("lease.sock");
+        EmailCredentialLeaseServer server(path, std::make_unique<FakeEvidenceProvider>(),
+            [] { return AccountSnapshot{}; }, std::make_shared<FakeVault>());
+        QFile obstacle(path);
+        QVERIFY(obstacle.open(QIODevice::WriteOnly));
+        obstacle.close();
+        QVERIFY(!server.start());
+        QVERIFY(obstacle.remove());
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(path), 5500);
+        struct stat status {};
+        QCOMPARE(::lstat(QFile::encodeName(path), &status), 0);
+        QCOMPARE(status.st_mode & 0777, 0600);
+        QLocalSocket client;
+        client.connectToServer(path);
+        QVERIFY(client.waitForConnected(1000));
+        QTRY_VERIFY(client.bytesAvailable() > 0);
+    }
+
     void sharedRuntimePrivacy_data() { sharedRuntimePrivacyData(); }
 
     void sharedRuntimePrivacy()

@@ -18,12 +18,16 @@
 #include <QPointer>
 #include <QRandomGenerator>
 #include <QRunnable>
+#include <QScopeGuard>
+#include <QTemporaryDir>
 #include <QStandardPaths>
 
 #include <systemd/sd-login.h>
 
 #include <cerrno>
 #include <cstdlib>
+#include <fcntl.h>
+#include <sys/un.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -490,6 +494,8 @@ EmailCredentialLeaseServer::EmailCredentialLeaseServer(
       evidenceProvider_(std::move(evidenceProvider)),
       snapshotProvider_(std::move(snapshotProvider)), vault_(std::move(vault))
 {
+    retry_.setSingleShot(true);
+    connect(&retry_, &QTimer::timeout, this, [this] { start(); });
     workers_.setMaxThreadCount(1);
     connect(&server_, &QLocalServer::newConnection, this,
             [this] { acceptConnections(); });
@@ -497,10 +503,21 @@ EmailCredentialLeaseServer::EmailCredentialLeaseServer(
 
 EmailCredentialLeaseServer::~EmailCredentialLeaseServer()
 {
+    retry_.stop();
+    // Accepted peers are children of the local server. Retire them while
+    // their disconnect handlers can still access the connection table.
+    for (auto *peer : connections_.keys())
+        peer->abort();
     server_.close();
+    if (publishedSocket_ >= 0) {
+        struct stat original {}, current {};
+        const auto path = QFile::encodeName(socketPath_);
+        if (::fstat(publishedSocket_, &original) == 0 && ::lstat(path, &current) == 0
+            && original.st_dev == current.st_dev && original.st_ino == current.st_ino)
+            ::unlink(path);
+        ::close(publishedSocket_);
+    }
     workers_.waitForDone();
-    if (!socketPath_.isEmpty())
-        QLocalServer::removeServer(socketPath_);
 }
 
 QString EmailCredentialLeaseServer::defaultSocketPath()
@@ -515,36 +532,70 @@ QString EmailCredentialLeaseServer::defaultSocketPath()
 
 bool EmailCredentialLeaseServer::start()
 {
-    if (socketPath_.isEmpty() || !evidenceProvider_ || !snapshotProvider_ || !vault_
-        || !ensurePrivateParent(socketPath_)) {
-        qWarning("credential lease start: precondition");
+    if (publishedSocket_ >= 0)
+        return true;
+    retry_.stop();
+    const auto failure = openChannel();
+    if (!failure.isEmpty()) {
+        if (lastFailure_ != failure)
+            qWarning() << "Private Emaild channel unavailable at" << socketPath_ << failure;
+        lastFailure_ = failure;
+        retry_.start(retryMs_);
+        retryMs_ = std::min(60000, retryMs_ * 2);
         return false;
     }
+    if (!lastFailure_.isEmpty())
+        qInfo() << "Private Emaild channel restored at" << socketPath_;
+    lastFailure_.clear();
+    return true;
+}
+
+QString EmailCredentialLeaseServer::openChannel()
+{
+    const auto path = QFile::encodeName(socketPath_);
+    if (path.isEmpty() || path.contains('\0') || size_t(path.size()) >= sizeof(sockaddr_un::sun_path)
+        || !evidenceProvider_ || !snapshotProvider_ || !vault_)
+        return QStringLiteral("Invalid channel configuration");
+    if (!ensurePrivateParent(socketPath_))
+        return QStringLiteral("Private directory unavailable");
+
     struct stat existing {};
-    const auto encoded = QFile::encodeName(socketPath_);
-    if (::lstat(encoded.constData(), &existing) == 0) {
-        if (!S_ISSOCK(existing.st_mode) || existing.st_uid != ::geteuid()
-            || !QLocalServer::removeServer(socketPath_)) {
-            qWarning("credential lease start: unsafe existing socket");
-            return false;
-        }
+    if (::lstat(path, &existing) == 0) {
+        if (!S_ISSOCK(existing.st_mode) || existing.st_uid != ::geteuid())
+            return QStringLiteral("Path occupied by another item");
+        if (::unlink(path) != 0)
+            return QStringLiteral("Cannot retire stale socket");
     } else if (errno != ENOENT) {
-        qWarning("credential lease start: lstat");
-        return false;
+        return QStringLiteral("Cannot inspect socket path");
     }
-    if (!server_.listen(socketPath_)) {
-        qWarning() << "credential lease start: listen" << server_.errorString();
-        return false;
-    }
-    if (::chmod(encoded.constData(), S_IRUSR | S_IWUSR) != 0) {
-        qWarning("credential lease start: chmod");
-        return false;
-    }
+
+    // QLocalServer removes its listening pathname on close. Give it a
+    // private staging pathname, never the published one. Clients cannot
+    // reach the public name until the socket is verified and the rename
+    // refuses to overwrite anything created during setup.
+    QTemporaryDir stage(QFileInfo(socketPath_).absolutePath() + "/.XXXXXX");
+    if (!stage.isValid())
+        return QStringLiteral("Cannot create private socket staging directory");
+    const auto staged = stage.filePath("s");
+    auto reset = qScopeGuard([this] { server_.close(); });
+    if (!server_.listen(staged))
+        return QStringLiteral("Cannot listen on local socket");
+    const auto encoded = QFile::encodeName(staged);
+    const int fd = ::open(encoded, O_PATH | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0)
+        return QStringLiteral("Cannot pin local socket");
+    auto closeFd = qScopeGuard([fd] { ::close(fd); });
     struct stat created {};
-    const bool valid = ::lstat(encoded.constData(), &created) == 0 && S_ISSOCK(created.st_mode)
-        && created.st_uid == ::geteuid() && (created.st_mode & 0777) == 0600;
-    if (!valid) qWarning("credential lease start: created socket validation");
-    return valid;
+    if (::fchmodat(fd, "", 0600, AT_EMPTY_PATH) != 0
+        || ::fstat(fd, &created) != 0 || !S_ISSOCK(created.st_mode)
+        || created.st_uid != ::geteuid() || (created.st_mode & 07777) != 0600)
+        return QStringLiteral("Cannot verify private socket permissions");
+    if (::renameat2(AT_FDCWD, encoded, AT_FDCWD, path, RENAME_NOREPLACE) != 0)
+        return QStringLiteral("Cannot publish private socket");
+    publishedSocket_ = fd;
+    closeFd.dismiss();
+    reset.dismiss();
+    return {};
 }
 
 void EmailCredentialLeaseServer::acceptConnections()

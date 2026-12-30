@@ -17,6 +17,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLocalSocket>
+#include <sys/stat.h>
 #include <QMutex>
 #include <QProcess>
 #include <QSignalSpy>
@@ -258,11 +260,55 @@ private slots:
         environment.remove("WAYLAND_DISPLAY");
         environment.remove("DISPLAY");
         environment.remove("HYPRLAND_INSTANCE_SIGNATURE");
+        environment.insert("QT_FORCE_STDERR_LOGGING", "1");
+        environment.insert("QT_LOGGING_RULES", "*.info=true");
         daemon_.setProcessEnvironment(environment);
         daemon_.start(QStringLiteral(ACCOUNTSD_EXECUTABLE), {});
         QVERIFY(daemon_.waitForStarted(2000));
         QTRY_VERIFY(bus_.interface()->isServiceRegistered(service).value());
         QTRY_COMPARE(snapshot().value("storeState").toString(), QString("ready"));
+    }
+
+    void blockedEmailChannelLeavesOtherServicesAvailable() {
+        const auto runtime = directory_.filePath("hyprshelld");
+        const auto socketPath = runtime + "/accountsd-email-credential-v2.sock";
+        // Stop only this fixture's process. The other cases use the recovered
+        // process and the same private bus.
+        daemon_.terminate();
+        QVERIFY(daemon_.waitForFinished(3000));
+        QTRY_VERIFY(!bus_.interface()->isServiceRegistered(service).value());
+        QVERIFY(!QFileInfo::exists(socketPath));
+        QByteArray diagnostics;
+        QObject monitor;
+        connect(&daemon_, &QProcess::readyReadStandardError, &monitor, [&] {
+            diagnostics += daemon_.readAllStandardError();
+        });
+        QFile blocked(socketPath);
+        QVERIFY(blocked.open(QIODevice::WriteOnly));
+        blocked.close();
+        daemon_.start(QStringLiteral(ACCOUNTSD_EXECUTABLE), {});
+        QVERIFY(daemon_.waitForStarted(2000));
+        QTRY_COMPARE_WITH_TIMEOUT(snapshot().value("storeState").toString(), QString("ready"), 2000);
+        const auto owner = bus_.interface()->serviceOwner(service).value();
+        QVERIFY(!owner.isEmpty());
+        for (const auto &suffix : {QString("Contacts"), QString("Notes"), QString("Files")}) {
+            const bool contacts = suffix == "Contacts";
+            auto msg = QDBusMessage::createMethodCall(
+                service, path + "/" + suffix, "org.hyprshelld.Accounts." + suffix + "1",
+                contacts ? "Manage" : "Status");
+            if (contacts) msg << QByteArray("{}");
+            QCOMPARE(bus_.call(msg, QDBus::Block, 2000).type(), QDBusMessage::ReplyMessage);
+        }
+        QTest::qWait(2400);
+        QVERIFY(QFileInfo(socketPath).isFile());
+        QCOMPARE(diagnostics.count(socketPath.toUtf8()), 1);
+        QVERIFY(blocked.remove());
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(socketPath), 5500);
+        QCOMPARE(bus_.interface()->serviceOwner(service).value(), owner);
+        QLocalSocket client;
+        client.connectToServer(socketPath);
+        QVERIFY(client.waitForConnected(1000));
+        QTRY_COMPARE_WITH_TIMEOUT(diagnostics.count(socketPath.toUtf8()), 2, 1500);
     }
 
     void exactPublicContractAndQuietReads() {

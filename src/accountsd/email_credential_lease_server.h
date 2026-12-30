@@ -11,6 +11,7 @@
 #include <QPointer>
 #include <QQueue>
 #include <QThreadPool>
+#include <QTimer>
 
 #include <functional>
 #include <memory>
@@ -108,6 +109,12 @@ private:
         QString requestId;
         bool requestAccepted = false;
     };
+
+    QString openChannel();
+    QTimer retry_;
+    int retryMs_ = 2000;
+    QString lastFailure_;
+    int publishedSocket_ = -1;
 
     void acceptConnections();
     void readRequest(QLocalSocket *socket);
