@@ -7,6 +7,10 @@
 
 namespace HyprShelld::EmailThread {
 
+// An impossible mailbox in the existing reply lists marks an omitted field.
+// Unlike "<>" (an individual malformed mailbox), this rules out Reply All.
+inline const QString omittedRecipients = QStringLiteral("<incomplete>");
+
 // Accept the modern dot-atom form and bracketed domain literals. Keep only
 // canonical IDs, never comments, obsolete address syntax or folded headers.
 [[nodiscard]] inline bool validId(QStringView id)

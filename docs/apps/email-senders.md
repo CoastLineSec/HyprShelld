@@ -66,6 +66,12 @@ the subject or use its shortcut.
    **Bcc** starts empty. A forward can still quote the original visible
    To and Cc addresses, so review the quoted text before sharing it.
 
+An unusually long subject or recipient list can be shortened or omitted
+while the rest of the mailbox keeps syncing. If a reply address could not
+be read in full, **Reply** leaves **To** empty. **Reply All** warns you
+about an incomplete list instead of creating a draft with missing recipients.
+Use **Reply** to enter them yourself. **Forward** is still available.
+
 The editor opens after the first local save. If Emaild closes unexpectedly,
 reopen the draft under the chosen account's **Local drafts**. Forwarded
 files are independent copies. Replies preserve available conversation IDs.

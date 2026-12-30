@@ -131,14 +131,29 @@ QString address(const QJsonValue &value, bool graph) {
 }
 
 bool recipients(const QJsonValue &values, bool graph, QStringList &list,
-                QStringList *merged = nullptr) {
+                bool strict, QStringList *merged = nullptr) {
   if (values.isNull() || values.isUndefined())
     return true;
-  if (!values.isArray() || values.toArray().size() > 256)
+  if (!values.isArray())
     return false;
+  const auto omit = [&] {
+    list = {EmailThread::omittedRecipients};
+    return !strict;
+  };
+  if (values.toArray().size() > 256)
+    return omit();
   for (const auto &item : values.toArray()) {
-    const auto text = address(item, graph);
-    if (text.isEmpty() || text.size() > maxHeader)
+    const auto record = graph ? item[u"emailAddress"].toObject() : item.toObject();
+    const auto name = record[u"name"_s].toString();
+    const auto email = record[graph ? u"address"_s : u"email"_s].toString();
+    if (name.size() > maxHeader || email.size() > maxHeader ||
+        !name.isValidUtf16() || !email.isValidUtf16() ||
+        email.contains(QChar::Null))
+      return omit();
+    const auto text = HeaderParsing::mailbox(name, email);
+    if (text.size() > maxHeader)
+      return omit();
+    if (text.isEmpty())
       return false;
     list.append(text);
     if (merged && !merged->contains(text))
@@ -147,7 +162,7 @@ bool recipients(const QJsonValue &values, bool graph, QStringList &list,
   return true;
 }
 
-bool jmapReferences(const QJsonObject &item, QStringList &ids) {
+bool jmapReferences(const QJsonObject &item, QStringList &ids, bool strict) {
   QJsonValue values = item[u"references"_s];
   if (values.isNull() || values.isUndefined() ||
       (values.isArray() && values.toArray().isEmpty())) {
@@ -156,12 +171,15 @@ bool jmapReferences(const QJsonObject &item, QStringList &ids) {
         (values.isArray() && values.toArray().size() != 1))
       return true;
   }
-  if (!values.isArray() || values.toArray().size() > 256)
+  if (!values.isArray() || (strict && values.toArray().size() > 256))
     return false;
   for (const auto &value : values.toArray()) {
     const auto id = value.toString();
-    if (id.size() > maxHeader)
-      return false;
+    if (id.size() > maxHeader) {
+      if (strict)
+        return false;
+      continue;
+    }
     // JMAP exposes each Message-ID without angle brackets.
     HeaderParsing::appendReference(ids, u'<' + id + u'>');
   }
@@ -630,6 +648,8 @@ bool Operation::appendFolder(ImapFolderMetadata folder) {
 bool Operation::appendMessage(const QString &id, ImapEnvelopeMetadata message) {
   message.nativeId = id;
   message.uid = messageUid(id);
+  if (id != request_.sentEmailId)
+    HeaderParsing::boundIncoming(message);
   if (!identifier(id) || uids_.contains(message.uid) ||
       !HeaderParsing::withinBounds(message) ||
       message.rfcSize > (quint64{1} << 40U) ||
@@ -792,7 +812,8 @@ bool Operation::gmail() {
     const auto item = fetch(QUrl(url));
     const auto headers = item[u"payload"][u"headers"];
     if (item[u"id"].toString() != id || !headers.isArray() ||
-        !gmailLabelList(item[u"labelIds"], folder.serverIdentity) || headers.toArray().size() > 256)
+        !gmailLabelList(item[u"labelIds"], folder.serverIdentity) ||
+        (id == request_.sentEmailId && headers.toArray().size() > 256))
       return false;
     const auto tags = item[u"labelIds"].toArray();
     if (!gmailMember(tags, folder.serverIdentity))
@@ -814,8 +835,11 @@ bool Operation::gmail() {
     HeaderParsing::MimeHeaders parsed{message, {}};
     for (const auto &header : headers.toArray()) {
       const auto name = header[u"name"].toString().toLower();
-      if (name.isEmpty() || !header[u"value"].isString() ||
-          !parsed.add(name, header[u"value"].toString()))
+      if (name.isEmpty() || !header[u"value"].isString())
+        return false;
+      const auto value = header[u"value"].toString();
+      if (!(id == request_.sentEmailId ? parsed.add(name, value)
+                                       : parsed.addIncoming(name, value)))
         return false;
     }
     parsed.finish();
@@ -1292,17 +1316,18 @@ bool Operation::graph() {
   }
   for (const auto &item : rows) {
     ImapEnvelopeMetadata message;
+    const bool strict = item[u"id"] == request_.sentEmailId;
     if (!parseTime(item[u"receivedDateTime"], message) ||
         !item[u"isRead"].isBool() ||
-        !recipients(item[u"toRecipients"], true, message.to,
+        !recipients(item[u"toRecipients"], true, message.to, strict,
                     &message.recipients) ||
-        !recipients(item[u"ccRecipients"], true, message.cc,
+        !recipients(item[u"ccRecipients"], true, message.cc, strict,
                     &message.recipients) ||
-        !recipients(item[u"replyTo"], true, message.replyTo))
+        !recipients(item[u"replyTo"], true, message.replyTo, strict))
       return false;
     message.subject = line(item[u"subject"].toString());
     message.sender = address(item[u"from"], true);
-    if (message.sender.isEmpty())
+    if (message.sender.isEmpty() && (item[u"from"].isUndefined() || item[u"from"].isNull()))
       message.sender = address(item[u"sender"], true);
     message.rfcMessageId = line(item[u"internetMessageId"].toString());
     // Conversation IDs are opaque data, not paths. Preserve base64 padding
@@ -1557,17 +1582,18 @@ bool Operation::fastmail(const QString &account) {
     if (!owners.contains(folderId) || !mailMemberships(owners, paths))
       continue;
     ImapEnvelopeMetadata message;
+    const bool strict = id == request_.sentEmailId;
     if (!parseTime(item[u"receivedAt"], message) ||
-        !recipients(item[u"to"], false, message.to, &message.recipients) ||
-        !recipients(item[u"cc"], false, message.cc, &message.recipients) ||
-        !recipients(item[u"replyTo"], false, message.replyTo) ||
-        !jmapReferences(item.toObject(), message.references) ||
+        !recipients(item[u"to"], false, message.to, strict, &message.recipients) ||
+        !recipients(item[u"cc"], false, message.cc, strict, &message.recipients) ||
+        !recipients(item[u"replyTo"], false, message.replyTo, strict) ||
+        !jmapReferences(item.toObject(), message.references, strict) ||
         !item[u"keywords"].isObject())
       return false;
     message.rfcSize = item[u"size"].toInteger(0);
     message.subject = line(item[u"subject"].toString());
     message.sender = address(item[u"from"][0], false);
-    if (message.sender.isEmpty())
+    if (message.sender.isEmpty() && item[u"from"].toArray().isEmpty())
       message.sender = address(item[u"sender"][0], false);
     message.rfcMessageId = line(item[u"messageId"][0].toString());
     const auto thread = item[u"threadId"].toString();

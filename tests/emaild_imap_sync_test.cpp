@@ -1223,10 +1223,51 @@ private slots:
     QCOMPARE(auditCount(transcript, "UID_FETCH"), 2);
   }
 
+  void unusualHeadersRetainThePage() {
+    ImapServerFixture fixture(QStringLiteral("header-unusual"));
+    QVERIFY(fixture.ready());
+    const auto output = CamelImapAdapter().sync(pinnedEndpoint(fixture), QByteArray(password), {});
+    QCOMPARE(output.status, ImapSyncStatus::Ready);
+    QCOMPARE(output.messages.size(), 5);
+    QCOMPARE(output.nextFirstUid, 16ULL);
+    const auto &items = output.messages;
+    QCOMPARE(items[0].uid, 3ULL);
+    QCOMPARE(items[0].keywords.size(), 1);
+    QVERIFY(items[0].replyTo == QStringList{"<incomplete>"});
+    QCOMPARE(items[1].keywords.size(), 63); // Reserve space for $NotJunk.
+    QVERIFY(items[1].systemFlags & ImapMessageNotJunk);
+    QVERIFY(items[1].subject.isValidUtf16());
+    QVERIFY(items[1].subject.size() >= 8191 && items[1].subject.size() <= 8192);
+    QVERIFY(items[1].to == QStringList{"<incomplete>"});
+    QCOMPARE(items[2].keywords.size(), 64);
+    QVERIFY(items[2].systemFlags & ImapMessageFlagged);
+    QVERIFY(items[2].systemFlags & ImapMessageSeen);
+    QVERIFY(items[2].subject == u"Many fields");
+    QVERIFY(items[3].subject == u"After large field");
+    QVERIFY(items[3].sender == u"sender@example.test");
+    QVERIFY(items[3].to == QStringList{"<incomplete>"});
+    QVERIFY(items[3].systemFlags & ImapMessageFlagged);
+    QCOMPARE(items[3].rfcSize, 1250ULL);
+    QVERIFY(items[3].internalDateUtcMs > 0);
+    QVERIFY(items[4].subject == u"Newest bounded message");
+    QCOMPARE(items[4].uid, 15ULL);
+    verifySafeAudit(fixture);
+  }
+
+  void oversizedReplyToNeverFallsBack() {
+    ImapServerFixture fixture(QStringLiteral("header-oversized"));
+    QVERIFY(fixture.ready());
+    const auto output = CamelImapAdapter().sync(pinnedEndpoint(fixture), QByteArray(password), {});
+    QCOMPARE(output.status, ImapSyncStatus::Ready);
+    QCOMPARE(output.messages.size(), 5);
+    QVERIFY(output.messages.last().replyTo == QStringList{"<incomplete>"});
+    verifySafeAudit(fixture);
+  }
+
   void malformedFetchRejectsTheWholeResult_data() {
     QTest::addColumn<QString>("mode");
     for (const auto *mode : {"malformed", "header-wrong-uid",
-                             "header-duplicate", "header-oversized"})
+                             "header-duplicate"})
       QTest::newRow(mode) << QString::fromLatin1(mode);
   }
 
@@ -1304,6 +1345,7 @@ private slots:
   void explicitRefreshReachesTheWindowThroughEmail1_data() {
     QTest::addColumn<QString>("mode");
     QTest::newRow("reader") << QStringLiteral("body");
+    QTest::newRow("unusual") << QStringLiteral("flags-unusual");
     QTest::newRow("mark-read") << QStringLiteral("flags");
     QTest::newRow("read-only") << QStringLiteral("flags-readonly");
     QTest::newRow("archive-and-undo") << QStringLiteral("move");

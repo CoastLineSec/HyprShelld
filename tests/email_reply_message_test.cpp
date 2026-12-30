@@ -126,6 +126,27 @@ private slots:
         QVERIFY(!fields.value("plainBody").toString().contains("taylor@example.test"));
     }
 
+    void missingRecipientsPreventPartialReplyAll()
+    {
+        auto source = original();
+        source.to = {"<incomplete>"};
+        const auto all = build("replyAll", source, identities);
+        QVERIFY(all.fields.isEmpty() && all.error.contains("recipient"));
+        QVERIFY(build("reply", source, identities).fields.value("to").toString() == source.replyTo.first());
+        QVERIFY(build("forward", source, identities).error.isEmpty());
+        source.sent = true;
+        QVERIFY(build("reply", source, identities).fields.value("to").toString().isEmpty());
+        source = original();
+        source.replyTo = {"<incomplete>"};
+        QVERIFY(build("reply", source, identities).fields.value("to").toString().isEmpty());
+        QVERIFY(build("replyAll", source, identities).fields.isEmpty());
+        source = original();
+        source.cc = {"<incomplete>"};
+        QVERIFY(build("replyAll", source, identities).fields.isEmpty());
+        source.cc = {"<>"}; // A malformed mailbox alone is not an omitted field.
+        QVERIFY(build("replyAll", source, identities).error.isEmpty());
+    }
+
     void mailboxForms()
     {
         auto source = original();

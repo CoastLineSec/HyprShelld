@@ -105,11 +105,83 @@ inline bool withinBounds(const ImapEnvelopeMetadata &message) {
          message.rfcMessageId.size() <= maxHeader;
 }
 
+// Preserve complete reply targets independently of the display summary. Do
+// not let a display-side truncation turn a mailbox into a different address.
+inline void boundIncoming(ImapEnvelopeMetadata &message) {
+  if (message.subject.size() > maxHeader) {
+    message.subject.truncate(maxHeader);
+    if (message.subject.back().isHighSurrogate())
+      message.subject.chop(1);
+  }
+  if (!message.subject.isValidUtf16())
+    message.subject.clear();
+  for (auto *value : {&message.sender, &message.rfcMessageId})
+    if (value->size() > maxHeader || !value->isValidUtf16())
+      value->clear();
+
+  qsizetype remaining = 32 * 1024;
+  for (auto *list : {&message.replyTo, &message.to, &message.cc}) {
+    qsizetype length = 0;
+    for (const auto &value : std::as_const(*list))
+      length += value.size();
+    const auto reserve = (list == &message.replyTo ? 2 : list == &message.to ? 1 : 0)
+                           * EmailThread::omittedRecipients.size();
+    if (list->size() > 256 || length > remaining - reserve) {
+      *list = {EmailThread::omittedRecipients};
+      length = EmailThread::omittedRecipients.size();
+    }
+    remaining -= length;
+  }
+  for (const auto &id : std::as_const(message.references))
+    remaining -= id.size();
+  if (remaining < 0)
+    message.references.clear();
+
+  qsizetype size = 0;
+  for (const auto &value : std::as_const(message.recipients))
+    size += value.size() + 2;
+  if (size > maxHeader + 2 || message.recipients.size() > 256 ||
+      message.to.contains(EmailThread::omittedRecipients) ||
+      message.cc.contains(EmailThread::omittedRecipients))
+    message.recipients.clear();
+}
+
 // Common allowlist for RFC 5322 fields from IMAP and Gmail. Ignore any extra
 // fields returned by a server, including blind recipients.
 struct MimeHeaders {
   ImapEnvelopeMetadata &message;
   QStringList inReplyTo;
+
+  // Only ordinary incoming metadata may be salvaged. Sent verification
+  // uses add() directly, including its original size and syntax checks.
+  bool addIncoming(QStringView name, QString value, bool clipped = false) {
+    if (name == u"bcc")
+      return true;
+    QStringList *list = name == u"to" ? &message.to
+                        : name == u"cc" ? &message.cc
+                        : name == u"reply-to" ? &message.replyTo : nullptr;
+    if (list && list->contains(EmailThread::omittedRecipients))
+      return true;
+    if (value.contains(u'\n') || value.contains(u'\r')) {
+      static const QRegularExpression fold(QStringLiteral("\\r?\\n[ \\t]+"));
+      value.replace(fold, QStringLiteral(" "));
+      if (value.contains(u'\r') || value.contains(u'\n'))
+        return false;
+    }
+    if (name == u"subject" && value.size() > maxHeader) {
+      value.truncate(maxHeader);
+      if (value.back().isHighSurrogate())
+        value.chop(1);
+    }
+    if ((clipped && name != u"subject") || !value.isValidUtf16() ||
+        !add(name, std::move(value)) || (list && list->size() > 256)) {
+      if (list)
+        *list = {EmailThread::omittedRecipients};
+      else if (name == u"from")
+        message.sender.clear();
+    }
+    return true;
+  }
 
   bool add(QStringView name, QString value) {
     if (name == u"bcc")

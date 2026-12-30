@@ -197,6 +197,11 @@ Result build(const QString &operation, const Source &source, const QStringList &
         || source.to.size() > 256 || source.cc.size() > 256 || source.replyTo.size() > 256 || source.references.size() > 256)
         return {{}, tr("This message cannot be copied to a draft.")};
 
+    const bool missingTo = source.to.contains(EmailThread::omittedRecipients);
+    if (all && (missingTo || source.cc.contains(EmailThread::omittedRecipients)
+                || source.replyTo.contains(EmailThread::omittedRecipients)))
+        return {{}, tr("Some recipients could not be read. Use Reply and add recipients yourself.")};
+
     const auto from = mailboxes({source.sender});
     const auto visibleTo = mailboxes(source.to);
     const auto visibleCc = mailboxes(source.cc);
@@ -223,7 +228,7 @@ Result build(const QString &operation, const Source &source, const QStringList &
             [&](const Mailbox &item) { return own.contains(item.key); }));
         if (sent) {
             append(to, visibleTo, !all);
-            if (to.isEmpty())
+            if (to.isEmpty() && !missingTo)
                 append(to, visibleCc, true);
         } else {
             append(to, source.replyTo.isEmpty() ? from : mailboxes(source.replyTo));
@@ -235,7 +240,9 @@ Result build(const QString &operation, const Source &source, const QStringList &
         if (all && !to.isEmpty())
             append(cc, visibleCc);
     }
-    const auto primary = joined(to);
+    auto primary = joined(to);
+    if (!all && primary.size() > 4096)
+        primary.clear();
     const auto copies = joined(cc);
     if (primary.size() > 4096 || copies.size() > 4096)
         return {{}, tr("There are too many recipients for this draft.")};

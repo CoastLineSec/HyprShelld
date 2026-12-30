@@ -291,6 +291,24 @@ def send_fetch(stream, sequence: int, message: Message, mode: str) -> None:
     if mode == "header-oversized" and message.uid == 15:
         headers = b"Reply-To: " + b"A" * (96 * 1024) + b"\r\n\r\n"
     flags = " ".join(message.flags)
+    if mode in ("header-unusual", "flags-unusual"):
+        if message.uid == 3:
+            flags += r" work Work \Important " + "z" * 260
+            headers = b"Subject: broken\0text\r\nFrom: root@example.test\r\nReply-To: bad\0text\r\n\r\n"
+        if message.uid == 7:
+            flags += " " + " ".join("k" + str(i) for i in range(64)) + " $NotJunk"
+            headers = (b"From: sender@example.test\r\nSubject: " + b"a" * 8191 +
+                       "\U0001f333".encode() + b"b" * 1000 + b"\r\n" +
+                       b"To: " + b", ".join(b"user" + str(i).encode() + b"@example.test"
+                                            for i in range(300)) + b"\r\n\r\n")
+        if message.uid == 11:
+            flags = " ".join("flag" + str(i) for i in range(8400)) + r" \Seen \Flagged"
+            headers = (b"References: <a@example.test>\r\n" * 280 +
+                       b"From: sender@example.test\r\nSubject: Many fields\r\n\r\n")
+        if message.uid == 14:
+            headers = (b"To: " + b", ".join(b"long_recipient_number" + str(i).encode()
+                       + b"@example.test" for i in range(3000)) +
+                       b"\r\nFrom: sender@example.test\r\nSubject: After large field\r\n\r\n")
     prefix = (f"* {sequence} FETCH (FLAGS ({flags}) "
               f"RFC822.SIZE {message.size} INTERNALDATE {quote(message.internal_date)} "
               f"BODY[HEADER.FIELDS ({HEADER_FIELDS})] {{{len(headers)}}}\r\n")
@@ -584,6 +602,8 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
                     for n, message in enumerate(selected.messages, 1):
                         if message.uid in stored:
                             fields = " ".join(message.flags)
+                            if mode == "flags-unusual":
+                                fields = " ".join("tag" + str(i) for i in range(8400)) + " " + fields
                             response = f"* {n} FETCH (FLAGS ({fields}) UID {message.uid})"
                             send_line(stream, response)
                             if mode == "flags-duplicate":
@@ -821,6 +841,7 @@ def main() -> None:
         "mode",
         choices=("implicit", "starttls", "fallback", "trusted-implicit",
                  "reject", "malformed", "stall", "uidvalidity-change",
+                 "header-unusual", "flags-unusual",
                  "header-oversized", "header-wrong-uid", "header-duplicate",
                  "refresh", "refresh-starttls", "rotate-before-login",
                  "body", "body-starttls", "body-wrong-uid", "body-wrong-part",

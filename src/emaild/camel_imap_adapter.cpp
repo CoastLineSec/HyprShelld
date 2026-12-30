@@ -803,7 +803,127 @@ struct FetchField {
   QList<FetchField> children;
 };
 
+// Read the complete literal without holding an unbounded block or turning
+// the prefix of a long address into a plausible delivery target.
+struct IncomingHeaders {
+  HyprShelld::Emaild::HeaderParsing::MimeHeaders parsed;
+  QByteArray field;
+  bool clipped = false;
+  bool atLineStart = true;
+
+  void flush() {
+    const auto colon = field.indexOf(':');
+    if (colon > 0) {
+      const auto name = QString::fromLatin1(field.first(colon)).trimmed().toLower();
+      if (name != u"bcc") {
+        const auto bytes = QByteArrayView(field).sliced(colon + 1).trimmed();
+        if ((!bytes.isValidUtf8() && name != u"subject") ||
+            !parsed.addIncoming(name, QString::fromUtf8(bytes), clipped))
+          parsed.addIncoming(name, {}, true);
+      }
+    }
+    field.clear();
+    clipped = false;
+  }
+
+  void consume(QByteArrayView bytes) {
+    constexpr qsizetype limit = 4 * HyprShelld::Emaild::HeaderParsing::maxHeader + 64;
+    while (!bytes.empty()) {
+      if (atLineStart && bytes.front() != ' ' && bytes.front() != '\t')
+        flush();
+      const auto end = bytes.indexOf('\n');
+      atLineStart = end >= 0;
+      const auto length = atLineStart ? end + 1 : bytes.size();
+      const auto kept = std::min(length, limit - field.size());
+      field.append(bytes.data(), kept);
+      clipped |= kept < length;
+      bytes = bytes.sliced(length);
+    }
+  }
+
+  bool read(GInputStream *stream, GCancellable *cancel, GError **error,
+            int kind, const guchar *data, guint length) {
+    if (kind == imapxString) {
+      consume(QByteArrayView(reinterpret_cast<const char *>(data), length));
+    } else {
+      char buffer[16384];
+      while (length > 0) {
+        const auto count = std::min(length, guint(sizeof(buffer)));
+        gsize bytes = 0;
+        if (!g_input_stream_read_all(stream, buffer, count, &bytes, cancel, error) ||
+            bytes != count)
+          return false;
+        consume(QByteArrayView(buffer, count));
+        length -= count;
+      }
+    }
+    flush();
+    parsed.finish();
+    HyprShelld::Emaild::HeaderParsing::boundIncoming(parsed.message);
+    return true;
+  }
+};
+
+// Flags can outnumber the structural token budget. Consume all of them,
+// retaining system state even if the keyword list is already full.
+bool messageFlags(GInputStream *stream, GCancellable *cancel, GError **error,
+                  ImapEnvelopeMetadata &message, bool strict) {
+  using namespace HyprShelld::Emaild;
+  QSet<QString> seen;
+  while (true) {
+    guchar *data = nullptr;
+    guint length = 0;
+    const int kind = imapxApi().streamToken(stream, &data, &length, cancel, error);
+    if (kind == ')')
+      break;
+    if (kind != imapxAtom && kind != imapxNumber)
+      return false;
+    if (length > 4 * maximumKeywordLength) {
+      if (strict)
+        return false;
+      continue;
+    }
+    const QByteArray text(reinterpret_cast<const char *>(data), length);
+    const auto flag = text.toUpper();
+    if (flag == "\\SEEN")
+      message.systemFlags |= ImapMessageSeen;
+    else if (flag == "\\ANSWERED")
+      message.systemFlags |= ImapMessageAnswered;
+    else if (flag == "\\DELETED")
+      message.systemFlags |= ImapMessageDeleted;
+    else if (flag == "\\DRAFT")
+      message.systemFlags |= ImapMessageDraft;
+    else if (flag == "\\FLAGGED")
+      message.systemFlags |= ImapMessageFlagged;
+    else if (flag == "JUNK" || flag == "$JUNK")
+      message.systemFlags |= ImapMessageJunk;
+    else if (flag == "NOTJUNK" || flag == "$NOTJUNK")
+      message.systemFlags |= ImapMessageNotJunk;
+    else if (flag != "\\RECENT") {
+      const auto keyword = checkedUtf8(text.constData(), maximumKeywordLength, false);
+      if (!keyword || text.contains('\0') || message.keywords.size() >= maximumKeywords ||
+          seen.contains(keyword->toCaseFolded()) ||
+          std::ranges::any_of(*keyword, [](QChar c) { return c.isSpace() || c == u'\\'; })) {
+        if (strict)
+          return false;
+        continue;
+      }
+      seen.insert(keyword->toCaseFolded());
+      message.keywords.append(*keyword);
+    }
+  }
+  // Persistence represents these two system flags as keywords.
+  const auto keywordSlots = maximumKeywords - bool(message.systemFlags & ImapMessageJunk)
+                                     - bool(message.systemFlags & ImapMessageNotJunk);
+  if (message.keywords.size() > keywordSlots)
+    message.keywords.resize(keywordSlots);
+  message.keywords.sort(Qt::CaseSensitive);
+  return true;
+}
+
 struct FetchReader {
+  ImapEnvelopeMetadata *metadata = nullptr;
+  bool strict = false;
   const BodyRequest *download = nullptr;
   guint expectedBytes = 0;
   qsizetype remainingBytes = 96 * 1024;
@@ -822,6 +942,22 @@ struct FetchReader {
           imapxApi().streamToken(stream, &data, &length, cancel, error);
       if (kind == ')')
         return true;
+      if (metadata && depth == 1 && !fields.isEmpty()) {
+        const auto &key = fields.constLast();
+        if (kind == '(' && key.kind == imapxAtom && key.text.toUpper() == "FLAGS") {
+          if (!messageFlags(stream, cancel, error, *metadata, strict))
+            return false;
+          fields.emplaceBack().kind = kind;
+          continue;
+        }
+        if (!strict && key.kind == ']' && (kind == imapxLiteral || kind == imapxString)) {
+          IncomingHeaders headers{{*metadata, {}}, {}};
+          if (!headers.read(stream, cancel, error, kind, data, length))
+            return false;
+          fields.emplaceBack().kind = kind;
+          continue;
+        }
+      }
       if (kind < 0 || length > remainingBytes)
         return false;
       remainingBytes -= length;
@@ -1446,40 +1582,6 @@ ImapSyncStatus readBody(ImapxApi &api, CamelIMAPXServer *server,
   return ImapSyncStatus::Ready;
 }
 
-bool messageFlags(const QList<FetchField> &fields,
-                  ImapEnvelopeMetadata &message) {
-  using namespace HyprShelld::Emaild;
-  for (const auto &field : fields) {
-    if (field.kind != imapxAtom && field.kind != imapxNumber)
-      return false;
-    const auto flag = field.text.toUpper();
-    if (flag == "\\SEEN")
-      message.systemFlags |= ImapMessageSeen;
-    else if (flag == "\\ANSWERED")
-      message.systemFlags |= ImapMessageAnswered;
-    else if (flag == "\\DELETED")
-      message.systemFlags |= ImapMessageDeleted;
-    else if (flag == "\\DRAFT")
-      message.systemFlags |= ImapMessageDraft;
-    else if (flag == "\\FLAGGED")
-      message.systemFlags |= ImapMessageFlagged;
-    else if (flag == "JUNK" || flag == "$JUNK")
-      message.systemFlags |= ImapMessageJunk;
-    else if (flag == "NOTJUNK" || flag == "$NOTJUNK")
-      message.systemFlags |= ImapMessageNotJunk;
-    else if (flag != "\\RECENT") {
-      const auto keyword =
-          checkedUtf8(field.text.constData(), maximumKeywordLength, false);
-      if (!keyword || message.keywords.size() >= maximumKeywords ||
-          message.keywords.contains(*keyword))
-        return false;
-      message.keywords.append(*keyword);
-    }
-  }
-  message.keywords.sort(Qt::CaseSensitive);
-  return true;
-}
-
 // A tagged OK for UID STORE may refer to no messages. Only the flags read
 // back for a requested UID can confirm that user's change.
 struct FlagCapture {
@@ -1487,10 +1589,13 @@ struct FlagCapture {
   QHash<quint64, quint32> received;
 
   bool receive(GInputStream *stream, GCancellable *cancel, GError **error) {
-    QList<FetchField> fields;
-    if (!FetchReader{}.readFields(stream, cancel, error, fields))
-      return false;
     ImapEnvelopeMetadata message;
+    FetchReader reader;
+    reader.metadata = &message;
+    reader.strict = false;
+    QList<FetchField> fields;
+    if (!reader.readFields(stream, cancel, error, fields))
+      return false;
     bool flags = false;
     for (qsizetype i = 0; i < fields.size();) {
       if (fields[i].kind != imapxAtom || i + 1 >= fields.size())
@@ -1502,8 +1607,6 @@ struct FlagCapture {
         if (!message.uid)
           return false;
       } else if (key == "FLAGS" && value.kind == '(' && !flags) {
-        if (!messageFlags(value.children, message))
-          return false;
         flags = true;
       } else if (key != "MODSEQ" || value.kind != '(') {
         return false;
@@ -1843,10 +1946,13 @@ struct HeaderCapture {
   const SentRequest *sent;
 
   bool receive(GInputStream *stream, GCancellable *cancel, GError **error) {
-    QList<FetchField> fields;
-    if (!FetchReader{}.readFields(stream, cancel, error, fields))
-      return false;
     ImapEnvelopeMetadata message;
+    FetchReader reader;
+    reader.metadata = &message;
+    reader.strict = sent != nullptr;
+    QList<FetchField> fields;
+    if (!reader.readFields(stream, cancel, error, fields))
+      return false;
     const QByteArray *headers = nullptr;
     bool flags = false;
     bool date = false;
@@ -1861,8 +1967,6 @@ struct HeaderCapture {
         if (!message.uid)
           return false;
       } else if (key == "FLAGS" && value.kind == '(' && !flags) {
-        if (!messageFlags(value.children, message))
-          return false;
         flags = true;
       } else if (key == "MODSEQ" && value.kind == '(') {
         continue;
@@ -1892,7 +1996,7 @@ struct HeaderCapture {
     if (!headers)
       return flags && !size && !date; // Unsolicited flags update.
     if (!flags || !date || !size || message.uid < first || message.uid > last ||
-        seen.contains(message.uid) || !readHeaders(*headers, message, sent))
+        seen.contains(message.uid) || (sent && !readHeaders(*headers, message, sent)))
       return false;
     seen.insert(message.uid);
     messages.append(std::move(message));
