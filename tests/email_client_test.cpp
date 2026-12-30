@@ -4353,6 +4353,7 @@ private slots:
         const auto delivery = runtime.delayed;
         runtime.delaySave = false;
         QVERIFY(!client.busy());
+        QVERIFY(client.busyForLifecycle());
         client.requestDraft("sendOutbox", scope, send);
         const auto draft = client.newDraftId();
         client.requestDraft("save", scope, draftValues(draft));
@@ -4366,6 +4367,7 @@ private slots:
         const QVariantMap reply{{"outboxId", key}, {"state", "complete"}};
         QVERIFY(QDBusConnection::sessionBus().send(delivery.createReply(QVariant(reply))));
         QTRY_COMPARE(done.size(), 3);
+        QVERIFY(!client.busyForLifecycle());
         QCOMPARE(done.last()[2].toMap(), reply);
         QCOMPARE(runtime.submissions.size(), 1);
     }
@@ -4545,6 +4547,55 @@ private slots:
                                {"messageId", messageId}, {"state", "loaded"}, {"plainText", "test"}};
         QVERIFY(QDBusConnection::sessionBus().send(runtime.delayed.createReply(QVariant(body))));
         QTRY_COMPARE(client.reading().value("state").toString(), "loaded");
+    }
+
+    void unconfirmedSubmission_data()
+    {
+        QTest::addColumn<QString>("answer");
+        for (const auto *name : {"error", "malformed", "other-entry", "expired", "retryable"})
+            QTest::newRow(name) << QString::fromLatin1(name);
+    }
+
+    void unconfirmedSubmission()
+    {
+        QFETCH(QString, answer);
+        auto state = snapshot();
+        auto options = preferences();
+        options["undoSendSeconds"] = 0;
+        state["preferences"] = options;
+        FakeEmailRuntime runtime(state);
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy done(&client, &EmailClient::draftFinished);
+        client.start();
+        QTRY_VERIFY(client.available() && !client.busy());
+        const auto scope = client.profiles().first().toMap().value("draftScope").toString();
+        const auto key = client.newDraftId();
+        runtime.delaySave = true;
+        client.requestDraft("sendOutbox", scope, {{"outboxId", key}, {"confirmation", client.newDraftId()}});
+        QTRY_COMPARE(runtime.submissions.size(), 1);
+
+        const QVariantMap result{{"outboxId", answer == "other-entry" ? client.newDraftId() : key},
+                                 {"state", answer == "malformed" ? "invalid" : "retryable"}};
+        const auto reply = answer == "error" ? runtime.delayed.createErrorReply(QDBusError::NoReply, "No reply")
+            : answer == "expired" ? runtime.delayed.createErrorReply("org.hyprshelld.Email1.Error.InvalidRequest", "Expired")
+            : runtime.delayed.createReply(QVariant(result));
+        QVERIFY(QDBusConnection::sessionBus().send(reply));
+        QTRY_COMPARE(done.size(), 1);
+        const auto fields = done.first()[2].toMap();
+        const auto warning = done.first()[3].toString();
+        if (answer == "retryable") {
+            QCOMPARE(fields, result);
+            QVERIFY(warning.isEmpty());
+        } else {
+            QVERIFY(fields.isEmpty());
+            if (answer == "expired")
+                QVERIFY(warning.contains("confirmation expired or changed"));
+            else
+                QVERIFY(warning.contains("Outbox and Sent"));
+            QVERIFY(!warning.contains("not sent", Qt::CaseInsensitive));
+        }
+        QCOMPARE(runtime.submissions.size(), 1);
     }
 
     void sendingRejectsUnknownScopesAndLateResults()

@@ -329,6 +329,69 @@ private slots:
     }
   }
 
+  void committedArrivalsOutliveAutomaticCheck_data() {
+    QTest::addColumn<QString>("reason");
+    for (const auto reason : {"offline", "manual", "lease"})
+      QTest::newRow(reason) << QString::fromLatin1(reason);
+  }
+
+  void committedArrivalsOutliveAutomaticCheck() {
+    QFETCH(QString, reason);
+    QTemporaryDir temp;
+    EmailStorage storage(temp.filePath(u"mail"_s));
+    QVERIFY(storage.open().ok());
+    Inbox inbox;
+    inbox.seed(storage, u"Test"_s, u"count"_s);
+    MailboxTarget active;
+    EmailEngineService::SyncCompletion complete;
+    int starts = 0;
+    EmailEngineService service(storage, nullptr, [&](const auto &owner) {
+      return owner == app.baseService();
+    });
+    service.setNotificationRuntime(engine, Protocol::shellServer, verified, [] { return false; });
+    service.setSyncRuntime([&](auto, MailboxTarget target, auto done) {
+      ++starts;
+      active = std::move(target);
+      complete = std::move(done);
+      return true;
+    }, [](auto) {});
+    QVERIFY(engine.registerObject(emailObjectPath, &service, QDBusConnection::ExportAllSlots));
+    service.setSyncConditions({.online = true, .meteringKnown = true});
+    QTRY_COMPARE_WITH_TIMEOUT(starts, 1, 10000);
+    QVERIFY(active.background && active.check && active.check->interactive);
+    active.check->interactive();
+    QTRY_VERIFY(active.check->ready);
+    if (reason == u"manual") {
+      auto call = QDBusMessage::createMethodCall(emailBusName, emailObjectPath, emailBusName,
+                                                  u"RequestSync"_s);
+      call << id() << inbox.scope.profileId << inbox.scope.bindingReceipt << 1ULL;
+      QDBusPendingCallWatcher pending(app.asyncCall(call));
+      QTRY_VERIFY(pending.isFinished());
+      QVERIFY(!pending.isError());
+    } else if (reason == u"offline") {
+      // Hold the continuation long enough to take the network offline.
+      active.check->yieldRequested = true;
+    }
+    complete({.state = u"cancelled"_s, .errorCode = u"catching-up"_s,
+              .newMessageIds = inbox.arrivals, .nextTurn = CheckTurn::NewMail});
+    if (reason == u"offline") {
+      QTRY_COMPARE(active.check->arrivals, inbox.arrivals);
+      service.setSyncConditions({});
+    } else {
+      QTRY_COMPARE_WITH_TIMEOUT(starts, 2, 10000);
+      QCOMPARE(active.background, reason == u"lease");
+      if (active.background)
+        complete({u"degraded"_s, u"credential-unavailable"_s});
+      else
+        complete({u"metadata-ready"_s, {}});
+    }
+    QTRY_COMPARE(items.size(), 1);
+    QCOMPARE(items.first().title, u"2 new messages"_s);
+    QTest::qWait(100);
+    QCOMPARE(items.size(), 1);
+    QCOMPARE(starts, reason == u"offline" ? 1 : 2);
+  }
+
   void interruptedReportWithdrawsAfterWindowCloses() {
     QTemporaryDir temporary;
     EmailStorage storage(temporary.filePath(u"emaild"_s));

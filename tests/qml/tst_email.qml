@@ -2106,6 +2106,36 @@ TestCase {
         verify(!undo.visible);
     }
 
+    function test_unconfirmedSubmission_data() {
+        return [
+            {tag: "lost", result: {}, error: "Check the Outbox and Sent before sending again."},
+            {tag: "empty", result: {}},
+            {tag: "other-entry", result: {outboxId: "other", state: "retryable"}},
+            {tag: "retryable", result: {outboxId: "first", state: "retryable"}}
+        ];
+    }
+
+    function test_unconfirmedSubmission(data) {
+        const window = draftWindow();
+        window.preferences.undoSendSeconds = 0;
+        const row = providerOutbox(window, "SMTP");
+        const dialog = reviewForSend(window, row);
+        findChild(dialog, "emailSendNow").click();
+        tryCompare(dialog, "visible", false);
+        const mail = window.mail;
+        mail.draftFinished("sendOutbox", "local", data.result, data.error || "");
+        const banner = findChild(window, "emailSubmissionNotice");
+        const retryable = data.tag === "retryable";
+        const text = retryable ? "The message was not sent. Retry checks it again without sending." : "Outbox and Sent";
+        tryVerify(() => banner.visible && banner.text.includes(text));
+        compare(banner.text.includes("not sent"), retryable);
+        mail.draftFinished("outbox", "local", {items: [row], hasMore: false}, "");
+        const label = findChild(window, "emailOutboxError");
+        tryVerify(() => label.visible && label.text.includes(text));
+        compare(label.text.includes("not sent"), retryable);
+        compare(mail.writes.filter(entry => entry.operation === "sendOutbox").length, 1);
+    }
+
     function test_submitLeavesDraftsUsable_data() {
         return ["sendOutbox", "checkSubmission"].map(operation => ({tag: operation, operation}));
     }

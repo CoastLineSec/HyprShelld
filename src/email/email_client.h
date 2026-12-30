@@ -89,6 +89,7 @@ public:
     [[nodiscard]] bool canUndoOrganization() const;
     [[nodiscard]] bool changingSnooze() const { return snoozeCall_ != nullptr; }
     [[nodiscard]] bool submitting() const { return submissionCall_ != nullptr; }
+    [[nodiscard]] bool busyForLifecycle() const { return busy() || submitting(); }
     [[nodiscard]] bool busy() const { return batch_.has_value() || refreshing_ || saving_ || pendingSend_ || draftCall_ || mailboxLoading_ || settingInbox_ || changingSnooze() || !identityCalls_.isEmpty(); }
     [[nodiscard]] QString errorMessage() const { return error_.isEmpty() ? mailboxError_ : error_; }
     [[nodiscard]] QString notice() const;

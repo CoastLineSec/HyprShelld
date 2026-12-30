@@ -36,12 +36,6 @@ target_compile_definitions(hyprshelld-emaild-outbound-message-test PRIVATE
     HYPRSHELLD_OUTBOUND_PYTHON="$<TARGET_FILE:Python3::Interpreter>"
     HYPRSHELLD_OUTBOUND_REOPEN="${CMAKE_CURRENT_SOURCE_DIR}/emaild_outbound_reopen.py")
 
-qt_add_executable(hyprshelld-emaild-mailbox-service-test
-    emaild_mailbox_service_test.cpp)
-target_include_directories(hyprshelld-emaild-mailbox-service-test PRIVATE
-    "${PROJECT_SOURCE_DIR}/src")
-target_link_libraries(hyprshelld-emaild-mailbox-service-test PRIVATE
-    hyprshelld-emaild-core hyprshelld-email-client Qt6::Test SQLite3::SQLite3)
 find_program(HYPRSHELLD_EMAILD_DBUS_RUN_SESSION NAMES dbus-run-session REQUIRED)
 foreach(kind IN ITEMS sync-conditions background-sync notifications imap-sync sync-coordinator api-mail smtp smtp-send html)
     string(REPLACE "-" "_" test_source "${kind}")
@@ -100,11 +94,18 @@ target_include_directories(hyprshelld-emaild-authorization-test PRIVATE
     "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(hyprshelld-emaild-authorization-test PRIVATE
     hyprshelld-emaild-core Qt6::DBus Qt6::Test)
-add_test(NAME emaild-mailbox-service COMMAND
-    "${HYPRSHELLD_EMAILD_DBUS_RUN_SESSION}"
-    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
-    -- "$<TARGET_FILE:hyprshelld-emaild-mailbox-service-test>")
-set_tests_properties(emaild-mailbox-service PROPERTIES TIMEOUT 45 LABELS "email;dbus")
+foreach(kind IN ITEMS service overlap)
+    set(mailbox_target "hyprshelld-emaild-mailbox-${kind}-test")
+    qt_add_executable(${mailbox_target} emaild_mailbox_${kind}_test.cpp emaild_mailbox_fixture.h)
+    target_include_directories(${mailbox_target} PRIVATE "${PROJECT_SOURCE_DIR}/src")
+    target_link_libraries(${mailbox_target} PRIVATE
+        hyprshelld-emaild-core hyprshelld-email-client Qt6::Test SQLite3::SQLite3)
+    add_test(NAME emaild-mailbox-${kind} COMMAND
+        "${HYPRSHELLD_EMAILD_DBUS_RUN_SESSION}"
+        "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+        -- "$<TARGET_FILE:${mailbox_target}>")
+    set_tests_properties(emaild-mailbox-${kind} PROPERTIES TIMEOUT 45 LABELS "email;dbus")
+endforeach()
 add_test(NAME emaild-authorization COMMAND
     "${HYPRSHELLD_EMAILD_DBUS_RUN_SESSION}"
     "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"

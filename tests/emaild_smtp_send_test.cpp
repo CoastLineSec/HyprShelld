@@ -162,9 +162,11 @@ private slots:
     int starts = 0;
     QString result;
     bool cancelled = false;
+    bool checked = false;
     service.setSyncRuntime([&](auto binding, auto target, auto done) {
       ++starts;
-      return worker.request(binding, [&, done](auto response) {
+      return worker.request(binding, [&, done, check = target.check](auto response) {
+        checked = bool(check);
         result = response.submissionState;
         done(response);
       }, target);
@@ -239,6 +241,17 @@ private slots:
     }
     const ProfileScope resumed{profile.profileId, profile.bindingReceipt, profile.bindingGeneration};
     QVERIFY(storage.cancelOutbox(resumed, key).ok());
+
+    // The delayed pause reply must also release admission for this profile.
+    auto sync = QDBusMessage::createMethodCall(emailBusName, emailObjectPath, emailBusName,
+                                               u"RequestSync"_s);
+    sync << uuid() << resumed.profileId << resumed.bindingReceipt << resumed.generation;
+    QDBusPendingReply<QVariantMap> reply = app.asyncCall(sync, 2000);
+    QTRY_VERIFY(reply.isFinished());
+    QVERIFY(!reply.isError());
+    QCOMPARE(reply.value()["state"].toString(), u"queued"_s);
+    QTRY_COMPARE(starts, 2);
+    QTRY_VERIFY(checked);
   }
 
   void blockedUploadLeavesOtherAccountsAvailable() {

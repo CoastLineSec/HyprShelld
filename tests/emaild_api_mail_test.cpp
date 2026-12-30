@@ -1927,6 +1927,105 @@ private slots:
     }
   }
 
+  void pausedApiSubmission_data() {
+    QTest::addColumn<QString>("adapter");
+    QTest::addColumn<QString>("expected");
+    for (const auto &kind : {gmail, graph, fastmail})
+      for (const auto *state : {"accepted", "retryable", "unknown"})
+        QTest::addRow("%s-%s", qPrintable(kind), state) << kind << QString::fromLatin1(state);
+  }
+
+  void pausedApiSubmission() {
+    QFETCH(QString, adapter);
+    QFETCH(QString, expected);
+    namespace Lease = HyprShelld::EmailCredentialLease;
+    const auto uuid = [] { return QUuid::createUuid().toString(QUuid::WithoutBraces); };
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    EmailStorage storage(temporary.filePath(u"mail"_s));
+    const EmailProfileBinding profile{.profileId = uuid(), .accountId = uuid(),
+        .serviceConnectionId = uuid(),
+        .providerId = adapter == gmail ? u"google"_s : adapter == graph ? u"microsoft"_s : u"fastmail"_s,
+        .displayName = u"Test"_s, .adapterKind = adapter, .bindingReceipt = uuid(),
+        .bindingGeneration = 1, .activationState = u"active"_s};
+    const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+    GmailFixture google;
+    GraphFixture outlook;
+    FastmailFixture fast;
+    fast.engine = true;
+    if (expected != u"accepted") {
+      google.response = outlook.response = {expected == u"unknown" ? 0 : 429, {}};
+      fast.fault = expected == u"unknown" ? u"interrupted"_s : u"rateLimit"_s;
+    }
+    auto draft = adapter == gmail ? google.draft : outlook.draft;
+    if (adapter == fastmail) {
+      draft = {};
+      draft.to = fast.message.recipients.at(0);
+      draft.bcc = fast.message.recipients.at(1);
+      draft.subject = u"Confirmed"_s;
+      draft.plainBody = u"Test body"_s;
+      draft.identityAddress = fast.message.sender;
+    }
+    const auto sender = HyprShelld::EmailIdentity::make(
+        adapter == gmail ? u"gmail" : adapter == graph ? u"graph-user" : u"alias", draft.identityAddress);
+    QVERIFY(sender.has_value());
+    draft.draftId = uuid();
+    draft.identitySpecified = true;
+    draft.identityId = sender->id;
+    draft.attachments = QVector<DraftAttachment>{{uuid(), u"proof.txt"_s, "test"_ba}};
+    QVERIFY(storage.open().ok());
+    auto settings = storage.snapshot();
+    settings.preferences.undoSendSeconds = 0;
+    QVERIFY(storage.setPreferences(settings.revision, settings.preferences).ok());
+    QVERIFY(storage.reconcileProfile(profile).ok());
+    QVERIFY(storage.replaceIdentities(scope, {*sender}, true).ok());
+    QVERIFY(storage.saveDraft(scope, draft).ok());
+    const auto key = storage.queueDraft(scope, {draft.draftId, 1}).entry.outboxId;
+    QVERIFY(!key.isEmpty());
+
+    // Pause after the request is committed to the transport, before the server answers.
+    int pauses = 0;
+    ApiMailAdapter transport([&](const QNetworkRequest &request, const QByteArray &body) {
+      if (request.url().path().endsWith(u"/send") || body.contains("EmailSubmission/set")) {
+        auto paused = profile;
+        paused.activationState = u"pause-unconfirmed"_s;
+        if (storage.reconcileProfile(paused).ok())
+          ++pauses;
+      }
+      return adapter == gmail ? google.respond(request, body)
+             : adapter == graph ? outlook.respond(request, body) : fast.respond(request, body);
+    });
+    const auto lease = [&](Lease::Request request, int) {
+      EmailCredentialLeaseResult grant;
+      grant.granted = request.role == u"api";
+      grant.requestId = request.requestId;
+      grant.profileId = request.profileId;
+      grant.role = request.role;
+      grant.bindingGeneration = request.bindingGeneration;
+      grant.bindingReceipt = request.bindingReceipt;
+      grant.endpoint = Lease::mailApiEndpoint(profile.adapterKind);
+      grant.audience = Lease::canonicalEndpointAuthority(grant.endpoint, grant.role);
+      grant.loginName = adapter == fastmail ? account : u"1234567890"_s;
+      grant.secret = SecureLeaseBytes(token);
+      grant.expiresAtUnixMs = QDateTime::currentMSecsSinceEpoch() + 120000;
+      return grant;
+    };
+    ImapSyncCoordinator worker(storage, {
+        .acquireLease = lease,
+        .apiSync = [](const auto &, const auto &, const auto &, auto *) { return ImapSyncResult{}; },
+        .submissionAdapter = transport}, {});
+    std::optional<EmailSyncOutcome> done;
+    QVERIFY(worker.request(profile, [&](auto result) { done = std::move(result); },
+                           {.id = u"sent"_s,
+                            .submission = OutboxOperation{key, OutboxOperation::Action::Send, {}}}));
+    QTRY_VERIFY(done.has_value());
+    QCOMPARE(pauses, 1);
+    QCOMPARE(done->submissionState, expected);
+    const auto pause = storage.prepareProfilePause(scope.profileId, scope.bindingReceipt, 7);
+    QVERIFY(pause.ok());
+    QCOMPARE(pause.safeToStop, expected != u"unknown");
+  }
+
   void confirmedGmailSend_data() {
     QTest::addColumn<QString>("fault");
     QTest::addColumn<QString>("state");

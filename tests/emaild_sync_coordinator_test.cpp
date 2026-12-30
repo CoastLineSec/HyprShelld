@@ -135,6 +135,9 @@ class EmaildSyncCoordinatorTest final : public QObject {
 
 private slots:
   void persistsBoundedNewestMetadataWithoutCredentialMaterial();
+  void emptyInboxRequiresConfirmation_data();
+  void emptyInboxRequiresConfirmation();
+  void checkDeadlineExcludesWaiting();
   void catchUp_data();
   void catchUp();
   void refreshOlder_data();
@@ -826,6 +829,103 @@ void EmaildSyncCoordinatorTest::nativeAliasFoldersRefreshTogetherAndSurviveResta
   QVERIFY(!storage.readIdentities(senderScope).available);
   QCOMPARE(folders().size(), 1);
   QVERIFY(!storedBytes(storage.rootPath()).contains(secretSentinel));
+}
+
+void EmaildSyncCoordinatorTest::emptyInboxRequiresConfirmation_data() {
+  QTest::addColumn<bool>("confirmed");
+  QTest::newRow("missing-uidnext") << false;
+  QTest::newRow("confirmed-empty") << true;
+}
+
+void EmaildSyncCoordinatorTest::emptyInboxRequiresConfirmation() {
+  QFETCH(bool, confirmed);
+  QTemporaryDir temp;
+  EmailStorage storage(temp.filePath("mail"));
+  const auto profile = binding();
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, profile.bindingGeneration};
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  ImapSyncCoordinator worker(storage, {
+    .acquireLease = [](auto request, int) { return leaseFor(request); },
+    .sync = [&](const auto &, auto, const ImapPageRequest &request, auto *) {
+      if (!request.forward) {
+        auto result = page(1, 3);
+        result.messages.append(message(2));
+        return result;
+      }
+      // The adapter substitutes the cursor when SELECT omits UIDNEXT.
+      auto result = page(request.firstUid, request.firstUid);
+      result.messages.clear();
+      result.selectedFolder->totalMessages = 0;
+      result.selectedFolder->unreadMessages = 0;
+      result.selectedFolder->unconfirmedRange = !confirmed;
+      result.folders = {*result.selectedFolder};
+      return result;
+    }}, {});
+  std::optional<EmailSyncOutcome> done;
+  const auto check = [&] {
+    done.reset();
+    QVERIFY(worker.request(profile, [&](auto result) { done = result; }));
+    QTRY_VERIFY(done.has_value());
+    QCOMPARE(done->state, u"metadata-ready");
+  };
+  check();
+  const auto folders = storage.queryImapFolders(scope.profileId, scope.bindingReceipt, scope.generation);
+  QCOMPARE(folders.folders.size(), 1);
+  const auto folder = folders.folders.first().folder.folderId;
+  const auto messageId = [&](int uid) {
+    return EmailStorage::messageIdFor(scope.profileId, folder, 777, uid);
+  };
+  const auto until = (storage.scheduleNowMs() / 60000 + 60) * 60000;
+  QVERIFY(storage.readMessage(scope, folder, messageId(1)).ok());
+  QVERIFY(storage.setSnooze(scope, folder, messageId(2), 0, until).ok());
+  check();
+  QCOMPARE(storage.readMessage(scope, folder, messageId(1)).ok(), !confirmed);
+  QCOMPARE(storage.readMessage(scope, folder, messageId(2)).ok(), !confirmed);
+  QCOMPARE(storage.reconcileSnoozes(scope).nextUtcMs, confirmed ? 0 : until);
+}
+
+void EmaildSyncCoordinatorTest::checkDeadlineExcludesWaiting() {
+  QTemporaryDir temp;
+  EmailStorage storage(temp.filePath("mail"));
+  const auto profile = binding();
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  int pages = 0;
+  constexpr int limitMs = 1500;
+  ImapSyncCoordinator worker(storage, {
+    .acquireLease = [](auto request, int) { return leaseFor(request); },
+    .sync = [&](const auto &, auto, const ImapPageRequest &request, auto *) {
+      if (!request.forward)
+        return page(1, 2);
+      ++pages;
+      QThread::msleep(500);
+      auto result = page(request.firstUid, request.firstUid + 1);
+      result.selectedFolder = inbox(100);
+      result.folders = {*result.selectedFolder};
+      result.pageComplete = false;
+      return result;
+    }}, {.checkTimeoutMs = limitMs});
+  std::optional<EmailSyncOutcome> done;
+  const auto turn = [&](const MailboxTarget &target) {
+    done.reset();
+    QVERIFY(worker.request(profile, [&](auto result) { done = result; }, target));
+    QTRY_VERIFY(done.has_value());
+  };
+  turn({});
+  QCOMPARE(done->state, u"metadata-ready");
+  const MailboxTarget check{.check = std::make_shared<CheckControl>()};
+  turn(check);
+  QCOMPARE(done->nextTurn, CheckTurn::NewMail);
+  // Other accounts can run for longer than the whole active-time budget.
+  QTest::qWait(limitMs + 200);
+  turn(check);
+  QCOMPARE(pages, 2);
+  for (int i = 0; i < 2 && done->nextTurn; ++i)
+    turn(check);
+  QVERIFY(!done->nextTurn);
+  QCOMPARE(done->state, u"cancelled");
+  QCOMPARE(done->errorCode, u"more-mail");
 }
 
 void EmaildSyncCoordinatorTest::catchUp_data() {

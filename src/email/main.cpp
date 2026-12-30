@@ -77,7 +77,7 @@ int main(int argc, char **argv)
             ? accounts.calendarSources() : QVariantList{});
     });
     HyprShelld::EmailApplicationLifecycle lifecycle(&availability);
-    lifecycle.setBusyProbe([&email] { return email.busy() || email.submitting(); });
+    lifecycle.setBusyProbe([&email] { return email.busyForLifecycle(); });
     QObject::connect(&email, &HyprShelld::EmailClient::changed,
         &lifecycle, &HyprShelld::EmailApplicationLifecycle::reconcileWindow, Qt::QueuedConnection);
     if (!connection.registerObject(QString::fromLatin1(HyprShelld::emaildPath),
