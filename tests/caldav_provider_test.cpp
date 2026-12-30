@@ -262,6 +262,42 @@ private slots:
     QCOMPARE(network.requests.size(), 3);
   }
 
+  void typedCollectionsAreNotEntered_data() {
+    QTest::addColumn<QByteArray>("type");
+    QTest::addColumn<bool>("includeCalendar");
+    QTest::newRow("trash") << QByteArray("<x:trash-bin xmlns:x='http://nextcloud.org/ns'/>") << true;
+    QTest::newRow("notifications") << QByteArray("<x:notification xmlns:x='http://calendarserver.org/ns/'/>") << true;
+    QTest::newRow("subscribed") << QByteArray("<x:subscribed xmlns:x='http://calendarserver.org/ns/'/>") << true;
+    QTest::newRow("addressbook") << QByteArray("<x:addressbook xmlns:x='urn:ietf:params:xml:ns:carddav'/>") << true;
+    QTest::newRow("vendor") << QByteArray("<x:extra xmlns:x='urn:test'/>") << true;
+    QTest::newRow("extras-only") << QByteArray("<x:extra xmlns:x='urn:test'/>") << false;
+  }
+
+  void typedCollectionsAreNotEntered() {
+    QFETCH(QByteArray, type);
+    QFETCH(bool, includeCalendar);
+    FakeNetwork network;
+    auto items = response("/calendars/person/other/", "<d:resourcetype><d:collection/>" + type + "</d:resourcetype>");
+    if (includeCalendar) {
+      items += response("/calendars/person/mixed/", "<d:resourcetype>" + type +
+                        "<c:calendar/><d:collection/></d:resourcetype>");
+      items += calendar("/calendars/person/tasks/", "VTODO");
+    }
+    enqueueSuccess(network, listing(items));
+    CalDavProvider provider(&network, fastOptions());
+    QSignalSpy done(&provider, &CalDavProvider::discovered);
+    QSignalSpy failed(&provider, &CalDavProvider::failed);
+    provider.start("caldav", server, user, password);
+    QTRY_VERIFY(!provider.busy());
+    QCOMPARE(failed.size(), 0);
+    QCOMPARE(done.size(), 1);
+    const auto result = qvariant_cast<CalDavDiscovery>(done.front().front());
+    QCOMPARE(result.calendars.size(), includeCalendar ? 1 : 0);
+    if (includeCalendar)
+      QCOMPARE(result.calendars.first().url, server + "/calendars/person/mixed/");
+    QCOMPARE(network.requests.size(), 3);
+  }
+
   void namespacesAndSplitPropstats() {
     FakeNetwork network;
     auto first = principal();
@@ -334,6 +370,12 @@ private slots:
     QTest::newRow("duplicate-calendar") << 2 << listing(calendar("/calendars/person/work/") + calendar("/calendars/person/work/")) << QStringLiteral("unsafe-endpoint");
     QTest::newRow("foreign-calendar") << 2 << listing(calendar("https://evil.example.test/cal/")) << QStringLiteral("unsafe-endpoint");
     QTest::newRow("calendar-outside-home") << 2 << listing(calendar("/unrelated/")) << QStringLiteral("discovery-unavailable");
+    const QByteArray type = "<d:resourcetype><d:collection/><x:extra xmlns:x='urn:test'/></d:resourcetype>";
+    const auto extra = response("/calendars/person/other/", type);
+    QTest::newRow("duplicate-extra") << 2 << listing(extra + extra) << QStringLiteral("unsafe-endpoint");
+    QTest::newRow("foreign-extra") << 2 << listing(response("https://elsewhere.example.test/other/", type)) << QStringLiteral("unsafe-endpoint");
+    QTest::newRow("unsafe-extra-label") << 2 << listing(response("/calendars/person/other/", type +
+        "<d:displayname>&#x202E;other</d:displayname>")) << QStringLiteral("invalid-response");
     QTest::newRow("unsafe-calendar-label") << 2 << listing(response("/calendars/person/work/", collection(true) + "<d:displayname>&#x202E;evil</d:displayname>")) << QStringLiteral("invalid-response");
     QTest::newRow("no-successful-types") << 2 << multi(response("/calendars/person/", collection(), 403)) << QStringLiteral("discovery-unavailable");
     const QList<QByteArray> unsafe{"https://evil.example.test/p/", "http://dav.example.test/p/", "/a/../p/", "/a/%2e%2e/p/", "/p/?token=secret", "/p/#fragment", "https://user:secret@dav.example.test/p/"};
@@ -360,6 +402,22 @@ private slots:
     QCOMPARE(done.size(), 0);
     QVERIFY(!provider.busy());
     QCOMPARE(network.requests.size(), stage + 1);
+  }
+
+  void extraCannotSwitchIcloudPools() {
+    FakeNetwork network;
+    const QByteArray pool = "https://p123-caldav.icloud.com";
+    network.replies.enqueue({207, principal("/", pool + "/123/principal/")});
+    network.replies.enqueue({207, home("/123/principal/", pool + "/123/calendars/")});
+    network.replies.enqueue({207, listing(response("https://p456-caldav.icloud.com/123/calendars/inbox/",
+        "<d:resourcetype><d:collection/><c:schedule-inbox/></d:resourcetype>"), "/123/calendars/")});
+    CalDavProvider provider(&network, fastOptions());
+    QSignalSpy failed(&provider, &CalDavProvider::failed);
+    provider.start("icloud", {}, user, password);
+    QTRY_VERIFY(!provider.busy());
+    QCOMPARE(failed.size(), 1);
+    QCOMPARE(failed.front().front().toString(), QStringLiteral("unsafe-endpoint"));
+    QCOMPARE(network.requests.size(), 3);
   }
 
   void icloudPoolsAreNarrowlyQualified() {

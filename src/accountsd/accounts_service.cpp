@@ -3292,7 +3292,8 @@ bool AccountsService::checkRegisteredService(const QString &id, const QString &a
     return true;
 }
 
-bool AccountsService::rebuildCalendarBindings(AccountSnapshot &snapshot, const QString &accountId, const QString &loginName) {
+bool AccountsService::rebuildCalendarBindings(AccountSnapshot &snapshot, const QString &accountId,
+                                              const QString &loginName, bool includeNew) {
     const auto account = resolveAccount(snapshot, accountId);
     auto *binding = findCalendarBinding(snapshot, accountId);
     if (!binding) return true;
@@ -3328,28 +3329,25 @@ bool AccountsService::rebuildCalendarBindings(AccountSnapshot &snapshot, const Q
         currentSources.append(std::move(source));
     }
 
-    qsizetype freshSourceCount = 0;
+    QList<CalDavCalendar> fresh;
     if (account && binding->enabled && account->calendar && !loginName.isEmpty()) {
         for (const auto &calendar : account->calendar->calendars) {
-            bool exists = false;
-            for (const auto &source : std::as_const(currentSources))
-                if (source.accountId == accountId && source.url == calendar.url) { exists = true; break; }
-            if (!exists) ++freshSourceCount;
+            const auto matches = [&](const CalendarSourceBinding &source) { return source.url == calendar.url; };
+            if (std::any_of(currentSources.cbegin(), currentSources.cend(), matches)) continue;
+            // Discovery cannot extend a sharing grant. A login change may still
+            // replace the source for an already shared URL without reusing its cache.
+            if (includeNew || std::any_of(detachedSources.cbegin(), detachedSources.cend(), matches))
+                fresh.append(calendar);
         }
     }
-    if (calendarSourceCount(snapshot) + freshSourceCount > 256
+    if (calendarSourceCount(snapshot) + fresh.size() > 256
         || (!detachedSources.isEmpty() && snapshot.consumerBindings.size() >= 288)) return false;
 
     binding->sources = std::move(currentSources);
-    if (account && binding->enabled && account->calendar && !loginName.isEmpty()) {
-        for (const auto &calendar : account->calendar->calendars) {
-            bool exists = false;
-            for (const auto &source : std::as_const(binding->sources))
-                if (source.accountId == accountId && source.url == calendar.url) { exists = true; break; }
-            if (!exists) binding->sources.append({uuid(), accountId, account->providerId, account->displayName,
-                calendar.displayName, calendar.url, loginName, account->calendar->principalUrl,
-                account->calendar->credentialGeneration, "active:" + uuid(), false, false});
-        }
+    for (const auto &calendar : std::as_const(fresh)) {
+        binding->sources.append({uuid(), accountId, account->providerId, account->displayName,
+            calendar.displayName, calendar.url, loginName, account->calendar->principalUrl,
+            account->calendar->credentialGeneration, "active:" + uuid(), false, false});
     }
 
     if (!detachedSources.isEmpty()) {
@@ -3380,7 +3378,7 @@ bool AccountsService::SetCalendarSharing(const QString &id, const QString &accou
             auto *binding = findCalendarBinding(candidate, account.id);
             if (!binding) { finish("storage-error"); return; }
             binding->enabled = enabled;
-            if (!rebuildCalendarBindings(candidate, account.id, login)) { finish("calendar-source-limit"); return; }
+            if (!rebuildCalendarBindings(candidate, account.id, login, enabled)) { finish("calendar-source-limit"); return; }
             operation_->committed = true;
             operation_->sharingWait = true;
             if (!save(candidate)) { finish("storage-error"); return; }

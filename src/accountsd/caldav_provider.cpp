@@ -74,7 +74,7 @@ struct Properties final {
   bool unauthenticated = false;
   bool collection = false;
   bool calendar = false;
-  bool schedulingCollection = false;
+  bool extraType = false;
 };
 
 struct Response final {
@@ -132,6 +132,7 @@ bool readProperties(QXmlStreamReader &xml, Properties &properties) {
       if (!boundedText(properties.displayName, 256, true))
         return false;
     } else if (key == QStringLiteral("type")) {
+      bool schedulingCollection = false;
       while (xml.readNextStartElement()) {
         bool known = false;
         if (element(xml, dav, "collection")) {
@@ -145,15 +146,17 @@ bool readProperties(QXmlStreamReader &xml, Properties &properties) {
           properties.calendar = true;
           known = true;
         } else if (element(xml, caldav, "schedule-inbox") || element(xml, caldav, "schedule-outbox")) {
-          if (properties.schedulingCollection)
+          if (schedulingCollection)
             return false;
-          properties.schedulingCollection = true;
+          schedulingCollection = true;
+          properties.extraType = true;
           known = true;
         }
         if (known) {
           if (!xml.readElementText(QXmlStreamReader::ErrorOnUnexpectedElement).trimmed().isEmpty())
             return false;
         } else {
+          properties.extraType = true;
           xml.skipCurrentElement();
         }
       }
@@ -188,7 +191,7 @@ bool merge(Properties &target, const Properties &source) {
     } else if (key == QStringLiteral("type")) {
       target.collection = source.collection;
       target.calendar = source.calendar;
-      target.schedulingCollection = source.schedulingCollection;
+      target.extraType = source.extraType;
     } else if (key == QStringLiteral("name")) {
       target.displayName = source.displayName;
     } else if (key == QStringLiteral("components")) {
@@ -587,6 +590,7 @@ void CalDavProvider::finish(QNetworkReply *reply, quint64 generation) {
   for (const auto &response : *parsed) {
     const auto target = resolve(url, response.href);
     if (!calDavEndpointAllowed(preset_, discovery_.server, target) ||
+        target.host() != url.host() || target.port(443) != url.port(443) ||
         seen.contains(encoded(target))) {
       fail(QStringLiteral("unsafe-endpoint"));
       return;
@@ -600,11 +604,9 @@ void CalDavProvider::finish(QNetworkReply *reply, quint64 generation) {
       }
       verifiedHome = true;
     }
-    if (target != url && properties.collection && !properties.calendar && !properties.schedulingCollection) {
-      // Calendar homes may contain nested ordinary collections. This narrow
-      // Depth-1 connector cannot claim a complete empty/partial inventory for
-      // that layout. Standard scheduling inbox/outbox collections are not
-      // calendar containers and can be excluded without recursing into them.
+    if (target != url && properties.collection && !properties.calendar && !properties.extraType) {
+      // A plain folder might contain calendars beyond this Depth-1 listing.
+      // Typed non-calendar collections are separate resources, not subtrees to enter.
       fail(QStringLiteral("discovery-unavailable"));
       return;
     }

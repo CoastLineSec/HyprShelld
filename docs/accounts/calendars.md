@@ -21,8 +21,14 @@ access. Use a dedicated app password for CalDAV.
 | Custom CalDAV | HTTPS discovery URL and dedicated credentials. Use Basic authentication over verified TLS and a single calendar home with directly listed event calendars. |
 
 Choose **Connect**, unlock the keyring if prompted and review the discovered
-names. A calendar home can be empty. Google and Microsoft API authorizations
-don't provide event sync or the sharing switch.
+names. A home can be empty. Discovery skips typed collections such as
+address books and trash. A plain subfolder stops discovery because it
+could hide calendars. Google and Microsoft API authorizations don't
+provide event sync or the sharing switch.
+
+Checking or reconnecting keeps your sharing choices. To include newly
+discovered calendars when sharing is already active, pause sharing,
+review the list and enable sharing again.
 
 ## Enable sharing
 

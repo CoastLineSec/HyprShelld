@@ -2439,6 +2439,46 @@ private slots:
         QVERIFY(parked); QVERIFY(parked->retained);
         QVERIFY(!calendarBindingAuthorized(saved, *parked));
     }
+    void calendarDiscoveryDoesNotExtendSharing() {
+        addCalendar();
+        service_.reset();
+        auto seeded = AccountStore(path_).load().snapshot;
+        const auto account = resolved(seeded, 0);
+        const auto generation = account.calendar->credentialGeneration;
+        const auto login = vault_->items.value(FakeVault::key({account.id, generation})).loginName;
+        const auto uid = requestId();
+        auto &binding = calendarBinding(seeded, 0);
+        binding.enabled = true;
+        binding.sources.append({uid, account.id, account.providerId, account.displayName,
+            account.calendar->calendars[0].displayName, account.calendar->calendars[0].url, login,
+            account.calendar->principalUrl, generation, "active:" + requestId(), false, true});
+        QCOMPARE(AccountStore(path_).save(seeded), StoreStatus::Ready);
+        createService();
+
+        auto listing = calendarDiscovery();
+        listing.calendars.append({listing.calendarHomeUrl + "other/", "Other"});
+        for (const bool reconnect : {false, true}) {
+            QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+            if (reconnect) {
+                QVERIFY(service_->BeginCalDav(requestId(), "caldav", listing.server, login, "replacement", account.id));
+            } else {
+                QVERIFY(service_->CheckCalendars(requestId(), account.id));
+            }
+            QTRY_VERIFY(caldav_->busy());
+            caldav_->cancel();
+            emit caldav_->discovered(listing);
+            QTRY_COMPARE(completed.size(), 1);
+            QCOMPARE(completed[0][2].toString(), QString());
+            const auto checked = AccountStore(path_).load().snapshot;
+            const auto current = resolved(checked, 0);
+            QVERIFY(current.calendarSharing);
+            QVERIFY(current.calendar);
+            QCOMPARE(current.calendar->calendars.size(), 2);
+            QCOMPARE(current.calendarSources.size(), 1);
+            QCOMPARE(current.calendarSources[0].sourceUid, uid);
+            QVERIFY(calendarBindingAuthorized(checked, current.calendarSources[0]));
+        }
+    }
     void primaryRenewalPreservesExplicitCalendarSharing() {
         add();
         auto initial = AccountStore(path_).load().snapshot;

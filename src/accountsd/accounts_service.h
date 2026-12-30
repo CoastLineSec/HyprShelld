@@ -190,7 +190,8 @@ private:
     void abandonCandidate(const QString &code);
     void startRemoval();
     void removeCredentials();
-    bool rebuildCalendarBindings(Accounts::AccountSnapshot &snapshot, const QString &accountId, const QString &loginName = {});
+    bool rebuildCalendarBindings(Accounts::AccountSnapshot &snapshot, const QString &accountId,
+                                 const QString &loginName = {}, bool includeNew = false);
     void calendarSourceChanged(const QString &sourceUid, const QString &syncState,
                                const QString &status, const QString &errorCode, bool published);
     void finishCalendarSharing();
