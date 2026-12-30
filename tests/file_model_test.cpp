@@ -42,6 +42,21 @@ int row(const FileModel &model, const QString &name)
 
 } // namespace
 
+namespace {
+std::atomic_int renameError = 0;
+}
+
+extern "C" int unlinkat(int dir, const char *name, int flags) noexcept
+{
+    if (!strcmp(name, "before%2<b>")) {
+        if (const int error = renameError.exchange(0)) {
+            errno = error;
+            return -1;
+        }
+    }
+    return ::syscall(SYS_unlinkat, dir, name, flags);
+}
+
 class FileModelTest final : public QObject {
     Q_OBJECT
 
@@ -58,6 +73,33 @@ private slots:
         NoReplaceUnavailable fixture;
         createAndRename();
     }
+    void failedRename()
+    {
+        for (int error : {EIO, EACCES}) {
+            QTemporaryDir dir;
+            const QString from = "before%2<b>", to = "after%1<b>";
+            QVERIFY(put(dir.filePath(from)));
+            FileModel model;
+            QSignalSpy finished(&model, &FileModel::mutationFinished);
+            model.setEnabled(true);
+            model.navigate(dir.path());
+            QTRY_VERIFY(!model.busy());
+            NoReplaceUnavailable fixture;
+            QVERIFY(model.beginEdit(row(model, from)));
+            renameError = error;
+            model.renameItem(from, to);
+            QTRY_COMPARE(finished.size(), 1);
+            QCOMPARE(renameError.load(), 0);
+            const auto text = finished.first().first().toString();
+            QVERIFY(QFile::exists(dir.filePath(from)));
+            QCOMPARE(QFile::exists(dir.filePath(to)), error == EIO);
+            if (error == EIO)
+                QVERIFY(text.contains("before deleting either") && text.contains(from) && text.contains(to));
+            else
+                QVERIFY(text.contains("permission"));
+        }
+    }
+
     void renamedSinceConfirmation();
     void replacedParent();
     void watchAndRecover();

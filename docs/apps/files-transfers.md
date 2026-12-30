@@ -66,6 +66,12 @@ where to recover the old file. If a share keeps a read-only or open
 file after replacement, **Transfers** identifies the retained file or
 folder. Check it after closing the old document.
 
+If a server stops answering, it may still finish a move. Check both
+locations before deleting either item or retrying. A folder at the new
+location can be empty. Check any recovery folder shown, including
+`.hyprshelld-archive-…` after extracting a ZIP. Wait for the connection to
+recover and verify the contents first.
+
 Files may leave the original in place if it cannot verify a move.
 Network shares can assign their own permissions and timestamps to copies
 and moves, even when the source has different settings. On shares without

@@ -43,6 +43,7 @@ struct Failures {
     bool holdPrevious = false, protectPrevious = false;
     bool pathInodes = false, lostSource = false, replaceSource = false;
     bool loseUnlinkReply = false, cachedUnlink = false;
+    int unlinkReply = EIO;
     struct stat linked{};
     struct statx cached{};
     int forcedError = 0;
@@ -50,6 +51,10 @@ struct Failures {
     bool cacheLink = false, hideCount = false;
     QByteArray cachedName;
     struct stat beforeLink{};
+    int removeError = 0, createError = 0, folderError = 0;
+    bool completed = false, refuseCleanup = false;
+    int rollbacks = 0;
+    bool duringRestore = false, failAfterPublish = false;
     bool loseSetAsideReply = false, newOwner = false;
     bool raceFolder = false;
     int backup = -1, parent = -1;
@@ -128,6 +133,11 @@ extern "C" int fsetxattr(int fd, const char *name, const void *data, size_t size
 
 extern "C" int linkat(int src, const char *from, int dst, const char *to, int flags) noexcept
 {
+    if (faults.createError && !strcmp(from, "original")) {
+        if (faults.completed && ::syscall(SYS_linkat, src, from, dst, to, flags))
+            ::abort();
+        return refused(std::exchange(faults.createError, 0));
+    }
     if (faults.link)
         return refused(faults.link);
     if (faults.cacheLink || faults.hideCount) {
@@ -259,8 +269,28 @@ extern "C" int renameat2(int src, const char *from, int dst, const char *to, uns
     return result;
 }
 
+extern "C" int renameat(int src, const char *from, int dst, const char *to) noexcept
+{
+    if (faults.folderError && !strcmp(to, "renamed")) {
+        if (faults.completed && ::syscall(SYS_renameat, src, from, dst, to))
+            ::abort();
+        return refused(std::exchange(faults.folderError, 0));
+    }
+    return ::syscall(SYS_renameat, src, from, dst, to);
+}
+
 extern "C" int unlinkat(int dir, const char *name, int flags) noexcept
 {
+    if (faults.removeError && (faults.duringRestore ? !strcmp(name, "previous")
+                                                   : (!strcmp(name, "original") || !strcmp(name, "target")))) {
+        if (faults.completed && ::syscall(SYS_unlinkat, dir, name, flags))
+            ::abort();
+        return refused(std::exchange(faults.removeError, 0));
+    }
+    if (!strcmp(name, "renamed"))
+        ++faults.rollbacks;
+    if (faults.refuseCleanup && QByteArrayView(name).startsWith(".hyprshelld-transfer-"))
+        return refused(EBUSY);
     if (faults.loseSetAsideReply && !strcmp(name, "target") && dir == faults.parent) {
         if (::syscall(SYS_unlinkat, dir, name, flags))
             ::abort();
@@ -272,7 +302,7 @@ extern "C" int unlinkat(int dir, const char *name, int flags) noexcept
             || ::syscall(SYS_unlinkat, dir, name, flags))
             ::abort();
         faults.cachedUnlink = true;
-        return refused(EIO);
+        return refused(faults.unlinkReply);
     }
     if (!strcmp(name, "previous") && dir == faults.backup) {
         if (faults.protectPrevious)
@@ -285,6 +315,8 @@ extern "C" int unlinkat(int dir, const char *name, int flags) noexcept
 
 extern "C" int fsync(int fd)
 {
+    if (faults.failAfterPublish && !::faccessat(fd, "published", F_OK, 0))
+        return refused(EIO);
     if (faults.writer >= 0 && fd == (faults.editDuringParentSync ? faults.parent : faults.backup)
         && ::faccessat(faults.parent, "target", F_OK, 0) && errno == ENOENT)
         editPrevious();
@@ -1059,11 +1091,193 @@ private slots:
             QCOMPARE(readFile(file), "other");
     }
 
+    void ambiguousMove_data()
+    {
+        QTest::addColumn<QString>("step");
+        QTest::addColumn<int>("error");
+        QTest::addColumn<bool>("completed");
+        QTest::addColumn<bool>("uncertain");
+        for (const auto *step : {"unlink", "link", "folder"}) {
+            for (const bool completed : {false, true}) {
+                const auto row = [&](int error, bool refused) {
+                    QTest::addRow("%s-%d-%d", step, error, completed)
+                        << QString::fromLatin1(step) << error << completed
+                        << (!refused || (completed && !strcmp(step, "unlink")));
+                };
+                for (int error : {EIO, ETIMEDOUT, ESTALE, EINTR, ENOENT, ECONNRESET})
+                    row(error, false);
+                for (int error : {EACCES, EPERM, EROFS, EBUSY})
+                    row(error, true);
+                for (int error : {ENOSPC, EDQUOT, EXDEV, EINVAL, ENOSYS, EOPNOTSUPP,
+                                  ENAMETOOLONG, ELOOP, EMLINK, ENOTEMPTY, EEXIST})
+                    row(error, strcmp(step, "unlink") != 0);
+            }
+        }
+    }
+
+    void ambiguousMove()
+    {
+        QFETCH(QString, step);
+        QFETCH(int, error);
+        QFETCH(bool, completed);
+        QFETCH(bool, uncertain);
+        QTemporaryDir dir;
+        const auto original = dir.filePath("original"), target = dir.filePath("renamed");
+        const bool folder = step == "folder";
+        if (folder)
+            QVERIFY(QDir().mkdir(original));
+        else
+            QVERIFY(writeFile(original, "data"));
+        faults.noReplace = EINVAL;
+        if (folder)
+            faults.folderError = error;
+        else if (step == "link")
+            faults.createError = error;
+        else
+            faults.removeError = error;
+        faults.completed = completed;
+        const auto result = perform(request("rename", original, dir.path(), "renamed"));
+        QVERIFY(!faults.removeError && !faults.folderError && !faults.createError);
+        const auto text = result["message"].toString();
+        QCOMPARE(text.contains("before deleting either"), uncertain);
+        if (uncertain) {
+            QCOMPARE(result["status"], "error");
+            QVERIFY(text.contains(original) && text.contains(target));
+            QCOMPARE(faults.rollbacks, 0);
+        }
+        QCOMPARE(QFile::exists(original), !completed || step == "link");
+        const bool arrives = completed || (uncertain && step != "link");
+        QCOMPARE(QFile::exists(target), arrives);
+        if (!completed && uncertain) {
+            // A queued server operation can still finish after the check.
+            if (folder)
+                QCOMPARE(::rename(QFile::encodeName(original), QFile::encodeName(target)), 0);
+            else if (step == "link")
+                QCOMPARE(::link(QFile::encodeName(original), QFile::encodeName(target)), 0);
+            else
+                QVERIFY(QFile::remove(original));
+        }
+        if (folder)
+            QVERIFY(QDir(completed || uncertain ? target : original).exists());
+        else
+            QCOMPARE(readFile(completed || uncertain ? target : original), "data");
+    }
+
+    void ambiguousReplacement()
+    {
+        for (bool restoring : {false, true}) {
+            QTemporaryDir dir;
+            const auto source = dir.filePath("original");
+            const auto target = dir.filePath("target");
+            QVERIFY(writeFile(source, "new"));
+            QVERIFY(writeFile(target, "old"));
+            auto task = request("move", source, dir.path(), "target");
+            const auto stage = dir.filePath(".hyprshelld-transfer-" + task["token"].toString());
+            task["decision"] = "replace";
+            task["conflictIdentity"] = describe(target).value("identity");
+            faults.exchange = EOPNOTSUPP;
+            faults.noReplace = EINVAL;
+            faults.removeError = EIO;
+            faults.duringRestore = restoring;
+            faults.failedPublication = restoring;
+            const auto result = perform(task);
+            QCOMPARE(faults.removeError, 0);
+            QCOMPARE(result["status"], "error");
+            const auto text = result["message"].toString();
+            QVERIFY(text.contains("before deleting either") && text.contains(stage) && text.contains(target));
+            QCOMPARE(readFile(source), "new");
+            QCOMPARE(readFile(target), "old");
+            QCOMPARE(readFile(stage + "/previous"), "old");
+            faults = {};
+        }
+    }
+
+    void stagedFolderReply_data()
+    {
+        QTest::addColumn<int>("error");
+        QTest::addColumn<bool>("completed");
+        QTest::newRow("moved") << EIO << true;
+        QTest::newRow("delayed") << ETIMEDOUT << false;
+        QTest::newRow("refused") << EACCES << false;
+        QTest::newRow("cross-device") << EXDEV << false;
+    }
+
+    void stagedFolderReply()
+    {
+        QFETCH(int, error);
+        QFETCH(bool, completed);
+        QTemporaryDir dir;
+        const auto source = dir.filePath("src%2<b>");
+        QVERIFY(QDir().mkdir(source));
+        QVERIFY(writeFile(source + "/child", "contents"));
+        const auto task = request(error == EXDEV ? "move" : "copy", source, dir.path(), "renamed");
+        const auto stage = dir.filePath(".hyprshelld-transfer-" + task["token"].toString());
+        faults.noReplace = EINVAL;
+        faults.folderError = error;
+        faults.completed = completed;
+        const auto result = perform(task);
+        const bool waiting = error == ETIMEDOUT;
+        QCOMPARE(result["status"], error == EXDEV ? "done" : "error");
+        const auto text = result["message"].toString();
+        QCOMPARE(text.contains(stage), waiting);
+        QCOMPARE(QFile::exists(stage), waiting);
+        QCOMPARE(QFile::exists(source), error != EXDEV);
+        if (waiting || completed) {
+            QVERIFY(text.startsWith("Move could not be confirmed"));
+            QVERIFY(text.contains(source) && text.contains(dir.filePath("renamed")));
+            QVERIFY(text.contains("empty folder"));
+        }
+        if (waiting)
+            QCOMPARE(::rename(QFile::encodeName(stage + "/item"), QFile::encodeName(dir.filePath("renamed"))), 0);
+        if (error == EACCES)
+            QVERIFY(!QFile::exists(dir.filePath("renamed")));
+        else
+            QCOMPARE(readFile(dir.filePath("renamed/child")), "contents");
+    }
+
+    void uncertainSyncNamesOnlyExistingFolders()
+    {
+        QTemporaryDir dir;
+        const auto input = dir.filePath("source");
+        QVERIFY(writeFile(input, "data"));
+        faults.failAfterPublish = true;
+        const auto result = perform(request("copy", input, dir.path(), "published"));
+        QCOMPARE(result["status"], "retained");
+        QVERIFY(!result["message"].toString().contains(".hyprshelld-transfer-"));
+        QCOMPARE(contents(dir.path()).size(), 2);
+    }
+
+    void keptTransferFolder()
+    {
+        for (bool cancel : {false, true}) {
+            for (bool keep : {false, true}) {
+                QTemporaryDir dir;
+                const auto source = dir.filePath("input");
+                QVERIFY(writeFile(source, "data"));
+                const auto task = request("copy", source, dir.path(), "output");
+                const auto stage = dir.filePath(".hyprshelld-transfer-" + task["token"].toString());
+                faults.refuseCleanup = keep;
+                faults.times = cancel ? 0 : ENOSPC;
+                const auto result = perform(task, [cancel](qint64 n, qint64) { return !cancel || !n; });
+                faults = {};
+                QCOMPARE(result["status"], cancel ? "cancelled" : "error");
+                QCOMPARE(QFile::exists(stage), keep);
+                QCOMPARE(result["message"].toString().contains(stage), keep);
+                if (cancel && !keep)
+                    QCOMPARE(result["message"], "Transfer cancelled.");
+            }
+        }
+    }
+
     void staleSourceAfterLostUnlink_data()
     {
         QTest::addColumn<QString>("reply");
-        for (auto name : {"lower-count", "different-inode", "no-count", "timeout"})
-            QTest::newRow(name) << QString::fromLatin1(name);
+        QTest::addColumn<int>("error");
+        for (auto name : {"lower-count", "different-inode", "no-count", "timeout"}) {
+            QTest::newRow(name) << QString::fromLatin1(name) << EIO;
+            // Even a definite refusal needs a fresh check before rollback.
+            QTest::addRow("%s-busy", name) << QString::fromLatin1(name) << EBUSY;
+        }
     }
 
     void staleSourceAfterLostUnlink()
@@ -1073,6 +1287,8 @@ private slots:
         const auto source = dir.filePath("original");
         QVERIFY(writeFile(source, "data"));
         faults.noReplace = EINVAL;
+        QFETCH(int, error);
+        faults.unlinkReply = error;
         faults.loseUnlinkReply = true;
         faults.reusedInode = reply == "different-inode";
         faults.missingCount = reply == "no-count";

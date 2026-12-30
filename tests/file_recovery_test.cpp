@@ -51,7 +51,19 @@ struct Fixture {
 } // namespace
 
 namespace {
+std::atomic_int createError = 0;
 std::atomic_bool lostDirectoryReply, lostUnlinkReply;
+}
+
+extern "C" int linkat(int src, const char *from, int dst, const char *to, int flags) noexcept
+{
+    if (!strcmp(from, "report")) {
+        if (const int error = createError.exchange(0)) {
+            errno = error;
+            return -1;
+        }
+    }
+    return ::syscall(SYS_linkat, src, from, dst, to, flags);
 }
 
 extern "C" int renameat(int from, const char *source, int to, const char *target) noexcept
@@ -112,6 +124,31 @@ private slots:
         f.recovery.restore(f.id());
         QTRY_VERIFY(!f.recovery.busy());
         QCOMPARE(readFile(f.name + child), "original");
+    }
+
+    void delayedTrashAndRestore()
+    {
+        for (bool restore : {false, true}) {
+            Fixture f;
+            QVERIFY(writeFile(f.name));
+            if (restore) {
+                f.recovery.trash({describe(f.name)});
+                QTRY_VERIFY(!f.recovery.busy());
+                QVERIFY(!f.id().isEmpty());
+            }
+            NoReplaceUnavailable fixture;
+            createError = EIO;
+            if (restore)
+                f.recovery.restore(f.id());
+            else
+                f.recovery.trash({describe(f.name)});
+            QTRY_VERIFY(!f.recovery.busy());
+            QCOMPARE(createError.load(), 0);
+            const auto text = f.recovery.error();
+            QVERIFY(text.contains("before deleting either"));
+            QVERIFY(text.contains(f.name) && text.contains(f.bin + "/files/report"));
+            QVERIFY(QFile::exists(f.bin + "/info/report.trashinfo"));
+        }
     }
 
     void trashWithoutFlags()

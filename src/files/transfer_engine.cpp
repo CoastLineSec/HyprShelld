@@ -684,6 +684,7 @@ struct Stage : Descriptor {
     int parent;
     QByteArray name;
     Stat created{};
+    bool reserved = false;
 
     enum class Cleanup { Pending, Removed, Previous, Folder };
     Cleanup cleanup = Cleanup::Pending;
@@ -700,6 +701,7 @@ struct Stage : Descriptor {
         if (fd < 0) {
             if (::mkdirat(parent, name.constData(), 0700))
                 return errno;
+            reserved = true;
             fd = openFolder(parent, name);
             if (fd < 0 || ::fstat(fd, &created))
                 return errno;
@@ -709,8 +711,15 @@ struct Stage : Descriptor {
 
     void removeIfEmpty()
     {
-        if (current())
-            cleanup = ::unlinkat(parent, name.constData(), AT_REMOVEDIR) ? Cleanup::Folder : Cleanup::Removed;
+        if (!reserved || cleanup != Cleanup::Pending)
+            return;
+        if (current() && !::unlinkat(parent, name.constData(), AT_REMOVEDIR)) {
+            cleanup = Cleanup::Removed;
+            return;
+        }
+        Stat info{};
+        cleanup = ::fstatat(parent, name.constData(), &info, AT_SYMLINK_NOFOLLOW) && errno == ENOENT
+            ? Cleanup::Removed : Cleanup::Folder;
     }
 
     ~Stage()
@@ -719,6 +728,20 @@ struct Stage : Descriptor {
             removeIfEmpty();
     }
 };
+
+// A timeout (including ENOENT on replay) cannot establish that a queued
+// mutation will never execute. Only explicit refusals permit cleanup.
+bool removalRefused(int error)
+{
+    return error == EACCES || error == EPERM || error == EROFS || error == EBUSY;
+}
+
+bool creationRefused(int error)
+{
+    return removalRefused(error) || error == ENOSPC || error == EDQUOT || error == EXDEV
+        || error == EINVAL || error == ENOSYS || error == EOPNOTSUPP || error == ENAMETOOLONG
+        || error == ELOOP || error == EMLINK || error == ENOTEMPTY || error == EEXIST;
+}
 
 constexpr int recoveryRequired = -2;
 
@@ -752,6 +775,8 @@ int moveDirectory(int from, const QByteArray &name, const Stat &expected, int to
     if (!::renameat(from, name.constData(), to, target.constData()))
         return 0;
     const int error = errno;
+    if (!creationRefused(error))
+        return Unconfirmed;
     if (ours())
         ::unlinkat(to, target.constData(), AT_REMOVEDIR);
     return error;
@@ -762,6 +787,8 @@ int moveByLink(int from, const QByteArray &name, const Stat &expected, int to, c
     // Flags zero links a symlink itself. Never use a replacing rename for
     // a non-directory, even when the mount cannot create hard links.
     if (::linkat(from, name.constData(), to, target.constData(), 0)) {
+        if (!creationRefused(errno))
+            return Unconfirmed;
         if (errno == EEXIST)
             return ENOTEMPTY; // As for a lost directory reservation, ask about the new conflict.
         if (metadataRefused(errno) || errno == EMLINK)
@@ -770,20 +797,22 @@ int moveByLink(int from, const QByteArray &name, const Stat &expected, int to, c
     }
     Stat linked{};
     if (::fstatat(to, target.constData(), &linked, AT_SYMLINK_NOFOLLOW))
-        return errno;
+        return Unconfirmed;
     const auto rollback = [&](int error, bool unlinkAttempted = false) {
         Stat source{};
         // A lost REMOVE reply can leave a stale dentry pointing at the
         // still-live inode. Only the server can confirm both links remain.
+        if (unlinkAttempted && !removalRefused(error))
+            return Unconfirmed;
         if (!refreshStat(from, name, source)
             || (unlinkAttempted && (!same(source, linked) || source.st_nlink != linked.st_nlink)))
-            return ESTALE;
+            return unlinkAttempted ? Unconfirmed : ESTALE;
         // Before the unlink, path-numbering mounts may show the original
         // with its pre-link ctime and assign each name a distinct inode.
         if (!unchanged(expected, source, Check::Renamed) || source.st_dev != linked.st_dev
             || !sameMetadata(source, linked, Check::Renamed) || !matches(to, target, linked)
             || ::unlinkat(to, target.constData(), 0))
-            return ESTALE;
+            return unlinkAttempted ? Unconfirmed : ESTALE;
         return error;
     };
     // Linking changes ctime and link count on every sibling. Pin the
@@ -817,6 +846,19 @@ int moveCandidate(int from, const QByteArray &name, const Stat &expected, int to
 }
 
 } // namespace
+
+QString unconfirmedMessage(const QString &from, const QString &to, bool folder)
+{
+    QString message = tr("Move could not be confirmed. Check both places before deleting either.");
+    if (folder)
+        message += ' ' + tr("One may be an empty folder.");
+    return message + '\n' + from + '\n' + to;
+}
+
+QString withRecoveryFolder(const QString &message, const QString &path)
+{
+    return message + '\n' + tr("Check the recovery folder at %1.").arg(path);
+}
 
 bool refreshStat(int parent, const QByteArray &name, Stat &info)
 {
@@ -860,6 +902,13 @@ int checkPublication(int stage)
     }
     const auto check = stagingCheck(stage);
     const int error = moveCandidate(stage, probe, created, stage, moved, check);
+    if (error == Unconfirmed) {
+        // Neither of these private, empty test names holds user data.
+        for (const auto &candidate : {probe, moved})
+            if (matches(stage, candidate, created, afterRename(check)))
+                ::unlinkat(stage, candidate.constData(), 0);
+        return EIO;
+    }
     const auto &name = error ? probe : moved;
     if (!matches(stage, name, created, afterRename(check)))
         return ESTALE;
@@ -886,20 +935,25 @@ int replaceViaStage(int from, const QByteArray &name, const Stat &incoming, int 
         // A writer may still hold the old file open. Restore its latest
         // revision only while the original folder and inode are intact.
         Stat latest{};
+        const int unresolved = error == Unconfirmed ? Unconfirmed : recoveryRequired;
         if (!stage.current())
-            return recoveryRequired;
+            return unresolved;
         if (!refreshStat(stage.fd, previous, latest)) {
             // A failed move can be a lost reply. Report the original error
             // alone only when the old file is still in its original place.
             if (moveError && errno == ENOENT && refreshStat(to, target, latest) && same(existing, latest))
                 return moveError;
-            return recoveryRequired;
+            return unresolved;
         }
-        if (!same(existing, latest) || moveExclusive(stage.fd, previous, latest, to, target))
-            return recoveryRequired;
+        if (!same(existing, latest))
+            return unresolved;
+        if (const int restored = moveExclusive(stage.fd, previous, latest, to, target))
+            return restored == Unconfirmed ? Unconfirmed : unresolved;
         if (::fsync(to) || ::fsync(stage.fd))
-            return EIO;
-        return error;
+            return error == Unconfirmed ? Unconfirmed : EIO;
+        // A confirmed restoration after a lost set-aside reply leaves
+        // the original at its name and nothing in recovery.
+        return moveError == Unconfirmed ? EIO : error;
     };
     if (moveError)
         return restore(moveError);
@@ -921,8 +975,8 @@ int replaceViaStage(int from, const QByteArray &name, const Stat &incoming, int 
         return restore(ESTALE);
     if (::fsync(to) || ::fsync(from)) {
         const int error = errno;
-        if (moveExclusive(to, target, installed, from, name))
-            return recoveryRequired;
+        if (const int undo = moveExclusive(to, target, installed, from, name))
+            return undo == Unconfirmed ? Unconfirmed : recoveryRequired;
         return restore(error);
     }
     if (!matches(to, target, installed, check) || !matches(stage.fd, previous, saved) || !stage.current())
@@ -1124,22 +1178,37 @@ QVariantMap perform(const QVariantMap &task, const Progress &progress, const Che
         }
         return done(output, message);
     };
-    const auto recoveryError = [&] {
-        return QVariantMap{{"status", "error"},
-                           {"message", tr("Replacement interrupted. Check the destination and recovery folder %1.").arg(stagePath)}};
+    const QByteArray payload("item");
+    QHash<ino_t, Stat> links;
+    const auto failed = [&](int error) {
+        // A staged directory may already be visible at the destination,
+        // even if our cached path still resolves to it.
+        if (staging.fd >= 0 && !(error == Unconfirmed && S_ISDIR(item.staged.st_mode)))
+            removeTree(staging.fd, payload, item, true, links);
+        staging.removeIfEmpty();
+        auto result = failure(error);
+        if (error == Unconfirmed)
+            result["message"] = unconfirmedMessage(path, output, S_ISDIR(item.original.st_mode));
+        if (error == recoveryRequired)
+            result["message"] = tr("Replacement interrupted. Check the destination.");
+        if (staging.cleanup == Stage::Cleanup::Folder)
+            result["message"] = withRecoveryFolder(result["message"].toString(), stagePath);
+        return result;
     };
     const auto publishError = [&](int error) {
         if (!replace && error == ENOTEMPTY) {
             Stat taken{};
-            if (!::fstatat(to.fd, target.constData(), &taken, AT_SYMLINK_NOFOLLOW))
+            if (!::fstatat(to.fd, target.constData(), &taken, AT_SYMLINK_NOFOLLOW)) {
+                const auto result = failed(error);
+                if (staging.cleanup == Stage::Cleanup::Folder)
+                    return result;
                 return conflict(output, taken, false);
+            }
         }
-        return failure(error);
+        return failed(error);
     };
     if (moving) {
         const int error = publish(from.fd, item.name, item.original, to.fd, target, existing, replace, staging);
-        if (error == recoveryRequired)
-            return recoveryError();
         if (error == 0) {
             if (::fsync(from.fd) != 0)
                 return completed(tr("Moved. The source folder could not be synchronized."));
@@ -1161,47 +1230,42 @@ QVariantMap perform(const QVariantMap &task, const Progress &progress, const Che
         return failure(ESTALE);
 
     if (const int error = staging.ensure())
-        return failure(error);
+        return failed(error);
     if (!link && S_ISREG(item.original.st_mode)) {
         if (const int error = checkPublication(staging.fd))
-            return failure(error);
+            return failed(error);
     }
-    const QByteArray payload("item");
-    bool published = false;
-    QHash<ino_t, Stat> links;
-    auto cleanup = qScopeGuard([&] {
-        if (!published)
-            removeTree(staging.fd, payload, item, true, links);
-    });
 
     if (link) {
         if (::symlinkat(QFile::encodeName(path).constData(), staging.fd, payload.constData()) != 0
             || ::fstatat(staging.fd, payload.constData(), &item.staged, AT_SYMLINK_NOFOLLOW) != 0)
-            return failure(errno);
+            return failed(errno);
     } else {
         if (const int error = copy.copy(from.fd, staging.fd, payload, item))
-            return failure(std::max(0, error));
+            return failed(std::max(0, error));
     }
     if (!copy.proceed())
-        return failure(0);
+        return failed(0);
     if (!stillHere() || !sameTree(from.fd, item.name, item, false)
         || !sameTree(staging.fd, payload, item, true, check))
-        return failure(ESTALE);
+        return failed(ESTALE);
     if (::fsync(staging.fd) != 0)
-        return failure(errno);
+        return failed(errno);
     // Verifying a large tree can outlast a cancellation request.
     if (!copy.proceed())
-        return failure(0);
+        return failed(0);
     if (!stillHere())
-        return failure(ESTALE);
+        return failed(ESTALE);
     const int error = publish(staging.fd, payload, item.staged, to.fd, target, existing, replace, staging, check);
-    if (error == recoveryRequired)
-        return recoveryError();
-    if (error > 0)
+    if (error && error != -1)
         return publishError(error);
-    published = true;
-    if (error < 0)
-        return completed(tr("Check the destination and any recovery data in %1. Original retained.").arg(stagePath));
+    if (error < 0) {
+        staging.removeIfEmpty();
+        auto message = tr("Check the destination. Original retained.");
+        if (staging.cleanup == Stage::Cleanup::Folder)
+            message = withRecoveryFolder(message, stagePath);
+        return done(output, message);
+    }
     if (copy.lostTags) {
         QString warning = tr("Some extended attributes could not be copied.");
         if (copy.splitLinks)

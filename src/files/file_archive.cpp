@@ -369,46 +369,61 @@ QString process(const QVariantList &sources, const QVariantMap &folder, QString 
     QTemporaryDir stage(QString("/proc/self/fd/%1/.hyprshelld-archive-XXXXXX").arg(parent.fd));
     if (!stage.isValid())
         return writeError();
+    stage.setAutoRemove(false);
+    const auto location = QDir(path).filePath(QFileInfo(stage.path()).fileName());
     const Descriptor workspace(openFolder(AT_FDCWD, QFile::encodeName(stage.path())));
-    if (workspace.fd < 0)
-        return writeError();
-    const auto cleanup = qScopeGuard([&] {
+    const auto finish = [&](const QString &message, bool keepContents = false) {
         struct stat actual{}, pinned{};
-        if (::lstat(QFile::encodeName(stage.path()).constData(), &actual) || ::fstat(workspace.fd, &pinned)
-            || actual.st_ino != pinned.st_ino || actual.st_dev != pinned.st_dev)
-            stage.setAutoRemove(false);
-    });
+        const auto local = QFile::encodeName(stage.path());
+        if (!::lstat(local.constData(), &actual) && workspace.fd >= 0 && !::fstat(workspace.fd, &pinned)
+            && actual.st_ino == pinned.st_ino && actual.st_dev == pinned.st_dev) {
+            // A lost directory rename can leave the extracted files
+            // reachable at both paths. Never traverse that tree again.
+            if (keepContents)
+                ::rmdir(local.constData());
+            else
+                stage.remove();
+        }
+        if (::lstat(local.constData(), &actual) && errno == ENOENT)
+            return message;
+        return Transfers::withRecoveryFolder(message, location);
+    };
+    if (workspace.fd < 0)
+        return finish(writeError());
     const auto unsupported = FileArchive::tr("This location does not support publishing archives safely.");
     if (creating) {
         if (const int error = Transfers::checkPublication(workspace.fd))
-            return error == EOPNOTSUPP ? unsupported : writeError();
+            return finish(error == EOPNOTSUPP ? unsupported : writeError());
         const auto output = QString("/proc/self/fd/%1/item").arg(workspace.fd);
         if (auto error = createZip(parent.fd, output, sources, stop); !error.isEmpty())
-            return error;
+            return finish(error);
     } else {
         if (::mkdirat(workspace.fd, "item", 0700))
-            return writeError();
+            return finish(writeError());
         const Descriptor output(openFolder(workspace.fd, "item"));
         if (output.fd < 0)
-            return writeError();
+            return finish(writeError());
         if (auto error = readZip(source, output.fd, result, stop); !error.isEmpty())
-            return error;
+            return finish(error);
     }
     if (stop)
-        return stopped();
+        return finish(stopped());
     if (Transfers::describe(path).value("identity") != folder.value("identity"))
-        return unavailable();
+        return finish(unavailable());
     struct stat staged{};
     if (::fstatat(workspace.fd, "item", &staged, AT_SYMLINK_NOFOLLOW))
-        return writeError();
+        return finish(writeError());
     if (const int error = Transfers::moveExclusive(workspace.fd, "item", staged, parent.fd, bytes)) {
+        if (error == Transfers::Unconfirmed)
+            return finish(Transfers::unconfirmedMessage(source.value("path").toString(),
+                QDir(path).filePath(name), !creating), !creating);
         if (error == EOPNOTSUPP)
-            return unsupported;
-        return error == EEXIST || error == ENOTEMPTY ? conflict : writeError();
+            return finish(unsupported);
+        return finish(error == EEXIST || error == ENOTEMPTY ? conflict : writeError());
     }
     if (::fsync(parent.fd))
-        return FileArchive::tr("Saved. The destination could not be synchronized. Check the output.");
-    return {};
+        return finish(FileArchive::tr("Saved. The destination could not be synchronized. Check the output."));
+    return finish({});
 }
 }
 

@@ -21,8 +21,14 @@ bool statForUndo(int parent, const QByteArray &name, struct stat &info);
 // Never follow a symlink or fall back to cached attributes.
 bool refreshStat(int parent, const QByteArray &name, struct stat &info);
 
+// A fallback operation may still complete on the server. This is never
+// a conflict, a cross-device signal or permission to repeat the move.
+inline constexpr int Unconfirmed = -3;
+QString unconfirmedMessage(const QString &from, const QString &to, bool folder);
+QString withRecoveryFolder(const QString &message, const QString &path);
+
 // Descriptor-relative publication shared by transfers, rename, Trash and
-// ZIP. Return zero on success or a positive errno. Probe only in a private
+// ZIP. Return zero, a positive errno or Unconfirmed. Probe in a private
 // staging directory before copying a top-level regular file.
 int moveExclusive(int from, const QByteArray &name, const struct stat &expected, int to, const QByteArray &target);
 int checkPublication(int stage);

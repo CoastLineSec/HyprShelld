@@ -431,6 +431,9 @@ QString handleRecord(const QVariantMap &record, const RestoreTarget *destination
             return issue();
         const auto &name = destination->name;
         if (const int error = Transfers::moveExclusive(bin.files.fd, key, s, to.fd, name)) {
+            if (error == Transfers::Unconfirmed)
+                return Transfers::unconfirmedMessage(QDir(root).filePath("files/" + QFile::decodeName(key)),
+                    QDir(destination->folder).filePath(QFile::decodeName(name)), S_ISDIR(s.st_mode));
             if (error == EOPNOTSUPP)
                 return FileRecovery::tr("This location does not support restoring without replacing another item.");
             if (error == EEXIST || error == ENOTEMPTY)
@@ -510,11 +513,11 @@ QString handleSource(const QVariantMap &source, bool erase, Result &result, Stat
         // A lost reply can mean the move succeeded. Keep the recovery
         // record unless the server confirms nothing arrived.
         Stat location{};
-        if (Transfers::refreshStat(bin.files.fd, key, location) || errno != ENOENT
+        if (error == Transfers::Unconfirmed || Transfers::refreshStat(bin.files.fd, key, location) || errno != ENOENT
             || !Transfers::refreshStat(from.fd, name, location) || !sameObject(current, location)) {
             rollback.dismiss();
-            return FileRecovery::tr("The move could not be confirmed. Check %1 and Trash at %2.")
-                .arg(original, QDir(root).filePath("files/" + QFile::decodeName(key)));
+            return Transfers::unconfirmedMessage(original,
+                QDir(root).filePath("files/" + QFile::decodeName(key)), S_ISDIR(current.st_mode));
         }
         if (error == EOPNOTSUPP)
             return FileRecovery::tr("This location does not support moving this item to Trash.");

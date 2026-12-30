@@ -304,6 +304,8 @@ QString writeItem(const QString &path, const std::shared_ptr<DIR> &stream, const
         if (!error)
             return {};
     }
+    if (error == Transfers::Unconfirmed)
+        return Transfers::unconfirmedMessage(source.name, name, S_ISDIR(source.id.mode));
     switch (error) {
     case EOPNOTSUPP:
         return FileModel::tr("This location does not support renaming without replacing another item.");

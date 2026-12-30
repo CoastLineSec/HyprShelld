@@ -12,7 +12,21 @@
 #include <zip.h>
 
 namespace {
+std::atomic_int archiveError = 0;
 std::atomic_bool refuseLinks{false};
+}
+
+extern "C" int renameat(int src, const char *from, int dst, const char *to) noexcept
+{
+    if (!strcmp(from, "item") && !strcmp(to, "delayed")) {
+        if (const int error = archiveError.exchange(0)) {
+            if (error == EIO && ::syscall(SYS_renameat, src, from, dst, to))
+                ::abort();
+            errno = error;
+            return -1;
+        }
+    }
+    return ::syscall(SYS_renameat, src, from, dst, to);
 }
 
 extern "C" int linkat(int src, const char *from, int dst, const char *to, int flags) noexcept
@@ -90,6 +104,41 @@ private slots:
         QTRY_VERIFY(!archive.busy());
         QVERIFY(!archive.error().isEmpty());
         QCOMPARE(source("Files.zip"), item);
+    }
+
+    void delayedExtraction()
+    {
+        QVERIFY(zip("delayed.zip", {"child"}));
+        NoReplaceUnavailable fixture;
+        archiveError = ETIMEDOUT;
+        QTemporaryDir output;
+        archive.extract(source("delayed.zip"), Transfers::describe(output.path()), "delayed");
+        QTRY_VERIFY(!archive.busy());
+        QCOMPARE(archiveError.load(), 0);
+        const auto left = QDir(output.path()).entryList({".hyprshelld-archive-*"}, QDir::Dirs | QDir::Hidden);
+        QCOMPARE(left.size(), 1);
+        const auto folder = output.filePath(left.first());
+        QVERIFY(archive.error().contains("before deleting either"));
+        QVERIFY(archive.error().contains(path("delayed.zip")));
+        QVERIFY(archive.error().contains(folder) && archive.error().contains(output.filePath("delayed")));
+        QVERIFY(QFile::exists(folder + "/item/child"));
+        QVERIFY(QDir(output.filePath("delayed")).exists());
+    }
+
+    void lostExtractionReply()
+    {
+        QVERIFY(zip("finished.zip", {"child"}));
+        NoReplaceUnavailable fixture;
+        archiveError = EIO;
+        QTemporaryDir output;
+        archive.extract(source("finished.zip"), Transfers::describe(output.path()), "delayed");
+        QTRY_VERIFY(!archive.busy());
+        QCOMPARE(archiveError.load(), 0);
+        QVERIFY(QFile::exists(output.filePath("delayed/child")));
+        QVERIFY(QDir(output.path()).entryList({".hyprshelld-archive-*"}, QDir::Dirs | QDir::Hidden).isEmpty());
+        QVERIFY(archive.error().startsWith("Move could not be confirmed"));
+        QVERIFY(!archive.error().contains(".hyprshelld-archive-"));
+        QVERIFY(archive.error().contains(path("finished.zip")) && archive.error().contains(output.filePath("delayed")));
     }
 
     void zipWithoutFlags()
