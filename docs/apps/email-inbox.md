@@ -57,6 +57,13 @@ other work, the next check continues from the last saved page.
 If a refresh fails, the last saved page for the folder stays available.
 Check the Email connection in Online Accounts and try the sync again.
 
+Emaild checks the opened IMAP Inbox before discarding old messages after
+a server restore. An outdated count in the folder list cannot erase them.
+Custom tags with brackets or plus signs do not interrupt synchronization.
+A damaged display name can show replacement characters. When replying,
+check the recipients. Unusable addresses are omitted, and an invalid
+Reply-To leaves the recipient blank.
+
 ## Protect Fastmail notes
 
 [Fastmail Notes](https://www.fastmail.help/hc/en-us/articles/360058753194-Troubleshooting-notes)

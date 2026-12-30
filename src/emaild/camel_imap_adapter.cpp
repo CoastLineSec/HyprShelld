@@ -182,6 +182,8 @@ struct ImapxApi final {
   ServerProcessCommand serverProcessCommand = nullptr;
   RegisterHandler registerHandler = nullptr;
   StreamToken streamToken = nullptr;
+  void (*setLiteral)(GInputStream *, guint) = nullptr;
+  void (*setUidNext)(CamelIMAPXMailbox *, guint32) = nullptr;
   bool ready = false;
 
   ImapxApi() {
@@ -234,6 +236,8 @@ struct ImapxApi final {
     resolve(tokenise, "imapx_tokenise");
     resolve(registerHandler, "camel_imapx_server_register_untagged_handler");
     resolve(streamToken, "camel_imapx_input_stream_token");
+    resolve(setLiteral, "camel_imapx_input_stream_set_literal");
+    resolve(setUidNext, "camel_imapx_mailbox_set_uidnext");
   }
 };
 
@@ -793,6 +797,9 @@ bool readMailboxStatus(ImapxApi &api, CamelIMAPXMailbox *mailbox,
   folder.highestModSequence = api.mailboxGetHighestModSequence(mailbox);
   folder.totalMessages = api.mailboxGetMessages(mailbox);
   folder.unreadMessages = api.mailboxGetUnseen(mailbox);
+  if (folder.serverIdentity.compare(u"INBOX", Qt::CaseInsensitive) == 0 &&
+      *folder.unreadMessages > *folder.totalMessages)
+    folder.unreadMessages = folder.totalMessages;
   return folder.uidValidity && folder.uidNext &&
          *folder.unreadMessages <= *folder.totalMessages;
 }
@@ -819,8 +826,13 @@ struct IncomingHeaders {
       const auto name = QString::fromLatin1(field.first(colon)).trimmed().toLower();
       if (name != u"bcc") {
         const auto bytes = QByteArrayView(field).sliced(colon + 1).trimmed();
-        if ((!bytes.isValidUtf8() && name != u"subject") ||
-            !parsed.addIncoming(name, QString::fromUtf8(bytes), clipped))
+        const bool repaired = !bytes.isValidUtf8();
+        const bool address = name == u"from" || name == u"reply-to" ||
+                             name == u"to" || name == u"cc";
+        // A trailing multibyte 0x5c can hide the closing quote and swallow
+        // subsequent recipients. Do not offer a partial list in that case.
+        if ((repaired && name != u"subject" && (!address || bytes.contains("\\\""))) ||
+            !parsed.addIncoming(name, QString::fromUtf8(bytes), clipped, repaired))
           parsed.addIncoming(name, {}, true);
       }
     }
@@ -872,20 +884,41 @@ bool messageFlags(GInputStream *stream, GCancellable *cancel, GError **error,
                   ImapEnvelopeMetadata &message, bool strict) {
   using namespace HyprShelld::Emaild;
   QSet<QString> seen;
-  while (true) {
-    guchar *data = nullptr;
-    guint length = 0;
-    const int kind = imapxApi().streamToken(stream, &data, &length, cancel, error);
-    if (kind == ')')
-      break;
-    if (kind != imapxAtom && kind != imapxNumber)
-      return false;
-    if (length > 4 * maximumKeywordLength) {
-      if (strict)
+  bool finished = false;
+  while (!finished) {
+    QByteArray text;
+    if (strict) {
+      guchar *data = nullptr;
+      guint length = 0;
+      const int kind = imapxApi().streamToken(stream, &data, &length, cancel, error);
+      if (kind == ')')
+        break;
+      if ((kind != imapxAtom && kind != imapxNumber) || length > 4 * maximumKeywordLength)
         return false;
-      continue;
+      text = QByteArray(reinterpret_cast<const char *>(data), length);
+    } else {
+      // Camel's general tokenizer splits brackets and a leading '+'. Read
+      // one bounded flag at a time so parts never become independent flags.
+      const auto setLiteral = imapxApi().setLiteral;
+      if (!setLiteral)
+        return false;
+      for (;;) {
+        char c;
+        setLiteral(stream, 1);
+        if (g_input_stream_read(stream, &c, 1, cancel, error) != 1 ||
+            c == '(' || c == '\0' || c == '\r' || c == '\n' ||
+            c == '"' || c == '{' || c == '*')
+          return false;
+        if (c == ')' || c == ' ') {
+          finished = c == ')';
+          break;
+        }
+        if (text.size() <= 4 * maximumKeywordLength)
+          text.append(c);
+      }
+      if (text.isEmpty() || text.size() > 4 * maximumKeywordLength)
+        continue;
     }
-    const QByteArray text(reinterpret_cast<const char *>(data), length);
     const auto flag = text.toUpper();
     if (flag == "\\SEEN")
       message.systemFlags |= ImapMessageSeen;
@@ -1130,10 +1163,16 @@ gboolean receiveResponse(CamelIMAPXServer *server, GInputStream *stream,
   return FALSE;
 }
 
+bool writeDenied(ImapxApi &api, gint condition) {
+  return condition && (condition == api.tokenise("NOPERM", 6) ||
+                       condition == api.tokenise("READ-ONLY", 9));
+}
+
 template <typename Capture>
 bool runCaptured(ImapxApi &api, CamelIMAPXServer *server,
                  CamelIMAPXCommand *command, GCancellable *cancel,
-                 Capture &capture, GError **error, bool requireTaggedOk = false) {
+                 Capture &capture, GError **error, bool requireTaggedOk = false,
+                 bool *refused = nullptr) {
   if (!command)
     return false;
   if (requireTaggedOk &&
@@ -1153,6 +1192,8 @@ bool runCaptured(ImapxApi &api, CamelIMAPXServer *server,
                                            cancel, error);
   api.registerHandler(server, handler.response, previous);
   g_object_set_data(G_OBJECT(server), responseCaptureKey, nullptr);
+  if (refused)
+    *refused = command->status && writeDenied(api, command->status->condition);
   const auto accepted = ok && (!requireTaggedOk ||
       (command->status && command->status->result == api.tokenise("OK", 2)));
   api.commandUnref(command);
@@ -1843,11 +1884,6 @@ struct CopyUid {
   }
 };
 
-bool writeDenied(ImapxApi &api, gint condition) {
-  return condition && (condition == api.tokenise("NOPERM", 6) ||
-                       condition == api.tokenise("READ-ONLY", 9));
-}
-
 ImapSyncResult moveMessages(ImapxApi &api, CamelIMAPXServer *server,
                             CamelIMAPXMailbox *mailbox, CamelIMAPXMailbox *destination,
                             const ImapPageRequest &page, ImapTransportSecurity security,
@@ -2009,10 +2045,12 @@ ImapSyncResult updateMessages(ImapxApi &api, CamelIMAPXServer *server,
       request.seen ? "\\Seen" : "\\Flagged");
   if (!store)
     return result(ImapSyncStatus::ProtocolError);
-  const bool stored = api.serverProcessCommand(
-      server, store, "Flag update failed", cancel, &error);
-  const bool refused = store->status && writeDenied(api, store->status->condition);
-  api.commandUnref(store);
+  // Unsolicited reports are legal even with .SILENT. Consume them with
+  // the same reader, but only the separate FETCH below confirms the write.
+  FlagCapture unsolicited;
+  bool refused = false;
+  const bool stored = runCaptured(api, server, store, cancel, unsolicited, &error,
+                                  false, &refused);
   if (refused) {
     g_clear_error(&error);
     return denied();
@@ -2539,6 +2577,32 @@ ImapSyncResult runSync(const MailEndpoint &endpoint, QByteArrayView password,
 
   auto selectedMetadata = folders[selectedIndex];
   const auto listedValidity = selectedMetadata.uidValidity;
+  if (selectedMetadata.serverIdentity.compare(u"INBOX", Qt::CaseInsensitive) == 0) {
+    // Authentication can leave INBOX selected. LIST then overwrites its
+    // counters and ensure_selected is a no-op. Require fresh SELECT proof
+    // before allowing a rewind, even when the server omits UIDNEXT.
+    if (!api.setUidNext)
+      return result(ImapSyncStatus::DependencyUnavailable);
+    auto *select = api.commandNew(capture.server, imapxJobSelect, "SELECT %M", selectedMailbox.get());
+    if (!select)
+      return result(ImapSyncStatus::ProtocolError);
+    api.setUidNext(selectedMailbox.get(), 0);
+    rawError = nullptr;
+    const bool opened = api.serverProcessCommand(capture.server, select, "Mailbox selection failed",
+                                                  cancellable, &rawError);
+    api.commandUnref(select);
+    error.reset(rawError);
+    if (!opened)
+      return result(mapError(error.get(), endpoint.security, false, false, false));
+    if (!api.mailboxGetUidNext(selectedMailbox.get())) {
+      selectedMetadata.unconfirmedRange = true;
+      auto hint = selectedMetadata.uidNext;
+      if (request.forward &&
+          request.expectedUidValidity == api.mailboxGetUidValidity(selectedMailbox.get()))
+        hint = std::max(hint, request.firstUid);
+      api.setUidNext(selectedMailbox.get(), hint);
+    }
+  }
   if (!readMailboxStatus(api, selectedMailbox.get(), selectedMetadata))
     return result(ImapSyncStatus::MalformedResponse);
   folders[selectedIndex] = selectedMetadata;
@@ -2591,7 +2655,7 @@ ImapSyncResult runSync(const MailEndpoint &endpoint, QByteArrayView password,
       return output;
     };
     if (request.expectedUidValidity != selectedMetadata.uidValidity ||
-        request.body->uid >= selectedMetadata.uidNext ||
+        (!selectedMetadata.unconfirmedRange && request.body->uid >= selectedMetadata.uidNext) ||
         selectedMetadata.serverIdentity != request.folderServerIdentity)
       return missing();
     auto output = result(ImapSyncStatus::Ready);

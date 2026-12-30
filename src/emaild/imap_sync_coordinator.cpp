@@ -1230,7 +1230,7 @@ EmailSyncOutcome ImapSyncCoordinator::savePage(
   ImapEnvelopeBatch batch{
       .folderId = selectedId,
       .uidValidity = result.selectedFolder->uidValidity,
-      .uidNext = result.selectedFolder->uidNext,
+      .uidNext = result.selectedFolder->unconfirmedRange ? 0 : result.selectedFolder->uidNext,
       .highestModSequence = result.selectedFolder->highestModSequence,
       .cursor = native ? QStringLiteral("api:") + result.nextPageToken
                 : !forwardCursor.isEmpty() &&

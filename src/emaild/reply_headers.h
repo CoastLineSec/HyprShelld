@@ -50,7 +50,7 @@ inline QString mailbox(QString name, const QString &email) {
 
 // Parse address syntax before decoding encoded words. A comma inside an
 // encoded display name must never split the mailbox into two recipients.
-inline bool addresses(const QString &value, QStringList &list) {
+inline bool addresses(const QString &value, QStringList &list, bool repaired = false) {
   std::unique_ptr<CamelInternetAddress, decltype(&g_object_unref)> decoded(
       camel_internet_address_new(), g_object_unref);
   const int count = camel_address_decode(CAMEL_ADDRESS(decoded.get()),
@@ -62,8 +62,9 @@ inline bool addresses(const QString &value, QStringList &list) {
     const char *email = nullptr;
     if (!camel_internet_address_get(decoded.get(), i, &name, &email))
       return false;
-    const auto text =
-        mailbox(QString::fromUtf8(name), QString::fromUtf8(email));
+    const auto address = QString::fromUtf8(email);
+    const auto text = repaired && address.contains(QChar::ReplacementCharacter)
+                        ? QString{} : mailbox(QString::fromUtf8(name), address);
     if (text.size() > maxHeader)
       return false;
     // A malformed Reply-To must not silently redirect a reply to From.
@@ -154,7 +155,8 @@ struct MimeHeaders {
 
   // Only ordinary incoming metadata may be salvaged. Sent verification
   // uses add() directly, including its original size and syntax checks.
-  bool addIncoming(QStringView name, QString value, bool clipped = false) {
+  bool addIncoming(QStringView name, QString value, bool clipped = false,
+                   bool repaired = false) {
     if (name == u"bcc")
       return true;
     QStringList *list = name == u"to" ? &message.to
@@ -174,7 +176,7 @@ struct MimeHeaders {
         value.chop(1);
     }
     if ((clipped && name != u"subject") || !value.isValidUtf16() ||
-        !add(name, std::move(value)) || (list && list->size() > 256)) {
+        !add(name, std::move(value), repaired) || (list && list->size() > 256)) {
       if (list)
         *list = {EmailThread::omittedRecipients};
       else if (name == u"from")
@@ -183,7 +185,7 @@ struct MimeHeaders {
     return true;
   }
 
-  bool add(QStringView name, QString value) {
+  bool add(QStringView name, QString value, bool repaired = false) {
     if (name == u"bcc")
       return true;
     if (value.size() > maxHeader || value.contains(QChar::Null))
@@ -196,7 +198,7 @@ struct MimeHeaders {
     if (name == u"from" || name == u"to" || name == u"cc" ||
         name == u"reply-to") {
       QStringList list;
-      if (!value.isEmpty() && !addresses(value, list))
+      if (!value.isEmpty() && !addresses(value, list, repaired))
         return false;
       if (name == u"from") {
         message.sender = list.join(u", ");

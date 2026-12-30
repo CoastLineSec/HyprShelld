@@ -6474,7 +6474,7 @@ void EmaildStorageTest::imapAuthorityGenerationAndProfileIsolation() {
 
 void EmaildStorageTest::selectedFolderMayRewind_data() {
   QTest::addColumn<QString>("mode");
-  for (const auto *mode : {"forward", "background", "older", "exact", "modseq", "listing"})
+  for (const auto *mode : {"forward", "background", "older", "exact", "modseq", "listing", "unconfirmed"})
     QTest::newRow(mode) << QString::fromLatin1(mode);
 }
 
@@ -6513,6 +6513,18 @@ void EmaildStorageTest::selectedFolderMayRewind() {
     QVERIFY(storage.replaceImapFolderInventory(scope.profileId, scope.bindingReceipt, 1, {folder}).ok());
     QCOMPARE(state().syncCursor, QStringLiteral("100"));
     QVERIFY(read(upper).cachedText.has_value());
+    return;
+  }
+  if (mode == "unconfirmed") {
+    batch.uidNext = 0;
+    batch.endUid = 80;
+    batch.cursor = QStringLiteral("80");
+    batch.messages = {lower};
+    QVERIFY(commit().ok());
+    QCOMPARE(state().syncCursor, QStringLiteral("100"));
+    QVERIFY(read(upper).cachedText.has_value());
+    QCOMPARE(storage.queryImapMessages(scope.profileId, scope.bindingReceipt, 1, {}, 20,
+        0, {}, u"snoozed").messages.size(), 2);
     return;
   }
   batch.older = mode == "older";

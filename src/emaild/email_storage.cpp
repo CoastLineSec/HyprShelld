@@ -5111,7 +5111,8 @@ StorageResult writeImapInventory(
     // A LIST/STATUS count may lag behind SELECT. It is not proof of
     // disappearance, and cannot discard an unselected folder's cursor.
     const bool confirmedEmpty = batch && batch->folderId == folder.folderId &&
-                                folder.totalMessages == 0;
+                                folder.totalMessages == 0 &&
+                                (!batch->firstUid || batch->uidNext);
     if (changed || confirmedEmpty || !folder.selectable) {
       Statement removeMessages;
       if (!removeMessages.prepare(
@@ -5604,6 +5605,9 @@ ImapEnvelopeBatchResult writeImapEnvelopes(
   auto cursor = paged && !batch.exactLookup && !resume
                           ? batch.cursor
                           : result.uidValidityReset ? QString{} : storedCursor;
+  if (!native && completeRange && !batch.uidNext && !result.uidValidityReset &&
+      cursor.toULongLong() < storedCursor.toULongLong())
+    cursor = storedCursor;
   if (rewind && cursor.toULongLong() > batch.uidNext)
     cursor = QString::number(batch.uidNext);
   Statement updateFolder;

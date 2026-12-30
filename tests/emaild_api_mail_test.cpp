@@ -79,9 +79,15 @@ struct Fixture {
   bool inJunk = false;
   QJsonValue thread = u"Topic_9-a"_s;
   QJsonValue listedThread = QJsonValue::Undefined;
+  bool malformedRecipient = false;
   bool excessive = false;
   QJsonArray visibleRecipients(bool exchange, const QJsonObject &recipient) const {
     QJsonArray rows{recipient};
+    if (malformedRecipient)
+      for (auto invalid : {"/O=TEST/CN=1", "undisclosed-recipients:", "person@", "a b@example.test"})
+        rows.append(exchange
+            ? QJsonObject{{"emailAddress", QJsonObject{{"address", invalid}}}}
+            : QJsonObject{{"email", invalid}});
     if (excessive)
       for (int i = 0; i < 300; ++i) {
         const auto email = QStringLiteral("user%1@example.test").arg(i);
@@ -3259,6 +3265,29 @@ private slots:
     }
   }
 
+  void malformedStructuredRecipients_data() {
+    QTest::addColumn<QString>("kind");
+    QTest::newRow("outlook") << graph;
+    QTest::newRow("fastmail") << fastmail;
+  }
+
+  void malformedStructuredRecipients() {
+    QFETCH(QString, kind);
+    Fixture fixture;
+    fixture.malformedRecipient = true;
+    const auto adapter = fixture.adapter(kind == graph ? "graph.microsoft.com" : "api.fastmail.com");
+    ImapPageRequest request;
+    request.role = "inbox";
+    const auto result = adapter.sync(kind, token, request, nullptr, account);
+    QCOMPARE(result.status, Status::Ready);
+    QCOMPARE(result.messages.size(), 1);
+    const auto &message = result.messages.first();
+    QCOMPARE(message.to.size(), 5);
+    QCOMPARE(message.to.count("<>"), 4);
+    QVERIFY(message.to.first().contains(u'@'));
+    QVERIFY(fixture.validRequests);
+  }
+
   void oversizedRecipientsAreLocalToOneMessage_data() {
     QTest::addColumn<QString>("kind");
     QTest::newRow("gmail") << gmail;
@@ -3323,14 +3352,12 @@ private slots:
     QVERIFY(malformed.messages.isEmpty());
 
     const auto jmap = fixture.adapter("api.fastmail.com");
-    const auto rejected = [&] {
-      const auto result = jmap.sync(fastmail, token, request, nullptr, account);
-      QCOMPARE(result.status, Status::MalformedResponse);
-      QVERIFY(result.messages.isEmpty());
-    };
     fixture.jmapReply = QJsonArray{
         QJsonObject{{"email", "jo@example.test,other@example.test"}}};
-    rejected();
+    const auto unusable = jmap.sync(fastmail, token, request, nullptr, account);
+    QCOMPARE(unusable.status, Status::Ready);
+    QCOMPARE(unusable.messages.size(), 1);
+    QVERIFY(unusable.messages.first().replyTo == QStringList{"<>"});
     const auto omitted = [&] {
       const auto result = jmap.sync(fastmail, token, request, nullptr, account);
       QCOMPARE(result.status, Status::Ready);

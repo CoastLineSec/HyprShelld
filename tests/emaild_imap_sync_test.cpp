@@ -1289,6 +1289,87 @@ private slots:
     QCOMPARE(auditCount(transcript, "UID_FETCH"), 2);
   }
 
+  void atomFlags_data() {
+    QTest::addColumn<QString>("mode");
+    for (auto mode : {"header-atoms", "cached-atoms", "flags-atoms"})
+      QTest::newRow(mode) << QString::fromLatin1(mode);
+  }
+
+  void atomFlags() {
+    QFETCH(QString, mode);
+    ImapServerFixture fixture(mode);
+    QVERIFY(fixture.ready());
+    ImapPageRequest request;
+    request.expectedUidValidity = 777;
+    if (mode == u"cached-atoms")
+      request.refreshUids = {3, 5, 14};
+    if (mode == u"flags-atoms")
+      request.flags = FlagRequest{true, true, {FlagTarget{14, {}}}};
+    const auto output = CamelImapAdapter().sync(pinnedEndpoint(fixture), QByteArray(password), request);
+    QCOMPARE(output.status, ImapSyncStatus::Ready);
+    if (request.flags)
+      QCOMPARE(output.flags.confirmed, QSet<quint64>{14});
+    else if (!request.refreshUids.isEmpty())
+      QVERIFY(output.refreshedFlags.value(3) & ImapMessageJunk);
+    else {
+      QCOMPARE(output.messages.size(), 5);
+      for (const auto &message : output.messages) {
+        QCOMPARE(message.systemFlags, quint32(ImapMessageSeen | ImapMessageFlagged));
+        QVERIFY((message.keywords == QStringList{"+1", "[Junk]", "a+b", "a[b", "c++", "c]d"}));
+      }
+    }
+  }
+
+  void unencodedNamesPreserveAddresses() {
+    ImapServerFixture fixture(QStringLiteral("header-8bit"));
+    QVERIFY(fixture.ready());
+    const auto output = CamelImapAdapter().sync(pinnedEndpoint(fixture), QByteArray(password), {});
+    QCOMPARE(output.status, ImapSyncStatus::Ready);
+    QCOMPARE(output.messages.size(), 5);
+    const auto &item = output.messages.front();
+    QVERIFY(item.sender == u"S\ufffd <s@example.test>");
+    QVERIFY(item.replyTo == QStringList{"J\ufffd <j@example.test>"});
+    QVERIFY((item.to == QStringList{"T\ufffd <t@example.test>", "<>", "josé@example.test"}));
+    QVERIFY(item.cc == QStringList{"C\ufffd <c@example.test>"});
+    QVERIFY(output.messages[1].replyTo == QStringList{"<>"});
+    QVERIFY(output.messages[2].to == QStringList{"<incomplete>"});
+  }
+
+  void inboxSelectionOverridesList_data() {
+    QTest::addColumn<QString>("mode");
+    for (auto mode : {"inbox-empty", "inbox-lag", "inbox-missing", "inbox-unread", "body-lag"})
+      QTest::newRow(mode) << QString::fromLatin1(mode);
+  }
+
+  void inboxSelectionOverridesList() {
+    QFETCH(QString, mode);
+    ImapServerFixture fixture(mode);
+    QVERIFY(fixture.ready());
+    ImapPageRequest request;
+    request.expectedUidValidity = 777;
+    if (mode == u"body-lag")
+      request.body = BodyRequest{.uid = 15};
+    else {
+      request.forward = true;
+      request.mode = ImapPageMode::StartingAtUid;
+      request.firstUid = 14;
+    }
+    const auto output = CamelImapAdapter().sync(pinnedEndpoint(fixture), QByteArray(password), request);
+    QCOMPARE(output.status, ImapSyncStatus::Ready);
+    QVERIFY(output.selectedFolder && output.selectedFolder->totalMessages == 5);
+    QVERIFY(!output.selectedFolder->unreadMessages || *output.selectedFolder->unreadMessages <= 5);
+    if (mode == u"inbox-missing") {
+      QVERIFY(output.selectedFolder->unconfirmedRange);
+      QVERIFY(output.nextFirstUid >= request.firstUid);
+    } else {
+      QCOMPARE(output.selectedFolder->uidNext, 16ULL);
+      if (!request.body)
+        QCOMPARE(output.messages.size(), 2);
+    }
+    if (mode != u"inbox-missing" && !request.body)
+      verifySafeAudit(fixture);
+  }
+
   void unusualHeadersRetainThePage() {
     ImapServerFixture fixture(QStringLiteral("header-unusual"));
     QVERIFY(fixture.ready());

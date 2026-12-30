@@ -293,6 +293,17 @@ def send_fetch(stream, sequence: int, message: Message, mode: str) -> None:
     if mode == "header-oversized" and message.uid == 15:
         headers = b"Reply-To: " + b"A" * (96 * 1024) + b"\r\n\r\n"
     flags = " ".join(message.flags)
+    if mode == "header-atoms":
+        flags = r"\Seen +1 [Junk] a[b c]d a+b c++ \Flagged"
+    if mode == "header-8bit":
+        headers = (b"From: S\xe9 <s@example.test>\r\n"
+                   b"Reply-To: J\xf6 <j@example.test>\r\n"
+                   b"To: T\xe9 <t@example.test>, bad\xe9@example.test, jos\xc3\xa9@example.test\r\n"
+                   b"Cc: C\xff <c@example.test>\r\n\r\n")
+        if message.uid == 7:
+            headers = b"Reply-To: bad\xe9@example.test\r\n\r\n"
+        if message.uid == 11:
+            headers = b'To: "\xa5\\" <t@example.test>, c@example.test\r\n\r\n'
     if mode in ("header-unusual", "flags-unusual"):
         if message.uid == 3:
             flags += r" work Work \Important " + "z" * 260
@@ -615,6 +626,8 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
                 if mode != "cached-none":
                     fields = " ".join("kw" + str(i) for i in range(8400))
                     fields += r" abc ABC \Important $Junk \Seen \Answered \Flagged \Deleted"
+                    if mode == "cached-atoms":
+                        fields += " +1 a[b ]"
                     send_line(stream, f"* 1 FETCH (FLAGS ({fields}) UID 3)")
                     if mode == "cached-failed":
                         send_line(stream, f"{tag} NO Incomplete")
@@ -671,6 +684,8 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
                         return
                     if mode == "flags-changed":
                         send_line(stream, "* OK [UIDVALIDITY 900] Recreated")
+                    if mode == "flags-atoms":
+                        send_line(stream, r"* 1 FETCH (FLAGS (\Seen [Junk] +1) UID 3)")
                     send_line(stream, f"{tag} OK STORE completed")
                     continue
                 verify = re.fullmatch(r"FETCH ([0-9,]+) \(UID FLAGS\)", argument)
@@ -802,7 +817,15 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
                         attributes.append("\\Subscribed")
                     send_line(stream, f"* LIST ({' '.join(attributes)}) \"/\" {quote(mailbox.name)}")
                     if not fallback and mailbox.uid_validity:
-                        send_line(stream, status_line(mailbox, True))
+                        listed = status_line(mailbox, True)
+                        if mailbox.name == "INBOX":
+                            if mode in ("inbox-lag", "body-lag", "inbox-missing"):
+                                listed = listed.replace("UIDNEXT 16", "UIDNEXT 9")
+                            if mode == "inbox-empty":
+                                listed = listed.replace("MESSAGES 5", "MESSAGES 0")
+                            if mode == "inbox-unread":
+                                listed = re.sub(r"UNSEEN \d+", "UNSEEN 9", listed)
+                        send_line(stream, listed)
                 send_line(stream, f"{tag} OK LIST completed")
             elif command == "LSUB" and authenticated:
                 if not audit.record("LSUB"):
@@ -837,7 +860,8 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
                     send_line(stream, f"* OK [PERMANENTFLAGS ({flags})] Allowed")
                 validity = 900 if mode == "flags-stale" else mailbox.uid_validity
                 send_line(stream, f"* OK [UIDVALIDITY {validity}] UIDs valid")
-                send_line(stream, f"* OK [UIDNEXT {mailbox.uid_next}] next UID")
+                if mode != "inbox-missing":
+                    send_line(stream, f"* OK [UIDNEXT {mailbox.uid_next}] next UID")
                 if not fallback:
                     send_line(stream, f"* OK [HIGHESTMODSEQ {mailbox.highest_mod_sequence}] modseq")
                 readonly = command == "EXAMINE" or mode in ("flags-readonly", "move-readonly")
@@ -937,7 +961,9 @@ def main() -> None:
                  "cached-changed", "cached-duplicate", "cached-unexpected",
                  "cached-missing", "cached-hang",
                  "reject", "malformed", "stall", "uidvalidity-change",
-                 "header-unusual", "flags-unusual",
+                 "header-unusual", "flags-unusual", "header-atoms", "cached-atoms",
+                 "flags-atoms", "header-8bit", "inbox-empty", "inbox-lag",
+                 "inbox-missing", "inbox-unread", "body-lag",
                  "header-oversized", "header-wrong-uid", "header-duplicate",
                  "refresh", "refresh-starttls", "rotate-before-login",
                  "body", "body-starttls", "body-wrong-uid", "body-wrong-part",

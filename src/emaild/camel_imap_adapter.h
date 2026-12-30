@@ -67,6 +67,7 @@ struct ImapFolderMetadata final {
   quint64 highestModSequence = 0;
   std::optional<quint64> totalMessages;
   std::optional<quint64> unreadMessages;
+  bool unconfirmedRange = false;
 
   friend bool operator==(const ImapFolderMetadata &,
                          const ImapFolderMetadata &) = default;

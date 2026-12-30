@@ -153,8 +153,12 @@ bool recipients(const QJsonValue &values, bool graph, QStringList &list,
     const auto text = HeaderParsing::mailbox(name, email);
     if (text.size() > maxHeader)
       return omit();
-    if (text.isEmpty())
-      return false;
+    if (text.isEmpty()) {
+      if (strict || !item.isObject() || (graph && !item[u"emailAddress"].isObject()))
+        return false;
+      list.append(QStringLiteral("<>"));
+      continue;
+    }
     list.append(text);
     if (merged && !merged->contains(text))
       merged->append(text);
