@@ -13,7 +13,7 @@ after a settings change. Retained counts are not reassigned to new folders.
 | --- | --- |
 | Building the first index / Updating the index | Wait for completion. Larger folders or enabled extraction take longer |
 | Index ready | The current index and automatic watches are available |
-| Changes may be delayed | Search is waiting to refresh or cannot watch every folder. Updates are spaced out after costly builds. Use **Rescan now** to catch up immediately |
+| Changes may be delayed | Search is waiting to refresh or cannot watch every folder. When watch capacity runs out, Searchd checks for changes after 30 seconds, then doubles the wait up to 30 minutes. A costly build can extend this to ten times its duration. Use **Rescan now** to catch up immediately |
 | Index partially available | Review folder health and skipped reasons. Valid indexed items may still be usable |
 | Indexing failed | Correct the reported access, folder, storage, or extraction problem and select **Retry** |
 | Rescan now | Refresh using the saved folders and privacy policy |
@@ -25,6 +25,13 @@ the last usable results remain available. New results appear once it is ready.
 Privacy-tightening saves immediately withhold affected results or fields while
 the replacement is built. Large or unreadable files can be skipped without
 stopping application search. Rebuilding is not secure erasure.
+
+Unreadable or oversized folders alone do not cause repeated scans. Missing
+folders are checked for availability before another scan. After a storage
+failure, Searchd checks free space on the cache drive before trying again.
+It waits for at least 16 MiB or 10% of additional space, whichever is larger,
+relative to the smaller of the initial free space and the peak temporary
+index size. Select **Retry** to try immediately.
 
 ### Stop searching without deleting stored data
 

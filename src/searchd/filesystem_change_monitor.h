@@ -53,6 +53,7 @@ struct FilesystemWatchPlan final {
   QVector<FilesystemRootWatchReport> roots;
   quint64 watchedDirectories = 0;
   quint64 failedDirectories = 0;
+  bool resourceLimited = false;
   QVector<int> rootWatches;
   int descriptor = -1;
 

@@ -812,8 +812,11 @@ void FilesystemIndexRuntime::reportQueryFailure(
   if (report.status == FilesystemIndexQueryStatus::PolicyMismatch ||
       report.status == FilesystemIndexQueryStatus::NoAcceptedRoots) {
     // A mount or an ancestor can change without a direct root watch event.
-    if (!lostRoot_ && contextStillCurrent(context))
+    if (!lostRoot_ && contextStillCurrent(context)) {
+      if (!building_)
+        requiredSpace_ = 0;
       handleFilesystemChange(false, true);
+    }
     return;
   }
   bool changed = false;
@@ -848,6 +851,8 @@ void FilesystemIndexRuntime::reportQueryFailure(
     building_ = dirty_ = lostRoot_ = false;
     missingRoots_.clear();
     changeMonitor_.stop();
+    retryMs_ = 0;
+    requiredSpace_ = 0;
     scheduleRetry();
     emit stateChanged();
     emit indexIdentityChanged();
@@ -857,7 +862,7 @@ void FilesystemIndexRuntime::reportQueryFailure(
 void FilesystemIndexRuntime::resetSchedule() {
   automaticTimer_.stop();
   sinceBuild_.invalidate();
-  retryMs_ = 0;
+  retryMs_ = watchRetryMs_ = 0;
   requiredSpace_ = 0;
   missingRoots_.clear();
   building_ = automaticBuild_ = dirty_ = lostRoot_ = false;
@@ -873,13 +878,13 @@ void FilesystemIndexRuntime::scheduleChange() {
       std::chrono::milliseconds(std::max<qint64>(350, remaining)));
 }
 
-void FilesystemIndexRuntime::scheduleRetry() {
-  retryMs_ =
-      retryMs_ ? std::min(2 * retryMs_, 30 * 60 * 1000) : hooks_.initialRetryMs;
+void FilesystemIndexRuntime::scheduleRetry(const qint64 watchPause) {
+  auto &delay = watchPause >= 0 ? watchRetryMs_ : retryMs_;
+  delay = delay ? std::min(2 * delay, 30 * 60 * 1000) : hooks_.initialRetryMs;
   const auto remaining =
       sinceBuild_.isValid() ? cooldownMs_ - sinceBuild_.elapsed() : 0;
-  automaticTimer_.start(
-      std::chrono::milliseconds(std::max<qint64>(retryMs_, remaining)));
+  automaticTimer_.start(std::chrono::milliseconds(
+      std::max<qint64>({delay, remaining, watchPause})));
 }
 
 void FilesystemIndexRuntime::buildFinished(
@@ -898,13 +903,22 @@ void FilesystemIndexRuntime::buildFinished(
     if (report.error != FilesystemIndexError::InvalidPolicy &&
         report.error != FilesystemIndexError::FilesystemCapabilityUnavailable &&
         report.error != FilesystemIndexError::GenerationExhausted) {
-      requiredSpace_ = report.temporaryBytes;
+      if (report.error == FilesystemIndexError::StorageFailure ||
+          report.error == FilesystemIndexError::DatabaseFailure) {
+        const auto used =
+            std::min(report.availableBefore, report.temporaryBytes);
+        requiredSpace_ =
+            used + std::max<quint64>((used + 9) / 10, 16 * 1024 * 1024);
+      }
       scheduleRetry();
     }
     return;
   }
 
   retryMs_ = 0;
+  releaseLimitedWatches_ = incompleteWatch;
+  if (!incompleteWatch)
+    watchRetryMs_ = 0;
   for (const auto &root : report.rootHealth) {
     if (root.status == FilesystemIndexRootBuildStatus::InvalidRoot ||
         root.status == FilesystemIndexRootBuildStatus::UnsupportedFilesystem)
@@ -914,7 +928,9 @@ void FilesystemIndexRuntime::buildFinished(
     missingRoots_.clear(); // Rebuild to repair the previously incomplete watch.
   if (dirty_)
     scheduleChange();
-  else if (!missingRoots_.isEmpty() || incompleteWatch)
+  else if (incompleteWatch)
+    scheduleRetry(10 * duration);
+  else if (!missingRoots_.isEmpty())
     scheduleRetry();
 }
 
@@ -1103,6 +1119,9 @@ void FilesystemIndexRuntime::startMaintenance(const MaintenanceKind kind) {
   }
 
   building_ = kind == MaintenanceKind::Rebuild;
+  // A partial set can otherwise consume the entire next generation's quota.
+  if (building_ && releaseLimitedWatches_)
+    changeMonitor_.stop();
   auto *const runtime = this;
   maintenanceWorkers_.start([runtime, kind, epoch, config = std::move(config),
                              databasePath = std::move(databasePath),
@@ -1333,10 +1352,12 @@ void FilesystemIndexRuntime::finishPromotedRebuild(
           FilesystemWatchSetupStatus::FilesystemCapabilityUnavailable;
       incompleteWatch =
           watchSupported &&
-          ((watchPlan.failedDirectories && !report.skipped.entryLimit) ||
+          (watchPlan.resourceLimited ||
            std::ranges::any_of(report.rootHealth, [&](const auto &root) {
              if (root.status != FilesystemIndexRootBuildStatus::Ready &&
-                 root.status != FilesystemIndexRootBuildStatus::Partial)
+                 root.status != FilesystemIndexRootBuildStatus::Partial &&
+                 root.status !=
+                     FilesystemIndexRootBuildStatus::ResourceLimitReached)
                return false;
              const auto *watch =
                  watchReportFor(watchPlan, root.configuredRootIndex);

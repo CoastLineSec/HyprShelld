@@ -185,6 +185,7 @@ struct FilesystemIndexBuildReport final {
   FilesystemIndexSkippedCounts skipped;
   bool replacedCorruptIndex = false;
   bool promoted = false;
+  quint64 availableBefore = 0;
   quint64 temporaryBytes = 0;
   qint64 durationMs = 0;
 };

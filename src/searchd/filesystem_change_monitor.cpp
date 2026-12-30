@@ -318,6 +318,7 @@ public:
 
     const auto descriptor = ::inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
     if (descriptor < 0) {
+      plan_.resourceLimited = exhausted(errno);
       plan_.status =
           errno == ENOSYS
               ? FilesystemWatchSetupStatus::FilesystemCapabilityUnavailable
@@ -454,9 +455,15 @@ private:
     };
   }
 
+  static bool exhausted(int error) {
+    return error == ENOSPC || error == EMFILE || error == ENFILE ||
+           error == ENOMEM;
+  }
+
   void markFailure(FilesystemRootWatchReport &report, const int error) {
     ++plan_.failedDirectories;
-    report.status = error == ENOSPC || error == EMFILE || error == ENFILE
+    plan_.resourceLimited |= exhausted(error);
+    report.status = exhausted(error)
                         ? FilesystemRootWatchStatus::ResourceLimitReached
                         : FilesystemRootWatchStatus::Partial;
   }
@@ -507,7 +514,7 @@ private:
         continue;
       if (names.size() == maximumDirectoryChildren ||
           nameBytes > maximumDirectoryNameBytes - name.size()) {
-        markFailure(report, ENOSPC);
+        markFailure(report, EOVERFLOW);
         return;
       }
       nameBytes += name.size();
@@ -552,8 +559,11 @@ private:
             openRelativeBeneath(root, relativePath.toUtf8(),
                                 O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NONBLOCK,
                                 !policy_.includeNestedMounts));
-        if (!child)
+        if (!child) {
+          if (exhausted(errno))
+            markFailure(report, errno);
           continue;
+        }
         if (!readStatx(child.get(), attributes)) {
           if (errno == ENOSYS) {
             report.status =
@@ -568,6 +578,8 @@ private:
         child = UniqueFd(::openat(directory, rawName.c_str(),
                                   O_RDONLY | O_DIRECTORY | O_CLOEXEC |
                                       O_NOFOLLOW | O_NONBLOCK));
+        if (!child && exhausted(errno))
+          markFailure(report, errno);
       }
       if (type != S_IFDIR || !child)
         continue;
@@ -606,7 +618,7 @@ private:
         continue;
       if (depth == maximumFilesystemTraversalDepth ||
           relativePath.toUtf8().size() > maximumFilesystemRelativeParentBytes) {
-        markFailure(report, ENOSPC);
+        markFailure(report, EOVERFLOW);
         continue;
       }
       active.insert(identity);
@@ -637,6 +649,7 @@ FilesystemWatchPlan::FilesystemWatchPlan(FilesystemWatchPlan &&other) noexcept
     : status(other.status), roots(std::move(other.roots)),
       watchedDirectories(other.watchedDirectories),
       failedDirectories(other.failedDirectories),
+      resourceLimited(other.resourceLimited),
       rootWatches(std::move(other.rootWatches)),
       descriptor(std::exchange(other.descriptor, -1)) {}
 
@@ -650,6 +663,7 @@ FilesystemWatchPlan::operator=(FilesystemWatchPlan &&other) noexcept {
   roots = std::move(other.roots);
   watchedDirectories = other.watchedDirectories;
   failedDirectories = other.failedDirectories;
+  resourceLimited = other.resourceLimited;
   rootWatches = std::move(other.rootWatches);
   descriptor = std::exchange(other.descriptor, -1);
   return *this;

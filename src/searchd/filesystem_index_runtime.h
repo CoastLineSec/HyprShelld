@@ -173,7 +173,7 @@ private:
   [[nodiscard]] bool beginRescan(bool automatic);
   void resetSchedule();
   void scheduleChange();
-  void scheduleRetry();
+  void scheduleRetry(qint64 watchPause = -1);
   void runScheduledWork();
   void buildFinished(const FilesystemIndexBuildReport &report,
                      bool incompleteWatch);
@@ -196,6 +196,8 @@ private:
   QElapsedTimer sinceBuild_;
   qint64 cooldownMs_ = 0;
   int retryMs_ = 0;
+  int watchRetryMs_ = 0;
+  bool releaseLimitedWatches_ = false;
   quint64 requiredSpace_ = 0;
   QVector<qsizetype> missingRoots_;
   bool building_ = false;

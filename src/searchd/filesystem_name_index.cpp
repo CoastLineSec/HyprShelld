@@ -19,6 +19,7 @@
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
+#include <sys/statvfs.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -73,6 +74,34 @@ public:
 
 private:
   int fd_ = -1;
+};
+
+// SQLite can truncate a partial database on rollback before the caller
+// sees SQLITE_FULL. Observe this writer's file only, never the shared VFS.
+struct BuildFileMethods final : sqlite3_io_methods {
+  const sqlite3_io_methods *original = nullptr;
+  quint64 *peak = nullptr;
+
+  void observe(sqlite3 *database, quint64 &bytes) {
+    sqlite3_file *file = nullptr;
+    if (sqlite3_file_control(database, "main", SQLITE_FCNTL_FILE_POINTER,
+                             &file) != SQLITE_OK ||
+        !file || !file->pMethods)
+      return;
+    original = file->pMethods;
+    peak = &bytes;
+    static_cast<sqlite3_io_methods &>(*this) = *original;
+    xTruncate = [](sqlite3_file *writer, sqlite3_int64 size) {
+      const auto *methods =
+          static_cast<const BuildFileMethods *>(writer->pMethods);
+      sqlite3_int64 length = 0;
+      if (methods->original->xFileSize(writer, &length) == SQLITE_OK &&
+          length > 0)
+        *methods->peak = std::max(*methods->peak, static_cast<quint64>(length));
+      return methods->original->xTruncate(writer, size);
+    };
+    file->pMethods = this;
+  }
 };
 
 class SqliteDatabase final {
@@ -2503,6 +2532,10 @@ FilesystemNameIndex::rebuild(const std::filesystem::path &activeDatabase,
                           ? existing.generation + 1
                           : 1;
 
+  struct statvfs space{};
+  if (::fstatvfs(location->directory.get(), &space) == 0)
+    report.availableBefore =
+        static_cast<quint64>(space.f_bavail) * space.f_frsize;
   auto temporaryFilename = createTemporaryDatabase(*location);
   if (!temporaryFilename) {
     report.status = FilesystemIndexBuildStatus::Failed;
@@ -2515,15 +2548,19 @@ FilesystemNameIndex::rebuild(const std::filesystem::path &activeDatabase,
     if (::fstatat(location->directory.get(), temporaryFilename->c_str(),
                   &attributes, AT_SYMLINK_NOFOLLOW) == 0 &&
         S_ISREG(attributes.st_mode) && attributes.st_size > 0)
-      report.temporaryBytes = static_cast<quint64>(attributes.st_size);
+      report.temporaryBytes = std::max(
+          report.temporaryBytes, static_cast<quint64>(attributes.st_size));
     ::unlinkat(location->directory.get(), temporaryFilename->c_str(), 0);
   };
 
+  BuildFileMethods methods{};
   SqliteDatabase database;
   const auto temporaryPath = descriptorPath(*location, *temporaryFilename);
-  if (!database.open(temporaryPath,
-                     SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOMUTEX) ||
-      !registerNormalizedNameCollation(database.get()) ||
+  const bool opened =
+      database.open(temporaryPath, SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOMUTEX);
+  if (opened)
+    methods.observe(database.get(), report.temporaryBytes);
+  if (!opened || !registerNormalizedNameCollation(database.get()) ||
       !createSchema(database.get())) {
     removeTemporary();
     report.status = FilesystemIndexBuildStatus::Failed;

@@ -10,8 +10,37 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <csignal>
 #include <filesystem>
 #include <mutex>
+#include <set>
+#include <sys/inotify.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+// Apply a synthetic per-user limit across both generations' descriptors.
+static std::atomic_int watchLimit{-1};
+
+extern "C" int inotify_add_watch(int fd, const char *path,
+                                 uint32_t mask) noexcept {
+  if (watchLimit >= 0) {
+    thread_local std::set<int> descriptors;
+    descriptors.insert(fd);
+    int used = 0;
+    for (const int candidate : descriptors) {
+      QFile info(QStringLiteral("/proc/self/fdinfo/") +
+                 QString::number(candidate));
+      if (info.open(QIODevice::ReadOnly))
+        used += info.readAll().count("inotify wd:");
+    }
+    if (used >= watchLimit) {
+      errno = ENOSPC;
+      return -1;
+    }
+  }
+  return static_cast<int>(::syscall(SYS_inotify_add_watch, fd, path, mask));
+}
 
 using namespace HyprShelld;
 using namespace HyprShelld::Searchd;
@@ -51,6 +80,164 @@ class SearchdFilesystemRuntimeWatchTest final : public QObject {
   Q_OBJECT
 
 private slots:
+  void unreadableSubtreeDoesNotRebuildWithMissingRoot() {
+    QTemporaryDir temporary;
+    const auto root = temporary.filePath(QStringLiteral("root"));
+    const auto denied = root + QStringLiteral("/closed");
+    writeFile(denied + QStringLiteral("/hidden"));
+    if (::geteuid() == 0)
+      QSKIP("Needs ordinary permissions");
+    QVERIFY(
+        QFile::setPermissions(denied, QFile::ReadOwner | QFile::WriteOwner));
+    const auto restore = qScopeGuard([&] {
+      QFile::setPermissions(denied, QFile::ReadOwner | QFile::WriteOwner |
+                                        QFile::ExeOwner);
+    });
+    auto config = enabledConfig(root);
+    config.roots.append(SearchFilesystemRoot{
+        .path = temporary.filePath(QStringLiteral("absent"))});
+    std::atomic_int builds = 0;
+    FilesystemIndexRuntime runtime({.beforeRebuild = [&](auto) { ++builds; },
+                                    .minimumPauseMs = 30,
+                                    .initialRetryMs = 80});
+    QVERIFY(runtime.setDatabasePath(
+        nativePath(temporary.filePath(QStringLiteral("index/db")))));
+    QVERIFY(runtime.applyConfiguration(config, 1));
+    QTRY_COMPARE_WITH_TIMEOUT(runtime.state().status, QStringLiteral("partial"),
+                              2000);
+    QTest::qWait(400);
+    QCOMPARE(builds.load(), 1);
+    QVERIFY(QFile::setPermissions(denied, QFile::ReadOwner | QFile::WriteOwner |
+                                              QFile::ExeOwner));
+    QTRY_COMPARE_WITH_TIMEOUT(runtime.state().indexedFiles, 1ULL, 2000);
+  }
+
+  void scarceWatchesRecover_data() {
+    QTest::addColumn<int>("capacity");
+    QTest::addColumn<bool>("oversized");
+    QTest::newRow("fits") << 5 << false;
+    QTest::newRow("limited") << 2 << false;
+    QTest::newRow("fits-with-skips") << 5 << true;
+    QTest::newRow("limited-with-skips") << 2 << true;
+  }
+
+  void scarceWatchesRecover() {
+    QFETCH(int, capacity);
+    QFETCH(bool, oversized);
+    watchLimit = capacity;
+    const auto reset = qScopeGuard([] { watchLimit = -1; });
+    QTemporaryDir temporary;
+    const auto root = temporary.filePath(QStringLiteral("root"));
+    for (int i = 0; i < 5; ++i)
+      writeFile(root + QStringLiteral("/a/") + QString::number(i));
+    writeFile(root + QStringLiteral("/b/b"));
+    writeFile(root + QStringLiteral("/c/c"));
+    FilesystemIndexRuntime runtime(
+        {.beforeRebuild = {},
+         .minimumPauseMs = 15,
+         .initialRetryMs = 200,
+         .indexLimits = {.directoryChildren = oversized ? 4U : 8U}});
+    QVERIFY(runtime.setDatabasePath(
+        nativePath(temporary.filePath(QStringLiteral("index/db")))));
+    QVERIFY(runtime.applyConfiguration(enabledConfig(root), 1));
+    const bool fits = capacity > 4;
+    const auto expected = fits ? 4ULL : 2ULL;
+    QTRY_VERIFY_WITH_TIMEOUT(queryable(runtime.state()), 2000);
+    QCOMPARE(runtime.state().rootHealth.first().watchedDirectories, expected);
+    if (fits)
+      QVERIFY(runtime.requestRescan());
+    QTRY_VERIFY_WITH_TIMEOUT(
+        runtime.state().generation >= 2 && queryable(runtime.state()), 2000);
+    if (fits) {
+      QTRY_COMPARE_WITH_TIMEOUT(
+          runtime.state().rootHealth.first().watchedDirectories, 4ULL, 2000);
+      const auto count = runtime.state().generation;
+      QTest::qWait(450);
+      QCOMPARE(runtime.state().generation, count);
+    } else {
+      QCOMPARE(runtime.state().rootHealth.first().watchedDirectories, expected);
+      QTest::qWait(270);
+      QCOMPARE(runtime.state().generation, 2ULL);
+    }
+    const auto files = runtime.state().indexedFiles;
+    writeFile(root + QStringLiteral("/c/later"));
+    QTRY_COMPARE_WITH_TIMEOUT(runtime.state().indexedFiles, files + 1, 2000);
+    QTRY_COMPARE_WITH_TIMEOUT(
+        runtime.state().rootHealth.first().watchedDirectories, expected, 2000);
+    if (oversized)
+      QCOMPARE(runtime.state().status, QStringLiteral("partial"));
+  }
+
+  void fullDatabaseRetainsPeakAndWaitsForExtraSpace() {
+    QTemporaryDir temporary;
+    const auto root = temporary.filePath(QStringLiteral("root"));
+    for (int i = 0; i < 1200; ++i)
+      writeFile(root + QStringLiteral("/") + QString::number(i));
+    struct rlimit saved{};
+    QVERIFY(::getrlimit(RLIMIT_FSIZE, &saved) == 0);
+    const auto handler = std::signal(SIGXFSZ, SIG_IGN);
+    const auto restore = qScopeGuard([&] {
+      ::setrlimit(RLIMIT_FSIZE, &saved);
+      std::signal(SIGXFSZ, handler);
+    });
+    constexpr rlim_t cap = 128 * 1024;
+    const rlimit limit{cap, saved.rlim_max};
+    QVERIFY(::setrlimit(RLIMIT_FSIZE, &limit) == 0);
+    std::atomic<quint64> threshold = 0;
+    std::atomic_int builds = 0;
+    FilesystemIndexRuntime runtime({.beforeRebuild = [&](auto) { ++builds; },
+                                    .minimumPauseMs = 15,
+                                    .initialRetryMs = 80,
+                                    .hasSpace =
+                                        [&](quint64 required) {
+                                          threshold = required;
+                                          return false;
+                                        }});
+    QVERIFY(runtime.setDatabasePath(
+        nativePath(temporary.filePath(QStringLiteral("index/db")))));
+    QVERIFY(runtime.applyConfiguration(enabledConfig(root), 1));
+    QTRY_COMPARE_WITH_TIMEOUT(runtime.state().status, QStringLiteral("failed"),
+                              3000);
+    QVERIFY(::setrlimit(RLIMIT_FSIZE, &saved) == 0);
+    QTRY_COMPARE_WITH_TIMEOUT(threshold.load(), cap + 16ULL * 1024 * 1024,
+                              1400);
+    QCOMPARE(builds.load(), 1);
+    QVERIFY(runtime.requestRescan());
+    QTRY_VERIFY_WITH_TIMEOUT(queryable(runtime.state()), 3000);
+  }
+
+  void changedRootsReleaseStorageHold() {
+    QTemporaryDir temporary;
+    const auto root = temporary.filePath(QStringLiteral("root"));
+    const auto db = temporary.filePath(QStringLiteral("index/db"));
+    const auto blocker = db + QStringLiteral("-journal");
+    writeFile(root + QStringLiteral("/file"));
+    std::atomic_int builds = 0;
+    std::atomic_bool held = false;
+    FilesystemIndexRuntime runtime({.beforeRebuild = [&](auto) { ++builds; },
+                                    .minimumPauseMs = 15,
+                                    .initialRetryMs = 180,
+                                    .hasSpace =
+                                        [&](quint64 required) {
+                                          held = required > 0;
+                                          return false;
+                                        }});
+    QVERIFY(runtime.setDatabasePath(nativePath(db)));
+    QVERIFY(runtime.applyConfiguration(enabledConfig(root), 1));
+    QTRY_VERIFY_WITH_TIMEOUT(queryable(runtime.state()), 2000);
+    QVERIFY(QDir().mkdir(blocker));
+    QVERIFY(runtime.requestRescan());
+    QTRY_VERIFY_WITH_TIMEOUT(held.load(), 2000);
+    QVERIFY(QDir().rmdir(blocker));
+    auto context = runtime.queryContext();
+    QVERIFY(context);
+    runtime.reportQueryFailure(
+        *context, {.status = FilesystemIndexQueryStatus::PolicyMismatch});
+    QCOMPARE(builds.load(), 2);
+    QTRY_COMPARE_WITH_TIMEOUT(runtime.state().generation, 2ULL, 1800);
+    QCOMPARE(builds.load(), 3);
+  }
+
   void privateCacheDoesNotInvalidateTheIndex() {
     QTemporaryDir temporary;
     QVERIFY(temporary.isValid());
