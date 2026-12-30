@@ -765,6 +765,11 @@ private slots:
             QVERIFY(::chmod(QFile::encodeName(path).constData(), 0600) == 0);
             observed = runtime->sessionConfiguration();
             QVERIFY2(observed.success, qPrintable(observed.errorMessage));
+            QCOMPARE(observed.peerPid, pid.toLongLong());
+            QVERIFY(!observed.processStartTime.isEmpty());
+            QVERIFY(!HyprlandIpcRuntime::processEnded(observed.peerPid, observed.processStartTime));
+            QVERIFY(!HyprlandIpcRuntime::processEnded(observed.peerPid, {}));
+            QVERIFY(HyprlandIpcRuntime::processEnded(observed.peerPid, observed.processStartTime + "0"));
             QCOMPARE(observed.instanceDirectory, instance);
             QCOMPARE(observed.instanceSignature, QString::fromLatin1(signature));
             QCOMPARE(observed.selectedNonce, QString::fromLatin1(nonce));

@@ -370,6 +370,8 @@ private:
     ManagementStatus management_;
     struct SessionObservation {
         QString instanceDirectory;
+        qint64 peerPid = 0;
+        QByteArray processStartTime;
         QDeadlineTimer retry;
         int delayMs = 1000;
         bool retryShortcut = false;

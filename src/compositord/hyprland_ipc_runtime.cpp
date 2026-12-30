@@ -755,7 +755,8 @@ struct SignatureLookup final {
 
 [[nodiscard]] std::optional<ProcessStat> parseProcessStat(
     const QByteArrayView bytes,
-    QString &error
+    QString &error,
+    bool *exited = nullptr
 )
 {
     const auto closingParenthesis = bytes.lastIndexOf(')');
@@ -778,6 +779,7 @@ struct SignatureLookup final {
     }
     const auto state = fields.at(0).front();
     if (state == 'Z' || state == 'X' || state == 'x') {
+        if (exited) *exited = true;
         error = QStringLiteral("The compositor process is no longer running.");
         return std::nullopt;
     }
@@ -1081,6 +1083,7 @@ struct HyprlandIpcRuntime::Impl final {
         QByteArray reply;
         QString instanceSignature;
         qint64 peerPid = 0;
+        QByteArray processStartTime;
         QByteArray selectionMarker;
     };
 
@@ -1758,6 +1761,7 @@ struct HyprlandIpcRuntime::Impl final {
         result.reply = std::move(reply);
         result.instanceSignature = session->instanceSignature;
         result.peerPid = session->peer.pid;
+        result.processStartTime = session->processStartTime;
         result.selectionMarker = std::move(selectionMarker);
         return result;
     }
@@ -1909,6 +1913,21 @@ HyprlandIpcRuntime::HyprlandIpcRuntime(
 
 HyprlandIpcRuntime::~HyprlandIpcRuntime() = default;
 
+bool HyprlandIpcRuntime::processEnded(const qint64 pid, const QByteArray &startTime)
+{
+    if (pid <= 0 || startTime.isEmpty()) return false;
+    const auto path = QByteArrayLiteral("/proc/") + QByteArray::number(pid);
+    const UniqueFd directory(::open(path.constData(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+    if (!directory.valid()) return errno == ENOENT;
+    QByteArray bytes;
+    QString error;
+    if (!readStableRegularAt(directory.get(), "stat", maximumProcBytes, false, bytes, error))
+        return false;
+    bool exited = false;
+    const auto current = parseProcessStat(bytes, error, &exited);
+    return exited || (current && current->startTime != startTime);
+}
+
 std::optional<bool> HyprlandIpcRuntime::catalogRelease057(const int timeoutMilliseconds, CatalogProbe *probe)
 {
     // Use the same verified connection and identity checks as a real reload.
@@ -1970,6 +1989,8 @@ SessionConfigurationObservation HyprlandIpcRuntime::sessionConfiguration(
         noncePattern.match(QString::fromLatin1(fields.at(2))).hasMatch() &&
         (fields.at(3) == QByteArrayLiteral("startup") ||
          fields.at(3) == QByteArrayLiteral("reload")) && fields.at(4).isEmpty()) {
+        result.peerPid = query.peerPid;
+        result.processStartTime = query.processStartTime;
         result.instanceDirectory = impl_->instancePath(query.instanceSignature);
         result.selectedNonce = QString::fromLatin1(fields.at(2));
         result.loadedAtStartup = fields.at(3) == QByteArrayLiteral("startup");

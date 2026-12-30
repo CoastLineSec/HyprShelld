@@ -156,6 +156,8 @@ struct SessionConfigurationObservation final {
   bool loadedAtStartup = false;
   // Local liveness hint from the authenticated runtime, never proof.
   QString instanceDirectory;
+  qint64 peerPid = 0;
+  QByteArray processStartTime;
 
   [[nodiscard]] bool conclusive() const {
     return success && !instanceSignature.isEmpty() && !selectedNonce.isEmpty();

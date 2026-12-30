@@ -492,6 +492,7 @@ public:
         InstanceSignatureProvider instanceSignatureProvider = {}
     );
     ~HyprlandIpcRuntime() override;
+    [[nodiscard]] static bool processEnded(qint64 pid, const QByteArray &startTime);
     [[nodiscard]] std::optional<bool> catalogRelease057(int timeoutMilliseconds,
                                                         CatalogProbe *probe = nullptr);
 

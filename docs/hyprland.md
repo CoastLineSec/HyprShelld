@@ -41,7 +41,9 @@ edits hidden by your current filter. [Using the option catalog](hyprland/options
 A reload can apply some settings immediately. Shortcuts, device profiles,
 environment variables and permission rules need a new session. Check the
 status after saving, then sign out and back in when ready. A display test
-requires all pending changes to be active first.
+requires all pending changes to be active first. If the compositor exits,
+Settings shows next-login changes as staged until the replacement session
+confirms loading them.
 
 ## Compositor compatibility
 

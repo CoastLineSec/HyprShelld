@@ -499,6 +499,8 @@ void CompositorService::observeStagedSession(
   }
   authority_->observeSessionConfiguration(session);
   sessionObservation_ = {.instanceDirectory = session.instanceDirectory,
+                         .peerPid = session.peerPid,
+                         .processStartTime = session.processStartTime,
                          .retry = QDeadlineTimer(QDeadlineTimer::Forever)};
 }
 
@@ -3316,9 +3318,11 @@ void CompositorService::refreshManagementStatus() {
   const auto live = authorityBoundManagement(snapshot_, status);
   if (snapshot_.stagedRevision != 0) {
     // Keep checking the entrypoint locally. An authenticated observation
-    // survives an inconclusive query, but never its own runtime directory.
+    // survives an inconclusive query. Hyprland can leave the directory behind.
     const auto &directory = sessionObservation_.instanceDirectory;
-    const bool lost = !directory.isEmpty() && !QFileInfo(directory).isDir();
+    const bool lost = (!directory.isEmpty() && !QFileInfo(directory).isDir())
+        || HyprlandIpcRuntime::processEnded(sessionObservation_.peerPid,
+                                            sessionObservation_.processStartTime);
     if (lost) {
       authority_->forgetSessionConfiguration();
       sessionObservation_ = {};

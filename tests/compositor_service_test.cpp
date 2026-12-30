@@ -16,6 +16,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QProcess>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -513,6 +514,13 @@ public:
                 ? QString{} : QStringLiteral("PersistenceFailed"),
             .errorMessage = filesystemContextError,
         };
+    }
+
+    std::function<void(const SessionConfigurationObservation &)> observed;
+
+    void observeSessionConfiguration(const SessionConfigurationObservation &value) override
+    {
+        if (observed) observed(value);
     }
 
     void forgetSessionConfiguration() override
@@ -1073,6 +1081,63 @@ private slots:
         QCOMPARE(preview(), qulonglong(6));
         QCOMPARE(harness.backend->sessionCalls, 3);
         QCOMPARE(harness.backend->activateCalls, 1);
+    }
+
+    void staleSessionWithAnExistingRuntimeFolder_data()
+    {
+        QTest::addColumn<bool>("reused");
+        QTest::newRow("exited") << false;
+        QTest::newRow("reused") << true;
+    }
+
+    void staleSessionWithAnExistingRuntimeFolder()
+    {
+        QFETCH(bool, reused);
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QProcess peer;
+        peer.start(QStringLiteral("/usr/bin/sleep"), {"60"});
+        QVERIFY(peer.waitForStarted());
+        const auto pid = peer.processId();
+        QFile stat(QStringLiteral("/proc/%1/stat").arg(pid));
+        QVERIFY(stat.open(QIODevice::ReadOnly));
+        const auto contents = stat.readAll();
+        const auto started = contents.mid(contents.lastIndexOf(')') + 2).split(' ').at(19);
+        QVERIFY(!started.isEmpty());
+        const auto nonce = QString(64, QLatin1Char('c'));
+        auto initial = committedSnapshot(5, dirtySnapshot().desiredState);
+        initial.generationDigest = managedStatus().managedGeneration;
+        initial.stagedRevision = initial.revision;
+        initial.stagedGenerationDigest = nonce;
+        initial.sessionConfigurationState = "observed-at-startup";
+        ServiceHarness harness(initial, managedStatus(), directory.filePath("hyprland.lua"),
+            {}, {}, {.success = true, .instanceSignature = "current-instance",
+                     .selectedNonce = nonce, .loadedAtStartup = true,
+                     .instanceDirectory = directory.path(), .peerPid = pid,
+                     .processStartTime = reused ? started + "0" : started});
+        harness.backend->sessionResult = {};
+        if (!reused) {
+            const auto baseline = harness.backend->statusCalls;
+            QTRY_VERIFY_WITH_TIMEOUT(harness.backend->statusCalls >= baseline + 2, 4000);
+            QCOMPARE(harness.backend->sessionCalls, 1);
+            peer.terminate();
+            QVERIFY(peer.waitForFinished());
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(harness.service->sessionConfigurationState(), QStringLiteral("staged"), 3000);
+        QVERIFY(QFileInfo(directory.path()).isDir());
+        QVERIFY(harness.backend->sessionCalls >= 2);
+        if (reused) {
+            peer.terminate();
+            QVERIFY(peer.waitForFinished());
+        }
+        harness.authority->observed = [&](const SessionConfigurationObservation &observation) {
+            if (observation.loadedAtStartup && observation.selectedNonce == nonce)
+                harness.authority->current.sessionConfigurationState = "observed-at-startup";
+        };
+        harness.backend->sessionResult = {.success = true, .instanceSignature = "new-instance",
+            .selectedNonce = nonce, .loadedAtStartup = true};
+        QTRY_COMPARE_WITH_TIMEOUT(harness.service->sessionConfigurationState(),
+                                  QStringLiteral("observed-at-startup"), 4000);
     }
 
     void runtimeDirectoryLossDropsThePreviousAnswer()
