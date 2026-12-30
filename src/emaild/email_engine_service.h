@@ -26,6 +26,9 @@ inline constexpr auto emailObjectPath = "/org/hyprshelld/Email1";
 inline constexpr quint32 emailInterfaceVersion = 1;
 inline constexpr uint maximumEmailMailboxPageSize = 200;
 
+enum class CheckTurn { Older, First, NewMail, Refresh };
+struct CheckProgress;
+
 struct EmailSyncOutcome final {
   QString state;
   QString errorCode;
@@ -42,6 +45,7 @@ struct EmailSyncOutcome final {
   QString previewText;
   bool progressed = false;
   QString linksJson;
+  std::optional<CheckTurn> nextTurn;
 };
 
 struct OutboxOperation final {
@@ -66,13 +70,17 @@ struct OrganizationOperation final {
   friend bool operator==(const OrganizationOperation &, const OrganizationOperation &) = default;
 };
 
-// Only the worker reads yieldRequested. Continuations run on the engine
-// thread, after the old job has relinquished its per-account slot.
+// Progress belongs to the worker. Dispatch, readiness and deferred
+// foreground actions belong to the engine thread.
 struct CheckControl final {
-  std::atomic_bool yieldRequested = false;
+  bool yieldRequested = false;
   std::function<void()> interactive;
   std::function<void()> deferred;
+  QString deferredProfile;
   bool ready = false;
+  QStringList arrivals;
+  bool dropped = false;
+  std::shared_ptr<CheckProgress> progress;
 };
 
 struct MailboxTarget final {
@@ -332,6 +340,7 @@ private:
   QThreadPool searchPool_;
   struct ReadRequest;
   bool canStartCheck(const QString &id) const;
+  std::shared_ptr<CheckControl> yieldingCheck(const QString &id) const;
   bool foregroundAvailable(const QString &id) const;
   void afterPage(const QString &id, std::function<void()> start);
   void dispatchRead(const QString &profileId);
@@ -360,6 +369,21 @@ private:
 
   EmailStorage &storage_;
   ApplicationPeerCheck verifyApplicationPeer_;
+  struct WaitingCheck {
+    EmailProfileBinding binding;
+    MailboxTarget target;
+    QString owner;
+    CheckTurn turn;
+    qint64 due = 0;
+  };
+  QMap<CheckTurn, QString> lastTurn_;
+  QList<WaitingCheck> waitingChecks_;
+  QTimer turnTimer_;
+  bool hasCheck(const QString &id, bool blockingOnly = false) const;
+  void discardChecks(const QString &id = {}, const QString &owner = {});
+  void dispatchCheck();
+  bool beginTurn(const EmailProfileBinding &binding, const MailboxTarget &job,
+                 const QString &owner);
   bool startSync(const EmailProfileBinding &binding, const MailboxTarget &selection,
                  const QString &owner);
   void reconcileSchedules();

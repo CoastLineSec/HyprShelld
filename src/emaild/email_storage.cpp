@@ -6304,7 +6304,7 @@ CachedFlags EmailStorage::cachedFlags(const ProfileScope &scope, const ImapFolde
   const CachedFlags failed{{StorageError::StorageFailure, QStringLiteral("flag-read-failed")}};
   if (!rows.prepare(database.get(), "SELECT m.imap_uid,m.flags FROM messages m JOIN folders f USING(folder_id) "
                                     "WHERE m.folder_id=? AND m.binding_generation=? AND f.uid_validity=? "
-                                    "AND m.imap_uid>? AND m.imap_uid<=? ORDER BY m.imap_uid LIMIT 200") ||
+                                    "AND m.imap_uid>? AND m.imap_uid<=? ORDER BY m.imap_uid DESC LIMIT 200") ||
       !bindText(rows.get(), 1, folder.folderId) || !bindUnsigned(rows.get(), 2, scope.generation) ||
       !bindUnsigned(rows.get(), 3, folder.uidValidity) || !bindUnsigned(rows.get(), 4, after) ||
       !bindUnsigned(rows.get(), 5, through))

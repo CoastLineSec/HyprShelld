@@ -2767,10 +2767,11 @@ ImapSyncResult runSync(const MailEndpoint &endpoint, QByteArrayView password,
              selectedMetadata.totalMessages != uidNext - 1) {
     // A small mailbox can span the whole UID space. Larger ones are
     // searched in bounded windows, regardless of the size of their gaps.
+    const auto end = request.forwardLimit ? std::min(uidNext, request.forwardLimit) : uidNext;
     const auto upper = selectedMetadata.totalMessages.value_or(PageSearch::limit + 1)
                            <= PageSearch::limit
-                       ? uidNext - 1
-                       : std::min(uidNext - 1, firstUid + PageSearch::limit - 1);
+                       ? end - 1
+                       : std::min(end - 1, firstUid + PageSearch::limit - 1);
     PageSearch pageSearch{firstUid, upper};
     auto *command = api.commandNew(capture.server, imapxJobUidSearch,
                                    "UID SEARCH UID %lld:%lld",

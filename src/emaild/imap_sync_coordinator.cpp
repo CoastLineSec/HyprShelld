@@ -4,6 +4,7 @@
 #include "smtp_adapter.h"
 
 #include <QCryptographicHash>
+#include <QElapsedTimer>
 #include <QDeadlineTimer>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -184,6 +185,26 @@ namespace {
 
 } // namespace
 
+// The engine owns the queue. Only the current worker touches this cursor.
+// No connection, credentials or account slot survive a turn.
+struct CheckProgress {
+  struct Work { QString folder; quint64 until; };
+  struct Refresh {
+    ImapFolderInventoryEntry folder;
+    quint64 through;
+    quint64 newest = 0;
+    quint64 resume = 0;
+    quint64 upper = 0;
+    bool wrapped = false;
+  };
+  QList<Refresh> refresh;
+  QList<Work> pending;
+  QSet<QString> visited;
+  EmailSyncOutcome outcome{QStringLiteral("metadata-ready"), {}};
+  qint64 remainingMs;
+  bool refreshing = false;
+};
+
 ImapSyncCoordinator::ImapSyncCoordinator(EmailStorage &storage,
                                          QObject *parent)
     : ImapSyncCoordinator(storage, defaultRuntime(), {}, parent) {}
@@ -260,14 +281,10 @@ bool ImapSyncCoordinator::request(EmailProfileBinding binding,
   active_.insert(binding.profileId, cancellation);
   const auto profileId = binding.profileId;
   QPointer<ImapSyncCoordinator> guarded(this);
-  if (!target.submission)
-    ++waiting_;
   auto &pool = target.submission ? submissions_ : workers_;
   pool.start(QRunnable::create(
       [this, guarded, binding = std::move(binding), profileId, cancellation,
        target = std::move(target), completion = std::move(completion)]() mutable {
-        if (!target.submission)
-          --waiting_;
         auto outcome = runSync(binding, target, cancellation.data());
         if (!guarded)
           return;
@@ -364,6 +381,8 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
   if (target.flags)
     return runFlags(binding, target.id, *target.flags, cancellable);
 
+  QElapsedTimer turn;
+  turn.start();
   const bool group = !EmailStorage::validOpaqueId(target.id);
   const auto readFolders = [&] {
     return storage_.queryImapFolders(binding.profileId, binding.bindingReceipt,
@@ -424,6 +443,11 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
                        endpoint);
   if (cancelled(cancellable))
     return cancellationOutcome();
+  // Flag refresh is best effort even if renewing the lease between
+  // batches fails. The completed header pages are still authoritative.
+  if (!lease.granted && target.check && target.check->progress &&
+      target.check->progress->refreshing && lease.errorCode != u"binding-changed")
+    return target.check->progress->outcome;
   if (!lease.granted)
     return {QStringLiteral("degraded"), lease.errorCode.isEmpty()
             ? QStringLiteral("credential-unavailable") : lease.errorCode};
@@ -504,8 +528,18 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
     }
   }
 
-  const QDeadlineTimer deadline(std::clamp(options_.checkTimeoutMs, 1, 60000));
-  EmailSyncOutcome outcome{QStringLiteral("metadata-ready"), {}};
+  auto progress = target.check ? target.check->progress : nullptr;
+  if (!progress) {
+    progress = std::make_shared<CheckProgress>();
+    progress->remainingMs = std::clamp(options_.checkTimeoutMs, 1, 60000);
+    if (target.check)
+      target.check->progress = progress;
+  }
+  const QDeadlineTimer deadline(std::max<qint64>(0, progress->remainingMs - turn.elapsed()));
+  auto &outcome = progress->outcome;
+  auto &visited = progress->visited;
+  auto &pending = progress->pending;
+  auto &refresh = progress->refresh;
   const auto partial = [&](EmailSyncOutcome failure) {
     if (cancelled(cancellable))
       failure = cancellationOutcome();
@@ -517,24 +551,31 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
   const auto unfinished = [&] {
     return partial({QStringLiteral("cancelled"), QStringLiteral("more-mail")});
   };
-  const auto yield = [&] {
-    return waiting_.load() > 0 || (target.check && target.check->yieldRequested);
+  const auto pause = [&](CheckTurn next) {
+    progress->remainingMs = deadline.remainingTime();
+    EmailSyncOutcome result{QStringLiteral("cancelled"), QStringLiteral("catching-up")};
+    progress->refreshing = next == CheckTurn::Refresh;
+    result.nextTurn = next;
+    result.newMessageIds = outcome.newMessageIds;
+    return result;
   };
   // Each folder gets a turn before any gets a second page. Freeze each
   // upper bound at its first SELECT so a busy inbox cannot extend the job.
-  struct Work { QString folder; quint64 until; };
-  struct Refresh { ImapFolderInventoryEntry folder; quint64 through; };
-  QList<Refresh> refresh;
-  bool interactive = false;
-  QList<Work> pending;
-  QSet<QString> visited;
-  while (true) {
+  bool worked = false;
+  while (!progress->refreshing) {
     if (cancelled(cancellable))
       return partial(cancellationOutcome());
     auto it = std::find_if(inventory.folders.cbegin(), inventory.folders.cend(),
         [&](const auto &entry) {
           return selected(entry) && !visited.contains(entry.folder.folderId);
         });
+    if (worked && (it != inventory.folders.cend() || !pending.isEmpty())) {
+      if (deadline.hasExpired())
+        return unfinished();
+      if (target.check)
+        return pause(target.older ? CheckTurn::Older :
+                     it != inventory.folders.cend() ? CheckTurn::First : CheckTurn::NewMail);
+    }
     quint64 until = 0;
     if (it == inventory.folders.cend() && !visited.isEmpty()) {
       if (pending.isEmpty())
@@ -546,11 +587,7 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
       if (it == inventory.folders.cend())
         continue;
     }
-    if (visited.size() == 1 && !interactive && target.check && target.check->interactive) {
-      interactive = true;
-      target.check->interactive();
-    }
-    if (!visited.isEmpty() && (yield() || deadline.hasExpired()))
+    if (!visited.isEmpty() && deadline.hasExpired())
       return unfinished();
     if (!until && visited.size() >= maximumImapFolders)
       return partial({QStringLiteral("degraded"), QStringLiteral("timed-out")});
@@ -579,11 +616,17 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
         forward = it->syncCursor;
       } else if (const auto cursor = parseCursor(it->syncCursor)) {
         page.mode = ImapPageMode::StartingAtUid;
+        if (until && *cursor >= until)
+          continue; // Another check has covered this range.
         page.firstUid = *cursor;
         page.forward = true;
+        page.forwardLimit = until;
+        if (until)
+          page.maximumMessages = quint16(std::min<quint64>(page.maximumMessages, until - *cursor));
         page.budgetMs = int(std::max<qint64>(1, deadline.remainingTime()));
       }
     }
+    worked = true;
     auto result = native
         ? runtime_.apiSync(binding.adapterKind, lease, page, cancellable)
         : runtime_.sync(endpoint, lease.secret.bytes(), page, cancellable);
@@ -629,6 +672,9 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
     if (saved.state != u"metadata-ready" ||
         (result.status == ImapSyncStatus::FolderUnavailable && visited.isEmpty()))
       return partial(saved);
+    if (!target.older && target.check && visited.size() <= 1 && !until &&
+        target.check->interactive)
+      target.check->interactive();
     outcome.newMessageIds.append(saved.newMessageIds);
     if (result.selectedFolder) {
       const auto id = folderId(binding.profileId, result.selectedFolder->serverIdentity);
@@ -659,72 +705,96 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
   // authorizes changes for exactly its requested UIDs. Old mail must never
   // turn a successful header check into a connection error.
   const ProfileScope checkScope{binding.profileId, binding.bindingReceipt, binding.bindingGeneration};
-  for (const auto &work : std::as_const(refresh)) {
+  while (!refresh.isEmpty() && !deadline.hasExpired() && !cancelled(cancellable) &&
+         lease.expiresAtUnixMs > QDateTime::currentMSecsSinceEpoch()) {
+    if (worked && target.check)
+      return pause(CheckTurn::Refresh);
+    auto &work = refresh.first();
     const auto &folder = work.folder;
     const auto key = binding.bindingReceipt + u'/' + QString::number(binding.bindingGeneration)
         + u'/' + folder.folderId + u'/' + QString::number(folder.uidValidity);
-    quint64 after;
+
+    // Reserve the newest 50 on the first turn only. Then descend through
+    // the older UIDs from the saved cursor, wrapping once over any gap.
+    QMap<quint64, quint32> before;
+    bool finished = false;
+    if (!work.newest) {
+      auto recent = storage_.cachedFlags(checkScope, folder, 0, work.through);
+      if (!recent.ok())
+        break;
+      if (recent.byUid.isEmpty()) {
+        refresh.removeFirst();
+        continue;
+      }
+      while (recent.byUid.size() > 50)
+        recent.byUid.erase(recent.byUid.begin());
+      before = std::move(recent.byUid);
+      work.newest = before.firstKey();
+      QMutexLocker lock(&refreshMutex_);
+      work.resume = std::min(refreshAfter_.value(key), work.newest - 1);
+      work.upper = work.resume ? work.resume : work.newest - 1;
+    }
+    bool failed = false;
+    while (before.size() < 200) {
+      const auto lower = work.wrapped ? work.resume : 0;
+      const auto rows = storage_.cachedFlags(checkScope, folder, lower, work.upper);
+      if (!rows.ok()) {
+        failed = true;
+        break;
+      }
+      auto it = rows.byUid.cend();
+      while (it != rows.byUid.cbegin() && before.size() < 200) {
+        --it;
+        before.insert(it.key(), it.value());
+        work.upper = it.key() - 1;
+      }
+      if (work.upper > lower && (it != rows.byUid.cbegin() || rows.byUid.size() == 200))
+        break;
+      if (work.wrapped || !work.resume || work.resume == work.newest - 1) {
+        finished = true;
+        break;
+      }
+      work.wrapped = true;
+      work.upper = work.newest - 1;
+    }
+    if (failed)
+      break;
+    if (!before.isEmpty()) {
+      worked = true;
+      ImapPageRequest request;
+      request.folderServerIdentity = folder.serverIdentity;
+      request.expectedUidValidity = folder.uidValidity;
+      request.refreshUids = before.keys();
+      request.budgetMs = int(std::max<qint64>(1, deadline.remainingTime()));
+      const auto reply = runtime_.refresh(endpoint, lease.secret.bytes(), request, cancellable);
+      if (reply.status != ImapSyncStatus::Ready || !reply.selectedFolder ||
+          reply.selectedFolder->uidValidity != folder.uidValidity ||
+          reply.selectedFolder->serverIdentity != folder.serverIdentity ||
+          cancelled(cancellable) || deadline.hasExpired())
+        break;
+      QMap<quint64, quint32> flags;
+      for (auto it = reply.refreshedFlags.cbegin(); it != reply.refreshedFlags.cend(); ++it)
+        flags.insert(it.key(), storageFlags(it.value()));
+      if (!storage_.refreshFlags(checkScope, folder, before, flags,
+              [&] { return cancelled(cancellable) || deadline.hasExpired(); }).ok())
+        break;
+    }
     {
       QMutexLocker lock(&refreshMutex_);
-      after = refreshAfter_.value(key);
+      if (finished)
+        refreshAfter_.remove(key);
+      else
+        refreshAfter_.insert(key, work.upper);
     }
-    if (after >= work.through)
-      after = 0;
-    const auto resume = after;
-    auto through = work.through;
-    // Manual checks wrap around after a previously interrupted sweep.
-    // Automatic ones advance one bounded batch per folder per check.
-    while (!yield() && !deadline.hasExpired() && !cancelled(cancellable) &&
-           lease.expiresAtUnixMs > QDateTime::currentMSecsSinceEpoch()) {
-      auto cached = storage_.cachedFlags(checkScope, folder, after, through);
-      if (!cached.ok())
-        break;
-      if (!cached.byUid.isEmpty()) {
-        if (!interactive && target.check && target.check->interactive) {
-          interactive = true;
-          target.check->interactive();
-        }
-        ImapPageRequest request;
-        request.folderServerIdentity = folder.serverIdentity;
-        request.expectedUidValidity = folder.uidValidity;
-        request.refreshUids = cached.byUid.keys();
-        request.budgetMs = int(std::max<qint64>(1, deadline.remainingTime()));
-        const auto reply = runtime_.refresh(endpoint, lease.secret.bytes(), request, cancellable);
-        if (reply.status != ImapSyncStatus::Ready || !reply.selectedFolder ||
-            reply.selectedFolder->uidValidity != folder.uidValidity ||
-            reply.selectedFolder->serverIdentity != folder.serverIdentity ||
-            cancelled(cancellable) || deadline.hasExpired())
-          break;
-        QMap<quint64, quint32> flags;
-        for (auto it = reply.refreshedFlags.cbegin(); it != reply.refreshedFlags.cend(); ++it)
-          flags.insert(it.key(), storageFlags(it.value()));
-        if (!storage_.refreshFlags(checkScope, folder, cached.byUid, flags,
-                [&] { return cancelled(cancellable) || deadline.hasExpired(); }).ok())
-          break;
-        after = cached.byUid.lastKey();
-      }
-      const bool finished = cached.byUid.size() < 200 || after >= through;
-      {
-        QMutexLocker lock(&refreshMutex_);
-        if (finished)
-          refreshAfter_.remove(key);
-        else
-          refreshAfter_.insert(key, after);
-      }
-      if (finished && resume && through > resume && !target.background) {
-        through = resume;
-        after = 0;
-      } else if (finished || target.background) {
-        break;
-      }
-    }
+    if (finished || target.background)
+      refresh.removeFirst();
   }
   if (cancelled(cancellable))
     return partial(cancellationOutcome());
   // Only the explicit text-preview option can extend a header check. Use
   // the same incoming lease and bounded, non-marking reader for one message.
   // A failed preview still leaves a useful subject and a successful sync.
-  if (!yield() && target.background && target.previewNewest && !outcome.newMessageIds.isEmpty() &&
+  if (target.background && target.previewNewest && !outcome.newMessageIds.isEmpty() &&
       !cancelled(cancellable) && !deadline.hasExpired() &&
       lease.expiresAtUnixMs > QDateTime::currentMSecsSinceEpoch()) {
     const ProfileScope scope{binding.profileId, binding.bindingReceipt, binding.bindingGeneration};

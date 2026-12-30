@@ -209,6 +209,7 @@ struct ImapPageRequest final {
   // Only an incremental check may skip empty ranges ahead of its saved
   // cursor. Older pages and explicit lookups keep their exact bounds.
   bool forward = false;
+  quint64 forwardLimit = 0; // Exclusive UIDNEXT from the first page, including sparse ranges.
   int budgetMs = 60000;
 };
 

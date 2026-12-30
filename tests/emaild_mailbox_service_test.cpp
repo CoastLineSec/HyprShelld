@@ -187,6 +187,11 @@ private slots:
   void newestReadWaitsForInFlightRefresh();
   void synchronizationIsBoundedAndLifecycleCancellable();
   void replacingAccountDuringRefreshDoesNotInheritOldWork();
+  void coveredAutomaticCheckFinishes_data();
+  void coveredAutomaticCheckFinishes();
+  void interruptedCheckKeepsItsPlace();
+  void scheduledSendBypassesWaitingCheck();
+  void waitingChecksRespectWindowLifetime();
   void foregroundOnlySyncStopsWithApplication();
 };
 
@@ -954,7 +959,9 @@ void EmaildMailboxServiceTest::loadOlderReopensFirstChangedPage() {
     QVERIFY(matches(offset));
     client.olderMessages();
   }
-  QTRY_COMPARE(waiting.size(), combined ? 2 : 1);
+  // Checks share a worker. The second account must keep the list pinned
+  // even when its older page is still waiting for the first to finish.
+  QTRY_COMPARE(waiting.size(), 1);
   QVector<ImapMessageEnvelope> extra;
   for (int i = 1; i <= 40; ++i) {
     // New rows tie existing timestamps in page two.
@@ -965,16 +972,22 @@ void EmaildMailboxServiceTest::loadOlderReopensFirstChangedPage() {
   QVERIFY(store(first, a, 1, extra, true));
   std::sort(order.begin(), order.end());
   const auto current = client.messages();
-  waiting.take(first.profileId)({u"metadata-ready"_s, {}});
+  const auto finish = [&](const QString &key) {
+    if (key == second.profileId && failLast) {
+      waiting.take(key)({u"degraded"_s, u"offline"_s});
+      return;
+    }
+    if (key == second.profileId)
+      QVERIFY(store(second, b, 1, {}, true));
+    waiting.take(key)({u"metadata-ready"_s, {}});
+  };
+  const auto initial = waiting.firstKey();
+  finish(initial);
   if (combined) {
+    QTRY_VERIFY(waiting.contains(initial == first.profileId ? second.profileId : first.profileId));
     QTRY_VERIFY(!client.busy() && client.profiles().first().toMap().value("syncing").toBool());
     QVERIFY(client.messages() == current);
-    if (failLast) {
-      waiting.take(second.profileId)({u"degraded"_s, u"offline"_s});
-    } else {
-      QVERIFY(store(second, b, 1, {}, true));
-      waiting.take(second.profileId)({u"metadata-ready"_s, {}});
-    }
+    finish(waiting.firstKey());
   }
   QTRY_VERIFY(!client.busy() && !client.profiles().first().toMap().value("syncing").toBool());
   QVERIFY(matches(100));
@@ -1906,7 +1919,7 @@ void EmaildMailboxServiceTest::yieldToForegroundChange() {
   request.setArguments({profile.profileId, profile.bindingReceipt, 7ULL, folder,
                         QStringList{row}, QStringLiteral("star")});
   QDBusPendingCallWatcher update(app.asyncCall(request, 5000));
-  QTRY_VERIFY(check->yieldRequested.load());
+  QTRY_VERIFY(check->yieldRequested);
   QCOMPARE(changes, 0);
   QVERIFY(!update.isFinished());
   refresh({QStringLiteral("cancelled"), QStringLiteral("more-mail")});
@@ -2048,6 +2061,183 @@ void EmaildMailboxServiceTest::replacingAccountDuringRefreshDoesNotInheritOldWor
   QTRY_COMPARE(changed.size(), 2);
   QCOMPARE(mailbox().value("state").toString(), QStringLiteral("not-synchronized"));
   QVERIFY(mailbox().value("errorCode").toString().isEmpty());
+}
+
+void EmaildMailboxServiceTest::coveredAutomaticCheckFinishes_data() {
+  QTest::addColumn<bool>("manual");
+  QTest::newRow("superseded") << true;
+  QTest::newRow("offline") << false;
+}
+
+void EmaildMailboxServiceTest::coveredAutomaticCheckFinishes() {
+  QFETCH(bool, manual);
+  QTemporaryDir temp;
+  EmailStorage storage(temp.filePath("mail"));
+  QVERIFY(storage.open().ok());
+  const auto profile = binding(QStringLiteral("fixture"));
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  QVERIFY(storage.setSyncSettings({profile.profileId, profile.bindingReceipt, 7}, {15, false, false}).ok());
+  EmailEngineService service(storage, nullptr, [&](const QString &owner) { return owner == app.baseService(); });
+  QVERIFY(engine.registerObject(emailObjectPath, &service, QDBusConnection::ExportAllSlots));
+  QSignalSpy changes(&service, &EmailEngineService::MailboxChanged);
+  MailboxTarget active;
+  EmailEngineService::SyncCompletion finish;
+  service.setSyncRuntime([&](auto, MailboxTarget target, auto done) {
+    active = target;
+    finish = std::move(done);
+    return true;
+  }, {});
+  service.setSyncConditions({.online = true, .meteringKnown = true});
+  QTRY_VERIFY_WITH_TIMEOUT(active.background, 8000);
+  active.check->interactive();
+  QTRY_VERIFY(active.check->ready);
+  if (manual)
+    QCOMPARE(requestSync(profile).value("state").toString(), u"queued");
+  else
+    active.check->yieldRequested = true;
+  changes.clear();
+  EmailSyncOutcome resume;
+  resume.nextTurn = CheckTurn::NewMail;
+  finish(resume);
+  if (manual) {
+    QTRY_VERIFY(!active.background);
+    finish({QStringLiteral("metadata-ready"), {}});
+  } else {
+    QTRY_VERIFY(!active.check->yieldRequested);
+    service.setSyncConditions({});
+  }
+  QTRY_COMPARE(changes.size(), 1);
+  QCOMPARE(changes.first().at(1).toString(), manual ? "metadata-ready" : "cancelled");
+}
+
+void EmaildMailboxServiceTest::interruptedCheckKeepsItsPlace() {
+  QTemporaryDir temp;
+  EmailStorage storage(temp.filePath("mail"));
+  QVERIFY(storage.open().ok());
+  const auto profile = binding(QStringLiteral("fixture"));
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  EmailEngineService service(storage, nullptr, [&](const QString &owner) { return owner == app.baseService(); });
+  QVERIFY(engine.registerObject(emailObjectPath, &service, QDBusConnection::ExportAllSlots));
+  QSignalSpy changes(&service, &EmailEngineService::MailboxChanged);
+  QList<MailboxTarget> jobs;
+  EmailEngineService::SyncCompletion finish;
+  service.setSyncRuntime([&](auto, MailboxTarget target, auto done) {
+    jobs.append(target);
+    finish = std::move(done);
+    return true;
+  }, {});
+  const auto request = [&](bool older) {
+    return call("RequestFolderSync", {id(), profile.profileId, profile.bindingReceipt, 7ULL,
+                                      QStringLiteral("inbox"), older})["state"].toString();
+  };
+  QCOMPARE(request(false), u"queued");
+  auto first = jobs.first().check;
+  QVERIFY(first && first->interactive);
+  first->interactive();
+  QTRY_VERIFY(first->ready);
+  changes.clear();
+  QCOMPARE(request(false), u"already-running");
+  QCOMPARE(changes.size(), 1);
+  QCOMPARE(changes.last().last().toString(), u"catching-up");
+  QCOMPARE(request(true), u"queued");
+  QCOMPARE(request(true), u"already-running");
+  changes.clear();
+  EmailSyncOutcome resume;
+  resume.nextTurn = CheckTurn::NewMail;
+  finish(resume);
+  QTRY_COMPARE(jobs.size(), 2);
+  QVERIFY(jobs.last().older);
+  QVERIFY(changes.isEmpty());
+  finish({QStringLiteral("metadata-ready"), {}});
+  QTRY_COMPARE(jobs.size(), 3);
+  QCOMPARE(jobs.last().check, first);
+  QCOMPARE(changes.size(), 1);
+  QCOMPARE(changes.last().last().toString(), u"catching-up");
+  QCOMPARE(request(true), u"queued");
+  changes.clear();
+  finish(resume);
+  QTRY_COMPARE(jobs.size(), 4);
+  QVERIFY(jobs.last().older);
+  finish({QStringLiteral("degraded"), QStringLiteral("offline")});
+  QTRY_COMPARE(jobs.size(), 5);
+  QCOMPARE(changes.size(), 1);
+  QCOMPARE(changes.last().at(1).toString(), u"degraded");
+  finish({QStringLiteral("metadata-ready"), {}});
+  QTRY_COMPARE(changes.size(), 2);
+  QCOMPARE(changes.last().at(1).toString(), u"metadata-ready");
+}
+
+void EmaildMailboxServiceTest::scheduledSendBypassesWaitingCheck() {
+  QTemporaryDir temp;
+  qint64 now = 1'800'000'000'000LL;
+  EmailStorage storage(temp.filePath("mail"), {}, [&] { return now; });
+  QVERIFY(storage.open().ok());
+  const auto profile = binding(QStringLiteral("scheduled"));
+  const auto other = binding(QStringLiteral("other"));
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  QVERIFY(storage.reconcileProfile(other).ok());
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 7};
+  const auto identity = HyprShelld::EmailIdentity::make(u"smtp", u"test@example.test");
+  QVERIFY(identity && storage.replaceIdentities(scope, {*identity}, true).ok());
+  LocalDraft draft{.draftId = id(), .to = QStringLiteral("test@example.test"),
+                   .identityId = identity->id, .identitySpecified = true};
+  QVERIFY(storage.saveDraft(scope, draft).ok());
+  const auto entry = storage.queueDraft(scope, {draft.draftId, 1}).entry.outboxId;
+  QVERIFY(storage.scheduleOutbox(scope, entry, {}, now + 60000, "UTC").ok());
+  EmailEngineService service(storage, nullptr, [&](const auto &owner) { return owner == app.baseService(); });
+  QVERIFY(engine.registerObject(emailObjectPath, &service, QDBusConnection::ExportAllSlots));
+  QStringList order;
+  EmailEngineService::SyncCompletion finish;
+  service.setSyncRuntime([&](auto current, MailboxTarget target, auto done) {
+    order.append(target.submission ? target.submission->outboxId : current.profileId);
+    finish = std::move(done);
+    return true;
+  }, {});
+  service.setSyncConditions({.online = true, .meteringKnown = true});
+  QCOMPARE(requestSync(profile).value("state").toString(), u"queued");
+  QCOMPARE(requestSync(other).value("state").toString(), u"queued");
+  EmailSyncOutcome resume;
+  resume.nextTurn = CheckTurn::NewMail;
+  finish(resume);
+  QTRY_COMPARE(order.size(), 2);
+  QCOMPARE(order.last(), other.profileId);
+  now += 60000;
+  emit service.SnapshotChanged(storage.snapshot().revision);
+  QTRY_COMPARE(order.size(), 3);
+  QCOMPARE(order.last(), entry);
+}
+
+void EmaildMailboxServiceTest::waitingChecksRespectWindowLifetime() {
+  QTemporaryDir temp;
+  EmailStorage storage(temp.filePath("mail"));
+  QVERIFY(storage.open().ok());
+  auto foreground = binding(QStringLiteral("foreground"));
+  foreground.backgroundEnabled = false;
+  const auto running = binding(QStringLiteral("running"));
+  const auto background = binding(QStringLiteral("background"));
+  EmailEngineService service(storage, nullptr, [&](const auto &owner) { return owner == app.baseService(); });
+  QVERIFY(engine.registerObject(emailObjectPath, &service, QDBusConnection::ExportAllSlots));
+  QStringList started;
+  EmailEngineService::SyncCompletion finish;
+  service.setSyncRuntime([&](auto profile, MailboxTarget, auto done) {
+    started.append(profile.profileId);
+    finish = std::move(done);
+    return true;
+  }, {});
+  for (const auto &profile : {running, foreground, background}) {
+    QVERIFY(storage.reconcileProfile(profile).ok());
+    QCOMPARE(requestSync(profile).value("state").toString(), u"queued");
+  }
+  QCOMPARE(started.size(), 1);
+  QVERIFY(app.unregisterService("org.hyprshelld.EmailApp1"));
+  QTest::qWait(50);
+  QVERIFY(app.registerService("org.hyprshelld.EmailApp1"));
+  finish({QStringLiteral("metadata-ready"), {}});
+  QTRY_COMPARE(started.size(), 2);
+  QCOMPARE(started.last(), background.profileId);
+  finish({QStringLiteral("metadata-ready"), {}});
+  QTest::qWait(50);
+  QCOMPARE(started.size(), 2);
 }
 
 void EmaildMailboxServiceTest::foregroundOnlySyncStopsWithApplication() {

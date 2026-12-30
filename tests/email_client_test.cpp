@@ -3403,6 +3403,28 @@ private slots:
         QTRY_VERIFY(!client.notice().contains("More mail"));
     }
 
+    void catchUpLeavesTheOpenReaderInPlace()
+    {
+        FakeEmailRuntime runtime(imapSnapshot());
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        client.start();
+        QTRY_COMPARE(client.messages().size(), 1);
+        client.selectMessage(messageId);
+        QTRY_COMPARE(client.reading().value("state").toString(), "loaded");
+        QTRY_VERIFY(!client.busy());
+        const auto calls = runtime.folderRequests.size();
+        client.synchronize(profileId);
+        QTRY_COMPARE(runtime.syncRequests.size(), 1);
+        emit runtime.MailboxChanged(profileId, "cancelled", "catching-up");
+        QTRY_VERIFY(!client.profiles().first().toMap().value("syncing").toBool());
+        QTest::qWait(50);
+        QCOMPARE(runtime.folderRequests.size(), calls);
+        QCOMPARE(client.reading().value("state").toString(), "loaded");
+        emit runtime.MailboxChanged(profileId, "metadata-ready", {});
+        QTRY_VERIFY(runtime.folderRequests.size() > calls);
+    }
+
     void invalidSyncAcknowledgementRetainsCache()
     {
         FakeEmailRuntime runtime(imapSnapshot());

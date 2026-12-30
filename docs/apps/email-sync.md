@@ -19,16 +19,19 @@ previews. They leave attachments on demand and never send messages, mark
 mail as read or verify sending addresses. Use **Sync inbox** for sender
 verification.
 
-Each IMAP folder gets a turn before a busy folder takes another page.
-After a long absence a check can use more data than a single page. Checks
-have a one-minute budget. An interrupted automatic check that made progress
-continues shortly when conditions permit. Alerts group unread arrivals from
+Accounts take turns. Each folder gets its first page before a busy folder
+fetches more new mail. Opening a message, sending or loading older mail
+takes priority at the next page boundary. Waiting time does not count
+toward a check’s one minute of work. An interrupted automatic check
+resumes after a short pause when conditions permit. Alerts group unread arrivals from
 the pages already saved, even if the network drops or the computer sleeps.
 
 After fetching new IMAP mail, Emaild checks read status, stars and other
 flags on saved messages, including snoozed mail. This includes the first
 check after a new sign-in confirms the same mailbox. A manual check covers
-the folder in batches. Automatic checks spread this work across refreshes.
+the folder in batches, even if you start it during an automatic check.
+Automatic checks cover up to 200 saved messages per folder. They include
+the newest 50 and rotate through older mail, starting with the most recent.
 An interrupted batch leaves the cached messages intact. A later check
 resumes without downloading older messages again.
 

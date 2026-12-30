@@ -93,7 +93,6 @@ private:
   Options options_;
   mutable QMutex refreshMutex_;
   mutable QHash<QString, quint64> refreshAfter_;
-  std::atomic_int waiting_ = 0;
   QThreadPool workers_;
   QThreadPool submissions_;
   QHash<QString, QSharedPointer<GCancellable>> active_;

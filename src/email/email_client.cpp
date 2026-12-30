@@ -1537,7 +1537,10 @@ bool EmailClient::applySnapshot(const QVariantMap &snapshot)
     else
         notice_ = tr("Email access is paused in Online Accounts. Resume access to view saved mail.");
     const bool readable = mailboxScopes_.contains(selectedProfileId_) || isUnified(selectedProfileId_);
-    if (available() && !awaitingOlder_ && readable)
+    const bool activeReader = !reading_.isEmpty() && (isUnified(selectedProfileId_)
+        ? syncStates_.values().contains(u"catching-up"_s)
+        : syncStates_.value(selectedProfileId_) == u"catching-up");
+    if (available() && !awaitingOlder_ && readable && !activeReader)
         loadMailbox(selectedFolderId_);
     // A paused selection need not prevent loading another active account's
     // preferences. A failed verification on a readable mailbox still wins.
@@ -4706,12 +4709,6 @@ void EmailClient::dispatchSync()
                 mailboxChanged(id, u"degraded"_s, u"sync-request-failed"_s);
                 return;
             }
-            // A generation change may cancel work without a terminal signal.
-            // Four accounts may need to renew authorization and sync in sequence.
-            QTimer::singleShot(std::chrono::minutes(6), this, [this, request, id] {
-                if (syncRequests_.value(id) == request)
-                    mailboxChanged(id, u"degraded"_s, u"sync-timed-out"_s);
-            });
         });
     }
     updateSyncStatus();
@@ -4746,7 +4743,12 @@ void EmailClient::mailboxChanged(const QString &profileId, const QString &state,
             awaitingOlder_->checking = !pageHistory_.isEmpty() && !pageHistory_.first().length ? 1 : 0;
             loadMailbox(selectedFolderId_);
         } else if ((next == u"metadata-ready" || progress) && !awaitingOlder_) {
-            loadMailbox(selectedFolderId_);
+            // New headers can push the open conversation off this page.
+            // Leave the reader alone until the participating checks finish.
+            const bool checking = isUnified(selectedProfileId_) ? syncStates_.values().contains(u"catching-up"_s)
+                                                               : next == u"catching-up";
+            if (!checking || reading_.isEmpty())
+                loadMailbox(selectedFolderId_);
         }
         if (next == u"degraded" && selectedProfileId_ != snoozedMailbox)
             mailboxError_ = tr("Could not sync message headers. Check the connection in Online Accounts.");

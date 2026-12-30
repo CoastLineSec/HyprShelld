@@ -1186,6 +1186,20 @@ private slots:
     verifySafeAudit(fixture, !uids.isEmpty());
   }
 
+  void sparseContinuationRespectsFirstSelection() {
+    ImapServerFixture fixture(QStringLiteral("sparse"));
+    QVERIFY(fixture.ready());
+    ImapPageRequest page{QStringLiteral("INBOX"), ImapPageMode::StartingAtUid, 8, 2, 777};
+    page.forward = true;
+    page.forwardLimit = 800001;
+    const auto output = CamelImapAdapter().sync(pinnedEndpoint(fixture), QByteArray(password), page);
+    QCOMPARE(output.status, ImapSyncStatus::Ready);
+    QCOMPARE(output.nextFirstUid, page.forwardLimit);
+    QCOMPARE(output.messages.size(), 1);
+    QCOMPARE(output.messages.first().uid, 1000ULL);
+    QVERIFY(!output.pageComplete);
+  }
+
   void incompleteForwardPagesFail_data() {
     QTest::addColumn<QString>("mode");
     for (const auto *kind : {"sparse-missing", "sparse-foreign", "sparse-duplicate",
