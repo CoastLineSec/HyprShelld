@@ -4,6 +4,7 @@
 #include "filesystem_change_monitor.h"
 #include "filesystem_name_index.h"
 
+#include <QElapsedTimer>
 #include <QObject>
 #include <QString>
 #include <QThreadPool>
@@ -111,6 +112,9 @@ struct FilesystemQueryContext final {
 
 struct FilesystemIndexRuntimeHooks final {
   std::function<void(std::stop_token)> beforeRebuild;
+  int minimumPauseMs = 5'000;
+  int initialRetryMs = 30'000;
+  std::function<bool(quint64)> hasSpace = {};
 };
 
 class FilesystemIndexRuntime final : public QObject {
@@ -163,7 +167,14 @@ private:
   [[nodiscard]] static FilesystemIndexPolicy
   policyFor(const SearchFilesystemConfig &config);
   void startMaintenance(MaintenanceKind kind);
-  void handleFilesystemChange(bool monitoringFailed);
+  void handleFilesystemChange(bool monitoringFailed, bool lostRoot = false);
+  [[nodiscard]] bool beginRescan(bool automatic);
+  void resetSchedule();
+  void scheduleChange();
+  void scheduleRetry();
+  void runScheduledWork();
+  void buildFinished(const FilesystemIndexBuildReport &report,
+                     bool incompleteWatch);
   void finishRebuild(qulonglong epoch, const SearchFilesystemConfig &config,
                      const FilesystemIndexBuildReport &report,
                      FilesystemWatchPlan watchPlan);
@@ -177,11 +188,23 @@ private:
   mutable std::shared_mutex databaseIdentityMutex_;
   QThreadPool maintenanceWorkers_;
   FilesystemChangeMonitor changeMonitor_;
-  QTimer changeDebounce_;
+  // Owned exclusively by the runtime thread. Workers only return results
+  // tagged with their maintenance epoch.
+  QTimer automaticTimer_;
+  QElapsedTimer sinceBuild_;
+  qint64 cooldownMs_ = 0;
+  int retryMs_ = 0;
+  quint64 requiredSpace_ = 0;
+  QVector<qsizetype> missingRoots_;
+  bool building_ = false;
+  bool automaticBuild_ = false;
+  bool dirty_ = false;
+  bool lostRoot_ = false;
   std::filesystem::path databasePath_;
   FilesystemIndexRuntimeHooks hooks_;
   SearchFilesystemConfig config_;
   std::optional<SearchFilesystemConfig> committedConfig_;
+  std::optional<SearchFilesystemConfig> deletedConfig_;
   FilesystemRuntimeState state_;
   std::optional<FilesystemRuntimeState> retainedState_;
   std::stop_source maintenanceStop_;

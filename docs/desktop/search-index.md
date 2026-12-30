@@ -13,7 +13,7 @@ after a settings change. Retained counts are not reassigned to new folders.
 | --- | --- |
 | Building the first index / Updating the index | Wait for completion. Larger folders or enabled extraction take longer |
 | Index ready | The current index and automatic watches are available |
-| Changes may be delayed | Automatic watch coverage is incomplete. Use **Rescan now** to catch up |
+| Changes may be delayed | Search is waiting to refresh or cannot watch every folder. Updates are spaced out after costly builds. Use **Rescan now** to catch up immediately |
 | Index partially available | Review folder health and skipped reasons. Valid indexed items may still be usable |
 | Indexing failed | Correct the reported access, folder, storage, or extraction problem and select **Retry** |
 | Rescan now | Refresh using the saved folders and privacy policy |

@@ -59,6 +59,8 @@ struct FilesystemIndexPolicy final {
   MediaMetadataExtractionPolicy mediaMetadata;
   bool includeUserExtendedAttributes = false;
   bool showMatchedExcerpts = false;
+  // Runtime-only exclusion, independent of the configured policy digest.
+  QString cacheDirectory = {};
 };
 
 struct FilesystemIndexSkippedCounts final {
@@ -176,6 +178,8 @@ struct FilesystemIndexBuildReport final {
   FilesystemIndexSkippedCounts skipped;
   bool replacedCorruptIndex = false;
   bool promoted = false;
+  quint64 temporaryBytes = 0;
+  qint64 durationMs = 0;
 };
 
 struct FilesystemIndexEntry final {

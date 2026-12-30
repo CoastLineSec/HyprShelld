@@ -30,11 +30,22 @@ filesystemDescriptorPath(const int descriptor) {
   return decoded;
 }
 
+struct FilesystemPrivatePaths final {
+  QString cacheDirectory;
+  SecretPaths::Snapshot secrets = {};
+
+  [[nodiscard]] bool excludes(const QString &path) const {
+    return secrets.excludes(path) ||
+           (!cacheDirectory.isEmpty() &&
+            (path == cacheDirectory || path.startsWith(cacheDirectory + u'/')));
+  }
+};
+
 template <typename Exclusions>
-[[nodiscard]] bool filesystemTargetAllowed(const int root, const int target,
-                                           const bool includeHidden,
-                                           const Exclusions &exclusions,
-                                           const SecretPaths::Snapshot &privatePaths = {}) {
+[[nodiscard]] bool
+filesystemTargetAllowed(const int root, const int target,
+                        const bool includeHidden, const Exclusions &exclusions,
+                        const FilesystemPrivatePaths &privatePaths = {}) {
   const auto rootPath = filesystemDescriptorPath(root);
   const auto targetPath = filesystemDescriptorPath(target);
   if (!rootPath || !targetPath || privatePaths.excludes(*targetPath))

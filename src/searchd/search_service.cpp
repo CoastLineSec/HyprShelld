@@ -1870,6 +1870,9 @@ HyprShelld::Search1::FilesystemResultRows SearchService::QueryFilesystem(
               report.status == FilesystemIndexQueryStatus::PolicyMismatch ||
               (report.status == FilesystemIndexQueryStatus::Ready &&
                report.generation != boundContext.generation)) {
+            if (report.status == FilesystemIndexQueryStatus::PolicyMismatch)
+              service->filesystemRuntime_->reportQueryFailure(boundContext,
+                                                              report);
             service->connection_.send(pending->request.createErrorReply(
                 staleFilesystemError,
                 QStringLiteral("The filesystem policy changed during query")));

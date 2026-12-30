@@ -53,6 +53,7 @@ struct FilesystemWatchPlan final {
   QVector<FilesystemRootWatchReport> roots;
   quint64 watchedDirectories = 0;
   quint64 failedDirectories = 0;
+  QVector<int> rootWatches;
   int descriptor = -1;
 
   FilesystemWatchPlan() = default;
@@ -90,11 +91,14 @@ public:
 
 signals:
   void changeDetected();
+  void rootChanged();
   void monitoringFailed();
 
 private:
   void drainEvents();
 
+  QVector<int> rootWatches_;
+  bool notified_ = false;
   int descriptor_ = -1;
   std::unique_ptr<QSocketNotifier> notifier_;
   FilesystemWatchSetupStatus status_ =

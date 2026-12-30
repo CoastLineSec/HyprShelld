@@ -38,8 +38,8 @@ constexpr std::size_t maximumDirectoryNameBytes =
 constexpr std::size_t eventBufferBytes = std::size_t{64} * 1024U;
 constexpr std::uint32_t watchedEventMask =
     IN_ATTRIB | IN_CLOSE_WRITE | IN_CREATE | IN_DELETE | IN_DELETE_SELF |
-    IN_MODIFY | IN_MOVE_SELF | IN_MOVED_FROM | IN_MOVED_TO | IN_UNMOUNT |
-    IN_EXCL_UNLINK | IN_ONLYDIR;
+    IN_MOVE_SELF | IN_MOVED_FROM | IN_MOVED_TO | IN_UNMOUNT | IN_EXCL_UNLINK |
+    IN_ONLYDIR;
 
 class UniqueFd final {
 public:
@@ -276,12 +276,12 @@ struct PreparedRoot final {
           relativePath.at(exclusion.size()) == u'/');
 }
 
-[[nodiscard]] bool addWatch(const int inotifyDescriptor,
-                            const int directoryDescriptor) {
+[[nodiscard]] int addWatch(const int inotifyDescriptor,
+                           const int directoryDescriptor) {
   QByteArray descriptorPath("/proc/self/fd/");
   descriptorPath.append(QByteArray::number(directoryDescriptor));
   return ::inotify_add_watch(inotifyDescriptor, descriptorPath.constData(),
-                             watchedEventMask) >= 0;
+                             watchedEventMask);
 }
 
 class WatchPlanBuilder final {
@@ -289,7 +289,8 @@ public:
   WatchPlanBuilder(const FilesystemIndexPolicy &policy,
                    const std::stop_token cancellation,
                    FilesystemWatchPlan &plan)
-      : policy_(policy), cancellation_(cancellation), plan_(plan) {}
+      : privatePaths_{policy.cacheDirectory}, policy_(policy),
+        cancellation_(cancellation), plan_(plan) {}
 
   void run() {
     plan_.roots.reserve(static_cast<qsizetype>(policy_.roots.size()));
@@ -474,10 +475,13 @@ private:
       markFailure(report, ENOSPC);
       return;
     }
-    if (!addWatch(plan_.descriptor, directory)) {
+    const auto watch = addWatch(plan_.descriptor, directory);
+    if (watch < 0) {
       markFailure(report, errno);
       return;
     }
+    if (depth == 0)
+      plan_.rootWatches.append(watch);
     ++plan_.watchedDirectories;
 
     const auto duplicate = ::dup(directory);
@@ -616,7 +620,7 @@ private:
     }
   }
 
-  const SecretPaths::Snapshot privatePaths_;
+  const FilesystemPrivatePaths privatePaths_;
   const FilesystemIndexPolicy &policy_;
   std::stop_token cancellation_;
   FilesystemWatchPlan &plan_;
@@ -633,6 +637,7 @@ FilesystemWatchPlan::FilesystemWatchPlan(FilesystemWatchPlan &&other) noexcept
     : status(other.status), roots(std::move(other.roots)),
       watchedDirectories(other.watchedDirectories),
       failedDirectories(other.failedDirectories),
+      rootWatches(std::move(other.rootWatches)),
       descriptor(std::exchange(other.descriptor, -1)) {}
 
 FilesystemWatchPlan &
@@ -645,6 +650,7 @@ FilesystemWatchPlan::operator=(FilesystemWatchPlan &&other) noexcept {
   roots = std::move(other.roots);
   watchedDirectories = other.watchedDirectories;
   failedDirectories = other.failedDirectories;
+  rootWatches = std::move(other.rootWatches);
   descriptor = std::exchange(other.descriptor, -1);
   return *this;
 }
@@ -674,6 +680,8 @@ bool FilesystemChangeMonitor::install(FilesystemWatchPlan plan) {
   watchedDirectories_ = plan.watchedDirectories;
   if (!plan.usable())
     return false;
+  rootWatches_ = std::move(plan.rootWatches);
+  notified_ = false;
   descriptor_ = std::exchange(plan.descriptor, -1);
   notifier_ = std::make_unique<QSocketNotifier>(
       descriptor_, QSocketNotifier::Type::Read, this);
@@ -695,7 +703,7 @@ void FilesystemChangeMonitor::stop() {
 }
 
 bool FilesystemChangeMonitor::active() const {
-  return descriptor_ >= 0 && notifier_ && notifier_->isEnabled();
+  return !notified_ && descriptor_ >= 0 && notifier_ && notifier_->isEnabled();
 }
 
 FilesystemWatchSetupStatus FilesystemChangeMonitor::status() const {
@@ -711,6 +719,7 @@ void FilesystemChangeMonitor::drainEvents() {
     return;
 
   alignas(inotify_event) std::array<std::byte, eventBufferBytes> buffer{};
+  bool rootChangedNow = false;
   bool changed = false;
   bool failed = false;
   while (true) {
@@ -736,11 +745,14 @@ void FilesystemChangeMonitor::drainEvents() {
         failed = true;
         break;
       }
+      if ((event->mask & (IN_DELETE_SELF | IN_MOVE_SELF | IN_UNMOUNT)) &&
+          rootWatches_.contains(event->wd))
+        rootChangedNow = true;
       if ((event->mask & IN_Q_OVERFLOW) != 0)
         failed = true;
       if ((event->mask & (IN_ATTRIB | IN_CLOSE_WRITE | IN_CREATE | IN_DELETE |
-                          IN_DELETE_SELF | IN_MODIFY | IN_MOVE_SELF |
-                          IN_MOVED_FROM | IN_MOVED_TO | IN_UNMOUNT)) != 0) {
+                          IN_DELETE_SELF | IN_MOVE_SELF | IN_MOVED_FROM |
+                          IN_MOVED_TO | IN_UNMOUNT)) != 0) {
         changed = true;
       }
       offset += eventSize;
@@ -751,10 +763,17 @@ void FilesystemChangeMonitor::drainEvents() {
 
   if (!changed && !failed)
     return;
-  notifier_->setEnabled(false);
+  // Coalesce ordinary writes, but a selected root disappearing during a
+  // long cooldown must still be able to bring the deadline forward.
+  if (failed || rootChangedNow)
+    notifier_->setEnabled(false);
+  const bool first = !std::exchange(notified_, true);
   if (failed)
     emit monitoringFailed();
-  emit changeDetected();
+  if (rootChangedNow)
+    emit rootChanged();
+  if (first)
+    emit changeDetected();
 }
 
 } // namespace HyprShelld::Searchd

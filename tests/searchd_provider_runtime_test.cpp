@@ -361,10 +361,10 @@ private slots:
 
     QVERIFY(writeFile(root + QStringLiteral("/Documents/Watched Change.txt"),
                       QByteArrayLiteral("watch")));
-    // The committed watch remains active during replacement. Its debounce
-    // cancels the superseded build and schedules one that contains this write.
-    QTRY_VERIFY_WITH_TIMEOUT(
-        rebuildGate.enteredCount() >= initialHookEntries + 3, 10000);
+    // A watch notification must not cancel a manual build. Hold it past
+    // debounce, then require a single follow-up after promotion.
+    QTest::qWait(500);
+    QCOMPARE(rebuildGate.enteredCount(), initialHookEntries + 2);
     QCOMPARE(state(service).generation, initial.generation);
     QCOMPARE(state(service).status, QStringLiteral("updating"));
 
@@ -384,9 +384,10 @@ private slots:
     QCOMPARE(opener.calls().size(), 1);
 
     rebuildGate.release();
-    QTRY_VERIFY_WITH_TIMEOUT(state(service).generation > initial.generation,
-                             10000);
+    QTRY_COMPARE_WITH_TIMEOUT(state(service).generation, initial.generation + 2,
+                              10000);
     QTRY_VERIFY_WITH_TIMEOUT(usable(state(service)), 10000);
+    QCOMPARE(rebuildGate.enteredCount(), initialHookEntries + 3);
     const auto watched = state(service);
     QVERIFY(watched.status == QStringLiteral("ready") ||
             watched.status == QStringLiteral("partial"));

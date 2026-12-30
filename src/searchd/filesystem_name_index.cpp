@@ -293,7 +293,8 @@ prepareDatabaseLocation(const std::filesystem::path &activeDatabase,
   struct stat attributes{};
   if (::fstat(directory.get(), &attributes) != 0 ||
       !S_ISDIR(attributes.st_mode) || attributes.st_uid != ::geteuid() ||
-      ::fchmod(directory.get(), 0700) != 0) {
+      ((attributes.st_mode & 07777) != 0700 &&
+       ::fchmod(directory.get(), 0700) != 0)) {
     error = FilesystemIndexError::DatabaseLocationRejected;
     return std::nullopt;
   }
@@ -1035,8 +1036,8 @@ public:
   Crawler(sqlite3 *database, const FilesystemIndexPolicy &policy,
           FilesystemIndexBuildReport &report,
           const std::stop_token cancellation)
-      : database_(database), policy_(policy), report_(report),
-        cancellation_(cancellation) {}
+      : database_(database), privatePaths_{policy.cacheDirectory},
+        policy_(policy), report_(report), cancellation_(cancellation) {}
 
   [[nodiscard]] FilesystemIndexError
   run(const std::vector<ResolvedRoot> &roots) {
@@ -1686,7 +1687,7 @@ private:
   }
 
   sqlite3 *database_ = nullptr;
-  const SecretPaths::Snapshot privatePaths_;
+  const FilesystemPrivatePaths privatePaths_;
   const FilesystemIndexPolicy &policy_;
   FilesystemIndexBuildReport &report_;
   std::stop_token cancellation_;
@@ -2484,6 +2485,11 @@ FilesystemNameIndex::rebuild(const std::filesystem::path &activeDatabase,
     return report;
   }
   const auto removeTemporary = [&] {
+    struct stat attributes{};
+    if (::fstatat(location->directory.get(), temporaryFilename->c_str(),
+                  &attributes, AT_SYMLINK_NOFOLLOW) == 0 &&
+        S_ISREG(attributes.st_mode) && attributes.st_size > 0)
+      report.temporaryBytes = static_cast<quint64>(attributes.st_size);
     ::unlinkat(location->directory.get(), temporaryFilename->c_str(), 0);
   };
 

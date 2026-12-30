@@ -12,6 +12,7 @@
 #include <memory>
 #include <shared_mutex>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 #include <utility>
@@ -167,7 +168,7 @@ ensurePrivateDatabaseDirectory(const std::filesystem::path &databasePath) {
   const auto accepted =
       trustedOwnedAnchor && ::fstat(current, &attributes) == 0 &&
       S_ISDIR(attributes.st_mode) && attributes.st_uid == ::geteuid() &&
-      ::fchmod(current, 0700) == 0;
+      ((attributes.st_mode & 07777) == 0700 || ::fchmod(current, 0700) == 0);
   ::close(current);
   return accepted;
 }
@@ -428,10 +429,12 @@ FilesystemIndexRuntime::FilesystemIndexRuntime(
     : QObject(parent), hooks_(std::move(hooks)) {
   maintenanceWorkers_.setMaxThreadCount(1);
   maintenanceWorkers_.setExpiryTimeout(30000);
-  changeDebounce_.setSingleShot(true);
-  changeDebounce_.setInterval(350);
-  connect(&changeDebounce_, &QTimer::timeout, this,
-          [this] { static_cast<void>(requestRescan()); });
+  automaticTimer_.setSingleShot(true);
+  automaticTimer_.setTimerType(Qt::PreciseTimer);
+  connect(&automaticTimer_, &QTimer::timeout, this,
+          &FilesystemIndexRuntime::runScheduledWork);
+  connect(&changeMonitor_, &FilesystemChangeMonitor::rootChanged, this,
+          [this] { handleFilesystemChange(false, true); });
   connect(&changeMonitor_, &FilesystemChangeMonitor::monitoringFailed, this,
           [this] { handleFilesystemChange(true); });
   connect(&changeMonitor_, &FilesystemChangeMonitor::changeDetected, this,
@@ -439,7 +442,7 @@ FilesystemIndexRuntime::FilesystemIndexRuntime(
 }
 
 FilesystemIndexRuntime::~FilesystemIndexRuntime() {
-  changeDebounce_.stop();
+  resetSchedule();
   changeMonitor_.stop();
   {
     std::scoped_lock lock(mutex_);
@@ -533,6 +536,8 @@ bool FilesystemIndexRuntime::applyConfiguration(
         !configurationAvailable_ ||
         normalized.roots !=
             (committedConfig_ ? committedConfig_->roots : config_.roots);
+    if (deletedConfig_ && *deletedConfig_ != normalized)
+      deletedConfig_.reset();
     policyChanged = !configurationAvailable_ || normalized != config_;
     configurationAvailable_ = true;
     config_ = normalized;
@@ -562,6 +567,10 @@ bool FilesystemIndexRuntime::applyConfiguration(
         committedRevision_ = revision;
         next.configRevision = revision;
         retainedState_.reset();
+        // A cancelled broadening may have consumed the only watch event.
+        next.status = QStringLiteral("updating");
+        next.errorCode = QStringLiteral("none");
+        needsBuild = true;
       } else if (hasCommittedGeneration &&
                  isSafeBroadening(*committedConfig_, normalized)) {
         if (!retainedState_)
@@ -617,15 +626,20 @@ bool FilesystemIndexRuntime::applyConfiguration(
         next.errorCode = QStringLiteral("none");
         needsBuild = config_.enabled && !config_.roots.isEmpty();
       }
+      if (deletedConfig_ && needsBuild) {
+        next.status = QStringLiteral("failed");
+        next.errorCode = QStringLiteral("index-deleted");
+        needsBuild = false;
+      }
       didStateChange = next != state_;
       state_ = std::move(next);
     }
   }
 
-  if (stopMonitoring) {
-    changeDebounce_.stop();
+  if (policyChanged)
+    resetSchedule();
+  if (stopMonitoring)
     changeMonitor_.stop();
-  }
   if (didStateChange)
     emit stateChanged();
   if (identityChanged)
@@ -636,7 +650,7 @@ bool FilesystemIndexRuntime::applyConfiguration(
 }
 
 void FilesystemIndexRuntime::clearConfiguration() {
-  changeDebounce_.stop();
+  resetSchedule();
   changeMonitor_.stop();
   bool changed = false;
   {
@@ -727,6 +741,13 @@ bool FilesystemIndexRuntime::contextStillCurrent(
 void FilesystemIndexRuntime::reportQueryFailure(
     const FilesystemQueryContext &context,
     const FilesystemIndexQueryReport &report) {
+  if (report.status == FilesystemIndexQueryStatus::PolicyMismatch ||
+      report.status == FilesystemIndexQueryStatus::NoAcceptedRoots) {
+    // A mount or an ancestor can change without a direct root watch event.
+    if (!lostRoot_ && contextStillCurrent(context))
+      handleFilesystemChange(false, true);
+    return;
+  }
   bool changed = false;
   {
     std::scoped_lock lock(mutex_);
@@ -736,9 +757,10 @@ void FilesystemIndexRuntime::reportQueryFailure(
         state_.generation != context.generation) {
       return;
     }
-    if (report.status != FilesystemIndexQueryStatus::Failed ||
-        (report.error != FilesystemIndexError::DatabaseFailure &&
-         report.error != FilesystemIndexError::StorageFailure)) {
+    if (report.status != FilesystemIndexQueryStatus::MissingIndex &&
+        (report.status != FilesystemIndexQueryStatus::Failed ||
+         (report.error != FilesystemIndexError::DatabaseFailure &&
+          report.error != FilesystemIndexError::StorageFailure))) {
       return;
     }
     state_.status = QStringLiteral("failed");
@@ -754,17 +776,138 @@ void FilesystemIndexRuntime::reportQueryFailure(
     changed = true;
   }
   if (changed) {
-    changeDebounce_.stop();
+    automaticTimer_.stop();
+    building_ = dirty_ = lostRoot_ = false;
+    missingRoots_.clear();
     changeMonitor_.stop();
+    scheduleRetry();
     emit stateChanged();
     emit indexIdentityChanged();
   }
 }
 
-void FilesystemIndexRuntime::handleFilesystemChange(
-    const bool monitoringFailed) {
+void FilesystemIndexRuntime::resetSchedule() {
+  automaticTimer_.stop();
+  sinceBuild_.invalidate();
+  retryMs_ = 0;
+  requiredSpace_ = 0;
+  missingRoots_.clear();
+  building_ = automaticBuild_ = dirty_ = lostRoot_ = false;
+}
+
+void FilesystemIndexRuntime::scheduleChange() {
+  if (building_)
+    return;
+  const auto pause = lostRoot_ ? hooks_.minimumPauseMs : cooldownMs_;
+  const auto remaining =
+      sinceBuild_.isValid() ? pause - sinceBuild_.elapsed() : 0;
+  automaticTimer_.start(
+      std::chrono::milliseconds(std::max<qint64>(350, remaining)));
+}
+
+void FilesystemIndexRuntime::scheduleRetry() {
+  retryMs_ =
+      retryMs_ ? std::min(2 * retryMs_, 30 * 60 * 1000) : hooks_.initialRetryMs;
+  const auto remaining =
+      sinceBuild_.isValid() ? cooldownMs_ - sinceBuild_.elapsed() : 0;
+  automaticTimer_.start(
+      std::chrono::milliseconds(std::max<qint64>(retryMs_, remaining)));
+}
+
+void FilesystemIndexRuntime::buildFinished(
+    const FilesystemIndexBuildReport &report, const bool incompleteWatch) {
+  building_ = false;
+  sinceBuild_.start();
+  const auto duration = report.durationMs;
+  cooldownMs_ =
+      std::max(duration, std::min<qint64>(10 * duration, 30 * 60 * 1000));
+  if (automaticBuild_)
+    cooldownMs_ = std::max<qint64>(cooldownMs_, hooks_.minimumPauseMs);
+
+  if (report.status == FilesystemIndexBuildStatus::Failed ||
+      report.status == FilesystemIndexBuildStatus::NoAcceptedRoots) {
+    dirty_ = lostRoot_ = false;
+    if (report.error != FilesystemIndexError::InvalidPolicy &&
+        report.error != FilesystemIndexError::FilesystemCapabilityUnavailable &&
+        report.error != FilesystemIndexError::GenerationExhausted) {
+      requiredSpace_ = report.temporaryBytes;
+      scheduleRetry();
+    }
+    return;
+  }
+
+  retryMs_ = 0;
+  for (const auto &root : report.rootHealth) {
+    if (root.status == FilesystemIndexRootBuildStatus::InvalidRoot ||
+        root.status == FilesystemIndexRootBuildStatus::UnsupportedFilesystem)
+      missingRoots_.append(root.configuredRootIndex);
+  }
+  if (incompleteWatch)
+    missingRoots_.clear(); // Rebuild to repair the previously incomplete watch.
+  if (dirty_)
+    scheduleChange();
+  else if (!missingRoots_.isEmpty() || incompleteWatch)
+    scheduleRetry();
+}
+
+void FilesystemIndexRuntime::runScheduledWork() {
+  if (building_)
+    return;
+  if (dirty_ || (missingRoots_.isEmpty() && !requiredSpace_)) {
+    static_cast<void>(beginRescan(true));
+    return;
+  }
+
+  // Availability and free space can involve a slow mount. Probe on the
+  // serial maintenance pool without disturbing the served generation.
+  maintenanceWorkers_.start(
+      [this, epoch = maintenanceEpoch_, stop = maintenanceStop_.get_token(),
+       missing = missingRoots_, config = config_, required = requiredSpace_] {
+        bool ready = false;
+        if (required) {
+          if (hooks_.hasSpace) {
+            ready = hooks_.hasSpace(required);
+          } else {
+            const int directory =
+                openPrivateDirectory(databasePath_.parent_path());
+            if (directory >= 0) {
+              struct statvfs space{};
+              ready = ::fstatvfs(directory, &space) == 0 && space.f_frsize &&
+                      space.f_bavail > (required - 1) / space.f_frsize;
+              ::close(directory);
+            } else {
+              ready = errno == ENOENT;
+            }
+          }
+        }
+        for (const auto index : missing) {
+          if (stop.stop_requested())
+            return;
+          const auto root = FilesystemNameIndex::identifyRoot(
+              nativePath(config.roots.at(index).path),
+              config.allowRemoteFilesystems);
+          if (root.status == FilesystemRootIdentityStatus::Ready) {
+            ready = true;
+            break;
+          }
+        }
+        QMetaObject::invokeMethod(
+            this,
+            [this, epoch, ready] {
+              if (epoch != maintenanceEpoch_ || stopping_ || dirty_)
+                return;
+              if (ready)
+                static_cast<void>(beginRescan(true));
+              else
+                scheduleRetry();
+            },
+            Qt::QueuedConnection);
+      });
+}
+
+void FilesystemIndexRuntime::handleFilesystemChange(const bool monitoringFailed,
+                                                    const bool lostRoot) {
   bool changed = false;
-  bool shouldRescan = false;
   {
     std::scoped_lock lock(mutex_);
     if (stopping_ || !configurationAvailable_ || !config_.enabled ||
@@ -800,16 +943,17 @@ void FilesystemIndexRuntime::handleFilesystemChange(
     }
     changed = next != state_;
     state_ = std::move(next);
-    shouldRescan = true;
   }
-
+  dirty_ = true;
+  lostRoot_ |= lostRoot;
+  scheduleChange();
   if (changed)
     emit stateChanged();
-  if (shouldRescan)
-    changeDebounce_.start();
 }
 
-bool FilesystemIndexRuntime::requestRescan() {
+bool FilesystemIndexRuntime::requestRescan() { return beginRescan(false); }
+
+bool FilesystemIndexRuntime::beginRescan(const bool automatic) {
   bool changed = false;
   {
     std::scoped_lock lock(mutex_);
@@ -820,6 +964,7 @@ bool FilesystemIndexRuntime::requestRescan() {
     maintenanceStop_.request_stop();
     maintenanceStop_ = std::stop_source();
     ++maintenanceEpoch_;
+    deletedConfig_.reset();
     auto next = state_;
     if (next.generation == 0) {
       next.status = QStringLiteral("building");
@@ -832,7 +977,13 @@ bool FilesystemIndexRuntime::requestRescan() {
     changed = next != state_;
     state_ = std::move(next);
   }
-  changeDebounce_.stop();
+  if (!automatic)
+    resetSchedule();
+  automaticTimer_.stop();
+  automaticBuild_ = automatic;
+  dirty_ = lostRoot_ = false;
+  missingRoots_.clear();
+  requiredSpace_ = 0;
   if (changed)
     emit stateChanged();
   startMaintenance(MaintenanceKind::Rebuild);
@@ -860,7 +1011,7 @@ bool FilesystemIndexRuntime::requestDelete() {
     markMonitoringUnavailable(state_.rootHealth);
     state_.errorCode = QStringLiteral("none");
   }
-  changeDebounce_.stop();
+  resetSchedule();
   changeMonitor_.stop();
   emit stateChanged();
   emit indexIdentityChanged();
@@ -883,6 +1034,7 @@ void FilesystemIndexRuntime::startMaintenance(const MaintenanceKind kind) {
     stopToken = maintenanceStop_.get_token();
   }
 
+  building_ = kind == MaintenanceKind::Rebuild;
   auto *const runtime = this;
   maintenanceWorkers_.start([runtime, kind, epoch, config = std::move(config),
                              databasePath = std::move(databasePath),
@@ -905,23 +1057,29 @@ void FilesystemIndexRuntime::startMaintenance(const MaintenanceKind kind) {
       return;
     }
 
+    QElapsedTimer duration;
+    duration.start();
     if (runtime->hooks_.beforeRebuild)
       runtime->hooks_.beforeRebuild(stopToken);
     if (stopToken.stop_requested())
       return;
 
-    auto watchPlan = std::make_shared<FilesystemWatchPlan>(
-        FilesystemChangeMonitor::prepare(policyFor(config), stopToken));
-    if (stopToken.stop_requested())
-      return;
+    auto watchPlan = std::make_shared<FilesystemWatchPlan>();
     std::shared_ptr<FilesystemPromotionGuard> promotionGuard;
     FilesystemIndexBuildReport report;
     if (!ensurePrivateDatabaseDirectory(databasePath)) {
       report.status = FilesystemIndexBuildStatus::Failed;
       report.error = FilesystemIndexError::DatabaseLocationRejected;
     } else {
-      report = FilesystemNameIndex::rebuild(
-          databasePath, policyFor(config), stopToken, [&] {
+      auto policy = policyFor(config);
+      policy.cacheDirectory =
+          QFile::decodeName(databasePath.parent_path().c_str());
+      // Prepare after creating the cache, but before enumerating any names.
+      *watchPlan = FilesystemChangeMonitor::prepare(policy, stopToken);
+      if (stopToken.stop_requested())
+        return;
+      report =
+          FilesystemNameIndex::rebuild(databasePath, policy, stopToken, [&] {
             auto candidate = std::make_shared<FilesystemPromotionGuard>(
                 runtime->databaseIdentityMutex_, runtime->mutex_);
             if (runtime->stopping_ || epoch != runtime->maintenanceEpoch_ ||
@@ -934,6 +1092,7 @@ void FilesystemIndexRuntime::startMaintenance(const MaintenanceKind kind) {
           });
     }
 
+    report.durationMs = duration.elapsed();
     if (promotionGuard && report.promoted) {
       // The promotion callback still owns both the database-identity barrier
       // and state lock here. Commit the new served identity before either can
@@ -1022,7 +1181,7 @@ void FilesystemIndexRuntime::finishRebuild(
       const auto monitorInstalled =
           watchPlan.usable() && changeMonitor_.install(std::move(watchPlan));
       next.status = buildHasIncompleteScope(report) ? QStringLiteral("partial")
-                    : completeWatchPlan && monitorInstalled
+                    : completeWatchPlan && monitorInstalled && !dirty_
                         ? QStringLiteral("ready")
                         : QStringLiteral("changes-delayed");
       next.generation = report.generation;
@@ -1075,6 +1234,7 @@ void FilesystemIndexRuntime::finishRebuild(
     }
     state_ = next;
   }
+  buildFinished(report, !completeWatchPlan);
   emit stateChanged();
   if (identityChanged)
     emit indexIdentityChanged();
@@ -1084,6 +1244,7 @@ void FilesystemIndexRuntime::finishPromotedRebuild(
     const qulonglong epoch, const SearchFilesystemConfig &config,
     const FilesystemIndexBuildReport &report, FilesystemWatchPlan watchPlan) {
   bool current = false;
+  bool incompleteWatch = false;
   {
     std::scoped_lock lock(mutex_);
     current = !stopping_ && epoch == maintenanceEpoch_ &&
@@ -1094,12 +1255,31 @@ void FilesystemIndexRuntime::finishPromotedRebuild(
       const auto completeWatchPlan =
           watchPlan.status == FilesystemWatchSetupStatus::Ready &&
           watchPlan.usable();
+      // A folder can return between watch preparation and the crawl. In
+      // that case probing only the still-missing roots would never cover it.
+      const bool watchSupported =
+          watchPlan.status !=
+          FilesystemWatchSetupStatus::FilesystemCapabilityUnavailable;
+      incompleteWatch =
+          watchSupported &&
+          ((watchPlan.failedDirectories && !report.skipped.entryLimit) ||
+           std::ranges::any_of(report.rootHealth, [&](const auto &root) {
+             if (root.status != FilesystemIndexRootBuildStatus::Ready &&
+                 root.status != FilesystemIndexRootBuildStatus::Partial)
+               return false;
+             const auto *watch =
+                 watchReportFor(watchPlan, root.configuredRootIndex);
+             return !watch ||
+                    watch->status == FilesystemRootWatchStatus::InvalidRoot ||
+                    watch->status ==
+                        FilesystemRootWatchStatus::UnsupportedFilesystem;
+           }));
       const auto monitorInstalled =
           watchPlan.usable() && changeMonitor_.install(std::move(watchPlan));
       if (report.status != FilesystemIndexBuildStatus::Failed) {
         state_.status = buildHasIncompleteScope(report)
                             ? QStringLiteral("partial")
-                        : completeWatchPlan && monitorInstalled
+                        : completeWatchPlan && monitorInstalled && !dirty_
                             ? QStringLiteral("ready")
                             : QStringLiteral("changes-delayed");
       }
@@ -1113,8 +1293,10 @@ void FilesystemIndexRuntime::finishPromotedRebuild(
       }
     }
   }
-  if (current)
+  if (current) {
+    buildFinished(report, incompleteWatch);
     emit stateChanged();
+  }
   // The worker committed a new database/state identity while holding the
   // promotion barrier even if a newer desired policy superseded it before its
   // watch plan reached the main thread. Retire all old capabilities before
@@ -1154,6 +1336,7 @@ void FilesystemIndexRuntime::finishDelete(const qulonglong epoch,
       state_.status = QStringLiteral("needs-folders");
       state_.errorCode = QStringLiteral("none");
     } else if (removed) {
+      deletedConfig_ = config_;
       state_.status = QStringLiteral("failed");
       state_.errorCode = QStringLiteral("index-deleted");
     }
