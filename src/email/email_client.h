@@ -262,8 +262,8 @@ private:
     void finishTransfer(const QString &state);
     void clearPaging();
     void queueSync(const QString &profileId, bool older);
-    void loadMailbox(QString folderId, const QString &originalMessage = {});
-    bool applyMailbox(const QVariantMap &mailbox, const QString &requestedFolder);
+    void loadMailbox(QString folderId, const QString &originalMessage = {}, uint pageLength = 0);
+    bool applyMailbox(const QVariantMap &mailbox, const QString &requestedFolder, uint limit);
     void dispatchSync();
     void updateSyncStatus();
     void finishDraft(const QVariantMap &result, const QString &error);
@@ -389,8 +389,17 @@ private:
     struct PageKey {
         qlonglong date = 0;
         QString id;
+        uint length = 0;
+        QByteArray digest{};
+        bool operator==(const PageKey &) const = default;
     };
-    [[nodiscard]] PageKey lastPageKey() const;
+    struct OlderLoad {
+        PageKey last;
+        qsizetype checking = -1; // Wait for every participating account first.
+    };
+    [[nodiscard]] static PageKey pageKey(const QVariantList &rows, uint limit);
+    [[nodiscard]] PageKey mailboxCursor() const;
+    bool checkOlderPage(const QString &folder, const QVariantList &headers, qsizetype count, bool more);
     QList<PageKey> pageHistory_;
     QList<PageKey> folderHistory_;
     QVariantList searchFolders_;
@@ -410,7 +419,7 @@ private:
     bool hasOlder_ = false;
     bool canFetchOlder_ = false;
     QVariantMap olderProfiles_;
-    std::optional<PageKey> awaitingOlder_;
+    std::optional<OlderLoad> awaitingOlder_;
     bool settingInbox_ = false;
     QDBusPendingCallWatcher *snoozeCall_ = nullptr;
     QString snoozeMessageId_;

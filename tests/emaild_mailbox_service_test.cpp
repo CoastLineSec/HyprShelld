@@ -166,6 +166,8 @@ private slots:
   void smartMailboxesUseLiveScopedSearch();
   void searchesBoundedLocalMailAcrossAccounts();
   void rejectsLateSearchAfterPeerLoss();
+  void loadOlderReopensFirstChangedPage_data();
+  void loadOlderReopensFirstChangedPage();
   void windowSearchesAndPagesThroughTheEngine();
   void conversationsKeepRealFoldersAndPageCursors();
   void unifiedMailboxesPreserveAliasesAcrossProviders();
@@ -828,6 +830,170 @@ void EmaildMailboxServiceTest::conversationsKeepRealFoldersAndPageCursors() {
   QTRY_VERIFY(!client.searching() && !client.messages().isEmpty());
   for (const auto &item : client.messages())
     QVERIFY(!item.toMap().contains("conversationId"));
+}
+
+void EmaildMailboxServiceTest::loadOlderReopensFirstChangedPage_data() {
+  QTest::addColumn<QString>("adapter");
+  QTest::addColumn<QString>("role");
+  QTest::addColumn<bool>("snooze");
+  QTest::addColumn<bool>("reconnect");
+  QTest::addColumn<bool>("failLast");
+  QTest::newRow("hidden") << "imap-smtp" << "inbox" << true << false << false;
+  QTest::newRow("retained") << "gmail-api" << "inbox" << true << true << false;
+  QTest::newRow("late-failure") << "imap-smtp" << "inbox" << true << false << true;
+  QTest::newRow("single") << "imap-smtp" << "" << false << false << false;
+  QTest::newRow("sent") << "microsoft-graph-mail" << "sent" << false << false << false;
+  QTest::newRow("trash") << "fastmail-jmap-mail" << "trash" << false << false << false;
+  QTest::newRow("junk") << "imap-smtp" << "junk" << false << false << false;
+}
+
+void EmaildMailboxServiceTest::loadOlderReopensFirstChangedPage() {
+  using namespace Qt::StringLiterals;
+  QFETCH(QString, adapter);
+  QFETCH(QString, role);
+  QFETCH(bool, snooze);
+  QFETCH(bool, reconnect);
+  QFETCH(bool, failLast);
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  QVERIFY(storage.open().ok());
+  auto first = binding(u"First"_s);
+  first.adapterKind = adapter;
+  const auto second = binding(u"Second"_s);
+  const bool combined = !role.isEmpty();
+  const auto makeFolder = [&] {
+    auto folder = inbox(id(), 300);
+    if (combined)
+      folder.specialUse = role;
+    return folder;
+  };
+  const auto a = makeFolder(), b = makeFolder();
+  const QString proof(64, 'a');
+  const auto store = [&](const EmailProfileBinding &account, const ImapFolderInventoryEntry &folder,
+                         quint64 start, QVector<ImapMessageEnvelope> items, bool older) {
+    ImapEnvelopeBatch batch{.folderId = folder.folderId, .uidValidity = 41, .uidNext = 301,
+                            .highestModSequence = 400, .cursor = u"301"_s,
+                            .messages = std::move(items), .older = older};
+    if (account.adapterKind == u"imap-smtp") {
+      batch.firstUid = start;
+      batch.endUid = older ? 41 : 301;
+    } else {
+      for (auto &item : batch.messages)
+        item.nativeId = item.messageId;
+      batch.apiPage = older ? ImapEnvelopeBatch::ApiPage::Older : ImapEnvelopeBatch::ApiPage::First;
+      batch.cursor = older ? u"api:"_s : u"api:more"_s;
+    }
+    return storage.applyImapSync(account.profileId, account.bindingReceipt, account.bindingGeneration,
+                                 {folder}, batch, {}, proof).ok();
+  };
+
+  // The 251 visible rows span three pages. The newest UID has a much
+  // earlier date than page three, even when the row itself is hidden.
+  QVector<ImapMessageEnvelope> left, right;
+  QList<QPair<qint64, QString>> order;
+  for (int i = 0; i < 251; ++i) {
+    auto &rows = combined && i % 2 ? right : left;
+    const auto row = envelope(id(), 41 + rows.size(), 10000 - i);
+    order.append({-row.internalDateUtcMs, row.messageId});
+    rows.append(row);
+  }
+  const auto stray = envelope(id(), 300, 1);
+  left.append(stray);
+  QVERIFY(storage.reconcileProfile(first).ok());
+  QVERIFY(store(first, a, 41, left, false));
+  if (snooze) {
+    const auto until = (QDateTime::currentMSecsSinceEpoch() / 60000 + 60) * 60000;
+    QVERIFY(storage.setSnooze({first.profileId, first.bindingReceipt, first.bindingGeneration},
+                              a.folderId, stray.messageId, 0, until).ok());
+    if (reconnect) {
+      ++first.bindingGeneration;
+      first.bindingReceipt = id();
+      QVERIFY(storage.reconcileProfile(first).ok());
+      // Sign-in retains the older snooze but requires a fresh head page.
+      left.removeLast();
+      QVERIFY(store(first, a, 41, left, false));
+      QVERIFY(storage.reconcileSnoozes({first.profileId, first.bindingReceipt,
+          first.bindingGeneration}).nextUtcMs == until);
+    }
+  } else {
+    order.append({-stray.internalDateUtcMs, stray.messageId});
+  }
+  if (combined) {
+    QVERIFY(storage.reconcileProfile(second).ok());
+    QVERIFY(store(second, b, 41, right, false));
+  }
+  EmailEngineService service(storage, nullptr, [&](const QString &owner) {
+    return owner == app.baseService();
+  });
+  QMap<QString, EmailEngineService::SyncCompletion> waiting;
+  service.setSyncRuntime([&](auto account, MailboxTarget target, auto done) {
+    if (!target.older || target.id != (combined ? role : a.folderId))
+      return false;
+    waiting.insert(account.profileId, std::move(done));
+    return true;
+  }, {});
+  QVERIFY(engine.registerObject(emailObjectPath, &service,
+      QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals));
+  HyprShelld::EmailClient client(app, nullptr, [&](const auto &, const auto &owner) {
+    return owner == engine.baseService();
+  });
+  client.start();
+  QTRY_VERIFY(!client.busy() && !client.activeFolder().isEmpty());
+  client.selectProfile(combined ? u"unified-"_s + role : first.profileId);
+  const auto matches = [&](int offset) {
+    const auto rows = client.messages();
+    if (rows.size() != std::min<qsizetype>(100, order.size() - offset))
+      return false;
+    for (const auto &row : rows)
+      if (row.toMap().value("messageId") != order.at(offset++).second)
+        return false;
+    return true;
+  };
+  for (int offset : {0, 100, 200}) {
+    QTRY_VERIFY(!client.busy());
+    QVERIFY(matches(offset));
+    client.olderMessages();
+  }
+  QTRY_COMPARE(waiting.size(), combined ? 2 : 1);
+  QVector<ImapMessageEnvelope> extra;
+  for (int i = 1; i <= 40; ++i) {
+    // New rows tie existing timestamps in page two.
+    const auto row = envelope(id(), i, 9850 - i);
+    extra.append(row);
+    order.append({-row.internalDateUtcMs, row.messageId});
+  }
+  QVERIFY(store(first, a, 1, extra, true));
+  std::sort(order.begin(), order.end());
+  const auto current = client.messages();
+  waiting.take(first.profileId)({u"metadata-ready"_s, {}});
+  if (combined) {
+    QTRY_VERIFY(!client.busy() && client.profiles().first().toMap().value("syncing").toBool());
+    QVERIFY(client.messages() == current);
+    if (failLast) {
+      waiting.take(second.profileId)({u"degraded"_s, u"offline"_s});
+    } else {
+      QVERIFY(store(second, b, 1, {}, true));
+      waiting.take(second.profileId)({u"metadata-ready"_s, {}});
+    }
+  }
+  QTRY_VERIFY(!client.busy() && !client.profiles().first().toMap().value("syncing").toBool());
+  QVERIFY(matches(100));
+  QVERIFY(client.hasNewer() && client.hasOlder());
+  for (int pass = 0; pass < 2; ++pass) {
+    client.newerMessages();
+    QTRY_VERIFY(!client.busy());
+    QVERIFY(matches(0));
+    for (int offset : {100, 200}) {
+      client.olderMessages();
+      QTRY_VERIFY(!client.busy());
+      QVERIFY(matches(offset));
+    }
+    QVERIFY(!client.hasOlder());
+    QCOMPARE(client.canFetchOlder(), failLast);
+    client.newerMessages();
+    QTRY_VERIFY(!client.busy());
+    QVERIFY(matches(100));
+  }
 }
 
 void EmaildMailboxServiceTest::windowSearchesAndPagesThroughTheEngine() {

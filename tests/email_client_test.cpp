@@ -289,6 +289,20 @@ public:
         return ids;
     }
 
+    static void filterPage(QVariantMap &result, qlonglong beforeDate, const QString &beforeId, uint limit)
+    {
+        auto rows = result.value("messages").toList();
+        while (!beforeId.isEmpty() && !rows.isEmpty()) {
+            const auto current = rows.first().toMap();
+            const auto date = current.value("receivedAtUtcMs").toLongLong();
+            if (date < beforeDate || (date == beforeDate && current.value("messageId").toString() > beforeId))
+                break;
+            rows.removeFirst();
+        }
+        result["hasMore"] = rows.size() > limit;
+        result["messages"] = rows.mid(0, limit);
+    }
+
     QVariantList combinedMessages;
     QVariantMap filingFolders;
     QList<QVariantList> moves;
@@ -601,10 +615,13 @@ public slots:
             setDelayedReply(true);
             return {};
         }
-        if (id != profileId || limit != 100)
+        if (id != profileId || !limit || limit > 100)
             return {};
-        if (!beforeId.isEmpty())
-            return nextMailbox;
+        if (!beforeId.isEmpty()) {
+            auto result = nextMailbox;
+            filterPage(result, beforeDate, beforeId, limit);
+            return result;
+        }
         return mailbox.isEmpty() ? cachedMailbox(folder.isEmpty() ? inboxId : folder) : mailbox;
     }
 
@@ -745,6 +762,9 @@ public slots:
                 {"messages", combinedMessages.isEmpty() ? QVariantList{header} : combinedMessages}};
         if (role == "snoozed")
             result["messages"] = snoozedMessages;
+        else if (!beforeId.isEmpty() || combinedMessages.size() > limit) {
+            filterPage(result, beforeDate, beforeId, limit);
+        }
         if (!filingFolders.isEmpty())
             result["filingFolders"] = filingFolders;
         return result;
@@ -3140,6 +3160,46 @@ private slots:
         QVERIFY(!client.canFetchOlder());
     }
 
+    void olderMailRechecksRowsEvenWhenPageEndsDidNotMove()
+    {
+        const auto snapshot = imapSnapshot(2);
+        FakeEmailRuntime runtime(snapshot);
+        runtime.populateCombinedPage(snapshot.value("profiles").toList().last().toMap());
+        auto tail = runtime.combinedMessages.first().toMap();
+        tail["messageId"] = messageId;
+        tail["receivedAtUtcMs"] = 500LL;
+        runtime.combinedMessages.append(tail);
+        runtime.olderProfiles = {{profileId, 1LL}};
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        client.start();
+        QTRY_VERIFY(!client.busy() && client.hasOlder());
+        client.olderMessages();
+        QTRY_VERIFY(!client.busy() && client.messages().size() == 1);
+        client.olderMessages();
+        QTRY_COMPARE(runtime.syncRequests.size(), 1);
+        auto replacement = runtime.combinedMessages.at(20).toMap();
+        replacement["messageId"] = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        runtime.combinedMessages[20] = replacement;
+        tail["messageId"] = archiveId;
+        tail["receivedAtUtcMs"] = 400LL;
+        runtime.combinedMessages.append(tail);
+        emit runtime.MailboxChanged(profileId, "metadata-ready", {});
+        QTRY_VERIFY(!client.busy() && !client.profiles().first().toMap().value("syncing").toBool());
+        QCOMPARE(client.messages().size(), 100);
+        QCOMPARE(client.messages().at(20).toMap().value("messageId"), replacement.value("messageId"));
+        client.olderMessages();
+        QTRY_VERIFY(!client.busy() && client.messages().size() == 2);
+        client.olderMessages();
+        QTRY_COMPARE(runtime.syncRequests.size(), 2);
+        runtime.olderProfiles.clear(); // The last server page had no visible messages.
+        emit runtime.MailboxChanged(profileId, "metadata-ready", {});
+        QTRY_VERIFY(!client.busy() && !client.profiles().first().toMap().value("syncing").toBool());
+        QVERIFY(client.hasNewer() && !client.hasOlder() && !client.canFetchOlder());
+        QCOMPARE(client.messages().size(), 2);
+        QCOMPARE(client.messages().first().toMap().value("messageId"), messageId);
+    }
+
     void pageSavedHeadersThenFetchOlderOnExplicitRequest()
     {
         FakeEmailRuntime runtime(imapSnapshot());
@@ -3177,13 +3237,24 @@ private slots:
         client.olderMessages();
         QTRY_COMPARE(runtime.targets, QStringList{inboxId});
         QCOMPARE(runtime.olderRequests, QList<bool>{true});
-        older["receivedAtUtcMs"] = QVariant::fromValue(899LL);
-        runtime.nextMailbox["messages"] = QVariantList{older};
+        auto tail = older;
+        tail["messageId"] = archiveId;
+        tail["receivedAtUtcMs"] = QVariant::fromValue(899LL);
+        runtime.nextMailbox["messages"] = QVariantList{older, tail};
         runtime.nextMailbox["canFetchOlder"] = false;
         emit runtime.MailboxChanged(profileId, "metadata-ready", {});
         QTRY_COMPARE(runtime.beforeDates.last(), 900LL);
         QTRY_VERIFY(!client.busy());
         QVERIFY(!client.canFetchOlder());
+        QCOMPARE(client.messages().size(), 1);
+        QCOMPARE(client.messages().first().toMap().value("receivedAtUtcMs").toLongLong(), 899LL);
+        client.newerMessages();
+        QTRY_VERIFY(!client.busy());
+        QCOMPARE(client.messages().size(), 1);
+        QCOMPARE(client.messages().first().toMap().value("receivedAtUtcMs").toLongLong(), 900LL);
+        QVERIFY(client.hasOlder());
+        client.olderMessages();
+        QTRY_VERIFY(!client.busy());
         QCOMPARE(client.messages().size(), 1);
         QCOMPARE(client.messages().first().toMap().value("receivedAtUtcMs").toLongLong(), 899LL);
         client.selectFolder(profileId, archiveId);

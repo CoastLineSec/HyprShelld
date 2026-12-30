@@ -4049,23 +4049,65 @@ void EmailClient::cancelAttachment()
     finishTransfer(u"cancelled"_s);
 }
 
-EmailClient::PageKey EmailClient::lastPageKey() const
+EmailClient::PageKey EmailClient::pageKey(const QVariantList &rows, uint limit)
 {
-    // Related headers can be outside the page, even newer than its first row.
-    for (auto it = messages_.crbegin(); it != messages_.crend(); ++it) {
-        const auto message = it->toMap();
-        if (!message.value(u"conversationContext"_s).toBool())
-            return {message.value(u"receivedAtUtcMs"_s).toLongLong(), message.value(u"messageId"_s).toString()};
+    // Only retain a cursor and a bounded signature of the ordered page,
+    // including interior changes that leave its size and last row intact.
+    PageKey key;
+    QCryptographicHash digest(QCryptographicHash::Sha256);
+    for (const auto &entry : rows) {
+        const auto row = entry.toMap();
+        if (row.value(u"conversationContext"_s).toBool())
+            continue;
+        key.id = row.value(u"messageId"_s).toString();
+        key.date = row.value(u"receivedAtUtcMs"_s).toLongLong();
+        digest.addData(key.id.toLatin1());
+        digest.addData(QByteArray::number(key.date));
+        if (++key.length == limit)
+            break;
     }
-    return {};
+    key.digest = digest.result();
+    return key;
+}
+
+EmailClient::PageKey EmailClient::mailboxCursor() const
+{
+    const auto page = awaitingOlder_ && awaitingOlder_->checking >= 0
+        ? awaitingOlder_->checking : pageHistory_.size();
+    return page ? pageHistory_.at(page - 1) : PageKey{};
+}
+
+bool EmailClient::checkOlderPage(const QString &folder, const QVariantList &headers, qsizetype count, bool more)
+{
+    // The oldest stored date can be a snoozed message or an outlier.
+    // Compare actual visible pages, one local read at a time. The first
+    // changed page replaces the current list, never an intermediate probe.
+    const auto index = awaitingOlder_->checking;
+    const bool current = index == pageHistory_.size();
+    const auto &seen = current ? awaitingOlder_->last : pageHistory_.at(index);
+    if (seen.length && (more || count > seen.length) && pageKey(headers, seen.length) == seen) {
+        if (current) {
+            pageHistory_.append(seen);
+            awaitingOlder_.reset();
+        } else {
+            ++awaitingOlder_->checking;
+        }
+        loadMailbox(folder);
+        return true;
+    }
+    pageHistory_.resize(index);
+    awaitingOlder_.reset();
+    return false;
 }
 
 void EmailClient::newerMessages()
 {
     if (!available() || busy() || !hasNewer() || awaitingOlder_)
         return;
-    pageHistory_.removeLast();
-    loadMailbox(selectedFolderId_);
+    // A previous page can be shorter than 100 if a provider supplied
+    // only part of a page before the next Load older.
+    const auto previous = pageHistory_.takeLast();
+    loadMailbox(selectedFolderId_, {}, previous.length);
     emit changed();
 }
 
@@ -4078,7 +4120,7 @@ void EmailClient::olderMessages()
             queueSync(selectedProfileId_, true);
         return;
     }
-    pageHistory_.append(lastPageKey());
+    pageHistory_.append(pageKey(messages_, mailboxPageSize));
     loadMailbox(selectedFolderId_);
     emit changed();
 }
@@ -4172,7 +4214,7 @@ void EmailClient::setInboxFolder(const QString &profileId, const QString &folder
     emit changed();
 }
 
-void EmailClient::loadMailbox(QString folderId, const QString &originalMessage)
+void EmailClient::loadMailbox(QString folderId, const QString &originalMessage, uint pageLength)
 {
     if (!verifyOwner()) {
         mailboxError_ = tr("Could not verify the local Emaild service.");
@@ -4190,14 +4232,15 @@ void EmailClient::loadMailbox(QString folderId, const QString &originalMessage)
         call << unifiedRole(selectedProfileId_);
     else
         call << selectedProfileId_ << folderId;
-    const auto cursor = pageHistory_.isEmpty() ? PageKey{} : pageHistory_.last();
-    call << cursor.date << cursor.id << mailboxPageSize;
+    const auto cursor = mailboxCursor();
+    const auto limit = pageLength ? pageLength : mailboxPageSize;
+    call << cursor.date << cursor.id << limit;
     call.setAutoStartService(false);
     mailboxLoading_ = true;
     const auto serial = ++mailboxSerial_;
     auto *watcher = new QDBusPendingCallWatcher(connection_.asyncCall(call, search ? 60000 : timeout), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this,
-        [this, watcher, serial, folderId, unified, search, originalMessage] {
+        [this, watcher, serial, folderId, unified, search, originalMessage, limit] {
             const auto reply = watcher->reply();
             watcher->deleteLater();
             if (serial != mailboxSerial_ || !available())
@@ -4210,7 +4253,7 @@ void EmailClient::loadMailbox(QString folderId, const QString &originalMessage)
                 lastFolders_.remove(selectedProfileId_);
                 loadMailbox({});
             } else if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() != 1
-                       || !applyMailbox(normalizedMap(variantMap(reply.arguments().first())), folderId)) {
+                       || !applyMailbox(normalizedMap(variantMap(reply.arguments().first())), folderId, limit)) {
                 if (search) {
                     clearReading();
                     clearPaging();
@@ -4328,7 +4371,7 @@ bool EmailClient::appendConversations(const QVariant &groups, const QString &sel
     return true;
 }
 
-bool EmailClient::applyMailbox(const QVariantMap &mailbox, const QString &requestedFolder)
+bool EmailClient::applyMailbox(const QVariantMap &mailbox, const QString &requestedFolder, uint limit)
 {
     const bool search = searchActive();
     const bool unified = isUnified(selectedProfileId_);
@@ -4377,7 +4420,7 @@ bool EmailClient::applyMailbox(const QVariantMap &mailbox, const QString &reques
         || !boundedText(mailbox.value(u"state"_s), 24, false)
         || !validErrorCode(mailbox.value(u"errorCode"_s))
         || (state == u"degraded") != !error.isEmpty()
-        || !messages || messages->size() > mailboxPageSize || (more && messages->size() != mailboxPageSize)
+        || !messages || messages->size() > limit || (more && messages->size() != limit)
         || (!search && !boolean(mailbox.value(u"canFetchOlder"_s))) || !boolean(mailbox.value(u"hasMore"_s)))
         return false;
 
@@ -4454,7 +4497,7 @@ bool EmailClient::applyMailbox(const QVariantMap &mailbox, const QString &reques
         colors.insert(account.value(u"profileId"_s).toString(), account.value(u"colorSlot"_s).toString());
     }
     QVariantList headers;
-    auto previous = pageHistory_.isEmpty() ? PageKey{} : pageHistory_.last();
+    auto previous = mailboxCursor();
     QHash<QString, MessageSource> sources;
     for (const auto &value : *messages) {
         auto message = normalizedMap(variantMap(value));
@@ -4512,6 +4555,10 @@ bool EmailClient::applyMailbox(const QVariantMap &mailbox, const QString &reques
             return false;
         }
     }
+
+    if (awaitingOlder_ && awaitingOlder_->checking >= 0
+        && checkOlderPage(selected, headers, messages->size(), more))
+        return true;
 
     const auto openId = reading_.value(u"messageId"_s).toString();
     if (!openId.isEmpty() && sources.value(openId) != messageSources_.value(openId))
@@ -4629,7 +4676,7 @@ void EmailClient::queueSync(const QString &profileId, bool older)
     mailboxError_.clear();
     // Hold the current page until all participating accounts finish.
     if (older)
-        awaitingOlder_ = lastPageKey();
+        awaitingOlder_ = OlderLoad{pageKey(messages_, mailboxPageSize)};
     dispatchSync();
     emit changed();
 }
@@ -4694,19 +4741,9 @@ void EmailClient::mailboxChanged(const QString &profileId, const QString &state,
     if (searchActive() || selectedProfileId_ == profileId || isUnified(selectedProfileId_)) {
         const bool finished = next != u"synchronizing" && (!isUnified(selectedProfileId_)
             || (syncRequests_.isEmpty() && syncQueue_.isEmpty()));
-        if (finished && awaitingOlder_) {
-            qlonglong resumeDate = -1;
-            for (const auto &date : std::as_const(olderProfiles_))
-                resumeDate = std::max(resumeDate, date.toLongLong());
-            if (resumeDate > awaitingOlder_->date) {
-                // Re-merge the affected page if the new headers can land
-                // above the last visible row of a different account.
-                while (!pageHistory_.isEmpty() && pageHistory_.last().date <= resumeDate)
-                    pageHistory_.removeLast();
-            } else if (next == u"metadata-ready" && !awaitingOlder_->id.isEmpty()) {
-                pageHistory_.append(*awaitingOlder_);
-            }
-            awaitingOlder_.reset();
+        if (finished && awaitingOlder_ && awaitingOlder_->checking < 0) {
+            // Calendar deep links start with a synthetic seek cursor, not a visited page.
+            awaitingOlder_->checking = !pageHistory_.isEmpty() && !pageHistory_.first().length ? 1 : 0;
             loadMailbox(selectedFolderId_);
         } else if ((next == u"metadata-ready" || progress) && !awaitingOlder_) {
             loadMailbox(selectedFolderId_);
