@@ -394,6 +394,53 @@ private slots:
              1);
   }
 
+  void revertedScopeKeepsOnlyTheStillServedIndex() {
+    QTemporaryDir tmp;
+    const auto root = tmp.filePath(QStringLiteral("root"));
+    writeFile(root + QStringLiteral("/findme"));
+    const auto db = tmp.filePath(QStringLiteral("cache/db"));
+    const auto blocker = db + QStringLiteral("-journal");
+    auto config = enabledConfig(root);
+    config.includeHidden = true;
+    auto broader = config;
+    broader.roots.append({.path = tmp.filePath(QStringLiteral("extra"))});
+    writeFile(broader.roots.last().path + QStringLiteral("/more"));
+    FilesystemIndexRuntime runtime;
+    QVERIFY(runtime.setDatabasePath(nativePath(db)));
+    QVERIFY(runtime.applyConfiguration(config, 1));
+    QTRY_COMPARE_WITH_TIMEOUT(runtime.state().status, QStringLiteral("ready"),
+                              2000);
+    QVERIFY(QDir().mkdir(blocker));
+    for (quint64 revision = 2; revision <= 6; revision += 2) {
+      QVERIFY(runtime.applyConfiguration(broader, revision));
+      if (revision == 4)
+        QTRY_COMPARE_WITH_TIMEOUT(runtime.state().status,
+                                  QStringLiteral("failed"), 2000);
+      QVERIFY(runtime.applyConfiguration(config, revision + 1));
+      QTRY_COMPARE_WITH_TIMEOUT(runtime.state().status,
+                                QStringLiteral("failed"), 2000);
+      auto context = runtime.queryContext();
+      QVERIFY(context);
+      QCOMPARE(context->generation, 1ULL);
+      QCOMPARE(context->configRevision, revision + 1);
+      QCOMPARE(runtime.state().configRevision, revision + 1);
+    }
+    auto restricted = config;
+    restricted.includeHidden = false;
+    QVERIFY(runtime.applyConfiguration(restricted, 8));
+    QTRY_COMPARE_WITH_TIMEOUT(runtime.state().status, QStringLiteral("failed"),
+                              2000);
+    QVERIFY(!runtime.queryContext());
+    QVERIFY(runtime.applyConfiguration(config, 9));
+    QTRY_COMPARE_WITH_TIMEOUT(runtime.state().status, QStringLiteral("failed"),
+                              2000);
+    QVERIFY(!runtime.queryContext());
+    QVERIFY(QDir().rmdir(blocker));
+    QVERIFY(runtime.requestRescan());
+    QTRY_VERIFY_WITH_TIMEOUT(queryable(runtime.state()), 2000);
+    QCOMPARE(runtime.state().configRevision, 9ULL);
+  }
+
   void privateCacheDoesNotInvalidateTheIndex() {
     QTemporaryDir temporary;
     QVERIFY(temporary.isValid());

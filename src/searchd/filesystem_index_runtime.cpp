@@ -634,7 +634,7 @@ bool FilesystemIndexRuntime::applyConfiguration(
           next = *retainedState_;
         committedRevision_ = revision;
         next.configRevision = revision;
-        retainedState_.reset();
+        retainedState_ = next;
         // A cancelled broadening may have consumed the only watch event.
         next.status = QStringLiteral("updating");
         next.errorCode = QStringLiteral("none");

@@ -21,7 +21,9 @@ after a settings change. Retained counts are not reassigned to new folders.
 
 Ordinary updates watch selected trees and rebuild after changes. Rescan,
 Rebuild, and safe increases in search scope prepare a replacement index while
-the last usable results remain available. New results appear once it is ready.
+the last usable results remain available. Reverting
+a broader selection keeps those results available through a failed refresh.
+New results appear once the replacement is ready.
 Privacy-tightening saves immediately withhold affected results or fields while
 the replacement is built. Large or unreadable files can be skipped without
 stopping application search. Rebuilding is not secure erasure.
