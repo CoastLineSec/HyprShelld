@@ -67,8 +67,9 @@ Emaild checks the opened IMAP Inbox before discarding old messages after
 a server restore. An outdated count in the folder list cannot erase them.
 Custom tags with brackets or plus signs do not interrupt synchronization.
 A damaged display name can show replacement characters. When replying,
-check the recipients. Unusable addresses are omitted, and an invalid
-Reply-To leaves the recipient blank.
+check the recipients. If damaged text in an address comment could hide
+another recipient, **Reply All** warns you about the incomplete list.
+An unreadable **Reply-To** leaves the recipient blank.
 
 ## Protect Fastmail notes
 

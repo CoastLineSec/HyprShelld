@@ -3,6 +3,7 @@
 #include "emaild/camel_imap_adapter.h"
 #include "emaild/imap_sync_coordinator.h"
 #include "email/email_client.h"
+#include "email/reply_message.h"
 #include "email1_test_adaptor.h"
 
 #include <QElapsedTimer>
@@ -1454,6 +1455,41 @@ private slots:
     QVERIFY(item.cc == QStringList{"C\ufffd <c@example.test>"});
     QVERIFY(output.messages[1].replyTo == QStringList{"<>"});
     QVERIFY(output.messages[2].to == QStringList{"<incomplete>"});
+  }
+
+  void repairedCommentsCannotHideRecipients() {
+    ImapServerFixture fixture(QStringLiteral("header-comments"));
+    QVERIFY(fixture.ready());
+    const auto output = CamelImapAdapter().sync(pinnedEndpoint(fixture), QByteArray(password), {});
+    QCOMPARE(output.status, ImapSyncStatus::Ready);
+    QCOMPARE(output.messages.size(), 5);
+    for (const auto &item : output.messages) {
+      QVERIFY(item.sender.contains(u"s@example.test"));
+      using namespace HyprShelld::ReplyMessage;
+      const Source source{.sender = item.sender, .to = item.to, .cc = item.cc, .replyTo = item.replyTo};
+      const auto all = build("replyAll", source, {});
+      const auto reply = build("reply", source, {});
+      if (item.uid == 3 || item.uid == 7) {
+        QVERIFY(item.to == QStringList{"<incomplete>"});
+        QVERIFY(item.cc == QStringList{"<incomplete>"});
+        QVERIFY(item.replyTo == QStringList{"<incomplete>"});
+        QVERIFY(all.fields.isEmpty() && all.error.contains("recipient"));
+        QVERIFY(reply.error.isEmpty() && reply.fields.value("to").toString().isEmpty());
+      } else {
+        QVERIFY(all.error.isEmpty());
+        QVERIFY(reply.fields.value("to").toString().contains("r@example.test"));
+        QCOMPARE(item.to.size(), item.uid == 14 ? 1 : 2);
+        QCOMPARE(item.cc.size(), 2);
+        QCOMPARE(item.replyTo.size(), item.uid == 14 ? 1 : 2);
+        QVERIFY(item.to.first().contains(u"t@example.test"));
+        QVERIFY(item.cc.first().contains(u"c@example.test"));
+        QVERIFY(item.cc.last().contains(u"d@example.test"));
+        if (item.uid != 14) {
+          QVERIFY(item.to.last().contains(u"u@example.test"));
+          QVERIFY(item.replyTo.last().contains(u"z@example.test"));
+        }
+      }
+    }
   }
 
   void inboxSelectionOverridesList_data() {

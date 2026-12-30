@@ -306,6 +306,25 @@ def send_fetch(stream, sequence: int, message: Message, mode: str) -> None:
             headers = b"Reply-To: bad\xe9@example.test\r\n\r\n"
         if message.uid == 11:
             headers = b'To: "\xa5\\" <t@example.test>, c@example.test\r\n\r\n'
+    if mode == "header-comments":
+        # A final 0x5c in a legacy encoding may look like a quoted-pair.
+        headers = b"From: s@example.test (\xb3\\)\r\n" + {
+            3: (b"To: t@example.test (\xb3\\), u@example.test, v@example.test\r\n"
+                b"Cc: c@example.test (\x83\\), d@example.test, e@example.test\r\n"
+                b"Reply-To: r@example.test (\xb3\\), z@example.test\r\n"),
+            7: (b"To: t@example.test (outer (\xb3\\)), u@example.test\r\n"
+                b"Cc: Name (\xb3\\) <c@example.test>, d@example.test\r\n"
+                b"Reply-To: r@example.test (\xb3\\(inner)), z@example.test\r\n"),
+            11: (b'To: "\xb3\\(Sales)" <t@example.test>, u@example.test\r\n'
+                 b"Cc: Name\xb3\\(Sales) <c@example.test>, d@example.test\r\n"
+                 b"Reply-To: r@example.test (a\\)b), z@example.test\r\n"),
+            14: (b"To: t@example.test (\xb3\\)\r\n"
+                 b"Cc: c@example.test, d@example.test (\xb3\\)\r\n"
+                 b"Reply-To: r@example.test (\xb3\\)\r\n"),
+            15: (b"To: t@example.test (\xb3\\middle), u@example.test\r\n"
+                 b"Cc: c@example.test (\xe9), d@example.test\r\n"
+                 b"Reply-To: r@example.test (\xb3\\\\), z@example.test\r\n"),
+        }[message.uid] + b"\r\n"
     if mode in ("header-unusual", "flags-unusual"):
         if message.uid == 3:
             flags += r" work Work \Important " + "z" * 260
@@ -985,7 +1004,7 @@ def main() -> None:
                  "cached-missing", "cached-hang",
                  "reject", "malformed", "stall", "uidvalidity-change",
                  "header-unusual", "flags-unusual", "header-atoms", "cached-atoms",
-                 "flags-atoms", "header-8bit", "inbox-empty", "inbox-lag",
+                 "flags-atoms", "header-8bit", "header-comments", "inbox-empty", "inbox-lag",
                  "inbox-missing", "inbox-unread", "body-lag",
                  "header-oversized", "header-wrong-uid", "header-duplicate",
                  "refresh", "refresh-starttls", "rotate-before-login",

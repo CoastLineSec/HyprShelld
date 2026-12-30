@@ -814,6 +814,30 @@ struct FetchField {
   QList<FetchField> children;
 };
 
+// In a repaired display name, 0x5c can be the last byte of a character
+// rather than an escape. Ambiguous comment nesting can swallow a later
+// mailbox, even if the parser reports a successful decode.
+bool ambiguousRecipientComment(QByteArrayView value) {
+  const auto lastAt = value.lastIndexOf('@');
+  int depth = 0;
+  bool quoted = false;
+  for (qsizetype i = 0; i < lastAt; ++i) {
+    const char c = value[i];
+    if (c == '\\' && (depth || quoted)) {
+      const char next = value[++i];
+      if (depth && (next == '(' || next == ')'))
+        return true;
+    } else if (!depth && c == '"') {
+      quoted = !quoted;
+    } else if (!quoted && c == '(') {
+      ++depth;
+    } else if (depth && c == ')') {
+      --depth;
+    }
+  }
+  return false;
+}
+
 // Read the complete literal without holding an unbounded block or turning
 // the prefix of a long address into a plausible delivery target.
 struct IncomingHeaders {
@@ -831,9 +855,10 @@ struct IncomingHeaders {
         const bool repaired = !bytes.isValidUtf8();
         const bool address = name == u"from" || name == u"reply-to" ||
                              name == u"to" || name == u"cc";
-        // A trailing multibyte 0x5c can hide the closing quote and swallow
-        // subsequent recipients. Do not offer a partial list in that case.
-        if ((repaired && name != u"subject" && (!address || bytes.contains("\\\""))) ||
+        // A trailing multibyte 0x5c can also hide a closing quote.
+        if ((repaired && name != u"subject" &&
+             (!address || bytes.contains("\\\"") ||
+              (name != u"from" && ambiguousRecipientComment(bytes)))) ||
             !parsed.addIncoming(name, QString::fromUtf8(bytes), clipped, repaired))
           parsed.addIncoming(name, {}, true);
       }
