@@ -59,6 +59,11 @@ in the same batch. Files never merges conflicting folders.
 If a transfer was interrupted, check the original and destination before
 choosing **Retry**. Use **Ctrl+H** to check any hidden
 `.hyprshelld-transfer-…` folder mentioned in the message for recovery data.
+On kernel-mounted SMB shares, Files checks the server’s version at
+confirmation and again during replacement. If the old file changes or
+cannot be verified, check the destination and any recovery folder named
+in **Transfers** before trying again.
+
 On drives without atomic replacement, the destination name briefly
 disappears while Files keeps the old file as `previous` in that folder.
 If a different item takes the name, Files leaves it alone and reports

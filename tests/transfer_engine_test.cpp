@@ -64,6 +64,9 @@ struct Failures {
     bool raceFolder = false;
     int backup = -1, parent = -1;
     bool syncedBackup = false, syncedParent = false;
+    ino_t approved = 0;
+    int serverReads = 0, changeAt = 0, remote = -1;
+    bool unavailable = false;
     int writer = -1;
     bool editDuringRename = false, editDuringParentSync = false;
     bool claimAfterEdit = false, swapAfterEdit = false;
@@ -199,6 +202,9 @@ extern "C" int fstatfs(int fd, struct statfs *fs) noexcept
 extern "C" int fstatat(int dir, const char *name, struct stat *info, int flags) noexcept
 {
     const int result = ::syscall(SYS_newfstatat, dir, name, info, flags);
+    // A local write can have a different cached time until the first refresh.
+    if (!result && faults.approved && faults.approved == info->st_ino && !faults.serverReads)
+        ++info->st_ctim.tv_sec;
     if (faults.cachedUnlink && (!strcmp(name, "original") || !strcmp(name, "renamed"))) {
         *info = faults.linked;
         return 0;
@@ -249,6 +255,14 @@ extern "C" int statx(int dir, const char *name, int flags, unsigned mask, struct
         return 0;
     }
     const int result = ::syscall(SYS_statx, dir, name, flags, mask, info);
+    if (!result && faults.approved && info->stx_ino == faults.approved && (flags & AT_STATX_FORCE_SYNC)
+        && ++faults.serverReads == faults.changeAt) {
+        if (faults.unavailable)
+            return refused(EIO);
+        if (::pwrite(faults.remote, "OLD", 3, 0) != 3)
+            ::abort();
+        return ::syscall(SYS_statx, dir, name, flags, mask, info);
+    }
     if (!result && faults.hideCount && faults.beforeLink.st_ino == info->stx_ino)
         info->stx_nlink = 1;
     return result;
@@ -516,6 +530,74 @@ private slots:
         QCOMPARE(readFile(target), "OLD");
         QCOMPARE(readFile(source), "new");
         QCOMPARE(result.value("status"), "error");
+        QCOMPARE(contents(dir.path()), QStringList({"source", "target"}));
+    }
+
+    void smbServerRevision_data()
+    {
+        QTest::addColumn<int>("exchange");
+        QTest::addColumn<int>("changeAt");
+        QTest::addColumn<bool>("unavailable");
+        for (int exchange : {0, EOPNOTSUPP}) {
+            const auto *kind = exchange ? "staged" : "exchange";
+            QTest::addRow("%s-unchanged", kind) << exchange << 0 << false;
+            // Approval, publication, optional set-aside, verification and deletion.
+            for (int at = 2; at <= (exchange ? 7 : 5); ++at)
+                for (bool failure : {false, true})
+                    QTest::addRow("%s-%d-%s", kind, at, failure ? "offline" : "edit")
+                        << exchange << at << failure;
+        }
+    }
+
+    void smbServerRevision()
+    {
+        QFETCH(int, exchange);
+        QFETCH(int, changeAt);
+        QFETCH(bool, unavailable);
+        QTemporaryDir dir;
+        const auto source = dir.filePath("source");
+        const auto target = dir.filePath("target");
+        QVERIFY(writeFile(source, "new"));
+        QVERIFY(writeFile(target, "old"));
+        QFile server(target);
+        QVERIFY(server.open(QIODevice::ReadWrite));
+        const timespec past[]{{1, 0}, {1, 0}};
+        QVERIFY(!::utimensat(AT_FDCWD, QFile::encodeName(target), past, 0));
+        struct stat old{};
+        QVERIFY(!::fstat(server.handle(), &old));
+        auto task = request("copy", source, dir.path(), "target");
+        faults.mountType = CIFS_SUPER_MAGIC;
+        faults.approved = old.st_ino;
+        faults.exchange = exchange;
+        faults.changeAt = changeAt;
+        faults.unavailable = unavailable;
+        faults.remote = server.handle();
+        const auto question = perform(task);
+        QCOMPARE(question.value("conflictIdentity").toString(), identity(old));
+        task["decision"] = "replace";
+        task["conflictIdentity"] = question.value("conflictIdentity");
+        const auto result = perform(task);
+        const int last = exchange ? 7 : 5;
+        QCOMPARE(readFile(source), "new");
+        if (!changeAt) {
+            QCOMPARE(result.value("status"), "done");
+            QCOMPARE(readFile(target), "new");
+            QVERIFY(faults.serverReads >= last);
+        } else {
+            QVERIFY(faults.serverReads >= changeAt);
+            const QByteArray retained = unavailable ? "old" : "OLD";
+            if (changeAt == last) {
+                QCOMPARE(readFile(target), "new");
+                const auto folders = QDir(dir.path()).entryList(QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot);
+                QCOMPARE(folders.size(), 1);
+                const auto folder = dir.filePath(folders.first());
+                QVERIFY(result.value("message").toString().contains(folder));
+                QCOMPARE(readFile(folder + (exchange ? "/previous" : "/item")), retained);
+                return;
+            }
+            QCOMPARE(result.value("status"), "error");
+            QCOMPARE(readFile(target), retained);
+        }
         QCOMPARE(contents(dir.path()), QStringList({"source", "target"}));
     }
 

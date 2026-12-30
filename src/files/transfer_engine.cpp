@@ -920,6 +920,14 @@ int checkPublication(int stage)
 
 namespace {
 
+// The approved revision must come from the same source throughout a
+// replacement. On kernel SMB a local write can leave different cached times.
+bool matchesExisting(int parent, const QByteArray &name, const Stat &expected, Check check = Check::Exact)
+{
+    Stat current{};
+    return statForUndo(parent, name, current) && unchanged(expected, current, check);
+}
+
 int replaceViaStage(int from, const QByteArray &name, const Stat &incoming, int to,
                     const QByteArray &target, const Stat &existing, Stage &stage, Check check)
 {
@@ -928,6 +936,8 @@ int replaceViaStage(int from, const QByteArray &name, const Stat &incoming, int 
     if (const int error = stage.ensure())
         return error;
     const QByteArray previous("previous");
+    if (!matchesExisting(to, target, existing))
+        return ESTALE;
     const int moveError = moveExclusive(to, target, existing, stage.fd, previous);
 
     // If a third party has claimed the name, keep both files and direct
@@ -959,13 +969,13 @@ int replaceViaStage(int from, const QByteArray &name, const Stat &incoming, int 
     if (moveError)
         return restore(moveError);
     Stat saved{};
-    if (::fstatat(stage.fd, previous.constData(), &saved, AT_SYMLINK_NOFOLLOW))
-        return recoveryRequired;
+    if (!statForUndo(stage.fd, previous, saved))
+        return restore(ESTALE);
     if (!unchanged(existing, saved, Check::Renamed) || !stage.current())
         return restore(ESTALE);
     if (::fsync(stage.fd) || ::fsync(to))
         return restore(errno);
-    if (!matches(stage.fd, previous, saved) || !stage.current())
+    if (!matchesExisting(stage.fd, previous, saved) || !stage.current())
         return restore(ESTALE);
     if (const int error = moveCandidate(from, name, incoming, to, target, check))
         return restore(error);
@@ -980,12 +990,12 @@ int replaceViaStage(int from, const QByteArray &name, const Stat &incoming, int 
             return undo == Unconfirmed ? Unconfirmed : recoveryRequired;
         return restore(error);
     }
-    if (!matches(to, target, installed, check) || !matches(stage.fd, previous, saved) || !stage.current())
+    if (!matches(to, target, installed, check) || !matchesExisting(stage.fd, previous, saved) || !stage.current())
         return recoveryRequired;
     // The new document is in place. Never clear the old one's protection
     // or recursively delete a folder that may hold another app's open file.
     if (::unlinkat(stage.fd, previous.constData(), 0)) {
-        if (!matches(stage.fd, previous, saved))
+        if (!matchesExisting(stage.fd, previous, saved))
             return recoveryRequired;
         stage.cleanup = Stage::Cleanup::Previous;
     } else {
@@ -1001,7 +1011,7 @@ int publish(int from, const QByteArray &name, const Stat &incoming, int to,
 {
     if (!matches(from, name, incoming, check))
         return ESTALE;
-    if (replace && !matches(to, target, existing))
+    if (replace && !matchesExisting(to, target, existing))
         return ESTALE;
     const auto exchange = [&] {
         return ::renameat2(from, name.constData(), to, target.constData(), RENAME_EXCHANGE);
@@ -1014,14 +1024,14 @@ int publish(int from, const QByteArray &name, const Stat &incoming, int to,
             return replaceViaStage(from, name, incoming, to, target, existing, stage, check);
         return errno;
     }
-    if (replace && !matches(from, name, existing, Check::Renamed)) {
+    if (replace && !matchesExisting(from, name, existing, Check::Renamed)) {
         if (matches(to, target, incoming, afterRename(check)) && exchange() == 0)
             return ESTALE;
         return -1;
     }
     if (!matches(to, target, incoming, afterRename(check)) || ::fsync(to) != 0)
         return -1;
-    if (replace && (!matches(from, name, existing, Check::Renamed)
+    if (replace && (!matchesExisting(from, name, existing, Check::Renamed)
                     || ::unlinkat(from, name.constData(), 0) != 0))
         return -1;
     return 0;
@@ -1134,7 +1144,7 @@ QVariantMap perform(const QVariantMap &task, const Progress &progress, const Che
         return failure(ELOOP);
 
     Stat existing{};
-    const bool exists = ::fstatat(to.fd, QFile::encodeName(name).constData(), &existing, AT_SYMLINK_NOFOLLOW) == 0;
+    const bool exists = statForUndo(to.fd, QFile::encodeName(name), existing);
     if (!exists && errno != ENOENT)
         return failure(errno);
     const bool replace = decision == "replace";
@@ -1199,7 +1209,7 @@ QVariantMap perform(const QVariantMap &task, const Progress &progress, const Che
     const auto publishError = [&](int error) {
         if (!replace && error == ENOTEMPTY) {
             Stat taken{};
-            if (!::fstatat(to.fd, target.constData(), &taken, AT_SYMLINK_NOFOLLOW)) {
+            if (statForUndo(to.fd, target, taken)) {
                 const auto result = failed(error);
                 if (staging.cleanup == Stage::Cleanup::Folder)
                     return result;
