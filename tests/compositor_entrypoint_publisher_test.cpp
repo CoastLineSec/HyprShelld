@@ -11,6 +11,7 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QScopedValueRollback>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -21,6 +22,17 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+static bool foreignLoader = false;
+
+extern "C" int __real_fstatat(int, const char *, struct stat *, int);
+extern "C" int __wrap_fstatat(int parent, const char *name, struct stat *info, int flags)
+{
+    const int result = __real_fstatat(parent, name, info, flags);
+    if (result == 0 && foreignLoader && QByteArrayView(name) == "hyprland.lua")
+        info->st_uid = ::geteuid() + 1;
+    return result;
+}
 
 using namespace HyprShelld::Compositor;
 
@@ -465,6 +477,14 @@ private slots:
         QVERIFY(status.entrypointProblem.contains("writable"));
         QVERIFY(::chmod(QFile::encodeName(tree.stableEntrypoint).constData(), 0644) == 0);
         QCOMPARE(publisher->status().state, ManagementState::Unmanaged);
+        {
+            QScopedValueRollback<bool> simulate(foreignLoader, true);
+            status = publisher->status();
+            QCOMPARE(status.state, ManagementState::Conflict);
+            QCOMPARE(status.entrypointKind, EntrypointKind::Unsafe);
+            QVERIFY(status.entrypointProblem.contains(tree.stableEntrypoint));
+            QVERIFY(status.entrypointProblem.contains("another user"));
+        }
         QCOMPARE(readBytes(target), QByteArray("-- personal"));
         QCOMPARE(readBytes(tree.stableEntrypoint), QByteArray("-- second"));
         QVERIFY(!QFileInfo::exists(tree.ownershipRecord));

@@ -1,6 +1,9 @@
 #include "activation_backend.h"
 
 #include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusReply>
+#include <QDBusVariant>
 #include <QScopeGuard>
 #include <QDir>
 #include <QElapsedTimer>
@@ -261,9 +264,7 @@ void appendCommand(const QString &path, const QByteArrayView command)
 
     auto event = ::accept4(eventListener, nullptr, nullptr, SOCK_CLOEXEC);
     if (event < 0) return 25;
-    const auto version = environmentValue(
-        "HYPRSHELLD_FAKE_VERSION", R"({"version":"0.56.1"})"
-    );
+    const auto version = qgetenv("HYPRSHELLD_FAKE_VERSION");
     const auto baselineErrors = environmentValue(
         "HYPRSHELLD_FAKE_BASELINE_ERRORS", "[]"
     );
@@ -329,7 +330,8 @@ void appendCommand(const QString &path, const QByteArrayView command)
         QByteArray events;
         bool preflightReload = false;
         if (command == "j/version") {
-            reply = version;
+            QFile replacement(logPath + ".version");
+            reply = replacement.open(QIODevice::ReadOnly) ? replacement.readAll() : version;
         } else if (command == "j/monitors all") {
             reply = monitorsReply;
         } else if (command == "j/devices") {
@@ -697,6 +699,95 @@ private slots:
             const auto release = runtime->catalogRelease057(1000);
             QCOMPARE(release.has_value(), version.contains("version"));
             if (release) QCOMPARE(*release, version == stockVersion);
+        }
+    }
+
+    void compositorRetriesTheActualVersionBeforeOpeningState()
+    {
+        QProcess daemon;
+        const auto config = QFINDTESTDATA("no_activation_session.conf");
+        QVERIFY(!config.isEmpty());
+        daemon.start("dbus-daemon", {"--nofork", "--print-address=1", "--config-file=" + config});
+        QVERIFY(daemon.waitForReadyRead(3000));
+        const auto address = QString::fromLocal8Bit(daemon.readLine().trimmed());
+        QVERIFY(address.startsWith("unix:"));
+        const auto bus = QDBusConnection::connectToBus(address, "retry-tests");
+        const auto stop = qScopeGuard([&] {
+            QDBusConnection::disconnectFromBus("retry-tests");
+            daemon.terminate();
+            daemon.waitForFinished();
+        });
+        QVERIFY(bus.isConnected());
+        const auto property = [&](const QString &name) {
+            const auto iface = QStringLiteral("org.hyprshelld.Compositor1");
+            auto request = QDBusMessage::createMethodCall(iface, "/org/hyprshelld/Compositor1",
+                "org.freedesktop.DBus.Properties", "Get");
+            request << iface << name;
+            const QDBusReply<QDBusVariant> reply(bus.call(request, QDBus::Block, 1000));
+            return reply.isValid() ? reply.value().variant() : QVariant();
+        };
+        const auto write = [](const QString &path, const QByteArray &contents) {
+            QFile file(path);
+            return file.open(QIODevice::WriteOnly | QIODevice::NewOnly)
+                && file.write(contents) == contents.size();
+        };
+        FakePeer peer;
+        QVERIFY(peer.start({.version = ""}));
+        const auto state = peer.configRoot + "/state";
+        const auto custom = peer.configRoot + "/hypr/user-custom.lua";
+        const auto desired = state + "/hyprshelld/compositor/desired.json";
+        auto environment = QProcessEnvironment::systemEnvironment();
+        environment.insert("DBUS_SESSION_BUS_ADDRESS", address);
+        environment.insert("HOME", peer.configRoot);
+        environment.insert("XDG_RUNTIME_DIR", peer.runtimeRoot);
+        environment.insert("XDG_CONFIG_HOME", peer.configRoot);
+        environment.insert("XDG_STATE_HOME", state);
+        environment.insert("XDG_CACHE_HOME", peer.configRoot + "/cache");
+        environment.insert("HYPRLAND_INSTANCE_SIGNATURE", QString::fromLatin1(signature));
+        environment.remove("HYPRLAND_CONFIG");
+        QProcess service;
+        service.setProcessEnvironment(environment);
+        service.setStandardErrorFile(QProcess::nullDevice());
+        service.start(QStringLiteral(COMPOSITOR_FIXTURE));
+        const auto finish = qScopeGuard([&] { service.terminate(); service.waitForFinished(); });
+        QVERIFY(service.waitForStarted(3000));
+        QTRY_VERIFY_WITH_TIMEOUT(property("UnavailableReason").toString().contains("usable version"), 3000);
+        QCOMPARE(property("Available"), QVariant(false));
+        QCOMPARE(peer.commands(), QStringList{"j/version"});
+        QTRY_COMPARE_WITH_TIMEOUT(peer.commands().size(), 2, 3500);
+        QCOMPARE(peer.commands().last(), QStringLiteral("j/version"));
+        QVERIFY(!QFileInfo::exists(state));
+        QVERIFY(QDir(peer.configRoot + "/hypr").isEmpty(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot));
+        // A second failed probe waits longer than the first.
+        QTest::qWait(2600);
+        QCOMPARE(peer.commands().size(), 2);
+        QVERIFY(write(peer.logPath + ".version", stockVersion));
+        QTRY_COMPARE_WITH_TIMEOUT(property("Available"), QVariant(true), 4000);
+        QVERIFY(peer.commands().size() >= 3);
+        QCOMPARE(peer.commands().at(2), QStringLiteral("j/version"));
+        QFile saved(desired);
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        const auto snapshot = saved.readAll();
+        QVERIFY(snapshot.contains("0.57.2"));
+        saved.close();
+
+        // Restart only the test child. Paths that existed at the beginning of
+        // its failed start must stay missing even after the version recovers.
+        for (const auto &path : {custom, desired}) {
+            service.terminate();
+            QVERIFY(service.waitForFinished(3000));
+            QVERIFY(QFile::remove(peer.logPath + ".version"));
+            service.start();
+            QVERIFY(service.waitForStarted(3000));
+            QTRY_VERIFY_WITH_TIMEOUT(property("UnavailableReason").toString().contains("usable version"), 3000);
+            QVERIFY(QFile::remove(path));
+            QVERIFY(write(peer.logPath + ".version", stockVersion));
+            QTRY_VERIFY_WITH_TIMEOUT(property("UnavailableReason").toString().contains(path), 3500);
+            QCOMPARE(property("Available"), QVariant(false));
+            QVERIFY(!QFileInfo::exists(path));
+            QVERIFY(write(path, path == desired ? snapshot : QByteArray("-- restored")));
+            QVERIFY(QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner));
+            QTRY_COMPARE_WITH_TIMEOUT(property("Available"), QVariant(true), 3500);
         }
     }
 

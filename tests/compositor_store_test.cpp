@@ -36,6 +36,7 @@ static_assert(!std::is_invocable_v<
 
 // Emulate an unrelated mkdir between descriptor and name lookups, without
 // relying on scheduler timing or altering the metadata of regular files.
+static bool foreignFolder = false;
 static bool varyDirectoryLinks = false;
 static int variedDirectories = 0;
 
@@ -43,6 +44,8 @@ extern "C" int __real_fstatat(int, const char *, struct stat *, int);
 extern "C" int __wrap_fstatat(int parent, const char *name, struct stat *info, int flags)
 {
     const int result = __real_fstatat(parent, name, info, flags);
+    if (result == 0 && foreignFolder && QByteArrayView(name) == "hypr" && S_ISDIR(info->st_mode))
+        info->st_uid = ::geteuid() + 1;
     if (result == 0 && varyDirectoryLinks && S_ISDIR(info->st_mode)) {
         ++info->st_nlink;
         ++variedDirectories;
@@ -463,6 +466,22 @@ private slots:
             QVERIFY(store.rootsStillNamed());
             QCOMPARE(metadata(fixture.paths.managedConfigRoot).st_mode & 07777, 02700u);
         }
+    }
+
+    void foreignConfigDirectoryIsRejected()
+    {
+        StoreFixture fixture;
+        const auto &path = fixture.paths.configRoot;
+        QVERIFY(makeDirectory(path));
+        PersistentStore store(fixture.paths);
+        {
+            QScopedValueRollback<bool> simulate(foreignFolder, true);
+            const auto result = store.initialize();
+            QVERIFY(!result.success);
+            QVERIFY(result.errorMessage.contains(path));
+            QVERIFY(result.errorMessage.contains("another user"));
+        }
+        QVERIFY(store.initialize().success);
     }
 
     void unsafeDirectoryIdentifiesTheOffendingComponent_data()

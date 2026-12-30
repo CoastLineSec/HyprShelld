@@ -10099,6 +10099,33 @@ TestCase {
         compare(adoptionRequests, 0);
     }
 
+    function test_compositorReasonReachesEveryStatusLabel() {
+        const app = createTemporaryObject(mainComponent, this, { visible: false });
+        verify(app !== null);
+        const reason = "Check the path /test/<b>hypr</b>.";
+        const pages = {
+            appearance: "appearance", input: "input", displays: "display",
+            windowsLayout: "windows", workspaces: "workspaces", rules: "rules",
+            advanced: "advanced", bindings: "bindings", inputDevices: "inputDevices",
+            environmentVariables: "environment", permissions: "permissions",
+            hyprlandCatalog: ""
+        };
+        for (const key in pages) {
+            const page = findChild(app, key + "Page");
+            verify(!!page, key);
+            page.serviceAvailable = false;
+            page.unavailableReason = reason;
+            if (key === "hyprlandCatalog") {
+                compare(page.statusText(), reason);
+                continue;
+            }
+            const status = findChild(page, pages[key] + "StatusMessage");
+            verify(!!status, key);
+            verify(status.text.includes(reason), key);
+            compare(status.textFormat, Text.PlainText, key);
+        }
+    }
+
     function test_compositorUnavailableStatus() {
         const testWindow = createTemporaryObject(displaysPageComponent, this);
         verify(testWindow !== null);

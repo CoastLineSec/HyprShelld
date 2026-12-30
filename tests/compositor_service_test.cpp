@@ -1053,6 +1053,38 @@ private slots:
         QVERIFY(published.isEmpty());
     }
 
+    void applyRequiresANewConclusiveAnswerForARunningStage()
+    {
+        auto initial = dirtySnapshot();
+        initial.stagedRevision = initial.appliedRevision;
+        initial.stagedGenerationDigest = QString(64, QLatin1Char('c'));
+        initial.sessionConfigurationState = "observed-at-startup";
+        const SessionConfigurationObservation verified{.success = true,
+            .instanceSignature = "current-instance", .selectedNonce = QString(64, QLatin1Char('c')),
+            .loadedAtStartup = true};
+        ServiceHarness harness(initial, managedStatus(), {}, {}, {}, verified);
+        setSharedBorderOverride(harness);
+        QTRY_COMPARE(harness.service->sharedBorderSyncState(), QStringLiteral("override"));
+        const auto apply = [&] {
+            QString generation;
+            harness.service->Apply(initial.revision, initial.catalogDigest, initial.actionCatalogDigest, generation);
+        };
+        const auto baseline = harness.backend->sessionCalls;
+        harness.backend->sessionResult = {};
+        apply();
+        harness.backend->sessionResult = verified;
+        harness.backend->sessionResult.selectedNonce.clear();
+        apply();
+        QCOMPARE(harness.backend->sessionCalls, baseline + 2);
+        QCOMPARE(harness.authority->prepareAvailableCalls, 0);
+        QCOMPARE(harness.authority->prepareApplyCalls, 0);
+        QCOMPARE(harness.backend->activateCalls, 0);
+        QCOMPARE(harness.service->sessionConfigurationState(), QStringLiteral("observed-at-startup"));
+        harness.backend->sessionResult = verified;
+        apply();
+        QCOMPARE(harness.authority->prepareAvailableCalls, 1);
+    }
+
     void stagedDisplayPreviewRequiresAFreshAnswer()
     {
         auto initial = committedSnapshot();
@@ -1172,7 +1204,12 @@ private slots:
         ServiceHarness harness(initial, managedStatus(), directory.filePath("hyprland.lua"));
         harness.backend->sessionResult = {.success = true, .instanceSignature = "current-instance"};
         QTRY_COMPARE_WITH_TIMEOUT(harness.backend->sessionCalls, 2, 3000);
+        // Trigger an extra directory refresh between the first and second
+        // retry delays so coarse polling cannot hide constant-rate retries.
         QTest::qWait(1200);
+        const auto checks = harness.backend->statusCalls;
+        QVERIFY(writeFile(directory.filePath("sibling"), "change"));
+        QTRY_VERIFY_WITH_TIMEOUT(harness.backend->statusCalls > checks, 500);
         QCOMPARE(harness.backend->sessionCalls, 2);
         harness.backend->sessionResult.selectedNonce = QString(64, QLatin1Char('d'));
         QTRY_COMPARE_WITH_TIMEOUT(harness.backend->sessionCalls, 3, 4000);
@@ -1186,14 +1223,14 @@ private slots:
         constexpr auto overrides = "\n-- Persisted user overrides, disabled defaults, and custom shortcuts\n";
         constexpr auto legacy = "hl.bind(\"SUPER + q\", hl.dsp.window.kill(), "
                                 "{description = \"Close the focused window\"})\n";
-        for (const auto &scenario : {"shipped", "override", "stored", "staged", "observed", "slow-observed",
+        for (const auto &scenario : {"shipped", "override", "stored", "staged", "observed", "slow-observed", "slow-normal",
                                      "fixed", "invalid", "failed", "previous-failure", "marker-failed", "prepare-failed"}) {
             QTemporaryDir directory;
             QVERIFY(directory.isValid());
             const QString previousNonce(32, QLatin1Char('e'));
             const auto name = QByteArray(scenario);
-            const bool slowCheck = name == "slow-observed";
-            const bool observed = name == "observed" || slowCheck;
+            const bool slowCheck = name == "slow-observed" || name == "slow-normal";
+            const bool observed = name == "observed" || name == "slow-observed";
             const QString selectedNonce(64, QLatin1Char('d'));
             const auto modules = directory.filePath((observed ? selectedNonce : previousNonce) + "/modules");
             QVERIFY(QDir().mkpath(modules));
@@ -1264,7 +1301,7 @@ private slots:
                 QCOMPARE(harness.service->loadState(), QStringLiteral("shortcut-update-failed"));
             if (name == "invalid")
                 QVERIFY(harness.authority->allowCloseUpdate);
-            const auto expected = name == "shipped" || name == "stored" || observed ? 1 : 0;
+            const auto expected = name == "shipped" || name == "stored" || observed || slowCheck ? 1 : 0;
             QCOMPARE(harness.authority->replaceCalls, 0);
             QCOMPARE(harness.authority->prepareAvailableCalls, observed ? 1 : 0);
             QCOMPARE(harness.authority->prepareApplyCalls,
@@ -4954,6 +4991,27 @@ private slots:
         QVERIFY(!service.available());
     }
 
+    void startupForwardsTheUnmanagedLoaderProblem()
+    {
+        const QString detail = QStringLiteral("/test/config/hypr/hyprland.lua is a symbolic link.");
+        CompositorService service(nullptr, QDBusConnection("startup-unsafe"));
+        service.startWithRecovery([&](const QSet<QString> &) {
+            auto backend = std::make_unique<FakeActivationBackend>();
+            backend->statusValue = {.state = ManagementState::Conflict,
+                .entrypointKind = EntrypointKind::Unsafe, .entrypointProblem = detail};
+            auto authority = std::make_unique<FakeAuthority>();
+            auto state = dirtySnapshot();
+            state.appliedRevision = 0;
+            state.appliedDesiredState.clear();
+            state.generationDigest.clear();
+            authority->initializeResult = {.success = true, .snapshot = state};
+            return CompositorService::StartupAttempt{std::move(backend), std::move(authority)};
+        }, {});
+        QVERIFY(!service.available());
+        QVERIFY(!service.writable());
+        QVERIFY(service.unavailableReason().contains(detail));
+    }
+
     void contextDiagnosisClearsWhenThePeerIsReplaced()
     {
         for (auto issue : {RuntimeContextIssue::SafeMode, RuntimeContextIssue::Configuration}) {
@@ -6508,6 +6566,37 @@ private slots:
         QCOMPARE(harness.service->displayConfirmationRevision(), qulonglong(0));
         QCOMPARE(harness.service->displayConfirmationDeadlineMs(), qulonglong(0));
         QVERIFY(harness.service->displayConfirmationGeneration().isEmpty());
+    }
+
+    void displayRestoreDelaySurvivesTheManagementPollAndGrows()
+    {
+        QTemporaryDir directory;
+        auto initial = committedSnapshot();
+        initial.generationDigest = managedStatus().managedGeneration;
+        ServiceHarness harness(initial, managedStatus(), directory.filePath("hyprland.lua"));
+        auto &service = *harness.service;
+        auto &backend = *harness.backend;
+        const auto topology = connectedDisplayTopology();
+        configureDisplayPreview(harness, initial, topology);
+        QString token, generation;
+        qulonglong deadline = 0;
+        QCOMPARE(service.PreviewDisplayConfiguration(
+                     initial.revision, initial.catalogDigest, initial.actionCatalogDigest,
+                     displayProfileBytes(topology), 10, token, deadline, generation), 6u);
+        const auto success = backend.rollbackResult;
+        backend.rollbackResult = {.success = false, .errorCode = "EntrypointChanged"};
+        QCOMPARE(service.RevertDisplayConfiguration(token), 0u);
+        QVERIFY(service.unavailableReason().contains("paused"));
+        QVERIFY(service.unavailableReason().contains("hyprland.lua"));
+        QCOMPARE(backend.rollbackCalls, 1);
+        QTest::qWait(1150);
+        QCOMPARE(backend.rollbackCalls, 1);
+        QTRY_COMPARE_WITH_TIMEOUT(backend.rollbackCalls, 2, 1300);
+        QTest::qWait(2100);
+        QCOMPARE(backend.rollbackCalls, 2);
+        backend.rollbackResult = success;
+        QTRY_VERIFY_WITH_TIMEOUT(service.available(), 2100);
+        QCOMPARE(backend.rollbackCalls, 3);
     }
 
     void failedDisplayRestoreRetainsOnlyTheOutstandingStep_data()

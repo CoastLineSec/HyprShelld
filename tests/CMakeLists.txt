@@ -2206,6 +2206,8 @@ qt_add_executable(
     compositor_entrypoint_publisher_test.cpp
 )
 
+target_link_options(hyprshelld-compositor-entrypoint-publisher-test PRIVATE "-Wl,--wrap=fstatat")
+
 target_link_libraries(
     hyprshelld-compositor-entrypoint-publisher-test
     PRIVATE
@@ -2221,10 +2223,32 @@ add_test(
     COMMAND hyprshelld-compositor-entrypoint-publisher-test
 )
 
+# Build the actual service entry point against this checkout's contracts.
+qt_add_dbus_adaptor(compositor_test_adaptor
+    "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Compositor1.xml"
+    compositor_service.h HyprShelld::Compositor::CompositorService
+    compositor1_adaptor Compositor1Adaptor)
+qt_add_executable(hyprshelld-compositord-fixture
+    ../src/compositord/main.cpp ${compositor_test_adaptor})
+target_include_directories(hyprshelld-compositord-fixture PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(hyprshelld-compositord-fixture PRIVATE
+    hyprshelld-compositord-core hyprshelld-compositord-service)
+target_compile_definitions(hyprshelld-compositord-fixture PRIVATE
+    HYPRSHELLD_HYPRLAND_CATALOG_FILE="${PROJECT_SOURCE_DIR}/data/hyprland/config-catalog-v1.json"
+    HYPRSHELLD_HYPRLAND_ACTION_CATALOG_FILE="${PROJECT_SOURCE_DIR}/data/hyprland/action-catalog-v1.json"
+    HYPRSHELLD_HYPRLAND_CONFIG_SCHEMA_FILE="${PROJECT_SOURCE_DIR}/interfaces/hyprland/v1/config.schema.json"
+    HYPRSHELLD_HYPRLAND_CATALOG_FILE_057="${PROJECT_SOURCE_DIR}/data/hyprland/config-catalog-057.json"
+    HYPRSHELLD_HYPRLAND_ACTION_CATALOG_FILE_057="${PROJECT_SOURCE_DIR}/data/hyprland/action-catalog-057.json"
+    HYPRSHELLD_HYPRLAND_CONFIG_SCHEMA_FILE_057="${PROJECT_SOURCE_DIR}/interfaces/hyprland/057/config.schema.json")
+
 qt_add_executable(
     hyprshelld-hyprland-ipc-runtime-test
     hyprland_ipc_runtime_test.cpp
 )
+
+add_dependencies(hyprshelld-hyprland-ipc-runtime-test hyprshelld-compositord-fixture)
+target_compile_definitions(hyprshelld-hyprland-ipc-runtime-test PRIVATE
+    COMPOSITOR_FIXTURE="$<TARGET_FILE:hyprshelld-compositord-fixture>")
 
 target_link_libraries(
     hyprshelld-hyprland-ipc-runtime-test

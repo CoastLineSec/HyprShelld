@@ -2190,6 +2190,27 @@ private slots:
         );
     }
 
+    void mainForwardsCompositorDiagnosticsToEveryPage()
+    {
+        const auto main = readBytes(QFINDTESTDATA("../src/settings/Main.qml")).simplified();
+        QVERIFY(main.contains("root.compositorUnavailableMessage( CompositorClient.managementState, "
+                              "CompositorClient.unavailableReason )"));
+        for (const auto page : {"appearance", "input", "displays", "windowsLayout", "workspaces",
+                "rules", "advanced", "hyprlandCatalog", "bindings", "inputDevices",
+                "environmentVariables", "permissions"}) {
+            const auto start = main.indexOf(QByteArray("objectName: \"") + page + "Page\"");
+            QVERIFY2(start >= 0, page);
+            const auto end = main.indexOf("writable:", start);
+            QVERIFY2(end > start, page);
+            const auto bindings = main.mid(start, end - start);
+            QVERIFY2(bindings.contains("unavailableReason: root.compositorUnavailableReason "), page);
+            if (QByteArrayView(page) == "displays")
+                QVERIFY(bindings.contains("discoveryUnavailable: CompositorClient.available && "
+                    "!CompositorClient.displayDiscoveryAvailable && CompositorClient.loadState !== "
+                    "\"missing-generation\" "));
+        }
+    }
+
     void optionalUnavailableReasonTracksChangesAndServiceLoss()
     {
         // The fake service omits the new properties from GetAll, like an older service.
@@ -5669,11 +5690,14 @@ private slots:
         QVERIFY(service_.start());
 
         HyprShelld::CompositorClient client(bus_, nullptr);
-        QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
-        QTRY_VERIFY_WITH_TIMEOUT(client.catalogAvailable(), 3000);
-        QTRY_VERIFY_WITH_TIMEOUT(
-            !client.workspacesErrorName().isEmpty(), 3000
-        );
+        QTRY_VERIFY_WITH_TIMEOUT(client.available() && client.catalogAvailable()
+            && !client.workspacesErrorName().isEmpty() && !client.appearanceErrorName().isEmpty()
+            && client.appearanceProjectionAvailable() && client.inputProjectionAvailable()
+            && client.windowsProjectionAvailable() && client.workspacesOptions().size() == 21
+            && client.inputErrorName() == client.appearanceErrorName()
+            && client.windowsErrorName() == client.appearanceErrorName()
+            && client.rulesErrorName() == client.appearanceErrorName()
+            && client.workspacesErrorName() != client.appearanceErrorName(), 3000);
         QCOMPARE(client.workspacesAvailable(), false);
         QCOMPARE(client.appearanceAvailable(), false);
         QCOMPARE(client.inputAvailable(), false);
@@ -5920,8 +5944,12 @@ private slots:
         QVERIFY(service_.start());
 
         HyprShelld::CompositorClient client(bus_, nullptr);
-        QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
-        QTRY_VERIFY_WITH_TIMEOUT(client.catalogAvailable(), 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(client.available() && client.catalogAvailable()
+            && client.allValues().size() == 353 && client.appearanceProjectionAvailable()
+            && client.inputProjectionAvailable() && client.windowsProjectionAvailable()
+            && client.workspacesProjectionAvailable() && client.advancedProjectionAvailable()
+            && client.rulesProjectionAvailable()
+            && client.revisionToken() == QStringLiteral("18446744073709551615"), 3000);
         QCOMPARE(client.allOptionsAvailable(), false);
         QCOMPARE(client.allValues().size(), 353);
         QCOMPARE(client.appearanceAvailable(), false);
