@@ -9142,6 +9142,7 @@ TestCase {
             displayRecord("display-c", "DP-3", true, "DP-1", -1),
             displayRecord("display-d", "DP-4", true, "", -1)
         ];
+        outputs[3].position = "5760x0";
         const topology = [
             connectedDisplay("DP-1", true, 0),
             connectedDisplay("DP-2", false, 1920),
@@ -9501,6 +9502,8 @@ TestCase {
         page.serviceAvailable = false;
         page.errorMessage = "Injected private recovery failure";
         wait(0);
+        compare(title.text, "Display recovery needs attention");
+        page.confirmationState = "awaiting-confirmation";
         compare(title.text, "Display confirmation is unavailable");
 
         // This is the projection CompositorClient publishes when its service

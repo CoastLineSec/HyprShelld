@@ -3005,7 +3005,7 @@ ApplicationWindow {
                     busy: CompositorClient.busy
                     sharedMutationBusy: root.sharedCompositorMutationBusy
                     sharedApplySafe: root.sharedCompositorApplySafe
-                    snapshot: CompositorClient.snapshot
+                    snapshot: ({ monitors: displaysPage.clone(CompositorClient.snapshot.monitors) })
                     connectedDisplays: CompositorClient.connectedDisplays
                     topologyDigest: CompositorClient.topologyDigest
                     observedAtMs: CompositorClient.displaysObservedAtMs

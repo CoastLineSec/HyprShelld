@@ -45,9 +45,16 @@ not import the old file or offer a **Stop managing** button.
 
 ## Prepare a layout
 
-Select a display card, choose its mode and scale, then set the position.
-For manual placement, drag the display in the preview. Keep at least one
-screen enabled as an independent display.
+Select a numbered display to see its controls below the canvas. Clicks
+leave automatic positioning intact. Drag a display to place it manually.
+Guides show matching edges and centers. Hold **Shift** to move freely or
+turn off **Snap displays** to remember that choice in Settings.
+
+Use **Undo** to step back through edits. **Reset to current layout**
+restores saved placement, modes, scaling, orientation, mirrors and enabled
+displays. It keeps unrelated edits such as HDR. **Discard draft** clears
+all display edits. Only **Test changes** sends the layout to Hyprland.
+
 [Mirroring, HDR, scaling and reconnecting a monitor](hyprland/monitors.md)
 
 ## Test, keep, or revert changes

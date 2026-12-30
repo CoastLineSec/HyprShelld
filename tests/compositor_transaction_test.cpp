@@ -3378,6 +3378,104 @@ private slots:
         QVERIFY(!QFileInfo::exists(fixture.paths.pendingPath()));
     }
 
+    void mixedScaleDisplayPreviewSurvivesReopen_data()
+    {
+        QTest::addColumn<int>("y");
+        QTest::addColumn<int>("transform");
+        QTest::newRow("top") << 0 << 0;
+        QTest::newRow("center") << -36 << 0;
+        QTest::newRow("bottom") << -72 << 0;
+        QTest::newRow("portrait-center") << -484 << 1;
+    }
+
+    void mixedScaleDisplayPreviewSurvivesReopen()
+    {
+        QFETCH(int, y);
+        QFETCH(int, transform);
+        StoreFixture fixture;
+        QVERIFY(fixture.temporary.isValid());
+        auto baseline = defaults;
+        baseline.monitors = {MonitorConfiguration{
+            .id = QStringLiteral("offline"),
+            .selector = QStringLiteral("HDMI-A-9"),
+            .mode = QStringLiteral("preferred"),
+            .position = QStringLiteral("auto-right"),
+            .colorManagement = QStringLiteral("auto"),
+            .sdrEotf = QStringLiteral("default"),
+        }};
+        QVERIFY(installAppliedState(fixture, baseline, QString::fromLatin1(nonceA)));
+        auto authority = transaction(fixture.paths);
+        const auto initialized = authority->initialize();
+        QVERIFY2(initialized.success, qPrintable(initialized.errorMessage));
+
+        auto topology = oneDisplayTopology();
+        auto profile = oneDisplayProfile(topology);
+        auto right = topology.outputs.front();
+        right.upstreamId = 8;
+        right.selector = QStringLiteral("DP-2");
+        right.description = QStringLiteral("Acme Panel DP-2");
+        right.serial = QStringLiteral("serial-DP-2");
+        right.x = 1920;
+        topology.outputs.append(right);
+        auto &left = topology.outputs.front();
+        left.width = 3840;
+        left.height = 2160;
+        left.scale = 2.0;
+        left.modes = {{3840, 2160, 144.0, QStringLiteral("3840x2160@144")}};
+
+        const auto position = QStringLiteral("1920x%1").arg(y);
+        auto primary = profile.outputs.first().toObject();
+        auto secondary = primary;
+        primary.insert(QStringLiteral("mode"), left.modes.front().managedMode);
+        primary.insert(QStringLiteral("scale"), left.scale);
+        secondary.insert(QStringLiteral("selector"), right.selector);
+        secondary.insert(QStringLiteral("position"), position);
+        secondary.insert(QStringLiteral("transform"), transform);
+        profile.outputs = {primary, secondary};
+
+        const auto prepared = authority->prepareDisplayApply(
+            baseline.revision, profile, topology, QString::fromLatin1(nonceB), fixedTime(1)
+        );
+        QVERIFY2(prepared.success, qPrintable(prepared.errorMessage));
+        QVERIFY(prepared.prepared.has_value());
+        QCOMPARE(readBytes(fixture.paths.desiredPath()), initialized.snapshot.desiredState);
+        const auto pending = objectFromBytes(readBytes(fixture.paths.pendingPath()));
+        const auto candidate = canonicalObject(
+            pending.value(QStringLiteral("candidateSnapshot")).toObject()
+        );
+        const auto parsed = parseDesiredState(candidate, catalog, actionCatalog);
+        QVERIFY2(parsed, qPrintable(describeErrors(parsed.errors)));
+        const auto &monitors = parsed.value->monitors;
+        QCOMPARE(monitors.size(), 3);
+        QCOMPARE(monitors.front(), baseline.monitors.front());
+        QCOMPARE(monitors.at(1).position, QStringLiteral("0x0"));
+        QCOMPARE(monitors.at(2).selector, right.selector);
+        QCOMPARE(monitors.at(2).position, position);
+        QCOMPARE(monitors.at(2).transform, transform);
+        const auto lua = readBytes(fixture.paths.generationsPath()
+            + QStringLiteral("/") + nonceB + QStringLiteral("/modules/10-monitors.lua"));
+        QVERIFY(lua.contains(position.toUtf8()));
+
+        topology.outputs.last().y = y;
+        topology.outputs.last().transform = transform;
+        const auto errors = validateDisplayRealization(*parsed.value, topology);
+        QVERIFY2(errors.isEmpty(), qPrintable(describeErrors(errors)));
+        auto drifted = topology;
+        ++drifted.outputs.last().y;
+        QVERIFY(!validateDisplayRealization(*parsed.value, drifted).isEmpty());
+
+        const auto kept = authority->commitApply(prepared.prepared->id);
+        QVERIFY2(kept.success, qPrintable(kept.errorMessage));
+        QVERIFY(kept.commitDecisionDurable);
+        authority.reset();
+        const auto reopened = transaction(fixture.paths)->initialize();
+        QVERIFY2(reopened.success, qPrintable(reopened.errorMessage));
+        QCOMPARE(reopened.snapshot.applyState, QStringLiteral("current"));
+        QCOMPARE(reopened.snapshot.desiredState, candidate);
+        QCOMPARE(reopened.snapshot.appliedDesiredState, candidate);
+        QCOMPARE(readBytes(fixture.paths.lastGoodPath()), candidate);
+    }
+
     void displayPreviewRequiresExactAppliedBaselineAndNoPending()
     {
         const auto topology = oneDisplayTopology();

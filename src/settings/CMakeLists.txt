@@ -109,6 +109,8 @@ qt_add_qml_module(
         DisplaysPage.qml
         DisplaySettingsCard.qml
         DisplayTopologyPreview.qml
+        DisplayGeometry.js
+        DisplaySnapping.js
         EnvironmentVariablesPage.qml
         IncomingFirewallCard.qml
         FirewallPage.qml

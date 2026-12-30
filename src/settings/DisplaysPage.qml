@@ -1,6 +1,9 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtCore as Core
+import "DisplayGeometry.js" as Geometry
+import "DisplaySnapping.js" as Snapping
 import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
@@ -49,6 +52,15 @@ Page {
     property string errorMessage: ""
     property real contentTopMargin: SettingsMetrics.pageTop
 
+    // Snapping is an editor preference. It never enters the compositor draft.
+    Core.Settings {
+        id: editor
+        location: Core.StandardPaths.writableLocation(Core.StandardPaths.AppConfigLocation) + "/display-editor.ini"
+        property bool snapDisplays: true
+    }
+
+    readonly property string inventoryKey: Geometry.inventoryKey(displayInventory)
+    property var history: []
     property var draftOutputs: []
     property var synchronizedOutputs: []
     property var synchronizedMonitorRecords: []
@@ -71,6 +83,9 @@ Page {
     signal revertRequested
 
     readonly property bool baselineCurrent: root.managementState === "managed" && root.applyState === "current" && root.appliedRevision === root.revision && root.requiredActivation === "none"
+    // Discovery is cleared during refresh. The client retains a valid
+    // confirmation independently until ownership or the active test changes.
+    readonly property bool ownsActiveTest: confirmationState === "awaiting-confirmation" && confirmationOwned
     readonly property bool confirmationActive: root.confirmationState !== "idle" || (root.serviceAvailable && root.managementState === "preview")
     readonly property bool missingConfiguration: root.serviceAvailable && !root.writable && root.loadState === "missing-generation" && root.managementState === "unmanaged"
     // Recovery only prepares saved settings. Visual synchronization and
@@ -78,7 +93,7 @@ Page {
     readonly property bool canResolveMissing: root.missingConfiguration && !root.busy && !root.confirmationActive && root.revisionToken.length > 0
     readonly property bool adoptionAvailable: root.serviceAvailable && root.writable && root.managementState === "unmanaged"
     readonly property bool adoptionEligible: root.adoptionAvailable && !root.busy && !root.sharedMutationBusy && root.sharedApplySafe && !root.confirmationActive
-    readonly property bool controlsEnabled: root.serviceAvailable && root.writable && !root.busy && !root.sharedMutationBusy && root.sharedApplySafe && root.baselineCurrent && !root.confirmationActive && root.displayInventory.length > 0
+    readonly property bool controlsEnabled: !root.refreshPending && root.serviceAvailable && root.writable && !root.busy && !root.sharedMutationBusy && root.sharedApplySafe && root.baselineCurrent && !root.confirmationActive && root.displayInventory.length > 0
     readonly property bool anyDraftEnabled: {
         if (!Array.isArray(root.draftOutputs))
             return false;
@@ -259,6 +274,15 @@ Page {
             if (target.mirror)
                 return qsTr("Mirror chains are not supported. Choose a direct display for %1.").arg(output.selector);
         }
+        const screens = root.previewOutputs.filter(Geometry.independent);
+        for (const screen of screens) {
+            const others = screens.filter(e => e.id !== screen.id);
+            const result = Snapping.placement(screen.x, screen.y, screen, others);
+            if (result.overlaps)
+                return qsTr("Move %1 clear of the other displays before testing.").arg(screen.selector);
+            if (result.cornerOnly)
+                return qsTr("Align an edge of %1 instead of just a corner.").arg(screen.selector);
+        }
         return "";
     }
 
@@ -379,6 +403,8 @@ Page {
             if (record && !connectedSelectors[String(record.selector)])
                 offline.push(root.clone(record));
         }
+        displayPreview.cancelDrag();
+        root.history = [];
         root.draftOutputs = online;
         root.synchronizedOutputs = root.clone(online);
         root.synchronizedMonitorRecords = root.clone(desired);
@@ -391,11 +417,8 @@ Page {
 
     function reviewSnapshot() {
         const desired = root.snapshot && Array.isArray(root.snapshot.monitors) ? root.snapshot.monitors : [];
-        if (root.draftDirty && root.outputsEqual(desired, root.synchronizedMonitorRecords)) {
-            root.synchronizedMonitorRecords = root.clone(desired);
-            return;
-        }
-        root.synchronizeDraft(false);
+        if (!root.outputsEqual(desired, root.synchronizedMonitorRecords))
+            root.synchronizeDraft(false);
     }
 
     function normalizeMirrorPositions(outputs) {
@@ -414,17 +437,46 @@ Page {
         return outputs;
     }
 
+    function edit(outputs) {
+        if (root.outputsEqual(outputs, root.draftOutputs))
+            return;
+        root.history = root.history.slice(-63).concat([root.clone(root.draftOutputs)]);
+        root.showDraft(outputs);
+    }
+
+    function showDraft(outputs) {
+        root.draftOutputs = outputs;
+        root.draftDirty = !root.outputsEqual(outputs, root.synchronizedOutputs);
+        root.inventoryChangedWhileEditing = false;
+    }
+
+    // Reset only the layout. Retain unrelated color, HDR and advanced edits.
+    readonly property var currentLayout: draftOutputs.map(output => {
+        const saved = synchronizedOutputs.find(e => e.id === output.id);
+        if (!saved)
+            return output;
+        const reset = root.clone(output);
+        for (const field of Geometry.layoutFields)
+            reset[field] = saved[field];
+        return reset;
+    })
+
+    function undo() {
+        if (!root.controlsEnabled || !root.history.length)
+            return;
+        const previous = root.history[root.history.length - 1];
+        root.history = root.history.slice(0, -1);
+        root.showDraft(previous);
+    }
+
     function replaceOutput(replacement) {
         if (!replacement || !Array.isArray(root.draftOutputs))
             return;
         const outputs = root.clone(root.draftOutputs);
         for (let index = 0; index < outputs.length; ++index) {
             if (String(outputs[index].id) === String(replacement.id)) {
-                outputs[index] = replacement;
-                root.normalizeMirrorPositions(outputs);
-                root.draftOutputs = outputs;
-                root.draftDirty = !root.outputsEqual(outputs, root.synchronizedOutputs);
-                root.inventoryChangedWhileEditing = false;
+                outputs[index] = root.clone(replacement);
+                root.edit(root.normalizeMirrorPositions(outputs));
                 return;
             }
         }
@@ -432,7 +484,7 @@ Page {
 
     function setOutputPosition(id, x, y) {
         const output = root.outputById(id);
-        if (!output)
+        if (!output || !output.enabled || output.mirror)
             return;
         const replacement = root.clone(output);
         replacement.position = "%1x%2".arg(Math.max(-1000000, Math.min(1000000, Math.round(x)))).arg(Math.max(-1000000, Math.min(1000000, Math.round(y))));
@@ -448,12 +500,42 @@ Page {
     }
 
     onSnapshotChanged: root.reviewSnapshot()
-    onDisplayInventoryChanged: root.synchronizeDraft(true)
+    onInventoryKeyChanged: root.synchronizeDraft(true)
+
+    // Qt can report a change while this page is hidden or the client is
+    // confirming a test. Coalesce notifications and fetch once it is safe.
+    property bool refreshPending: false
+    readonly property string screenGeometry: JSON.stringify(Array.from(Application.screens,
+        screen => [screen.name, screen.width, screen.height, screen.virtualX, screen.virtualY, screen.devicePixelRatio]))
+    onScreenGeometryChanged: if (root.synchronizedOutputs.length) root.scheduleInventoryRefresh()
+
+    function scheduleInventoryRefresh() {
+        displayPreview.cancelDrag();
+        root.refreshPending = true;
+    }
+
+    Connections {
+        target: Application
+        function onScreensChanged() {
+            root.scheduleInventoryRefresh();
+        }
+    }
+    Timer {
+        interval: 120
+        running: root.refreshPending && root.visible && !root.busy && !root.confirmationActive
+        onTriggered: {
+            root.refreshPending = false;
+            root.refreshRequested();
+        }
+    }
+
     onTopologyDigestChanged: {
         if (root.topologyDigest !== root.synchronizedTopologyDigest)
             root.synchronizeDraft(true);
     }
     onConfirmationStateChanged: {
+        if (root.confirmationState === "awaiting-confirmation")
+            root.countdownNowMs = Date.now();
         if (root.confirmationState === "idle" && root.previousConfirmationState !== "idle") {
             root.synchronizeDraft(false);
         }
@@ -677,7 +759,7 @@ Page {
 
                     Label {
                         Layout.fillWidth: true
-                        text: qsTr("Layout preview")
+                        text: qsTr("Arrangement")
                         color: root.palette.text
                         font.pixelSize: SettingsMetrics.headingSize
                         font.weight: Font.DemiBold
@@ -687,6 +769,8 @@ Page {
 
                     Label {
                         objectName: "savedDisplayRulesLabel"
+                        Layout.maximumWidth: root.width * 0.42
+                        wrapMode: Text.Wrap
                         visible: root.offlineRecords.length > 0
                         text: root.offlineRecords.length === 1 ? qsTr("1 other saved display rule preserved") : qsTr("%1 other saved display rules preserved").arg(root.offlineRecords.length)
                         color: root.palette.placeholderText
@@ -694,19 +778,69 @@ Page {
                     }
                 }
 
+                Label {
+                    Layout.fillWidth: true
+                    visible: root.previewOutputs.some(e => e.differs)
+                    text: qsTr("The saved layout differs from the connected displays. Refresh before testing.")
+                    color: root.palette.text
+                    wrapMode: Text.Wrap
+                    font.pixelSize: 12
+                }
+
                 DisplayTopologyPreview {
                     id: displayPreview
                     objectName: "displayTopologyPreview"
                     desktop: root.desktop
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 310
+                    Layout.preferredHeight: width < 520 ? 248 : 310
                     outputs: root.draftOutputs
+                    savedOutputs: root.synchronizedOutputs
+                    snapEnabled: editor.snapDisplays
                     topology: root.displayInventory
                     selectedId: root.selectedOutputId
                     interactive: root.controlsEnabled
 
                     onOutputSelected: id => root.selectedOutputId = id
                     onPositionRequested: (id, x, y) => root.setOutputPosition(id, x, y)
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    visible: root.controlsEnabled
+                    text: root.draftDirty && root.draftValidationMessage
+                        ? root.draftValidationMessage
+                        : qsTr("Drag to arrange. Hold Shift to move freely. Use arrow keys for one logical pixel.")
+                    color: root.palette.text
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
+                }
+
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    ShellSwitch {
+                        objectName: "snapDisplaysSwitch"
+                        text: qsTr("Snap displays")
+                        checked: editor.snapDisplays
+                        enabled: !root.confirmationActive
+                        onToggled: {
+                            editor.snapDisplays = checked;
+                            editor.sync();
+                        }
+                    }
+                    ShellButton {
+                        objectName: "undoDisplayLayout"
+                        text: qsTr("Undo")
+                        enabled: root.controlsEnabled && root.history.length > 0
+                        onClicked: root.undo()
+                    }
+                    ShellButton {
+                        objectName: "resetDisplayLayout"
+                        text: qsTr("Reset to current layout")
+                        enabled: root.controlsEnabled && !root.outputsEqual(root.currentLayout, root.draftOutputs)
+                        onClicked: root.edit(root.currentLayout)
+                    }
                 }
             }
 
@@ -715,14 +849,16 @@ Page {
                 spacing: 8
 
                 Repeater {
-                    model: root.draftOutputs
+                    model: root.previewOutputs
 
                     ShellItemDelegate {
                         required property var modelData
 
                         objectName: "displaySelector-" + modelData.id
-                        text: modelData.selector
-                        checkable: true
+                        text: qsTr("%1  ·  %2").arg(modelData.number).arg(modelData.selector)
+                            + (!modelData.enabled ? qsTr("  ·  Off") : modelData.mirrored ? qsTr("  ·  Mirrors %1").arg(modelData.mirror)
+                                : modelData.estimated ? qsTr("  ·  Estimated") : "")
+                        selectedOption: checked
                         checked: String(modelData.id) === root.selectedOutputId
                         enabled: !root.confirmationActive
                         Accessible.role: Accessible.PageTab
@@ -738,6 +874,7 @@ Page {
                 objectName: "displaySettingsCard"
                 Layout.fillWidth: true
                 output: root.selectedOutput
+                projected: displayPreview.selected
                 observedOutput: root.selectedObservedOutput
                 allOutputs: root.draftOutputs
                 existingRecord: root.selectedRecordExisted()
@@ -754,16 +891,17 @@ Page {
 
                 background: SettingsSectionBackground { emphasis: root.previewEnabled ? ShellTheme.primary : "transparent" }
 
-                RowLayout {
+                GridLayout {
                     anchors.fill: parent
-                    spacing: 14
+                    columns: width < 600 ? 1 : 3
+                    columnSpacing: 14
 
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 3
 
                         Label {
-                            text: root.draftDirty ? qsTr("Ready to test") : qsTr("No display changes")
+                            text: root.draftDirty ? root.draftValidationMessage ? qsTr("Review arrangement") : qsTr("Ready to test") : qsTr("No display changes")
                             color: root.palette.text
                             font.pixelSize: 15
                             font.weight: Font.DemiBold
@@ -925,14 +1063,14 @@ Page {
                     objectName: "displayConfirmationTitle"
                     Layout.fillWidth: true
                     text: {
-                        if (!root.serviceAvailable)
-                            return qsTr("Display confirmation is unavailable");
+                        if (root.confirmationState === "failed")
+                            return qsTr("Display recovery needs attention");
                         if (root.confirmationState === "reverting")
                             return qsTr("Restoring your displays…");
                         if (root.confirmationState === "committing")
                             return qsTr("Saving your display settings…");
-                        if (root.confirmationState === "failed")
-                            return qsTr("Display recovery needs attention");
+                        if (!root.serviceAvailable && !root.ownsActiveTest)
+                            return qsTr("Display confirmation is unavailable");
                         if (!root.confirmationOwned)
                             return qsTr("Another display test is active");
                         return qsTr("Keep these display settings?");
@@ -949,23 +1087,23 @@ Page {
                     objectName: "displayConfirmationMessage"
                     Layout.fillWidth: true
                     text: {
-                        if (!root.serviceAvailable) {
-                            const detail = root.errorMessage.length > 0 ? " " + root.errorMessage : "";
-                            return qsTr("This window could not recover the private confirmation capability. The daemon's automatic timeout remains in control.%1").arg(detail);
-                        }
+                        if (root.confirmationState === "failed")
+                            return qsTr("The automatic revert could not be verified. Avoid changing more compositor settings. If the desktop health warning reports Compositor settings, you can restart it there; otherwise preserve the current state and seek recovery guidance.");
                         if (root.confirmationState === "reverting")
                             return qsTr("HyprShelld is returning to the last confirmed layout. Please wait.");
                         if (root.confirmationState === "committing")
                             return qsTr("The display layout is confirmed and is being committed. It can no longer be reverted from this prompt.");
-                        if (root.confirmationState === "failed")
-                            return qsTr("The automatic revert could not be verified. Avoid changing more compositor settings. If the desktop health warning reports Compositor settings, you can restart it there; otherwise preserve the current state and seek recovery guidance.");
+                        if (!root.serviceAvailable && !root.ownsActiveTest) {
+                            const detail = root.errorMessage.length > 0 ? " " + root.errorMessage : "";
+                            return qsTr("This window could not recover the private confirmation capability. The daemon's automatic timeout remains in control.%1").arg(detail);
+                        }
                         if (!root.confirmationOwned)
                             return qsTr("This window does not own the test, so it cannot keep or revert it. The initiating session or the daemon timeout remains in control.");
                         if (root.confirmationSecondsRemaining <= 0)
                             return qsTr("The displayed countdown has elapsed. The daemon rejects late confirmation and reverts automatically.");
                         return root.confirmationSecondsRemaining === 1 ? qsTr("Reverting automatically in 1 second.") : qsTr("Reverting automatically in %1 seconds.").arg(root.confirmationSecondsRemaining);
                     }
-                    color: root.confirmationState === "failed" ? ShellTheme.errorContainerForeground : root.palette.placeholderText
+                    color: root.palette.text
                     font.pixelSize: 14
                     wrapMode: Text.Wrap
                     Accessible.role: root.confirmationState === "failed" ? Accessible.AlertMessage : Accessible.StaticText
@@ -974,7 +1112,7 @@ Page {
 
                 ProgressBar {
                     Layout.fillWidth: true
-                    visible: root.confirmationState === "awaiting-confirmation" && root.confirmationOwned
+                    visible: root.ownsActiveTest
                     from: 0
                     to: 15
                     value: root.confirmationSecondsRemaining
@@ -982,7 +1120,7 @@ Page {
 
                 RowLayout {
                     Layout.fillWidth: true
-                    visible: root.confirmationState === "awaiting-confirmation" && root.confirmationOwned
+                    visible: root.ownsActiveTest
                     spacing: 12
 
                     ShellButton {

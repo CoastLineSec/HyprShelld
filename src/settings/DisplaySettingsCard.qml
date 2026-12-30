@@ -8,6 +8,7 @@ import QtQuick.Layouts
 Frame {
     id: root
 
+    property var projected: null
     property var output: null
     property var observedOutput: null
     property var allOutputs: []
@@ -427,11 +428,12 @@ Frame {
                     objectName: "displayAutomaticPositionCheckBox"
                     text: qsTr("Arrange automatically")
                     checked: root.automaticPosition
-                    enabled: root.controlsEnabled
+                    enabled: root.controlsEnabled && !root.output?.mirror
 
                     onToggled: {
                         if (checked !== root.automaticPosition) {
-                            root.updateField("position", checked ? "auto-right" : "0x0");
+                            root.updateField("position", checked ? "auto-right"
+                                : "%1x%2".arg(root.projected?.x ?? 0).arg(root.projected?.y ?? 0));
                         }
                     }
                 }
@@ -445,7 +447,7 @@ Frame {
                     textRole: "label"
                     valueRole: "value"
                     currentIndex: root.indexForValue(root.automaticPositionChoices, root.output ? root.output.position : "auto-right")
-                    enabled: root.controlsEnabled
+                    enabled: root.controlsEnabled && !root.output?.mirror
 
                     onActivated: root.updateField("position", currentValue)
                 }
@@ -470,13 +472,14 @@ Frame {
             onValueModified: value => root.updateField("scale", value)
         }
 
-        RowLayout {
+        GridLayout {
+            columns: width < 480 ? 2 : 4
             Layout.fillWidth: true
             visible: !root.automaticPosition
-            spacing: 14
+            columnSpacing: 8
 
             Label {
-                text: qsTr("Position")
+                text: qsTr("X")
                 color: root.palette.placeholderText
                 font.pixelSize: 12
             }
@@ -488,13 +491,14 @@ Frame {
                 to: 1000000
                 value: root.positionPart(0)
                 editable: true
-                enabled: root.controlsEnabled
+                Layout.fillWidth: true
+                enabled: root.controlsEnabled && !root.output?.mirror
 
                 onValueModified: root.updateField("position", "%1x%2".arg(value).arg(root.positionPart(1)))
             }
 
             Label {
-                text: "×"
+                text: qsTr("Y")
                 color: root.palette.placeholderText
             }
 
@@ -505,16 +509,10 @@ Frame {
                 to: 1000000
                 value: root.positionPart(1)
                 editable: true
-                enabled: root.controlsEnabled
+                Layout.fillWidth: true
+                enabled: root.controlsEnabled && !root.output?.mirror
 
                 onValueModified: root.updateField("position", "%1x%2".arg(root.positionPart(0)).arg(value))
-            }
-
-            Label {
-                Layout.fillWidth: true
-                text: qsTr("logical pixels")
-                color: root.palette.placeholderText
-                font.pixelSize: 11
             }
         }
 

@@ -19,6 +19,27 @@ screens Hyprland actually detects. Start with **Refresh** before editing.
    have one card for every connected display.
 5. [Test and confirm](../displays.md#test-keep-or-revert-changes) the layout.
 
+## Position a display precisely
+
+The canvas uses logical pixels after scale and rotation. A 3840 × 2160
+screen at 200% occupies 1920 × 1080 logical pixels. The bar and dock do
+not reduce this rectangle. **Estimated** means Hyprland has yet to resolve
+an automatic position, mode or scale for this layout.
+
+- Drag to line up edges or centers. Guides appear within 8 canvas pixels
+  and stay attached up to 12 pixels. **Shift** bypasses snapping and
+  **Esc** cancels the drag.
+- Click a screen on the canvas and press an arrow key to move it by one
+  logical pixel. For exact placement, clear **Arrange automatically** and
+  enter **X** and **Y** below the canvas. Negative positions are valid.
+- Leave a shared edge for pointer travel. A gap is allowed, but the
+  pointer cannot cross it directly. Overlapping screens and a lone point
+  of contact block testing. Use a mirror for duplicate content.
+- Use the numbered selectors to configure disabled displays and mirrors.
+  Only independent, enabled screens attract snapping.
+- If the connected layout changes, check the refreshed draft before
+  testing. A new inventory can invalidate earlier edits and undo history.
+
 ## Mirror a screen
 
 On the display that should show a copy, open **Show advanced settings**
