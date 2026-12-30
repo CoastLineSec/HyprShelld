@@ -43,6 +43,9 @@ Page {
     property bool sharedApplySafe: false
     property real contentTopMargin: SettingsMetrics.pageTop
 
+    // Compare draft and shipped records in the same representation. Qt
+    // sequence wrappers (notably modifiers) otherwise compare as objects.
+    readonly property var plainDefaults: root.clone(root.listValue(root.defaultBindings)) || []
     property var synchronizedBindings: []
     property var synchronizedSubmaps: []
     property var draftBindings: []
@@ -66,10 +69,15 @@ Page {
     readonly property bool revisionTokenValid: /^(0|[1-9][0-9]*)$/.test(revisionToken)
     readonly property bool displayTestActive: confirmationState !== "idle" || managementState === "preview"
     readonly property bool draftDirty: projectionInitialized && (!root.valuesEqual(draftBindings, synchronizedBindings) || !root.valuesEqual(draftSubmaps, synchronizedSubmaps))
-    readonly property string draftIssue: root.validateDraft()
-    readonly property bool controlsEnabled: serviceAvailable && writable && catalogAvailable && bindingsAvailable && bindingsProjectionAvailable && actionCatalogAvailable && revisionTokenValid && !busy && !sharedMutationBusy && sharedApplySafe && !externalChangeWhileEditing && !displayTestActive && managementState === "managed"
+    readonly property string draftIssue: bindingsProjectionAvailable && actionCatalogAvailable
+        ? root.validateDraft() : ""
+    readonly property bool mutationAllowed: serviceAvailable && writable && catalogAvailable
+        && bindingsProjectionAvailable && actionCatalogAvailable && revisionTokenValid
+        && !busy && !sharedMutationBusy && sharedApplySafe && !externalChangeWhileEditing
+        && !displayTestActive && managementState === "managed"
+    readonly property bool controlsEnabled: mutationAllowed && bindingsAvailable
     readonly property bool saveEnabled: controlsEnabled && draftDirty && draftIssue.length === 0
-    readonly property bool retryEnabled: retryApplyAvailable && controlsEnabled
+    readonly property bool retryEnabled: retryApplyAvailable && mutationAllowed
         && !draftDirty && draftIssue.length === 0 && !desiredStaged
     readonly property bool recoveryEnabled: recoveryAvailable && serviceAvailable
         && writable && revisionTokenValid && managementState === "managed"
@@ -147,7 +155,7 @@ Page {
     }
 
     function defaultBindingById(id) {
-        return root.listValue(root.defaultBindings).find(record => record && record.id === id) || null;
+        return root.plainDefaults.find(record => record && record.id === id) || null;
     }
 
     function bindingOrigin(record) {
@@ -167,7 +175,7 @@ Page {
     }
 
     function effectiveBindings(userBindings) {
-        const defaults = root.clone(root.listValue(root.defaultBindings));
+        const defaults = root.plainDefaults;
         const users = root.clone(root.listValue(userBindings));
         if (!defaults || !users)
             return null;
@@ -184,7 +192,8 @@ Page {
                 consumed.add(index);
                 effective = root.clone(users[index]);
                 effective.id = baseline.id;
-                effective._bindingOrigin = effective.enabled === false ? "disabled" : "override";
+                effective._bindingOrigin = root.valuesEqual(effective, baseline)
+                    ? "default" : effective.enabled === false ? "disabled" : "override";
             } else {
                 effective._bindingOrigin = "default";
             }
@@ -605,6 +614,10 @@ Page {
     }
 
     function synchronizeProjection(force) {
+        // A refresh temporarily clears the catalog and collection. Neither
+        // is a remote edit and neither should replace an in-progress draft.
+        if (!force && (!root.bindingsProjectionAvailable || !root.actionCatalogAvailable || root.busy))
+            return;
         const nextBindings = root.effectiveBindings(root.bindings);
         const nextSubmaps = root.clone(root.listValue(root.submaps));
         if (!nextBindings || !nextSubmaps)
@@ -783,7 +796,7 @@ Page {
     }
 
     function selectedBindingIssue() {
-        if (!root.selectedBinding)
+        if (!root.selectedBinding || !root.bindingsProjectionAvailable || !root.actionCatalogAvailable)
             return "";
         const ids = new Set();
         const chords = new Set();
@@ -812,9 +825,13 @@ Page {
             return qsTr("Shortcuts are read-only. Your active Hyprland shortcuts may differ from the HyprShelld defaults and saved shortcuts shown here.");
         if (root.managementState === "unmanaged")
             return qsTr("HyprShelld is not managing the Hyprland entrypoint yet. Review takeover from Displays before editing shortcuts.");
+        if (root.busy)
+            return root.busyOperation === "recover" ? qsTr("Restoring the last working compositor configuration…")
+                : root.busyOperation.endsWith("apply") ? qsTr("Applying the exact saved compositor revision…")
+                : qsTr("Saving and verifying ordered Lua shortcuts…");
         if (!root.catalogAvailable || !root.actionCatalogAvailable)
             return qsTr("The reviewed option or action catalog is unavailable.%1").arg(detail);
-        if (!root.bindingsProjectionAvailable || !root.bindingsAvailable)
+        if (!root.bindingsProjectionAvailable)
             return qsTr("The active bindings and submaps could not be projected safely.%1").arg(detail);
         if (!root.revisionTokenValid)
             return qsTr("The exact desired-state revision is unavailable.");
@@ -822,10 +839,14 @@ Page {
             return qsTr("Shortcuts changed outside this draft. Load Current before saving.");
         if (root.submapEditError.length > 0)
             return root.submapEditError;
-        if (root.busy)
-            return root.busyOperation === "recover" ? qsTr("Restoring the last working compositor configuration…")
-                : root.busyOperation.endsWith("apply") ? qsTr("Applying the exact saved compositor revision…")
-                : qsTr("Saving and verifying ordered Lua shortcuts…");
+        if (root.bindingsErrorMessage.length > 0)
+            return root.bindingsErrorMessage;
+        if (root.sharedErrorMessage.length > 0)
+            return root.sharedErrorMessage;
+        if (root.sharedMutationBusy || !root.sharedApplySafe)
+            return qsTr("Waiting for shared compositor settings to finish synchronizing.");
+        if (!root.bindingsAvailable && !root.retryApplyAvailable)
+            return qsTr("Shortcut changes are waiting for a verified compositor configuration.");
         if ((root.retryApplyAvailable || root.recoveryAvailable) && root.draftDirty)
             return qsTr("Save or discard your shortcut draft before retrying apply or restoring the last working configuration.");
         if (root.desiredStaged)
@@ -837,13 +858,14 @@ Page {
         if (root.applyState !== "current") {
             return root.requiredActivation === "restart" ? qsTr("The shortcuts are saved but still need staging for your next sign-in. Retry apply to stage the saved shortcuts.") : qsTr("The saved shortcuts are waiting for activation.");
         }
-        if (root.sharedErrorMessage.length > 0)
-            return root.sharedErrorMessage;
         return "";
     }
 
     onBindingsChanged: root.synchronizeProjection(false)
-    onDefaultBindingsChanged: root.synchronizeProjection(false)
+    onPlainDefaultsChanged: root.synchronizeProjection(false)
+    onBindingsProjectionAvailableChanged: root.synchronizeProjection(false)
+    onActionCatalogAvailableChanged: root.synchronizeProjection(false)
+    onBusyChanged: root.synchronizeProjection(false)
     onSubmapsChanged: root.synchronizeProjection(false)
     Component.onCompleted: root.synchronizeProjection(true)
 
@@ -1078,9 +1100,9 @@ Page {
 
                     ColumnLayout {
                         Layout.fillHeight: true
-                        Layout.preferredWidth: root.compactPage ? parent.width : Math.min(390, parent.width * 0.43)
-                        Layout.maximumWidth: root.compactPage ? parent.width : 430
-                        visible: !root.compactPage || root.selectedBindingId.length === 0
+                        Layout.preferredWidth: root.selectedBinding === null ? parent.width : Math.min(390, parent.width * 0.43)
+                        Layout.maximumWidth: root.selectedBinding === null ? parent.width : 430
+                        visible: !root.compactPage || root.selectedBinding === null
                         spacing: 10
 
                         RowLayout {
@@ -1337,10 +1359,7 @@ Page {
                             bindingOrigin: root.selectedBindingOrigin
                             canReset: root.selectedBindingCanReset
                             onRecordModified: record => root.replaceBinding(record)
-                            onCloseRequested: {
-                                if (root.compactPage)
-                                    root.selectedBindingId = "";
-                            }
+                            onCloseRequested: root.selectedBindingId = ""
                             onRemoveRequested: id => root.removeBinding(id)
                             onResetRequested: id => root.resetBinding(id)
                         }

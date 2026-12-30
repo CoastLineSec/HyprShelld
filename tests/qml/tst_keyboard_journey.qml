@@ -109,6 +109,26 @@ TestCase {
         return host;
     }
 
+    function test_keyboardRefreshWaitsForActivationAndRechecksVisibility() {
+        const host = createHost();
+        host.showingProfiles = true;
+        wait(0);
+        const before = host.refreshes;
+        host.page.refreshConnectedInputDevicesRequested.connect(() => {
+            host.profiles.inputDeviceDiscoveryBusy = true;
+        });
+        host.showingProfiles = false;
+        host.showingProfiles = true;
+        wait(0);
+        compare(host.refreshes, before);
+        host.showingProfiles = false;
+        tryCompare(host, "refreshes", before + 1);
+        verify(host.profiles.inputDeviceDiscoveryBusy);
+        host.profiles.inputDeviceDiscoveryBusy = false;
+        wait(0);
+        compare(host.refreshes, before + 1);
+    }
+
     function test_globalAndDeviceLayouts() {
         const host = createHost();
         const page = host.page;

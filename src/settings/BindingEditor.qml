@@ -383,8 +383,10 @@ Frame {
             }
 
             ShellButton {
+                objectName: "bindingDoneButton"
                 text: qsTr("Done")
-                enabled: root.controlsEnabled && root.issue.length === 0 && root.argumentsIssue.length === 0 && root.deviceIssue.length === 0
+                enabled: !root.controlsEnabled || (root.issue.length === 0
+                    && root.argumentsIssue.length === 0 && root.deviceIssue.length === 0)
                 onClicked: root.closeRequested()
             }
         }
@@ -520,8 +522,9 @@ Frame {
                         enabled: root.controlsEnabled
                         selectByMouse: true
                         placeholderText: qsTr("k, comma, code:38, mouse:272…")
+                        objectName: "bindingKeyField"
                         Accessible.name: qsTr("Shortcut key")
-                        onEditingFinished: root.modify(function (candidate) {
+                        onTextEdited: root.modify(function (candidate) {
                             candidate.key = text.trim();
                         })
                     }
@@ -745,7 +748,7 @@ Frame {
                     selectByMouse: true
                     placeholderText: qsTr("What this shortcut does")
                     Accessible.name: qsTr("Shortcut description")
-                    onEditingFinished: root.modify(function (candidate) {
+                    onTextEdited: root.modify(function (candidate) {
                         candidate.description = text;
                     })
                 }

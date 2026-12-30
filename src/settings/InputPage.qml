@@ -23,6 +23,13 @@ Page {
         && !!root.keyboardJourney && root.serviceAvailable
 
     onKeyboardPageActiveChanged: {
+        if (root.keyboardPageActive)
+            Qt.callLater(root.refreshActiveKeyboardPage);
+    }
+
+    // Discovery synchronously updates keyboardJourney. Let the activation
+    // binding settle and recheck the page before requesting the refresh.
+    function refreshActiveKeyboardPage() {
         if (root.keyboardPageActive && root.keyboardJourney.canRefresh)
             root.refreshConnectedInputDevicesRequested();
     }

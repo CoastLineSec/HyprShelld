@@ -475,6 +475,153 @@ TestCase {
         compare(window.saveSpy.signalArguments[0][0][0].enabled, true);
     }
 
+    // QML exposes native lists (including QStringList modifiers) as sequences,
+    // unlike the plain JavaScript arrays in most editor fixtures.
+    property list<string> nativeModifiers: ["super"]
+
+    function test_onlyEditedDefaultIsSavedAndAcknowledged() {
+        const window = createTemporaryObject(fixture, this);
+        const page = window.page;
+        const defaults = ["space", "q"].map(key => Object.assign(
+            binding(page, "default." + key, key), { modifiers: nativeModifiers }));
+        const custom = binding(page, "custom", "F9");
+        configure(page, [custom], [], defaults);
+        compare(page.persistedBindings(page.draftBindings), [custom]);
+        const draft = page.clone(page.draftBindings[0]);
+        draft.key = "y";
+        page.replaceBinding(draft);
+        findChild(page, "saveBindingsButton").clicked();
+        compare(window.saveSpy.count, 1);
+        const saved = window.saveSpy.signalArguments[0][0];
+        compare(saved.length, 2);
+        compare(saved[0].key, "y");
+        compare(saved[1], custom);
+        page.bindings = saved;
+        verify(!page.externalChangeWhileEditing && !page.draftDirty);
+        page.resetBinding(draft.id);
+        compare(page.persistedBindings(page.draftBindings), [custom]);
+        page.bindings = [custom];
+        verify(!page.externalChangeWhileEditing && !page.draftDirty);
+        compare(page.draftBindings[0]._bindingOrigin, "default");
+    }
+
+    function test_redundantOverridesRemainDefaults() {
+        const page = createTemporaryObject(fixture, this).page;
+        const baseline = binding(page, "original", "q");
+        const disabled = binding(page, "disabled", "w");
+        configure(page, [baseline, Object.assign({}, disabled, {enabled: false})],
+            [], [baseline, disabled]);
+        compare(page.draftBindings[0]._bindingOrigin, "default");
+        compare(page.draftBindings[1]._bindingOrigin, "disabled");
+        const records = page.persistedBindings(page.draftBindings);
+        compare(records.length, 1);
+        compare(records[0].id, "disabled");
+        compare(records[0].enabled, false);
+        verify(!page.draftDirty);
+    }
+
+    function test_doneReturnsToListWithoutWriting_data() {
+        return [{tag: "wide", width: 1000, writable: true},
+                {tag: "narrow-read-only", width: 580, writable: false}];
+    }
+
+    function test_doneReturnsToListWithoutWriting(data) {
+        const window = createTemporaryObject(fixture, this, {width: data.width});
+        const page = window.page;
+        configure(page, [binding(page, "one", "q")], []);
+        page.selectedBindingId = "one";
+        page.writable = data.writable;
+        const done = findChild(page, "bindingDoneButton");
+        verify(done.visible && done.enabled);
+        done.clicked();
+        compare(page.selectedBindingId, "");
+        verify(findChild(page, "bindingCard0").visible);
+        compare(window.saveSpy.count, 0);
+    }
+
+    function test_editKeyWithoutLeavingField() {
+        const window = createTemporaryObject(fixture, this);
+        const page = window.page;
+        configure(page, [binding(page, "one", "F1"), binding(page, "two", "F2")], []);
+        page.selectedBindingId = "one";
+        window.requestActivate();
+        const field = findChild(page, "bindingKeyField");
+        verify(field !== null);
+        verify(waitForRendering(page));
+        mouseClick(field);
+        field.forceActiveFocus();
+        tryCompare(field, "activeFocus", true);
+        keyClick(Qt.Key_A, Qt.ControlModifier);
+        keyClick("F");
+        keyClick("1");
+        keyClick("3");
+        compare(field.text, "F13");
+        compare(page.selectedBinding.key, "F13");
+        verify(page.saveEnabled);
+        page.selectedBindingId = "two";
+        compare(field.text, "F2");
+        compare(page.bindingById("one").key, "F13");
+        page.selectedBindingId = "one";
+        compare(field.text, "F13");
+        findChild(page, "discardBindingsButton").clicked();
+        compare(field.text, "F1");
+        verify(!page.draftDirty);
+        compare(window.saveSpy.count, 0);
+    }
+
+    function test_saveErrorAndRefreshAreNotReportedAsConflicts() {
+        const window = createTemporaryObject(fixture, this);
+        const page = window.page;
+        const shipped = binding(page, "launcher", "space");
+        configure(page, [], [], [shipped]);
+        page.selectedBindingId = shipped.id;
+        const draft = page.clone(page.selectedBinding);
+        draft.key = "y";
+        page.replaceBinding(draft);
+        page.bindingsErrorMessage = "Invalid binding key";
+        page.desiredStaged = true;
+        const status = findChild(page, "bindingsStatusMessage");
+        verify(status.text.includes(page.bindingsErrorMessage));
+        page.bindingsErrorMessage = "";
+        page.busy = true;
+        page.busyOperation = "bindings-save";
+        page.bindingsAvailable = false;
+        page.bindingsProjectionAvailable = false;
+        page.actionCatalogAvailable = false;
+        page.defaultBindings = [];
+        page.bindingActions = [];
+        verify(!page.externalChangeWhileEditing);
+        verify(!status.text.includes("does not select"));
+        compare(page.selectedBinding.key, "y");
+        page.defaultBindings = [shipped];
+        page.bindingActions = [{id: "window.close", actionType: "dispatcher", runtimeAvailable: true}];
+        page.actionCatalogAvailable = true;
+        page.bindings = [page.plainBinding(draft)];
+        page.bindingsProjectionAvailable = true;
+        page.bindingsAvailable = true;
+        page.busy = false;
+        verify(!page.externalChangeWhileEditing && !page.draftDirty);
+        verify(status.text.includes("next sign-in"));
+        page.replaceBinding(Object.assign({}, page.selectedBinding, {key: "z"}));
+        page.bindings = [Object.assign({}, page.plainBinding(draft), {key: "v"})];
+        verify(page.externalChangeWhileEditing && !page.saveEnabled);
+    }
+
+    function test_retryWhileNewEditsAreBlocked() {
+        const window = createTemporaryObject(fixture, this);
+        const page = window.page;
+        configure(page, [binding(page, "close", "q")], []);
+        enableRecovery(page);
+        page.bindingsAvailable = false;
+        verify(!page.controlsEnabled);
+        const button = findChild(page, "retryApplyBindingsButton");
+        verify(button.enabled);
+        button.clicked();
+        compare(window.retrySpy.count, 1);
+        page.bindingsProjectionAvailable = false;
+        verify(!button.enabled);
+    }
+
     function enableRecovery(page) {
         page.applyState = "retained";
         page.requiredActivation = "restart";
