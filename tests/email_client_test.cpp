@@ -617,6 +617,11 @@ public slots:
         }
         if (id != profileId || !limit || limit > 100)
             return {};
+        if (mailbox.value("messages").toList().size() > 100) {
+            auto result = mailbox;
+            filterPage(result, beforeDate, beforeId, limit);
+            return result;
+        }
         if (!beforeId.isEmpty()) {
             auto result = nextMailbox;
             filterPage(result, beforeDate, beforeId, limit);
@@ -751,7 +756,7 @@ public slots:
         beforeIds.append(beforeId);
         beforeDates.append(beforeDate);
         ++unifiedReads;
-        if (limit != 100)
+        if (!limit || limit > 100)
             return {};
         auto header = cachedHeader();
         header["accountName"] = "Personal mail";
@@ -3146,7 +3151,7 @@ private slots:
         client.start();
         QTRY_VERIFY(client.canFetchOlder());
         emit runtime.MailboxChanged(quiet, "degraded", "offline");
-        QTRY_VERIFY(client.notice().contains("could not sync"));
+        QTRY_VERIFY(client.notice().contains("could not sync") && !client.busy());
         client.olderMessages();
         QTRY_COMPARE(runtime.syncRequests, QStringList{profileId});
         QCOMPARE(runtime.olderRequests, QList<bool>{true});
@@ -3158,6 +3163,128 @@ private slots:
         QCOMPARE(client.messages().at(1).toMap().value("receivedAtUtcMs").toLongLong(), 800LL);
         QVERIFY(client.notice().contains("could not sync"));
         QVERIFY(!client.canFetchOlder());
+    }
+
+    void olderMailFollowsLastVisibleMessage_data()
+    {
+        QTest::addColumn<bool>("combined");
+        QTest::addColumn<bool>("calendar");
+        QTest::addColumn<bool>("insert");
+        QTest::newRow("single") << false << false << false;
+        QTest::newRow("combined") << true << false << false;
+        QTest::newRow("calendar") << false << true << false;
+        QTest::newRow("single-interior") << false << false << true;
+        QTest::newRow("combined-interior") << true << false << true;
+        QTest::newRow("calendar-interior") << false << true << true;
+    }
+
+    void olderMailFollowsLastVisibleMessage()
+    {
+        using namespace HyprShelld;
+        QFETCH(bool, combined);
+        QFETCH(bool, calendar);
+        QFETCH(bool, insert);
+        const auto snapshot = imapSnapshot(combined ? 2 : 1);
+        const auto other = snapshot.value("profiles").toList().last().toMap().value("profileId");
+        FakeEmailRuntime runtime(snapshot);
+        runtime.mailbox = cachedMailbox();
+        runtime.mailbox["filingFolders"] = QVariantMap{{profileId, filingChoices()}};
+        const auto row = [&](int position) {
+            auto result = cachedHeader();
+            result["messageId"] = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            result["receivedAtUtcMs"] = 1725728376000LL - position;
+            if (combined) {
+                result["accountName"] = "Mail";
+                result["folderName"] = "Inbox";
+                if (position % 4)
+                    result["profileId"] = other;
+            }
+            return result;
+        };
+        QVariantList rows;
+        if (calendar)
+            rows.append(row(-2));
+        for (int i = 0; i < 250; ++i)
+            rows.append(row(i * 2));
+        const auto publish = [&](bool older) {
+            runtime.mailbox["messages"] = rows;
+            runtime.mailbox["canFetchOlder"] = older;
+            runtime.combinedMessages = rows;
+            if (older)
+                runtime.olderProfiles = {{profileId, 1LL}};
+            else
+                runtime.olderProfiles.clear();
+        };
+        publish(true);
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        client.start();
+        QTRY_VERIFY(!client.busy() && client.hasOlder());
+        if (calendar) {
+            QString scope;
+            for (const auto &item : client.profiles())
+                if (item.toMap().value("profileId") == profileId)
+                    scope = item.toMap().value("draftScope").toString();
+            QVERIFY(validMailKey(scope));
+            const auto key = QString(64, 'd');
+            const QVariantMap draft{{"mailKey", key}, {"mailRevision", "1725728376000"}};
+            QVERIFY(recordMailEvent(draft, true));
+            rememberMailSource(key, scope, inboxId, rows.at(1).toMap().value("messageId").toString(), 1725728376000LL);
+            QVERIFY(recordMailEvent(draft, false));
+            QSignalSpy opened(&client, &EmailClient::calendarMailReady);
+            QVERIFY(client.openCalendarMail(key));
+            QTRY_COMPARE(opened.size(), 1);
+        }
+        for (int i = 0; i < 2; ++i) {
+            client.olderMessages();
+            QTRY_VERIFY(!client.busy());
+        }
+        QCOMPARE(client.messages().size(), 50);
+        client.olderMessages();
+        QTRY_COMPARE(runtime.syncRequests.size(), 1);
+
+        // Two rows disappear near the top, shifting a page boundary. Even
+        // the old last row vanishes. The new arrival is above the visited range.
+        rows.removeAt(40);
+        rows.removeAt(20);
+        rows.removeLast();
+        if (insert)
+            rows.insert(149 + int(calendar), row(301));
+        rows.prepend(row(-4));
+        const auto tail = row(500);
+        rows.append(tail);
+        const bool repeat = !insert && !calendar;
+        publish(repeat);
+        emit runtime.MailboxChanged(profileId, "metadata-ready", {});
+        QTRY_VERIFY(!client.busy() && client.messages().size() != 50);
+        const auto firstId = [&] { return client.messages().value(0).toMap().value("messageId"); };
+        if (insert) {
+            QCOMPARE(firstId(), rows.at(calendar ? 102 : 100).toMap().value("messageId"));
+            QVERIFY(client.hasOlder());
+        } else {
+            QCOMPARE(firstId(), tail.value("messageId"));
+            QCOMPARE(client.messages().size(), 1);
+            QVERIFY(!client.hasOlder());
+        }
+        if (repeat) {
+            client.olderMessages();
+            QTRY_COMPARE(runtime.syncRequests.size(), 2);
+            // This arrives below the previous arrival, still above the
+            // original top, which has not been revisited via Newer.
+            rows.insert(1, row(-1));
+            const auto last = row(501);
+            rows.append(last);
+            publish(false);
+            emit runtime.MailboxChanged(profileId, "metadata-ready", {});
+            QTRY_VERIFY(!client.busy() && !client.canFetchOlder());
+            QCOMPARE(firstId(), last.value("messageId"));
+        }
+        for (int i = 0; i < 4 && client.hasNewer(); ++i) {
+            client.newerMessages();
+            QTRY_VERIFY(!client.busy());
+        }
+        QVERIFY(!client.hasNewer());
+        QCOMPARE(firstId(), rows.first().toMap().value("messageId"));
     }
 
     void olderMailRechecksRowsEvenWhenPageEndsDidNotMove()

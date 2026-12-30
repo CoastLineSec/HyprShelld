@@ -4054,27 +4054,28 @@ void EmailClient::cancelAttachment()
 
 EmailClient::PageKey EmailClient::pageKey(const QVariantList &rows, uint limit)
 {
-    // Only retain a cursor and a bounded signature of the ordered page,
-    // including interior changes that leave its size and last row intact.
     PageKey key;
-    QCryptographicHash digest(QCryptographicHash::Sha256);
     for (const auto &entry : rows) {
         const auto row = entry.toMap();
         if (row.value(u"conversationContext"_s).toBool())
             continue;
         key.id = row.value(u"messageId"_s).toString();
         key.date = row.value(u"receivedAtUtcMs"_s).toLongLong();
-        digest.addData(key.id.toLatin1());
-        digest.addData(QByteArray::number(key.date));
+        if (!key.length) {
+            key.firstDate = key.date;
+            key.firstId = key.id;
+        }
+        key.ids.append(QUuid(key.id));
         if (++key.length == limit)
             break;
     }
-    key.digest = digest.result();
     return key;
 }
 
 EmailClient::PageKey EmailClient::mailboxCursor() const
 {
+    if (awaitingOlder_ && !awaitingOlder_->checked.isEmpty())
+        return awaitingOlder_->checked.last();
     const auto page = awaitingOlder_ && awaitingOlder_->checking >= 0
         ? awaitingOlder_->checking : pageHistory_.size();
     return page ? pageHistory_.at(page - 1) : PageKey{};
@@ -4082,23 +4083,56 @@ EmailClient::PageKey EmailClient::mailboxCursor() const
 
 bool EmailClient::checkOlderPage(const QString &folder, const QVariantList &headers, qsizetype count, bool more)
 {
-    // The oldest stored date can be a snoozed message or an outlier.
-    // Compare actual visible pages, one local read at a time. The first
-    // changed page replaces the current list, never an intermediate probe.
-    const auto index = awaitingOlder_->checking;
-    const bool current = index == pageHistory_.size();
-    const auto &seen = current ? awaitingOlder_->last : pageHistory_.at(index);
-    if (seen.length && (more || count > seen.length) && pageKey(headers, seen.length) == seen) {
-        if (current) {
-            pageHistory_.append(seen);
+    // An arrival or removal can shift every subsequent page boundary.
+    // Recognize a new row across the entire visited interval, and rebuild
+    // the Newer cursors from the current visible order as we go.
+    auto &load = *awaitingOlder_;
+    if (load.checked.isEmpty()) {
+        if (load.checking)
+            load.checked.append(pageHistory_.first()); // Calendar seek cursor.
+        for (const auto &page : std::as_const(pageHistory_))
+            for (const auto &id : page.ids)
+                load.seen.insert(id);
+        for (const auto &id : std::as_const(load.last.ids))
+            load.seen.insert(id);
+    }
+    const auto &first = load.checking < pageHistory_.size() ? pageHistory_.at(load.checking) : load.last;
+    qsizetype prefix = 0;
+    bool inserted = false;
+    for (const auto &entry : headers) {
+        const auto row = entry.toMap();
+        if (row.value(u"conversationContext"_s).toBool())
+            continue;
+        const auto date = row.value(u"receivedAtUtcMs"_s).toLongLong();
+        const auto id = row.value(u"messageId"_s).toString();
+        if (date < load.last.date || (date == load.last.date && id > load.last.id))
+            break;
+        if ((date < first.firstDate || (date == first.firstDate && id >= first.firstId))
+            && !load.seen.contains(QUuid(id))) {
+            inserted = true;
+            break;
+        }
+        ++prefix;
+    }
+    if (!inserted && prefix && (prefix < count || more)) {
+        auto page = pageKey(headers, prefix);
+        // Rebuilding cursors does not mean the user has seen arrivals
+        // above the top of the original walk. Keep that bound until Newer.
+        if (load.checked.size() == load.checking) {
+            page.firstDate = first.firstDate;
+            page.firstId = first.firstId;
+        }
+        load.checked.append(std::move(page));
+        if (prefix < count) {
+            // Seek past only the visited part of this page, even if the
+            // last visited message itself has since disappeared.
+            pageHistory_ = std::move(load.checked);
             awaitingOlder_.reset();
-        } else {
-            ++awaitingOlder_->checking;
         }
         loadMailbox(folder);
         return true;
     }
-    pageHistory_.resize(index);
+    pageHistory_ = std::move(load.checked);
     awaitingOlder_.reset();
     return false;
 }

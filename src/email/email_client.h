@@ -11,6 +11,7 @@
 #include <QSet>
 #include <QObject>
 #include <QTimer>
+#include <QUuid>
 #include <QVariantList>
 #include <QVariantMap>
 
@@ -390,12 +391,15 @@ private:
         qlonglong date = 0;
         QString id;
         uint length = 0;
-        QByteArray digest{};
-        bool operator==(const PageKey &) const = default;
+        QList<QUuid> ids{};
+        qlonglong firstDate = 0;
+        QString firstId{};
     };
     struct OlderLoad {
         PageKey last;
         qsizetype checking = -1; // Wait for every participating account first.
+        QSet<QUuid> seen{};
+        QList<PageKey> checked{};
     };
     [[nodiscard]] static PageKey pageKey(const QVariantList &rows, uint limit);
     [[nodiscard]] PageKey mailboxCursor() const;

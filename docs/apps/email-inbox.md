@@ -39,10 +39,11 @@ Emaild leaves your delivery rules alone.
 **Newer** and **Older** move through saved pages of up to 100 headers.
 **Load older** requests another batch from the server
 when there is more to fetch. Each request covers up to 50 headers per folder.
-Emaild waits for the participating accounts, then checks the saved pages in
-order on this device. If new mail belongs higher in the list, you return to
-the first page that changed. Otherwise you see the next page, or stay on the
-current one if nothing visible arrived. Snoozed mail stays hidden until due.
+Emaild waits for the participating accounts, then continues after the last
+message you saw, even if it has since disappeared. If previously unseen mail
+belongs between the first and last messages you passed, Emaild reopens the
+first page containing one of those messages. New arrivals above that range
+are available through **Newer**. Snoozed mail stays hidden until due.
 Missing IMAP identifiers can leave gaps. A manual Gmail, Graph or JMAP refresh
 starts a new page sequence for that folder. Scheduled checks keep older cached
 pages when refreshing the latest headers. If a burst of mail fills the whole
