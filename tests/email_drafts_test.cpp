@@ -26,6 +26,8 @@
 #include <QTest>
 #include <QUuid>
 
+#include <memory>
+
 using namespace HyprShelld;
 using namespace HyprShelld::Emaild;
 using namespace Qt::StringLiterals;
@@ -115,6 +117,9 @@ private slots:
     }
 
     void formatSelection();
+    void formatterDestroyedFirst_data();
+    void formatterDestroyedFirst();
+    void documentDestroyedFirst();
     void previewIntake();
     void attachmentIntake();
     void attachmentSaving();
@@ -177,6 +182,54 @@ void EmailDraftsTest::formatSelection()
     format.clear();
     QVERIFY(format.formatting().isEmpty());
     QCOMPARE(document.toPlainText(), u"Hi Test 🌿 ok"_s);
+}
+
+void EmailDraftsTest::formatterDestroyedFirst_data()
+{
+    QTest::addColumn<bool>("apply");
+    QTest::addColumn<bool>("clear");
+    QTest::newRow("formatted") << true << false;
+    QTest::newRow("cleared") << true << true;
+    QTest::newRow("plain") << false << false;
+}
+
+void EmailDraftsTest::formatterDestroyedFirst()
+{
+    QFETCH(bool, apply);
+    QFETCH(bool, clear);
+    QTextDocument document;
+    document.setPlainText(u"Before"_s);
+    document.documentLayout();
+    auto editor = std::make_unique<EmailFormatEditor>(&document, QString{}, nullptr);
+    QTextCursor cursor(&document);
+    cursor.movePosition(QTextCursor::End);
+    cursor.insertText(u" after"_s);
+    if (apply)
+        QVERIFY(editor->toggle(0, 6, 1));
+    if (clear)
+        editor->clear();
+    QSignalSpy changes(editor.get(), &EmailFormatEditor::changed);
+    const int steps = document.availableUndoSteps();
+    editor.reset();
+    QCOMPARE(changes.size(), 0);
+    QCOMPARE(document.toPlainText(), u"Before after"_s);
+    QCOMPARE(document.availableUndoSteps(), steps);
+    document.undo();
+    QCOMPARE(document.toPlainText(), u"Before"_s);
+    document.redo();
+    QCOMPARE(document.toPlainText(), u"Before after"_s);
+}
+
+void EmailDraftsTest::documentDestroyedFirst()
+{
+    auto document = std::make_unique<QTextDocument>();
+    document->setPlainText(u"Text"_s);
+    document->documentLayout();
+    EmailFormatEditor editor(document.get(), u"[[0,4,2]]"_s, this);
+    QSignalSpy changes(&editor, &EmailFormatEditor::changed);
+    document.reset();
+    QVERIFY(!editor.document());
+    QCOMPARE(changes.size(), 0);
 }
 
 void EmailDraftsTest::previewIntake()

@@ -32,6 +32,14 @@ EmailFormatEditor::EmailFormatEditor(QTextDocument *doc, const QString &formatti
     checkpoint();
 }
 
+EmailFormatEditor::~EmailFormatEditor()
+{
+    // Removing the highlight in the base destructor can emit contentsChange
+    // after the editor's ranges and undo history have been destroyed.
+    if (auto *doc = document())
+        disconnect(doc, nullptr, this, nullptr);
+}
+
 void EmailFormatEditor::append(QList<Span> &spans, int start, int end, int mask)
 {
     if (!mask || start >= end)

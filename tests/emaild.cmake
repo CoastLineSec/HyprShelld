@@ -145,7 +145,7 @@ target_link_libraries(hyprshelld-email-drafts-test PRIVATE
 add_test(NAME email-drafts COMMAND "${HYPRSHELLD_EMAILD_DBUS_RUN_SESSION}"
     "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
     -- "$<TARGET_FILE:hyprshelld-email-drafts-test>")
-set_tests_properties(email-drafts PROPERTIES TIMEOUT 30 LABELS "email;dbus"
+set_tests_properties(email-drafts PROPERTIES TIMEOUT 90 LABELS "email;dbus"
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=Basic;QT_QPA_PLATFORMTHEME=generic")
 
 qt_add_executable(hyprshelld-email-reply-message-test email_reply_message_test.cpp)

@@ -12,6 +12,7 @@ class EmailFormatEditor final : public QSyntaxHighlighter {
     Q_PROPERTY(bool overLimit READ overLimit NOTIFY changed)
 public:
     EmailFormatEditor(QTextDocument *document, const QString &formatting, QObject *parent);
+    ~EmailFormatEditor() override;
     [[nodiscard]] QString formatting() const { return formatting_; }
     [[nodiscard]] bool overLimit() const { return overLimit_; }
     Q_INVOKABLE int styles(int start, int end) const;
