@@ -4,6 +4,7 @@
 #include "searchd/search_uri_opener.h"
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QMutex>
@@ -353,6 +354,8 @@ private slots:
                  .size(),
              2);
 
+    QElapsedTimer held;
+    held.start();
     QCOMPARE(service.RebuildFilesystemIndex(), QStringLiteral("accepted"));
     QTRY_VERIFY_WITH_TIMEOUT(
         rebuildGate.enteredCount() >= initialHookEntries + 2, 10000);
@@ -384,13 +387,18 @@ private slots:
     QCOMPARE(opener.calls().size(), 1);
 
     rebuildGate.release();
-    QTRY_COMPARE_WITH_TIMEOUT(state(service).generation, initial.generation + 2,
-                              10000);
-    QTRY_VERIFY_WITH_TIMEOUT(usable(state(service)), 10000);
+    // The cooldown includes ten times the time spent behind the gate.
+    // Publication precedes watch installation. Check one settled snapshot.
+    const int waitMs = 10000 + 10 * int(held.elapsed());
+    State watched;
+    const auto installed = [&] {
+      watched = state(service);
+      return watched.generation == initial.generation + 2 &&
+             (watched.status == QStringLiteral("ready") ||
+              watched.status == QStringLiteral("partial"));
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(installed(), waitMs);
     QCOMPARE(rebuildGate.enteredCount(), initialHookEntries + 3);
-    const auto watched = state(service);
-    QVERIFY(watched.status == QStringLiteral("ready") ||
-            watched.status == QStringLiteral("partial"));
     const auto watchedGeneration = watched.generation;
     QCOMPARE(service.ActivateFilesystemResult(
                  QStringLiteral("retained-until-promotion"),
