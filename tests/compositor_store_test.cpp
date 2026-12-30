@@ -427,6 +427,44 @@ private slots:
         QVERIFY2(initialized.success, qPrintable(initialized.errorMessage));
     }
 
+    void privateFoldersKeepSpecialBits_data()
+    {
+        QTest::addColumn<int>("bits");
+        QTest::newRow("setgid") << 02000;
+        QTest::newRow("sticky") << 01000;
+        QTest::newRow("setuid") << 04000;
+    }
+
+    void privateFoldersKeepSpecialBits()
+    {
+        QFETCH(int, bits);
+        StoreFixture fixture;
+        QVERIFY(fixture.temporary.isValid());
+        for (const auto &path : {fixture.paths.managedConfigRoot, fixture.paths.stateRoot})
+            QVERIFY(makeDirectory(path, bits | 0700));
+
+        PersistentStore store(fixture.paths);
+        const auto result = store.initialize();
+        QVERIFY2(result.success, qPrintable(result.errorMessage));
+        QVERIFY(store.rootsStillNamed());
+        for (const auto &path : {fixture.paths.managedConfigRoot, fixture.paths.stateRoot})
+            QCOMPARE(metadata(path).st_mode & 07777, mode_t(bits | 0700));
+    }
+
+    void inheritedSetgidSurvivesRestart()
+    {
+        StoreFixture fixture;
+        QVERIFY(fixture.temporary.isValid());
+        QVERIFY(makeDirectory(fixture.paths.configRoot, 02755));
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            PersistentStore store(fixture.paths);
+            const auto result = store.initialize();
+            QVERIFY2(result.success, qPrintable(result.errorMessage));
+            QVERIFY(store.rootsStillNamed());
+            QCOMPARE(metadata(fixture.paths.managedConfigRoot).st_mode & 07777, 02700u);
+        }
+    }
+
     void unsafeDirectoryIdentifiesTheOffendingComponent_data()
     {
         QTest::addColumn<QString>("relative");
@@ -444,8 +482,8 @@ private slots:
                 || relative == QStringLiteral("state/hyprshelld/compositor")) {
                 QTest::addRow("%s-public", name)
                     << relative << 0755 << QStringLiteral("0700");
-                QTest::addRow("%s-sticky", name)
-                    << relative << 01700 << QStringLiteral("0700");
+                QTest::addRow("%s-group", name)
+                    << relative << 0750 << QStringLiteral("0700");
             }
         }
     }

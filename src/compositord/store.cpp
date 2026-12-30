@@ -77,7 +77,7 @@ StoreOperationResult failure(QString code, QString message)
             ? QStringLiteral("%1 is writable by the group or others. Use mode 0700.").arg(path)
             : QStringLiteral("%1 is writable by the group or others.").arg(path);
     }
-    if (requirePrivate && (info.st_mode & 07777) != privateDirectoryMode) {
+    if (requirePrivate && (info.st_mode & 0777) != privateDirectoryMode) {
         return QStringLiteral("%1 must have mode 0700.").arg(path);
     }
     return {};
@@ -521,7 +521,7 @@ bool PersistentStore::managedDirectoryStillNamed() const
         || managedOpened.st_mode != named.st_mode
         || managedOpened.st_uid != named.st_uid
         || managedOpened.st_uid != ::geteuid()
-        || (managedOpened.st_mode & 07777) != privateDirectoryMode) {
+        || (managedOpened.st_mode & 0777) != privateDirectoryMode) {
         return false;
     }
 
@@ -597,7 +597,7 @@ bool PersistentStore::leaseStillNamed() const
         || stateOpened.st_mode != stateNamed.st_mode
         || stateOpened.st_uid != stateNamed.st_uid
         || stateOpened.st_uid != ::geteuid()
-        || (stateOpened.st_mode & 07777) != privateDirectoryMode) {
+        || (stateOpened.st_mode & 0777) != privateDirectoryMode) {
         return false;
     }
     QString canonicalError;

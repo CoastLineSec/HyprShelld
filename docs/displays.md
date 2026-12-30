@@ -14,7 +14,8 @@ HyprShelld cannot use symbolic links anywhere on the paths to
 `~/.config/hypr/hyprshelld` or `~/.local/state/hyprshelld/compositor`.
 You must own your home directory and the folders beneath it on both paths.
 They cannot be writable by the group or others. The two final folders must
-have mode `0700` (private to you). The same checks apply to custom XDG paths.
+have permissions `0700` (private to you). Special bits such as an inherited
+setgid bit are allowed. The same checks apply to custom XDG paths.
 
 Back up your files before correcting the named path. HyprShelld does not
 replace links or change permissions. Settings retries automatically within
