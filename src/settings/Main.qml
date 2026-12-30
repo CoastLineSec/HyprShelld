@@ -9,7 +9,7 @@ import HyprShelld.UI
 ApplicationWindow {
     id: root
     property var settingsSearch: null
-    readonly property bool supportsHyprland057: CompositorClient.allOptionsAvailable
+    readonly property bool supportsHyprland057: CompositorClient.catalogAvailable
         && CompositorClient.allOptions.some(option => option.id === "hyprland.decoration.blur.variant")
     property var contactAccounts: null
     property var networkCredentials: null
@@ -2823,10 +2823,10 @@ ApplicationWindow {
                     appearanceAnimationProjectionAvailable: CompositorClient.appearanceAnimationProjectionAvailable
                     busy: CompositorClient.busy
                     busyOperation: CompositorClient.busyOperation
-                    appearanceOptions: CompositorClient.appearanceOptions
+                    appearanceOptions: appearancePage.clone(CompositorClient.appearanceOptions)
                     appearanceValues: root.appearanceValuesWithSharedVisual(CompositorClient.appearanceValues)
-                    appearanceCurves: CompositorClient.appearanceCurves
-                    appearanceAnimations: CompositorClient.appearanceAnimations
+                    appearanceCurves: appearancePage.clone(CompositorClient.appearanceCurves)
+                    appearanceAnimations: appearancePage.clone(CompositorClient.appearanceAnimations)
                     sharedBorderAvailable: ConfigClient.available
                     sharedBorderBusy: ConfigClient.busy
                     windowBorderSynced: ConfigClient.syncHyprlandWindowBorders
@@ -3049,8 +3049,8 @@ ApplicationWindow {
                     windowsProjectionAvailable: CompositorClient.windowsProjectionAvailable
                     busy: CompositorClient.busy
                     busyOperation: CompositorClient.busyOperation
-                    windowsOptions: CompositorClient.windowsOptions
-                    windowsValues: CompositorClient.windowsValues
+                    windowsOptions: windowsLayoutPage.clone(CompositorClient.windowsOptions)
+                    windowsValues: windowsLayoutPage.clone(CompositorClient.windowsValues)
                     revisionToken: CompositorClient.revisionToken
                     appliedRevision: CompositorClient.appliedRevision
                     loadState: CompositorClient.loadState
@@ -3092,9 +3092,9 @@ ApplicationWindow {
                     workspaceRulesProjectionAvailable: CompositorClient.workspaceRulesProjectionAvailable
                     busy: CompositorClient.busy
                     busyOperation: CompositorClient.busyOperation
-                    workspacesOptions: CompositorClient.workspacesOptions
-                    workspacesValues: CompositorClient.workspacesValues
-                    workspaceRules: CompositorClient.workspaceRules
+                    workspacesOptions: workspacesPage.clone(CompositorClient.workspacesOptions)
+                    workspacesValues: workspacesPage.clone(CompositorClient.workspacesValues)
+                    workspaceRules: workspacesPage.clone(CompositorClient.workspaceRules)
                     revisionToken: CompositorClient.revisionToken
                     appliedRevision: CompositorClient.appliedRevision
                     loadState: CompositorClient.loadState
@@ -3141,8 +3141,8 @@ ApplicationWindow {
                     rulesProjectionAvailable: CompositorClient.rulesProjectionAvailable
                     busy: CompositorClient.busy
                     busyOperation: CompositorClient.busyOperation
-                    windowRules: CompositorClient.windowRules
-                    layerRules: CompositorClient.layerRules
+                    windowRules: rulesPage.clone(CompositorClient.windowRules)
+                    layerRules: rulesPage.clone(CompositorClient.layerRules)
                     revisionToken: CompositorClient.revisionToken
                     loadState: CompositorClient.loadState
                     managementState: CompositorClient.managementState
@@ -3180,8 +3180,8 @@ ApplicationWindow {
                     advancedProjectionAvailable: CompositorClient.advancedProjectionAvailable
                     busy: CompositorClient.busy
                     busyOperation: CompositorClient.busyOperation
-                    advancedOptions: CompositorClient.advancedOptions
-                    advancedValues: CompositorClient.advancedValues
+                    advancedOptions: advancedPage.clone(CompositorClient.advancedOptions)
+                    advancedValues: advancedPage.clone(CompositorClient.advancedValues)
                     revisionToken: CompositorClient.revisionToken
                     appliedRevision: CompositorClient.appliedRevision
                     loadState: CompositorClient.loadState
@@ -3434,7 +3434,7 @@ ApplicationWindow {
                         uwsmIntegrationAvailable: false
                         busy: CompositorClient.busy
                         busyOperation: CompositorClient.busyOperation
-                        environmentVariables: CompositorClient.environmentVariables
+                        environmentVariables: environmentVariablesPage.clone(CompositorClient.environmentVariables)
                         revisionToken: CompositorClient.revisionToken
                         loadState: CompositorClient.loadState
                         managementState: CompositorClient.managementState
@@ -3473,7 +3473,7 @@ ApplicationWindow {
                         permissionsProjectionAvailable: CompositorClient.permissionsProjectionAvailable
                         busy: CompositorClient.busy
                         busyOperation: CompositorClient.busyOperation
-                        permissions: CompositorClient.permissions
+                        permissions: permissionsPage.clone(CompositorClient.permissions)
                         revisionToken: CompositorClient.revisionToken
                         loadState: CompositorClient.loadState
                         managementState: CompositorClient.managementState

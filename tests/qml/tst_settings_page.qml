@@ -25791,6 +25791,26 @@ TestCase {
         compare(application.currentPage, "bar");
     }
 
+    function test_mainFeedsNativeSequencesToStructuredEditorsAsArrays() {
+        const application = createTemporaryObject(mainComponent, this);
+        verify(application !== null);
+        const groups = {
+            appearancePage: ["appearanceOptions", "appearanceCurves", "appearanceAnimations"],
+            windowsLayoutPage: ["windowsOptions"],
+            workspacesPage: ["workspacesOptions", "workspaceRules"],
+            advancedPage: ["advancedOptions"],
+            rulesPage: ["windowRules", "layerRules"],
+            environmentVariablesPage: ["environmentVariables"],
+            permissionsPage: ["permissions"]
+        };
+        for (const name in groups) {
+            const page = findChild(application, name);
+            verify(page !== null, name);
+            for (const field of groups[name])
+                verify(Array.isArray(page[field]), name + "." + field);
+        }
+    }
+
     function test_mainNavigationIncludesHyprlandHubAndStructuredEditors() {
         const application = createTemporaryObject(mainComponent, this);
         verify(application !== null);

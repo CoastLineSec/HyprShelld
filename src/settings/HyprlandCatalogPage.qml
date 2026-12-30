@@ -292,6 +292,8 @@ Page {
         }
         if (!root.writable)
             return qsTr("The current desired state is read-only.");
+        if (root.busy)
+            return qsTr("Saving and verifying the desired Hyprland Lua state…");
         if (!root.allOptionsAvailable) {
             return root.errorMessage.length > 0 ? root.errorMessage : qsTr("The complete Hyprland option catalog is unavailable.");
         }
@@ -301,8 +303,8 @@ Page {
         if (root.externalChangeWhileEditing) {
             return qsTr("Hyprland settings changed outside this draft. Your edits are preserved; load the current revision before saving.");
         }
-        if (root.busy)
-            return qsTr("Saving and verifying the desired Hyprland Lua state…");
+        if (root.errorMessage.length > 0)
+            return root.errorMessage;
         if (root.desiredStaged)
             return qsTr("Reloadable changes are verified. The remaining saved configuration is staged for your next sign-in and is not active in this session.");
         if (root.sessionConfigurationState === "observed-at-startup" && root.applyState === "current")

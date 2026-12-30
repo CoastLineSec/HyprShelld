@@ -399,6 +399,18 @@ TestCase {
         verify(page.statusText().includes("observed at compositor startup"));
     }
 
+    function test_rejectedSaveTakesPrecedenceOverPreviousSuccess() {
+        const window = createTemporaryObject(catalogComponent, this);
+        const page = window.page;
+        configureCatalog(page);
+        page.editValue("hyprland.decoration.rounding", 12);
+        page.errorMessage = "The requested edit was rejected.";
+        compare(page.statusText(), page.errorMessage);
+        page.desiredStaged = true;
+        compare(page.statusText(), page.errorMessage);
+        verify(page.draftDirty);
+    }
+
     function test_bindingSchemaChordLimitsAndOptionInvariants() {
         const window = createTemporaryObject(bindingsComponent, this);
         verify(window !== null);
