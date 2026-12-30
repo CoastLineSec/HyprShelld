@@ -705,8 +705,11 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
   // authorizes changes for exactly its requested UIDs. Old mail must never
   // turn a successful header check into a connection error.
   const ProfileScope checkScope{binding.profileId, binding.bindingReceipt, binding.bindingGeneration};
-  while (!refresh.isEmpty() && !deadline.hasExpired() && !cancelled(cancellable) &&
-         lease.expiresAtUnixMs > QDateTime::currentMSecsSinceEpoch()) {
+  const auto refreshStopped = [&] {
+    return cancelled(cancellable) || deadline.hasExpired() ||
+           lease.expiresAtUnixMs <= QDateTime::currentMSecsSinceEpoch();
+  };
+  while (!refresh.isEmpty() && !refreshStopped()) {
     if (worked && target.check)
       return pause(CheckTurn::Refresh);
     auto &work = refresh.first();
@@ -720,9 +723,8 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
     bool finished = false;
     if (!work.newest) {
       auto recent = storage_.cachedFlags(checkScope, folder, 0, work.through);
-      if (!recent.ok())
-        break;
-      if (recent.byUid.isEmpty()) {
+      if (!recent.ok() || recent.byUid.isEmpty()) {
+        worked |= !recent.ok();
         refresh.removeFirst();
         continue;
       }
@@ -757,8 +759,11 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
       work.wrapped = true;
       work.upper = work.newest - 1;
     }
-    if (failed)
-      break;
+    if (failed) {
+      worked = true;
+      refresh.removeFirst();
+      continue;
+    }
     if (!before.isEmpty()) {
       worked = true;
       ImapPageRequest request;
@@ -767,17 +772,27 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
       request.refreshUids = before.keys();
       request.budgetMs = int(std::max<qint64>(1, deadline.remainingTime()));
       const auto reply = runtime_.refresh(endpoint, lease.secret.bytes(), request, cancellable);
+      if (refreshStopped() || reply.status == ImapSyncStatus::Cancelled ||
+          reply.status == ImapSyncStatus::Offline || reply.status == ImapSyncStatus::TlsFailed ||
+          reply.status == ImapSyncStatus::CertificateChanged || reply.status == ImapSyncStatus::StartTlsUnavailable ||
+          reply.status == ImapSyncStatus::AuthenticationRejected ||
+          reply.status == ImapSyncStatus::AuthenticationUnavailable)
+        break;
+      // A folder-specific refusal or incomplete reply must neither move
+      // its cursor nor prevent later folders from getting a turn.
       if (reply.status != ImapSyncStatus::Ready || !reply.selectedFolder ||
           reply.selectedFolder->uidValidity != folder.uidValidity ||
-          reply.selectedFolder->serverIdentity != folder.serverIdentity ||
-          cancelled(cancellable) || deadline.hasExpired())
-        break;
+          reply.selectedFolder->serverIdentity != folder.serverIdentity) {
+        refresh.removeFirst();
+        continue;
+      }
       QMap<quint64, quint32> flags;
       for (auto it = reply.refreshedFlags.cbegin(); it != reply.refreshedFlags.cend(); ++it)
         flags.insert(it.key(), storageFlags(it.value()));
-      if (!storage_.refreshFlags(checkScope, folder, before, flags,
-              [&] { return cancelled(cancellable) || deadline.hasExpired(); }).ok())
-        break;
+      if (!storage_.refreshFlags(checkScope, folder, before, flags, refreshStopped).ok()) {
+        refresh.removeFirst();
+        continue;
+      }
     }
     {
       QMutexLocker lock(&refreshMutex_);

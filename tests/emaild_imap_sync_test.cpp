@@ -1658,6 +1658,9 @@ private slots:
     } else {
       QVERIFY(output.status != ImapSyncStatus::Ready);
       QVERIFY(output.refreshedFlags.isEmpty() && !output.selectedFolder);
+      if (mode == u"cached-dropped")
+        QVERIFY(output.status == ImapSyncStatus::ProtocolError ||
+                output.status == ImapSyncStatus::MalformedResponse);
       if (variant == u"timeout")
         QCOMPARE(output.status, ImapSyncStatus::TimedOut);
       if (variant == u"cancel")

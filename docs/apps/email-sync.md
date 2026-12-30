@@ -41,8 +41,10 @@ check after a new sign-in confirms the same mailbox. A manual check covers
 the folder in batches, even if you start it during an automatic check.
 Automatic checks cover up to 200 saved messages per folder. They include
 the newest 50 and rotate through older mail, starting with the most recent.
-An interrupted batch leaves the cached messages intact. A later check
-resumes without downloading older messages again.
+If a folder’s flag refresh fails, the saved batch stays intact. Emaild
+continues with the other folders and retries the missed batch on a later
+check. Going offline, a sign-in or certificate failure, or reaching the
+time limit stops the remaining refreshes.
 
 - Automatic checks wait for an unmetered connection. Enable **Allow metered or
   unknown networks** for an account if it can use mobile data or the network

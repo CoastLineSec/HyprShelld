@@ -139,6 +139,8 @@ private slots:
   void catchUp();
   void refreshOlder_data();
   void refreshOlder();
+  void failedRefreshSkipsOnlyThatFolder_data();
+  void failedRefreshSkipsOnlyThatFolder();
   void newestAndRotatingFlags();
   void syncAllResumesBetweenAccounts();
   void readTakesPriority();
@@ -995,6 +997,113 @@ void EmaildSyncCoordinatorTest::refreshOlder() {
   QVERIFY(std::any_of(visible.messages.cbegin(), visible.messages.cend(), [](const auto &row) {
     return row.uid == 2 && row.systemFlags == imapMessageFlagFlagged;
   }));
+}
+
+void EmaildSyncCoordinatorTest::failedRefreshSkipsOnlyThatFolder_data() {
+  QTest::addColumn<int>("status");
+  QTest::addColumn<bool>("automatic");
+  QTest::addColumn<bool>("stop");
+  for (const bool automatic : {false, true}) {
+    const auto add = [&](const char *scenario, ImapSyncStatus state, bool global = false) {
+      QTest::addRow("%s-%s", automatic ? "automatic" : "manual", scenario)
+          << int(state) << automatic << global;
+    };
+    add("refused", ImapSyncStatus::FolderUnavailable);
+    add("closed", ImapSyncStatus::ProtocolError);
+    add("incomplete", ImapSyncStatus::MalformedResponse);
+    add("late", ImapSyncStatus::TimedOut);
+    add("extra-uid", ImapSyncStatus::Ready);
+    add("offline", ImapSyncStatus::Offline, true);
+    add("certificate", ImapSyncStatus::CertificateChanged, true);
+    add("sign-in", ImapSyncStatus::AuthenticationRejected, true);
+  }
+}
+
+void EmaildSyncCoordinatorTest::failedRefreshSkipsOnlyThatFolder() {
+  QFETCH(int, status);
+  QFETCH(bool, automatic);
+  QFETCH(bool, stop);
+  QTemporaryDir temp;
+  EmailStorage storage(temp.filePath("mail"));
+  QVERIFY(storage.open().ok());
+  const auto account = binding();
+  QVERIFY(storage.reconcileProfile(account).ok());
+  const ProfileScope scope{account.profileId, account.bindingReceipt, account.bindingGeneration};
+  QVERIFY(storage.setSyncSettings(scope, {15, false, false, true}).ok());
+  QStringList requests;
+  bool fail = false;
+  bool seeding = true;
+  ImapSyncCoordinator worker(storage, {
+    .acquireLease = [](auto request, int) { return leaseFor(request); },
+    .sync = [](const auto &, auto, const ImapPageRequest &request, auto *) {
+      auto result = page(request.forward ? 3 : 1, 3);
+      if (request.forward)
+        result.messages.clear();
+      else
+        result.messages.append(message(2));
+      for (const auto *name : {"Orders", "Work"}) {
+        auto folder = inbox(3);
+        folder.displayName = folder.serverIdentity = QString::fromLatin1(name);
+        folder.specialUse = ImapSpecialUse::None;
+        result.folders.append(folder);
+        if (request.folderServerIdentity == folder.serverIdentity)
+          result.selectedFolder = folder;
+      }
+      return result;
+    },
+    .refresh = [&](const auto &, auto, const ImapPageRequest &request, auto *) {
+      requests.append(request.folderServerIdentity);
+      ImapSyncResult result;
+      result.selectedFolder = inbox(3);
+      result.selectedFolder->serverIdentity = request.folderServerIdentity;
+      result.status = ImapSyncStatus::Ready;
+      if (seeding) {
+        for (const auto uid : request.refreshUids)
+          result.refreshedFlags.insert(uid, message(uid).systemFlags);
+        return result;
+      }
+      result.refreshedFlags.insert(1, ImapMessageSeen); // UID 2 was removed.
+      if (fail && requests.size() == 1) {
+        result.status = ImapSyncStatus(status);
+        if (result.status == ImapSyncStatus::Ready)
+          result.refreshedFlags.insert(3, ImapMessageSeen); // not requested
+      }
+      return result;
+    }
+  }, {});
+  const auto check = [&] {
+    requests.clear();
+    std::optional<EmailSyncOutcome> done;
+    QVERIFY(worker.request(account, [&](auto value) { done = value; }, {.background = automatic}));
+    QTRY_VERIFY(done.has_value());
+    QCOMPARE(done->state, u"metadata-ready");
+  };
+  check();
+  const auto inventory = storage.queryImapFolders(scope.profileId, scope.bindingReceipt, scope.generation);
+  QCOMPARE(inventory.folders.size(), 3);
+  for (const auto &row : inventory.folders)
+    if (row.folder.serverIdentity != u"INBOX")
+      QVERIFY(storage.setInboxFolder(scope.profileId, scope.bindingReceipt, scope.generation,
+                                     row.folder.folderId, true).ok());
+  check(); // Populate both additional folders.
+  seeding = false;
+  fail = true;
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    check();
+    QCOMPARE(requests.size(), fail && stop ? 1 : 3);
+    for (const auto &row : inventory.folders) {
+      const bool skipped = fail && (stop || row.folder.serverIdentity == requests.first());
+      QCOMPARE(requests.count(row.folder.serverIdentity), fail && stop &&
+               row.folder.serverIdentity != requests.first() ? 0 : 1);
+      const auto saved = storage.queryImapMessages(scope.profileId, scope.bindingReceipt,
+                                                  scope.generation, row.folder.folderId, 10);
+      QVERIFY(saved.ok());
+      QCOMPARE(saved.messages.size(), skipped ? 2 : 1);
+      QCOMPARE(saved.messages.last().uid, 1u);
+      QCOMPARE(saved.messages.last().systemFlags, skipped ? imapMessageFlagFlagged : imapMessageFlagSeen);
+    }
+    fail = false;
+  }
 }
 
 void EmaildSyncCoordinatorTest::newestAndRotatingFlags() {
