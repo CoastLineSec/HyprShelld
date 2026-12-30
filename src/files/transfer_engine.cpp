@@ -103,34 +103,34 @@ bool equalTime(const timespec &a, const timespec &b)
     return a.tv_sec == b.tv_sec && a.tv_nsec == b.tv_nsec;
 }
 
-enum class Check { Exact, Renamed, CifsStage };
+enum class Check { Exact, Renamed, NetworkStage };
 
 bool kernelSmb(const struct statfs &fs)
 {
     return fs.f_type == CIFS_SUPER_MAGIC || fs.f_type == SMB2_SUPER_MAGIC;
 }
 
-// The kernel SMB client may report the close time before the server's
-// timestamps become visible. Only Files' own staged copies and probes
+// On NFS and kernel SMB both timestamps can settle after close.
+// Only Files' own staged copies and probes
 // can use this exception. Never relax the source or conflict revision.
 Check stagingCheck(int fd)
 {
     struct statfs fs{};
-    if (!::fstatfs(fd, &fs) && kernelSmb(fs))
-        return Check::CifsStage;
+    if (!::fstatfs(fd, &fs) && (kernelSmb(fs) || fs.f_type == NFS_SUPER_MAGIC))
+        return Check::NetworkStage;
     return Check::Exact;
 }
 
 Check afterRename(Check check)
 {
-    return check == Check::CifsStage ? check : Check::Renamed;
+    return check == Check::NetworkStage ? check : Check::Renamed;
 }
 
 bool sameMetadata(const Stat &a, const Stat &b, Check check = Check::Exact)
 {
     if (a.st_size != b.st_size || a.st_mode != b.st_mode)
         return false;
-    return check == Check::CifsStage || (equalTime(a.st_mtim, b.st_mtim)
+    return check == Check::NetworkStage || (equalTime(a.st_mtim, b.st_mtim)
         && (check == Check::Renamed || equalTime(a.st_ctim, b.st_ctim)));
 }
 
@@ -810,8 +810,8 @@ int moveByLink(int from, const QByteArray &name, const Stat &expected, int to, c
             return unlinkAttempted ? Unconfirmed : ESTALE;
         // Before the unlink, path-numbering mounts may show the original
         // with its pre-link ctime and assign each name a distinct inode.
-        if (!unchanged(expected, source, Check::Renamed) || source.st_dev != linked.st_dev
-            || !sameMetadata(source, linked, Check::Renamed) || !matches(to, target, linked)
+        if (!unchanged(expected, source, afterRename(check)) || source.st_dev != linked.st_dev
+            || !sameMetadata(source, linked, afterRename(check)) || !matches(to, target, linked, check)
             || ::unlinkat(to, target.constData(), 0))
             return unlinkAttempted ? Unconfirmed : ESTALE;
         return error;
@@ -976,7 +976,7 @@ int replaceViaStage(int from, const QByteArray &name, const Stat &incoming, int 
         return restore(ESTALE);
     if (::fsync(to) || ::fsync(from)) {
         const int error = errno;
-        if (const int undo = moveExclusive(to, target, installed, from, name))
+        if (const int undo = moveCandidate(to, target, installed, from, name, check))
             return undo == Unconfirmed ? Unconfirmed : recoveryRequired;
         return restore(error);
     }

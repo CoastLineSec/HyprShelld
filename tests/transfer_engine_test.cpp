@@ -40,6 +40,7 @@ struct Failures {
     int exchange = 0;
     int noReplace = 0;
     long mountType = 0;
+    bool refuseProbeRemoval = false, alteredMode = false;
     bool changedTimes = false, changedProbe = false, changedSize = false, changedId = false;
     bool holdPrevious = false, protectPrevious = false;
     bool pathInodes = false, lostSource = false, replaceSource = false;
@@ -208,6 +209,8 @@ extern "C" int fstatat(int dir, const char *name, struct stat *info, int flags) 
     if (!result && faults.hideCount && faults.beforeLink.st_ino == info->st_ino)
         info->st_nlink = 1;
     if (!result && !strcmp(name, "item")) {
+        if (std::exchange(faults.alteredMode, false))
+            info->st_mode ^= S_IXUSR;
         if (std::exchange(faults.changedId, false))
             ++info->st_ino;
         if (std::exchange(faults.changedSize, false))
@@ -312,6 +315,8 @@ extern "C" int renameat(int src, const char *from, int dst, const char *to) noex
 
 extern "C" int unlinkat(int dir, const char *name, int flags) noexcept
 {
+    if (!strcmp(name, ".probe") && std::exchange(faults.refuseProbeRemoval, false))
+        return refused(EBUSY);
     if (faults.removeError && (faults.duringRestore ? !strcmp(name, "previous")
                                                    : (!strcmp(name, "original") || !strcmp(name, "target")))) {
         if (faults.completed && ::syscall(SYS_unlinkat, dir, name, flags))
@@ -367,6 +372,8 @@ extern "C" int fstat(int fd, struct stat *info) noexcept
         return refused(faults.stat);
     const int result = ::syscall(SYS_fstat, fd, info);
     if (!result && faults.changedTimes && faults.finishing == fd) {
+        // Do not alter a later source check that reuses the descriptor.
+        faults.finishing = -1;
         --info->st_mtim.tv_sec;
         --info->st_ctim.tv_sec;
     }
@@ -521,6 +528,12 @@ private slots:
         QTest::newRow("probe") << long(CIFS_SUPER_MAGIC) << QString("copy") << QString("probe") << true;
         QTest::newRow("regular") << long(SMB2_SUPER_MAGIC) << QString("copy") << QString("file") << true;
         QTest::newRow("tree") << long(SMB2_SUPER_MAGIC) << QString("move") << QString("tree") << true;
+        for (const auto *kind : {"probe", "file", "tree", "linked", "size", "inode", "mode"}) {
+            const QString change = QString::fromLatin1(kind);
+            QTest::addRow("nfs-%s", kind) << long(NFS_SUPER_MAGIC) << QString("move") << change
+                << (change != "size" && change != "inode" && change != "mode");
+        }
+        QTest::newRow("nfs-duplicate") << long(NFS_SUPER_MAGIC) << QString("duplicate") << QString("file") << true;
         QTest::newRow("local") << long(TMPFS_MAGIC) << QString("copy") << QString("file") << false;
         QTest::newRow("different-size") << long(CIFS_SUPER_MAGIC) << QString("move") << QString("size") << false;
         QTest::newRow("different-inode") << long(SMB2_SUPER_MAGIC) << QString("move") << QString("inode") << false;
@@ -534,9 +547,14 @@ private slots:
         QFETCH(bool, allowed);
         QTemporaryDir dir;
         const auto original = dir.filePath("source");
-        const auto suffix = change == "tree" ? QString("/child") : QString();
+        const auto suffix = change == "tree" || change == "linked" ? QString("/child") : QString();
         QVERIFY(QDir().mkpath(QFileInfo(original + suffix).absolutePath()));
         QVERIFY(writeFile(original + suffix, "contents"));
+        if (change == "linked")
+            QVERIFY(!::link(QFile::encodeName(original + suffix), QFile::encodeName(original + "/second")));
+        if (mountType == NFS_SUPER_MAGIC)
+            faults.noReplace = EOPNOTSUPP;
+        faults.alteredMode = change == "mode";
         faults.mountType = mountType;
         faults.crossDevice = operation == "move";
         faults.changedProbe = change == "probe";
@@ -551,6 +569,42 @@ private slots:
             QCOMPARE(readFile(dir.filePath("new") + suffix), "contents");
         else
             QVERIFY(!QFile::exists(dir.filePath("new")));
+        if (change == "linked") {
+            QVERIFY(writeFile(dir.filePath("new/child"), "modified"));
+            QCOMPARE(readFile(dir.filePath("new/second")), "modified");
+        }
+    }
+
+    void nfsProbeRollback()
+    {
+        QTemporaryDir dir;
+        const auto file = dir.filePath("file");
+        QVERIFY(writeFile(file, "source"));
+        faults.mountType = NFS_SUPER_MAGIC;
+        faults.noReplace = EINVAL;
+        faults.changedProbe = true;
+        faults.refuseProbeRemoval = true;
+        const auto result = perform(request("copy", file, dir.path(), "dest"));
+        QVERIFY(!faults.refuseProbeRemoval);
+        QCOMPARE(result["status"], "error");
+        QCOMPARE(contents(dir.path()), QStringList{"file"});
+    }
+
+    void nfsSameShareStaysStrict()
+    {
+        for (const auto *action : {"rename", "move"}) {
+            QTemporaryDir dir;
+            const auto file = dir.filePath("source");
+            QVERIFY(writeFile(file, "source"));
+            faults.mountType = NFS_SUPER_MAGIC;
+            const auto task = request(action, file, dir.path(), "target");
+            const auto result = perform(task, [&](qint64, qint64) {
+                const timespec past[]{{1, 0}, {1, 0}};
+                return !::utimensat(AT_FDCWD, QFile::encodeName(file), past, 0);
+            });
+            QCOMPARE(result["status"], "error");
+            QCOMPARE(contents(dir.path()), QStringList{"source"});
+        }
     }
 
     void cifsMoveChecksSourceAndReadback_data()

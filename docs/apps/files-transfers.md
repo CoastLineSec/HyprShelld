@@ -73,8 +73,9 @@ location can be empty. Check any recovery folder shown, including
 recover and verify the contents first.
 
 Files may leave the original in place if it cannot verify a move.
-Network shares can assign their own permissions and timestamps to copies
-and moves, even when the source has different settings. On shares without
+Files requests the original dates, but NFS and SMB servers can assign
+different timestamps after a copy or move. Network shares can also
+assign their own permissions. On shares without
 exclusive rename support, Files uses a temporary hard link to publish
 files without overwriting a different item. If both operations are
 unavailable, choose another destination.
