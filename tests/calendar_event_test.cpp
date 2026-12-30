@@ -366,6 +366,68 @@ private slots:
         QVERIFY2(changed, qPrintable(error));
         QCOMPARE(dates(changed), before);
     }
+    void allDayRepeatEndsOnWrittenDate_data() {
+        QTest::addColumn<QByteArray>("zone");
+        QTest::addColumn<QByteArray>("until");
+        QTest::newRow("west") << QByteArray("America/New_York") << QByteArray("20260309T000000Z");
+        QTest::newRow("east") << QByteArray("Europe/Berlin") << QByteArray("20260308T230000Z");
+        QTest::newRow("far-east") << QByteArray("Asia/Tokyo") << QByteArray("20260309T235959Z");
+    }
+    void allDayRepeatEndsOnWrittenDate() {
+        QFETCH(QByteArray, zone); QFETCH(QByteArray, until);
+        const QTimeZone viewer(zone);
+        const auto end = QDate::fromString(QString::fromLatin1(until.left(8)), "yyyyMMdd");
+        for (const QByteArray frequency : {"DAILY", "WEEKLY;BYDAY=TU,TH", "WEEKLY", "MONTHLY", "YEARLY"}) {
+            const auto rule = "RRULE:FREQ=" + frequency + ";UNTIL=" + until;
+            const auto text = "BEGIN:VEVENT\r\nUID:series\r\nDTSTART;VALUE=DATE:20260303\r\n"
+                "DTEND;VALUE=DATE:20260304\r\nSUMMARY:Series\r\n" + rule + "\r\nEND:VEVENT\r\n";
+            g_autoptr(ICalComponent) original = i_cal_component_new_from_string(text.constData());
+            const auto event = projectEvent(original, viewer).event;
+            auto repeat = event.value("recurrence").toMap();
+            QCOMPARE(repeat.value("until").toString(), end.toString(Qt::ISODate));
+            auto changed = event;
+            changed["title"] = "Edited";
+            changed["eventEndDate"] = "2026-03-05";
+            QString error;
+            g_autoptr(ICalComponent) untouched = buildEvent(changed, original, viewer, &error);
+            QVERIFY2(untouched, qPrintable(error));
+            g_autofree gchar *raw = i_cal_component_as_ical_string(untouched);
+            QVERIFY(QByteArray(raw).contains(rule));
+
+            changed["eventStartDate"] = "2026-03-05";
+            changed["eventEndDate"] = "2026-03-06";
+            g_autoptr(ICalComponent) moved = buildEvent(changed, original, viewer, &error);
+            QVERIFY2(moved, qPrintable(error));
+            const auto expected = frequency == "DAILY" || frequency.contains("TU,TH") ? end : end.addDays(2);
+            g_autofree gchar *saved = i_cal_component_as_ical_string(moved);
+            QVERIFY(QByteArray(saved).contains("UNTIL=" + expected.toString("yyyyMMdd").toLatin1() + "\r\n"));
+            if (frequency == "DAILY") {
+                const auto dates = [&](ICalComponent *series) {
+                    const auto expanded = expandSeries({series}, {2026, 3, 1}, {2026, 3, 15}, viewer, nullptr, nullptr);
+                    QStringList result;
+                    for (const auto &item : expanded.events) result << item.toMap().value("eventStartDate").toString();
+                    return result;
+                };
+                const auto before = dates(original);
+                QVERIFY(!before.isEmpty());
+                QCOMPARE(before.last(), end.toString(Qt::ISODate));
+                QCOMPARE(dates(moved), before.mid(2));
+            }
+            changed = event;
+            repeat["interval"] = 2;
+            changed["recurrence"] = repeat;
+            g_autoptr(ICalComponent) interval = buildEvent(changed, original, viewer, &error);
+            QVERIFY2(interval, qPrintable(error));
+            QCOMPARE(recurrenceSettings(interval, viewer)["until"].toString(), end.toString(Qt::ISODate));
+            changed["allDay"] = false;
+            changed["timeZone"] = QString::fromLatin1(zone);
+            changed["eventStartTime"] = "10:00";
+            changed["eventEndTime"] = "11:00";
+            g_autoptr(ICalComponent) timed = buildEvent(changed, original, viewer, &error);
+            QVERIFY2(timed, qPrintable(error));
+            QCOMPARE(recurrenceSettings(timed, viewer)["until"].toString(), end.toString(Qt::ISODate));
+        }
+    }
     void weeklyMoveFollowsTheStart_data() {
         QTest::addColumn<int>("shift");
         QTest::addColumn<bool>("allDay");

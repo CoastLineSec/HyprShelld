@@ -172,7 +172,9 @@ QVariantMap recurrenceSettings(ICalComponent *component, const QTimeZone &zone) 
             return QTime(i_cal_time_get_hour(time), i_cal_time_get_minute(time), i_cal_time_get_second(time));
         };
         auto cutoff = clock(until.get());
-        if (i_cal_time_is_utc(until.get()) && eventZone.isValid()) {
+        // All-day occurrences already follow the written calendar date,
+        // even for providers that attach a UTC time to it.
+        if (start && !i_cal_time_is_date(start.get()) && i_cal_time_is_utc(until.get()) && eventZone.isValid()) {
             const auto local = QDateTime::fromSecsSinceEpoch(i_cal_time_as_timet(until.get()), eventZone);
             untilDate = local.date();
             cutoff = local.time();

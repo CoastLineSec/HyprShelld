@@ -27,6 +27,8 @@ Use **Repeat** to choose daily, weekly, monthly or yearly repetition and its
 interval. Weekly events let you select the repeat days. Choose whether repetition
 ends after a number of events, on a date, or never. If the calendar cannot
 store the chosen end date in the event's time zone, choose an earlier date.
+For an all-day series, Calendar uses the date written in the repeat rule
+even if another calendar attached a time to it.
 
 Changing the time or time zone keeps the same repeat dates. Moving the start
 of a weekly event that repeats only on its start weekday moves that weekday too,
