@@ -25,6 +25,22 @@ rules or startup commands that launch a second panel.
 **Never load the managed `hyprland.lua` from this file.** That creates
 a loop. Leave the generated modules and saved JSON untouched.
 
+## Clear a managed loader conflict
+
+Saving an identical copy of the current loader is fine. If you edited
+`hyprland.lua`, Settings pauses managed changes to preserve your work.
+Back up your edited file separately and move any custom lines you want
+to keep to `user-custom.lua`.
+
+Under `~/.config/hypr/` (or `$XDG_CONFIG_HOME/hypr/`), read
+`hyprshelld/entrypoint-ownership.json` and look up `activationNonce`.
+Copy the exact contents of `hyprshelld/generations/<activationNonce>/hyprland.lua`
+back to the top-level `hyprland.lua`. Use a regular file owned by you,
+without extra hard links or group or other write permission. Leave the
+generated files and ownership record in place. Settings detects the
+repair automatically. If the record or matching generation is missing,
+keep your backup and see [recovery](setup/recovery.md).
+
 ## Make a small change
 
 For example, to control window rounding in Lua, add this block to your file.

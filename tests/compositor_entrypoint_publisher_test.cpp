@@ -98,6 +98,17 @@ constexpr auto snapshotDigest =
     return ::chmod(QFile::encodeName(path).constData(), mode) == 0;
 }
 
+// Simulate an editor's atomic save or an inode renumbering on restore.
+[[nodiscard]] bool resave(const QString &path, const mode_t mode = 0600)
+{
+    const auto temporary = path + QStringLiteral(".new");
+    return writeNew(temporary, readBytes(path), mode)
+        && ::rename(
+            QFile::encodeName(temporary).constData(),
+            QFile::encodeName(path).constData()
+        ) == 0;
+}
+
 [[nodiscard]] struct stat metadata(const QString &path)
 {
     struct stat result {};
@@ -753,6 +764,7 @@ private slots:
     {
         QTest::addColumn<int>("variant");
         QTest::newRow("exact-ready-temp") << 0;
+        QTest::newRow("renumbered-ready-temp") << 3;
         QTest::newRow("partial-ready-temp") << 1;
         QTest::newRow("foreign-ready-temp") << 2;
     }
@@ -785,7 +797,7 @@ private slots:
         QVERIFY(!capturedPath.isEmpty());
         QVERIFY(!capturedBytes.isEmpty());
         QVERIFY(!QFileInfo::exists(capturedPath));
-        const auto seeded = variant == 0
+        const auto seeded = variant == 0 || variant == 3
             ? capturedBytes
             : variant == 1
                 ? capturedBytes.first(
@@ -795,10 +807,17 @@ private slots:
         QVERIFY(writeNew(capturedPath, seeded));
         const auto seededIdentity = metadata(capturedPath);
 
+        if (variant == 3) {
+            QVERIFY(resave(firstManagedEntryWithPrefix(
+                tree.managedRoot, QStringLiteral(".hyprshelld-original-")
+            )));
+            publisher = tree.publisher();
+            QVERIFY(publisher->initialize(tree.context()).success);
+        }
         const auto restored = publisher->rollback(published.receipt);
         QVERIFY(restored.success);
         const auto finalized = publisher->finalize(published.receipt, false);
-        if (variant != 0) {
+        if (variant == 1 || variant == 2) {
             QVERIFY(!finalized.success);
             QCOMPARE(readBytes(capturedPath), seeded);
             QVERIFY(sameInode(metadata(capturedPath), seededIdentity));
@@ -1148,7 +1167,68 @@ private slots:
         QCOMPARE(metadata(backupPath).st_mode & 0777, mode_t(0640));
     }
 
-    void sameDigestExternalReplacementNeverRetainsManagedOwnership()
+    void managedResaveOnlyRebindsAtPublication()
+    {
+        PublisherTree tree;
+        QVERIFY(tree.valid());
+        const auto first = tree.generation(
+            QString::fromLatin1(nonceA), QByteArrayLiteral("A")
+        );
+        const auto second = tree.generation(
+            QString::fromLatin1(nonceB), QByteArrayLiteral("B")
+        );
+        const QByteArray original("-- original\n");
+        QVERIFY(writeNew(tree.stableEntrypoint, original));
+        auto publisher = tree.publisher();
+        QVERIFY(publisher->initialize(tree.context()).success);
+        const auto adopted = publisher->publish(
+            first, true, sha256(original), QByteArrayLiteral("[]"),
+            QStringLiteral("lua")
+        );
+        QVERIFY(adopted.success);
+        QVERIFY(publisher->finalize(adopted.receipt, true).success);
+        auto record = objectFromFile(tree.ownershipRecord);
+        const auto backup = QDir(tree.managedRoot).filePath(
+            record.value(QStringLiteral("originalBackup")).toString()
+        );
+        record.insert(QStringLiteral("entrypointDevice"), QStringLiteral("99"));
+        QVERIFY(replaceBytes(tree.ownershipRecord, canonicalObject(record)));
+        QVERIFY(resave(tree.stableEntrypoint, 0644));
+        const auto saved = metadata(tree.stableEntrypoint);
+        QVERIFY(resave(backup));
+        QCOMPARE(publisher->status().state, ManagementState::Managed);
+        publisher = tree.publisher();
+        QVERIFY(publisher->initialize(tree.context()).success);
+        QCOMPARE(publisher->status().state, ManagementState::Managed);
+        QCOMPARE(readBytes(tree.ownershipRecord), canonicalObject(record));
+
+        const auto trial = publisher->publish(
+            second, false, {}, QByteArrayLiteral("[]"), QStringLiteral("lua")
+        );
+        QVERIFY(trial.success);
+        QVERIFY(publisher->rollback(trial.receipt).success);
+        QVERIFY(publisher->verifyTransition(trial.receipt, false).success);
+        QVERIFY(publisher->finalize(trial.receipt, false).success);
+        QVERIFY(sameInode(metadata(tree.stableEntrypoint), saved));
+        QCOMPARE(metadata(tree.stableEntrypoint).st_mode & 0777, mode_t(0644));
+        record = objectFromFile(tree.ownershipRecord);
+        QCOMPARE(record.value(QStringLiteral("entrypointInode")).toString(),
+                 QString::number(saved.st_ino));
+        QCOMPARE(record.value(QStringLiteral("originalInode")).toString(),
+                 QString::number(metadata(backup).st_ino));
+        const auto update = publisher->publish(
+            second, false, {}, QByteArrayLiteral("[]"), QStringLiteral("lua")
+        );
+        QVERIFY(update.success);
+        QVERIFY(publisher->finalize(update.receipt, true).success);
+        QCOMPARE(readBytes(backup), original);
+        QVERIFY(replaceBytes(backup, original, 0644));
+        QCOMPARE(publisher->status().state, ManagementState::Conflict);
+        QVERIFY(replaceBytes(backup, QByteArrayLiteral("-- altered!")));
+        QCOMPARE(publisher->status().state, ManagementState::Conflict);
+    }
+
+    void onlySafeCurrentGenerationResavesClearAConflict()
     {
         PublisherTree tree;
         QVERIFY(tree.valid());
@@ -1163,26 +1243,119 @@ private slots:
         const auto adopted = adoptAbsent(*publisher, first);
         QVERIFY(adopted.success);
         QVERIFY(publisher->finalize(adopted.receipt, true).success);
-        const auto managedBytes = readBytes(tree.stableEntrypoint);
-        const auto oldIdentity = metadata(tree.stableEntrypoint);
-
-        const auto replacement = tree.stableEntrypoint
-            + QStringLiteral(".replacement");
-        QVERIFY(writeNew(replacement, managedBytes));
-        const auto replacementIdentity = metadata(replacement);
-        QVERIFY(!sameInode(oldIdentity, replacementIdentity));
-        QVERIFY(::rename(
-            QFile::encodeName(replacement).constData(),
-            QFile::encodeName(tree.stableEntrypoint).constData()
-        ) == 0);
-        QCOMPARE(publisher->status().state, ManagementState::Conflict);
-
         const auto update = publisher->publish(
             second, false, {}, QByteArrayLiteral("[]"), QStringLiteral("lua")
         );
-        QVERIFY(!update.success);
-        QCOMPARE(readBytes(tree.stableEntrypoint), managedBytes);
-        QVERIFY(sameInode(metadata(tree.stableEntrypoint), replacementIdentity));
+        QVERIFY(update.success);
+        QVERIFY(publisher->finalize(update.receipt, true).success);
+        const auto owned = readBytes(tree.ownershipRecord);
+        const auto stable = tree.stableEntrypoint;
+        const auto current = readBytes(second.entrypoint);
+        QVERIFY(replaceBytes(stable, readBytes(first.entrypoint)));
+        QCOMPARE(publisher->status().state, ManagementState::Conflict);
+        QVERIFY(!publisher->publish(
+            first, false, {}, QByteArrayLiteral("[]"), QStringLiteral("lua")
+        ).success);
+        QCOMPARE(readBytes(stable), readBytes(first.entrypoint));
+        QVERIFY(replaceBytes(stable, current, 0664));
+        QCOMPARE(publisher->status().state, ManagementState::Conflict);
+        QVERIFY(replaceBytes(stable, current));
+        const auto extra = stable + QStringLiteral(".link");
+        QVERIFY(::link(QFile::encodeName(stable).constData(),
+                       QFile::encodeName(extra).constData()) == 0);
+        QCOMPARE(publisher->status().state, ManagementState::Conflict);
+        QVERIFY(QFile::remove(stable));
+        QVERIFY(QFile::link(extra, stable));
+        QCOMPARE(publisher->status().state, ManagementState::Conflict);
+        QVERIFY(QFile::remove(stable));
+        QVERIFY(writeNew(stable, current, 0444));
+        QCOMPARE(publisher->status().state, ManagementState::Managed);
+        QCOMPARE(readBytes(tree.ownershipRecord), owned);
+        QVERIFY(QFile::remove(tree.ownershipRecord));
+        QCOMPARE(publisher->status().state, ManagementState::Unmanaged);
+    }
+
+    void recoveryBindsRenumberedTransitionOnce_data()
+    {
+        QTest::addColumn<bool>("target");
+        QTest::newRow("restore") << false;
+        QTest::newRow("commit") << true;
+    }
+
+    void recoveryBindsRenumberedTransitionOnce()
+    {
+        QFETCH(bool, target);
+        PublisherTree tree;
+        QVERIFY(tree.valid());
+        const auto first = tree.generation(
+            QString::fromLatin1(nonceA), QByteArrayLiteral("A")
+        );
+        const auto second = tree.generation(
+            QString::fromLatin1(nonceB), QByteArrayLiteral("B")
+        );
+        auto publisher = tree.publisher();
+        QVERIFY(publisher->initialize(tree.context()).success);
+        const auto adopted = adoptAbsent(*publisher, first);
+        QVERIFY(adopted.success);
+        QVERIFY(publisher->finalize(adopted.receipt, true).success);
+        const auto update = publisher->publish(
+            second, false, {}, QByteArrayLiteral("[]"), QStringLiteral("lua")
+        );
+        QVERIFY(update.success);
+        const auto swap = firstManagedEntryWithPrefix(
+            tree.managedRoot, QStringLiteral(".hyprshelld-transition-")
+        );
+        QVERIFY(!swap.isEmpty());
+        QVERIFY(resave(tree.stableEntrypoint));
+        QVERIFY(resave(swap));
+        QVERIFY(!publisher->verifyTransition(update.receipt, true).success);
+        QVERIFY(!publisher->finalize(update.receipt, true).success);
+        publisher = tree.publisher();
+        QVERIFY(publisher->initialize(tree.context()).success);
+        QVERIFY(publisher->pendingReconciliation().value.has_value());
+        QVERIFY(publisher->verifyTransition(update.receipt, true).success);
+        QVERIFY(resave(tree.stableEntrypoint));
+        QVERIFY(!publisher->verifyTransition(update.receipt, true).success);
+        publisher = tree.publisher();
+        QVERIFY(publisher->initialize(tree.context()).success);
+        if (!target) QVERIFY(publisher->rollback(update.receipt).success);
+        QVERIFY(publisher->verifyTransition(update.receipt, target).success);
+        QVERIFY(publisher->finalize(update.receipt, target).success);
+        QVERIFY(!publisher->pendingReconciliation().value.has_value());
+        QCOMPARE(publisher->status().managedGeneration, target ? second.id : first.id);
+    }
+
+    void completedOwnershipPromotionSurvivesRenumberedOriginal()
+    {
+        PublisherTree tree;
+        QVERIFY(tree.valid());
+        const auto first = tree.generation(
+            QString::fromLatin1(nonceA), QByteArrayLiteral("A")
+        );
+        const QByteArray original("-- original\n");
+        QVERIFY(writeNew(tree.stableEntrypoint, original));
+        auto publisher = tree.publisher([](const EntrypointFaultPoint point) {
+            return point == EntrypointFaultPoint::BeforeBridgeRemoval;
+        });
+        QVERIFY(publisher->initialize(tree.context()).success);
+        const auto adoption = publisher->publish(
+            first, true, sha256(original), QByteArrayLiteral("[]"),
+            QStringLiteral("lua")
+        );
+        QVERIFY(adoption.success);
+        QVERIFY(!publisher->finalize(adoption.receipt, true).success);
+        const auto backup = QDir(tree.managedRoot).filePath(
+            objectFromFile(tree.ownershipRecord)
+                .value(QStringLiteral("originalBackup")).toString()
+        );
+        QVERIFY(resave(backup));
+        QVERIFY(resave(tree.stableEntrypoint));
+        publisher = tree.publisher();
+        QVERIFY(publisher->initialize(tree.context()).success);
+        QVERIFY(publisher->finalize(adoption.receipt, true).success);
+        QVERIFY(!publisher->pendingReconciliation().value.has_value());
+        QCOMPARE(readBytes(backup), original);
+        QCOMPARE(publisher->status().state, ManagementState::Managed);
     }
 
     void publicationCasPreservesConcurrentEntrypoint_data()

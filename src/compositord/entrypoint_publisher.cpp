@@ -1467,6 +1467,113 @@ struct AtomicEntrypointPublisher::Impl final {
     ActivationFilesystemContext filesystem;
     bool initialized = false;
 
+    // An interrupted change keeps the original v1 bytes for ownership CAS
+    // and temporary-file cleanup. Bind its file checks once at startup so a
+    // restored filesystem can have new device/inode numbers. Never refresh
+    // these fences during a running publication, rollback or live proof.
+    QByteArray startupJournal;
+    QByteArray startupReadyTemporary;
+    BridgeRecord startupFiles;
+    OriginalRecord startupBackup;
+
+    void bindStartupFiles()
+    {
+        const auto stored = bridge();
+        const auto record = stored.kind == SafeFileKind::Regular
+            ? parseBridge(stored.bytes) : std::nullopt;
+        if (!record) return;
+        const auto live = stable();
+        const auto swap = readSafeFileAt(
+            filesystem.managedDirectoryFd, QFile::encodeName(record->swapName),
+            maximumEntrypointBytes
+        );
+        // Identify the two sides by content and mode. If both sides have
+        // identical bytes, never guess which one was published.
+        if (record->phase == BridgePhase::Ready
+            && record->targetDigest == record->beforeDigest
+            && !exactTarget(*record, live) && !exactBefore(*record, live)) {
+            return;
+        }
+        const bool published = exactTarget(*record, live)
+            || (record->phase == BridgePhase::Ready
+                && record->targetDigest != record->beforeDigest
+                && live.digest == record->targetDigest);
+        const auto &before = published ? swap : live;
+        const auto &target = published ? live : swap;
+        auto files = *record;
+        if (!record->beforeAbsent && before.kind == SafeFileKind::Regular) {
+            files.beforeDevice = deviceOf(before.info);
+            files.beforeInode = inodeOf(before.info);
+        }
+        if (record->phase == BridgePhase::Ready
+            && target.kind == SafeFileKind::Regular) {
+            files.targetDevice = deviceOf(target.info);
+            files.targetInode = inodeOf(target.info);
+        }
+        if (!(published ? exactTarget(files, live) : exactBefore(files, live)))
+            return;
+        if (const auto prior = parseOwnership(record->beforeOwnership);
+            prior && !prior->original.absent) {
+            const auto backup = readSafeFileAt(
+                filesystem.managedDirectoryFd,
+                QFile::encodeName(prior->original.backupName),
+                maximumEntrypointBytes
+            );
+            if (backup.kind != SafeFileKind::Regular) return;
+            startupBackup = prior->original;
+            startupBackup.device = deviceOf(backup.info);
+            startupBackup.inode = inodeOf(backup.info);
+        }
+        if (record->phase == BridgePhase::Staging) {
+            // A crash immediately before promoting the ready journal may
+            // leave the target's old inode recorded only in this temporary.
+            const auto temporary = readSafeFileAt(
+                filesystem.managedDirectoryFd,
+                QFile::encodeName(readyTemporaryName(record->token)),
+                maximumMetadataBytes, managedFileMode
+            );
+            auto ready = temporary.kind == SafeFileKind::Regular
+                ? parseBridge(temporary.bytes) : std::nullopt;
+            if (ready && ready->phase == BridgePhase::Ready) {
+                ready->phase = BridgePhase::Staging;
+                ready->targetDevice = ready->targetInode = 0;
+                if (bridgeBytes(*ready) == stored.bytes)
+                    startupReadyTemporary = temporary.bytes;
+            }
+        }
+        startupJournal = stored.bytes;
+        startupFiles = std::move(files);
+    }
+
+    [[nodiscard]] const BridgeRecord &fileBindings(
+        const SafeFile &stored, const BridgeRecord &record
+    ) const
+    {
+        return stored.bytes == startupJournal ? startupFiles : record;
+    }
+
+    [[nodiscard]] OwnershipRecord boundOwnership(
+        OwnershipRecord ownership, const SafeFile &stored, bool target
+    ) const
+    {
+        if (stored.bytes != startupJournal) return ownership;
+        ownership.entrypointDevice = target ? startupFiles.targetDevice
+                                            : startupFiles.beforeDevice;
+        ownership.entrypointInode = target ? startupFiles.targetInode
+                                           : startupFiles.beforeInode;
+        if (startupFiles.adoption && !ownership.original.absent) {
+            ownership.original.device = startupFiles.beforeDevice;
+            ownership.original.inode = startupFiles.beforeInode;
+        } else if (!startupBackup.absent) {
+            ownership.original = startupBackup;
+        }
+        return ownership;
+    }
+
+    [[nodiscard]] ManagementStatus statusFor(
+        const SafeFile &stable, const SafeFile &stored, OwnershipRecord &verified
+    ) const;
+
     [[nodiscard]] bool rootsStillNamed() const
     {
         // The authority-provided descriptors prevent operations from being
@@ -1597,6 +1704,7 @@ BackendResult AtomicEntrypointPublisher::initialize(
         result.status = conflictStatus({.kind = SafeFileKind::Unsafe});
         return result;
     }
+    impl_->bindStartupFiles();
     result.success = true;
     result.status = status();
     return result;
@@ -1652,24 +1760,35 @@ namespace {
 }
 
 [[nodiscard]] bool validateOwnershipRecord(
-    const OwnershipRecord &ownership,
+    OwnershipRecord ownership,
     const SafeFile &stable,
     const int managedDirectory,
     const int generationsDirectory,
-    const QString &managedRoot
+    const QString &managedRoot,
+    OwnershipRecord *refreshed = nullptr
 )
 {
+    // Between changes the record identifies the exact verified generation.
+    // Only callers outside a transition may rebind the numeric hints.
+    if (refreshed) {
+        ownership.entrypointDevice = deviceOf(stable.info);
+        ownership.entrypointInode = inodeOf(stable.info);
+    }
     if (!exactStoredIdentity(
             stable, ownership.entrypointDigest,
             ownership.entrypointSize, ownership.entrypointDevice,
             ownership.entrypointInode
-        ) || stable.mode != managedFileMode) return false;
+        )) return false;
     if (!ownership.original.absent) {
         const auto original = readSafeFileAt(
             managedDirectory,
             QFile::encodeName(ownership.original.backupName),
             maximumEntrypointBytes
         );
+        if (refreshed) {
+            ownership.original.device = deviceOf(original.info);
+            ownership.original.inode = inodeOf(original.info);
+        }
         if (!exactStoredIdentity(
                 original, ownership.original.digest,
                 ownership.original.size, ownership.original.device,
@@ -1679,7 +1798,9 @@ namespace {
     const auto generation = verifyOwnedGeneration(
         generationsDirectory, ownership, managedRoot
     );
-    return generation && generation->entrypoint.bytes == stable.bytes;
+    if (!generation || generation->entrypoint.bytes != stable.bytes) return false;
+    if (refreshed) *refreshed = std::move(ownership);
+    return true;
 }
 
 } // namespace
@@ -1710,7 +1831,15 @@ ManagementStatus AtomicEntrypointPublisher::status() const
     }
     const auto bridge = impl_->bridge();
     if (bridge.kind != SafeFileKind::Missing) return conflictStatus(stable);
-    const auto stored = impl_->ownership();
+    OwnershipRecord verified;
+    return impl_->statusFor(stable, impl_->ownership(), verified);
+}
+
+ManagementStatus AtomicEntrypointPublisher::Impl::statusFor(
+    const SafeFile &stable, const SafeFile &stored, OwnershipRecord &verified
+) const
+{
+    if (stable.kind == SafeFileKind::Unsafe) return conflictStatus(stable);
     if (stored.kind == SafeFileKind::Missing) {
         // Loader comments are deliberately not an ownership signal. Only the
         // exact private ownership record can make the namespace managed.
@@ -1724,10 +1853,9 @@ ManagementStatus AtomicEntrypointPublisher::status() const
     const auto ownership = stored.kind == SafeFileKind::Regular
         ? parseOwnership(stored.bytes) : std::nullopt;
     if (!ownership || !validateOwnershipRecord(
-            *ownership, stable, impl_->filesystem.managedDirectoryFd,
-            impl_->filesystem.generationsDirectoryFd,
-            impl_->expectedManagedRoot
-        ) || !impl_->rootsStillNamed()) return conflictStatus(stable);
+            *ownership, stable, filesystem.managedDirectoryFd,
+            filesystem.generationsDirectoryFd, expectedManagedRoot, &verified
+        ) || !rootsStillNamed()) return conflictStatus(stable);
     return {
         .state = ManagementState::Managed,
         .entrypointKind = EntrypointKind::Regular,
@@ -1765,7 +1893,10 @@ EntrypointPublishResult AtomicEntrypointPublisher::publish(
     }
     const auto stable = impl_->stable();
     const auto storedOwnership = impl_->ownership();
-    const auto currentStatus = status();
+    OwnershipRecord verifiedPrior;
+    const auto currentStatus = impl_->statusFor(
+        stable, storedOwnership, verifiedPrior
+    );
     const auto expectedMatches = expectedEntrypointDigest.isEmpty()
         ? stable.kind == SafeFileKind::Missing
         : stable.kind == SafeFileKind::Regular
@@ -1850,8 +1981,24 @@ EntrypointPublishResult AtomicEntrypointPublisher::publish(
     const auto swapName = QStringLiteral(".hyprshelld-%1-%2.lua")
         .arg(adoption ? QStringLiteral("original")
                       : QStringLiteral("transition"), token);
+    // A v1 bridge includes the exact previous ownership bytes and must
+    // agree with its inode fields. Refresh those before creating it. A
+    // crash on either side of the exchange leaves valid ownership.
     const auto priorOwnership = adoption ? QByteArray()
-                                         : storedOwnership.bytes;
+                                         : ownershipBytes(verifiedPrior);
+    if (!adoption && priorOwnership != storedOwnership.bytes
+        && !publishOwnershipExact(
+            impl_->filesystem.managedDirectoryFd, token,
+            priorOwnership, storedOwnership.bytes, impl_->faultHook,
+            [this] { return impl_->rootsStillNamed(); }
+        ).success) {
+        result.errorCode = QStringLiteral("PersistenceFailed");
+        result.errorMessage = QStringLiteral(
+            "The previous ownership could not be refreshed"
+        );
+        result.status = status();
+        return result;
+    }
     BridgeRecord bridge {
         .phase = BridgePhase::Staging,
         .token = token,
@@ -2127,8 +2274,9 @@ EntrypointRollbackResult AtomicEntrypointPublisher::rollback(
         impl_->filesystem.managedDirectoryFd,
         QFile::encodeName(bridge->swapName), maximumEntrypointBytes
     );
-    const auto alreadyBefore = exactBefore(*bridge, stable);
-    const auto currentlyTarget = exactTarget(*bridge, stable);
+    const auto &files = impl_->fileBindings(stored, *bridge);
+    const auto alreadyBefore = exactBefore(files, stable);
+    const auto currentlyTarget = exactTarget(files, stable);
     if (!alreadyBefore && !currentlyTarget) {
         result.errorCode = QStringLiteral("EntrypointChanged");
         result.errorMessage = QStringLiteral(
@@ -2153,7 +2301,7 @@ EntrypointRollbackResult AtomicEntrypointPublisher::rollback(
             changed = switched;
         } else if (exactStoredIdentity(
                        swapped, bridge->beforeDigest, bridge->beforeSize,
-                       bridge->beforeDevice, bridge->beforeInode
+                       files.beforeDevice, files.beforeInode
                    ) && swapped.mode == bridge->beforeMode) {
             switched = renameAt2(
                 impl_->filesystem.managedDirectoryFd,
@@ -2182,7 +2330,7 @@ EntrypointRollbackResult AtomicEntrypointPublisher::rollback(
     // stable path was already on the prior side, live rollback can still be
     // proved; side-bound finalization will preserve the foreign node, retain
     // the bridge, and fail closed instead of unlinking it.
-    const auto exact = switched && exactBefore(*bridge, stable)
+    const auto exact = switched && exactBefore(files, stable)
         && exactOwnershipState(impl_->ownership(), bridge->beforeOwnership)
         && impl_->rootsStillNamed();
     result.namespaceMayHaveChanged = changed;
@@ -2225,8 +2373,9 @@ BackendResult AtomicEntrypointPublisher::verifyTransition(
         result.status = conflictStatus(stable);
         return result;
     }
-    const auto exact = target ? exactTarget(*bridge, stable)
-                              : exactBefore(*bridge, stable);
+    const auto &files = impl_->fileBindings(stored, *bridge);
+    const auto exact = target ? exactTarget(files, stable)
+                              : exactBefore(files, stable);
     const auto ownershipExact = exactOwnershipState(
         impl_->ownership(), bridge->beforeOwnership
     );
@@ -2249,7 +2398,8 @@ BackendResult AtomicEntrypointPublisher::verifyTransition(
     } else if (!bridge->beforeGeneration.isEmpty()) {
         const auto prior = parseOwnership(bridge->beforeOwnership);
         generationExact = prior && validateOwnershipRecord(
-            *prior, stable, impl_->filesystem.managedDirectoryFd,
+            impl_->boundOwnership(*prior, stored, false), stable,
+            impl_->filesystem.managedDirectoryFd,
             impl_->filesystem.generationsDirectoryFd,
             impl_->expectedManagedRoot
         );
@@ -2292,8 +2442,9 @@ BackendResult AtomicEntrypointPublisher::finalize(
         return result;
     }
     const auto stable = impl_->stable();
-    const auto targetSide = exactTarget(*bridge, stable);
-    const auto beforeSide = exactBefore(*bridge, stable);
+    const auto &files = impl_->fileBindings(stored, *bridge);
+    const auto targetSide = exactTarget(files, stable);
+    const auto beforeSide = exactBefore(files, stable);
     if ((target && !targetSide) || (!target && !beforeSide)) {
         result.errorCode = QStringLiteral("EntrypointChanged");
         result.errorMessage = QStringLiteral(
@@ -2315,7 +2466,10 @@ BackendResult AtomicEntrypointPublisher::finalize(
     QByteArray expectedReadyTemporary;
     if (bridge->phase == BridgePhase::Ready) {
         expectedReadyTemporary = bridgeBytes(*bridge);
-    } else if (exactStagedTarget(*bridge, swapped)) {
+    } else if (stored.bytes == impl_->startupJournal
+               && !impl_->startupReadyTemporary.isEmpty()) {
+        expectedReadyTemporary = impl_->startupReadyTemporary;
+    } else if (exactStagedTarget(files, swapped)) {
         auto readyBridge = *bridge;
         readyBridge.phase = BridgePhase::Ready;
         readyBridge.targetDevice = deviceOf(swapped.info);
@@ -2339,7 +2493,7 @@ BackendResult AtomicEntrypointPublisher::finalize(
         } else if (!bridge->beforeAbsent) {
             if (!exactStoredIdentity(
                     swapped, bridge->beforeDigest, bridge->beforeSize,
-                    bridge->beforeDevice, bridge->beforeInode
+                    files.beforeDevice, files.beforeInode
                 ) || swapped.mode != bridge->beforeMode
                 || !validOriginalBackupName(bridge->swapName)) {
                 result.errorCode = QStringLiteral("EntrypointChanged");
@@ -2375,7 +2529,7 @@ BackendResult AtomicEntrypointPublisher::finalize(
         // tree or an adoption backup could have been replaced after the live
         // reload proof.
         if (!validateOwnershipRecord(
-                targetOwnership, stable,
+                impl_->boundOwnership(targetOwnership, stored, true), stable,
                 impl_->filesystem.managedDirectoryFd,
                 impl_->filesystem.generationsDirectoryFd,
                 impl_->expectedManagedRoot
@@ -2396,7 +2550,7 @@ BackendResult AtomicEntrypointPublisher::finalize(
         if (!bridge->beforeGeneration.isEmpty()
             && !(exactStoredIdentity(
                     swapped, bridge->beforeDigest, bridge->beforeSize,
-                    bridge->beforeDevice, bridge->beforeInode
+                    files.beforeDevice, files.beforeInode
                  ) && swapped.mode == bridge->beforeMode)
             && !(swapped.kind == SafeFileKind::Missing
                  && ownershipAlreadyTarget)) {
@@ -2461,7 +2615,7 @@ BackendResult AtomicEntrypointPublisher::finalize(
             const auto parsedPrior = parseOwnership(bridge->beforeOwnership);
             priorOwnershipValid = parsedPrior
                 && validateOwnershipRecord(
-                    *parsedPrior, stable,
+                    impl_->boundOwnership(*parsedPrior, stored, false), stable,
                     impl_->filesystem.managedDirectoryFd,
                     impl_->filesystem.generationsDirectoryFd,
                     impl_->expectedManagedRoot
@@ -2477,7 +2631,7 @@ BackendResult AtomicEntrypointPublisher::finalize(
         }
         if (swapped.kind != SafeFileKind::Missing) {
             const auto removableCandidate = exactStagedTarget(
-                *bridge, swapped
+                files, swapped
             );
             if (!removableCandidate
                 || !removeAndSync(
