@@ -718,6 +718,27 @@ private slots:
         }
     }
 
+    void retryLeavesMissingPathsAloneUntilRestored()
+    {
+        StoreFixture fixture;
+        auto &paths = fixture.paths;
+        QVERIFY(transaction(paths)->initialize().success);
+        const auto original = readBytes(paths.desiredPath());
+        const auto custom = readBytes(paths.userCustomPath());
+        paths.previouslyPresent = {paths.configRoot, paths.managedConfigRoot, paths.stateRoot,
+                                    paths.desiredPath(), paths.userCustomPath()};
+        for (const auto &path : std::as_const(paths.previouslyPresent)) {
+            const auto saved = path + ".away";
+            QVERIFY(QDir().rename(path, saved));
+            QVERIFY(!transaction(paths)->initialize().success);
+            QVERIFY2(!QFileInfo::exists(path), qPrintable(path));
+            QVERIFY(QDir().rename(saved, path));
+            QVERIFY(transaction(paths)->initialize().success);
+            QCOMPARE(readBytes(paths.desiredPath()), original);
+            QCOMPARE(readBytes(paths.userCustomPath()), custom);
+        }
+    }
+
     void failedCloseCheckpointStillAllowsSettings()
     {
         StoreFixture fixture;

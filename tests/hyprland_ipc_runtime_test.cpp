@@ -673,6 +673,20 @@ class HyprlandIpcRuntimeTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void catalogSelectionRequiresVersionAnswer()
+    {
+        for (const auto &version : {QByteArray("{}"), QByteArray("bad"),
+                                     QByteArray(R"({"version":"0.56.1"})"), QByteArray(stockVersion)}) {
+            FakePeer peer;
+            QVERIFY2(peer.start({.version = version}), qPrintable(peer.error));
+            auto runtime = peer.runtime();
+            configureInputDiscoveryPolicy(*runtime);
+            const auto release = runtime->catalogRelease057(1000);
+            QCOMPARE(release.has_value(), version.contains("version"));
+            if (release) QCOMPARE(*release, version == stockVersion);
+        }
+    }
+
     void sessionSelectionRequiresAuthenticatedPeerAndSafeExactMarker()
     {
         FakePeer peer;

@@ -478,7 +478,7 @@ public:
         InstanceSignatureProvider instanceSignatureProvider = {}
     );
     ~HyprlandIpcRuntime() override;
-    [[nodiscard]] bool isQualifiedRelease057(int timeoutMilliseconds);
+    [[nodiscard]] std::optional<bool> catalogRelease057(int timeoutMilliseconds);
 
     void setVersionPolicy(HyprlandVersionPolicy policy) override;
     [[nodiscard]] SessionConfigurationObservation sessionConfiguration(

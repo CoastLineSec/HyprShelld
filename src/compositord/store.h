@@ -2,6 +2,7 @@
 
 #include <QByteArray>
 #include <QByteArrayView>
+#include <QSet>
 #include <QString>
 
 #include <functional>
@@ -35,6 +36,9 @@ struct StorePaths final {
     // Null in production. Focused tests use this narrow seam to distinguish
     // pre-namespace failures from post-rename/unlink durability uncertainty.
     std::function<bool(StoreFaultPoint, StoreFile)> faultHook;
+
+    // Process-local only. Never recreate a path seen before a failed start.
+    QSet<QString> previouslyPresent;
 
     [[nodiscard]] static StorePaths standard();
 

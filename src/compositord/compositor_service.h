@@ -13,6 +13,7 @@
 #include <QDBusServiceWatcher>
 #include <QFileSystemWatcher>
 #include <QObject>
+#include <QSet>
 #include <QString>
 #include <QTimer>
 #include <QVariantMap>
@@ -74,6 +75,14 @@ public:
     // Configuration-authority-dependent methods remain fail-closed until it
     // succeeds. Authenticated input-device discovery is independent of that
     // authority.
+    struct StartupAttempt final {
+        std::unique_ptr<ActivationBackend> backend;
+        // A missing authority means Hyprland did not answer the version probe.
+        std::unique_ptr<ConfigurationAuthority> authority;
+    };
+    using StartupFactory = std::function<StartupAttempt(const QSet<QString> &)>;
+    void startWithRecovery(StartupFactory factory, QStringList requiredIfSeen,
+                           const QStringList &observedFiles);
     [[nodiscard]] bool initializeAuthority(
         std::unique_ptr<ConfigurationAuthority> authority,
         QString &error
@@ -323,6 +332,8 @@ private:
         QString reasonCode = {},
         QString reason = {}
     );
+    void retryStartup();
+    void startupUnavailable(const QString &code, const QString &message);
     void configureManagementMonitoring();
     void rearmManagementWatch();
     void refreshManagementStatus();
@@ -333,6 +344,13 @@ private:
         const QString &fallback
     );
 
+    StartupFactory startupFactory_;
+    QStringList protectedPaths_;
+    QStringList watchPaths_;
+    QSet<QString> seenPaths_;
+    QByteArray startupStamp_;
+    QDeadlineTimer retryDeadline_;
+    int startupDelayMs_ = 2000;
     std::unique_ptr<ConfigurationAuthority> authority_;
     std::unique_ptr<ActivationBackend> activationBackend_;
     std::unique_ptr<SharedVisualSource> sharedVisualSource_;

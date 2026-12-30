@@ -60,7 +60,8 @@ StoreOperationResult failure(QString code, QString message)
     const QString &path,
     const bool create,
     const bool requirePrivate,
-    QString &error
+    QString &error,
+    const QSet<QString> &seen = {}
 )
 {
     if (!safePath(path)) {
@@ -85,14 +86,16 @@ StoreOperationResult failure(QString code, QString message)
     }
     const auto rootOwner = rootInfo.st_uid;
     const auto components = path.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    QString prefix;
     for (const auto &component : components) {
+        prefix += '/' + component;
         const auto encoded = QFile::encodeName(component);
         int next = ::openat(
             current,
             encoded.constData(),
             O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
         );
-        if (next < 0 && errno == ENOENT && create) {
+        if (next < 0 && errno == ENOENT && create && !seen.contains(prefix)) {
             if (::mkdirat(current, encoded.constData(), privateDirectoryMode)
                 != 0 && errno != EEXIST) {
                 error = QStringLiteral("Cannot create directory %1: %2")
@@ -318,7 +321,7 @@ StoreOperationResult PersistentStore::initialize()
         ));
     }
     stateParentDirectoryFd_ = openDirectoryTree(
-        stateParentPath, true, false, error
+        stateParentPath, true, false, error, paths_.previouslyPresent
     );
     if (stateParentDirectoryFd_ < 0) {
         return failAndClose(failure(QStringLiteral("store.unsafe-state-root"), error));
@@ -334,7 +337,8 @@ StoreOperationResult PersistentStore::initialize()
                       .arg(QString::fromLocal8Bit(std::strerror(errno)))
         ));
     }
-    if (::mkdirat(
+    if (!paths_.previouslyPresent.contains(paths_.stateRoot)
+        && ::mkdirat(
             stateParentDirectoryFd_, stateRootName_.constData(),
             privateDirectoryMode
         ) != 0 && errno != EEXIST) {
@@ -440,13 +444,13 @@ StoreOperationResult PersistentStore::initialize()
     }
 
     configDirectoryFd_ = openDirectoryTree(
-        paths_.configRoot, true, false, error
+        paths_.configRoot, true, false, error, paths_.previouslyPresent
     );
     if (configDirectoryFd_ < 0) {
         return failAndClose(failure(QStringLiteral("store.unsafe-config-root"), error));
     }
     managedDirectoryFd_ = openDirectoryTree(
-        paths_.managedConfigRoot, true, true, error
+        paths_.managedConfigRoot, true, true, error, paths_.previouslyPresent
     );
     if (managedDirectoryFd_ < 0) {
         return failAndClose(failure(QStringLiteral("store.unsafe-managed-root"), error));

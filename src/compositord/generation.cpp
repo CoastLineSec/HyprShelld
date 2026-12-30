@@ -965,6 +965,14 @@ GenerationResult GenerationStore::initialize()
     }
 
     const QByteArray customName("user-custom.lua");
+    if (store_.paths().previouslyPresent.contains(store_.paths().userCustomPath())) {
+        struct stat info {};
+        if (::fstatat(store_.configDirectoryFd(), customName.constData(), &info,
+                      AT_SYMLINK_NOFOLLOW) != 0)
+            return failure(QStringLiteral("generation.custom-missing"),
+                           QStringLiteral("Waiting for %1").arg(store_.paths().userCustomPath()));
+        return {.success = true};
+    }
     const auto custom = ::openat(
         store_.configDirectoryFd(), customName.constData(),
         O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,

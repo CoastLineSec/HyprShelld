@@ -911,7 +911,8 @@ struct SignatureLookup final {
 [[nodiscard]] bool parseAndCheckVersion(
     const QByteArrayView reply,
     const HyprlandVersionPolicy &policy,
-    QString &error
+    QString &error,
+    bool *versionReceived = nullptr
 )
 {
     const auto parsed = Hyprland::JsonSupport::parseStrictObject(
@@ -928,6 +929,7 @@ struct SignatureLookup final {
     }
     const auto versionString = versionValue.toString();
     if (versionString == QStringLiteral("0.57.2")) {
+        if (versionReceived) *versionReceived = true;
         const bool compatible = policy.major == 0
             && ((policy.minor == 56 && policy.allowRelease057Probe
                  && policy.minimumPatch == 0 && !policy.maximumPatch)
@@ -949,6 +951,7 @@ struct SignatureLookup final {
     const auto major = parseVersionPart(parts.at(0));
     const auto minor = parseVersionPart(parts.at(1));
     const auto patch = parseVersionPart(parts.at(2));
+    if (versionReceived) *versionReceived = major && minor && patch;
     if (!major || !minor || !patch
         || *major != policy.major || *minor != policy.minor
         || *patch < policy.minimumPatch
@@ -1066,6 +1069,7 @@ struct HyprlandIpcRuntime::Impl final {
         bool success = false;
         QString errorCode;
         QString errorMessage;
+        bool versionReceived = false;
         QString runtimeIdentity;
         QByteArray reply;
         QString instanceSignature;
@@ -1690,7 +1694,7 @@ struct HyprlandIpcRuntime::Impl final {
             return result;
         }
         if (!parseAndCheckVersion(
-                reply, configuredVersionPolicy, error
+                reply, configuredVersionPolicy, error, &result.versionReceived
             )) {
             result.errorCode = QStringLiteral("UnsupportedVersion");
             result.errorMessage = std::move(error);
@@ -1880,13 +1884,20 @@ HyprlandIpcRuntime::HyprlandIpcRuntime(
 
 HyprlandIpcRuntime::~HyprlandIpcRuntime() = default;
 
-bool HyprlandIpcRuntime::isQualifiedRelease057(const int timeoutMilliseconds)
+std::optional<bool> HyprlandIpcRuntime::catalogRelease057(const int timeoutMilliseconds)
 {
     // Use the same verified connection and identity checks as a real reload.
     const auto query = impl_->authenticatedQuery(QByteArrayLiteral("j/version"),
         timeoutMilliseconds, QStringView(u"catalog selection"));
     QString error;
-    return query.success && parseAndCheckVersion(query.reply,
+    // Keep the read-only fallback for a real but unsupported release.
+    // A missing or malformed answer cannot select either catalog.
+    if (!query.success) {
+        if (query.versionReceived && query.errorCode == QStringLiteral("UnsupportedVersion"))
+            return false;
+        return std::nullopt;
+    }
+    return parseAndCheckVersion(query.reply,
         {.major = 0, .minor = 57, .minimumPatch = 2, .maximumPatch = 2}, error);
 }
 

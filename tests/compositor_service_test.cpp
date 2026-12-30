@@ -4744,7 +4744,7 @@ private slots:
         QCOMPARE(service.managementState(), QStringLiteral("conflict"));
     }
 
-    void authorityInitializationFailureStillFailsStartupBeforeReconciliation()
+    void authorityInitializationFailureKeepsServiceAliveForRepair()
     {
         auto ownedBackend = std::make_unique<FakeActivationBackend>();
         auto *backend = ownedBackend.get();
@@ -4759,11 +4759,77 @@ private slots:
             .errorMessage = QStringLiteral("authority lease failed"),
         };
         QString error;
-        QVERIFY(!service.initializeAuthority(std::move(ownedAuthority), error));
-        QCOMPARE(error, QStringLiteral("authority lease failed"));
+        QVERIFY(service.initializeAuthority(std::move(ownedAuthority), error));
+        QVERIFY(service.property("UnavailableReason").toString().contains("authority lease failed"));
+        QCOMPARE(service.unavailableReasonCode(), QStringLiteral("PersistenceFailed"));
         QCOMPARE(backend->bindCalls, 0);
         QCOMPARE(backend->reconcileCalls, 0);
         QVERIFY(!service.available());
+    }
+
+    void retriesFreshStartupAfterVersionFailureAndRepair()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const QString folder = temp.filePath("hypr");
+        QVERIFY(QFile::link(temp.path(), folder));
+        CompositorService service(nullptr, QDBusConnection("startup-recovery"));
+        int attempts = 0;
+        QSet<QString> seen;
+        service.startWithRecovery([&](const QSet<QString> &paths) {
+            ++attempts;
+            seen = paths;
+            auto backend = std::make_unique<FakeActivationBackend>();
+            backend->connectedInputResult = {
+                .success = true, .runtimeIdentity = "runtime",
+                .inventory = connectedInputDeviceInventory(),
+            };
+            std::unique_ptr<FakeAuthority> authority;
+            if (attempts > 1) {
+                authority = std::make_unique<FakeAuthority>();
+                authority->initializeResult = {.success = true, .snapshot = dirtySnapshot()};
+            }
+            return CompositorService::StartupAttempt{std::move(backend), std::move(authority)};
+        }, {folder}, {});
+        QCOMPARE(service.unavailableReasonCode(), QStringLiteral("RuntimeUnavailable"));
+        QVERIFY(!service.writable());
+        QVERIFY(seen.contains(folder));
+        qulonglong when = 0;
+        QVERIFY(!service.GetConnectedInputDevices(when).isEmpty());
+        QVERIFY(QFile::remove(folder));
+        QTest::qWait(1400);
+        QCOMPARE(attempts, 1);
+        QTRY_VERIFY_WITH_TIMEOUT(service.unavailableReason().contains(folder), 3500);
+        QVERIFY(!service.available());
+        QVERIFY(QDir().mkdir(folder));
+        QTRY_VERIFY_WITH_TIMEOUT(service.available(), 4000);
+        QCOMPARE(attempts, 3);
+        QVERIFY(service.writable());
+        QVERIFY(service.unavailableReason().isEmpty());
+        QCOMPARE(service.revision(), 5u);
+    }
+
+    void startupReconcilesAgainAfterFailedRollback()
+    {
+        CompositorService service(nullptr, QDBusConnection("startup-rollback"));
+        int starts = 0;
+        service.startWithRecovery([&](const QSet<QString> &) {
+            auto backend = std::make_unique<FakeActivationBackend>();
+            backend->reconcileResultConfigured = ++starts == 1;
+            backend->reconcileResult = {
+                .success = false, .errorCode = "RecoveryFailed",
+                .errorMessage = "Could not restore the previous configuration",
+            };
+            auto authority = std::make_unique<FakeAuthority>();
+            authority->initializeResult = {.success = true, .snapshot = dirtySnapshot()};
+            return CompositorService::StartupAttempt{std::move(backend), std::move(authority)};
+        }, {}, {});
+        QVERIFY(!service.available());
+        QCOMPARE(service.unavailableReasonCode(), QStringLiteral("RecoveryFailed"));
+        QTRY_COMPARE_WITH_TIMEOUT(starts, 2, 4000);
+        QVERIFY(service.available());
+        QVERIFY(service.unavailableReason().isEmpty());
+        QCOMPARE(service.managementState(), QStringLiteral("managed"));
     }
 
     void externalEntrypointChangesPublishIndependentManagementProperties()

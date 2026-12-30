@@ -10,6 +10,7 @@
 #include <QCryptographicHash>
 #include <QDBusMessage>
 #include <QDBusReply>
+#include <QDataStream>
 #include <QDateTime>
 #include <QDebug>
 #include <QDir>
@@ -34,6 +35,12 @@ const QString interfaceName = QStringLiteral("org.hyprshelld.Compositor1");
 const QString objectPath = QStringLiteral("/org/hyprshelld/Compositor1");
 const QString errorPrefix = QStringLiteral("org.hyprshelld.Compositor1.Error.");
 constexpr int displayOwnerProbeMaximumMilliseconds = 250;
+
+QString withAdvice(QString message, const QString &advice) {
+  message = message.trimmed().left(4300);
+  if (!message.endsWith('.')) message += '.';
+  return message + ' ' + advice;
+}
 
 QString
 requiredActivationName(const std::optional<ActivationRequirement> requirement) {
@@ -121,7 +128,6 @@ CompositorService::CompositorService(
       connection_(std::move(connection)),
       displayDeadlineRemaining_(std::move(displayDeadlineRemaining)),
       displayOwnerPresent_(std::move(displayOwnerPresent)) {
-  Q_ASSERT(activationBackend_);
   inputDeviceInventoryEpoch_ = inputDeviceInventoryEpoch.isEmpty()
       ? randomOpaqueBytes()
       : std::move(inputDeviceInventoryEpoch);
@@ -169,6 +175,99 @@ void CompositorService::handleDisplayOwnerLoss(const QString &owner) {
   ));
 }
 
+void CompositorService::startWithRecovery(
+    StartupFactory factory, QStringList requiredIfSeen, const QStringList &observedFiles) {
+  Q_ASSERT(!activationBackend_ && !authority_ && !startupFactory_);
+  startupFactory_ = std::move(factory);
+  protectedPaths_ = std::move(requiredIfSeen);
+  watchPaths_ = protectedPaths_ + observedFiles;
+  retryStartup();
+}
+
+void CompositorService::startupUnavailable(const QString &code, const QString &message) {
+  AuthoritySnapshot unavailable;
+  unavailable.applyState = QStringLiteral("failed");
+  acceptState(unavailable, {}, false, boundedErrorCode(code, QStringLiteral("Unavailable")),
+              withAdvice(message.isEmpty() ? QStringLiteral("Cannot open compositor settings.") : message,
+                         code == QStringLiteral("RuntimeUnavailable")
+                             ? QStringLiteral("Waiting for Hyprland. Startup will retry.")
+                             : QStringLiteral("Check the configuration. Startup will retry.")));
+}
+
+void CompositorService::retryStartup() {
+  if (!startupFactory_ || displayConfirmation_) return;
+  // Only watch metadata. Never follow an intermediate link, including while
+  // the owner is moving directories back into place. The store independently
+  // enforces the no-recreation rule at the point of each creation.
+  QString missing;
+  const auto sample = [this, &missing] {
+    QByteArray stamp;
+    QDataStream data(&stamp, QIODevice::WriteOnly);
+    for (const auto &path : watchPaths_) {
+      int fd = ::open("/", O_PATH | O_DIRECTORY | O_CLOEXEC);
+      QString prefix;
+      for (const auto &component : path.split('/', Qt::SkipEmptyParts)) {
+        if (fd < 0) break;
+        prefix += '/' + component;
+        const auto name = QFile::encodeName(component);
+        struct stat st {};
+        if (::fstatat(fd, name.constData(), &st, AT_SYMLINK_NOFOLLOW) != 0) {
+          if (errno == ENOENT && missing.isEmpty() && seenPaths_.contains(prefix))
+            missing = prefix;
+          break;
+        }
+        if (protectedPaths_.contains(path)) seenPaths_.insert(prefix);
+        data << prefix << quint64(st.st_dev) << quint64(st.st_ino)
+             << quint32(st.st_mode) << quint32(st.st_uid);
+        if (prefix == path)
+          data << qint64(st.st_ctim.tv_sec) << qint64(st.st_ctim.tv_nsec);
+        if (prefix == path || !S_ISDIR(st.st_mode)) break;
+        const int next = ::openat(fd, name.constData(),
+                                  O_PATH | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        ::close(fd);
+        fd = next;
+      }
+      if (fd >= 0) ::close(fd);
+    }
+    return stamp;
+  };
+  const auto stamp = sample();
+  if (activationBackend_ && stamp != startupStamp_) {
+    startupStamp_ = stamp;
+    retryDeadline_ = QDeadlineTimer(2000);
+  }
+  if (!activationBackend_ || retryDeadline_.hasExpired()) {
+    // The publisher retains duplicated directory leases too. Drop both
+    // sides before probing the new session or opening any replacement.
+    authority_.reset();
+    activationBackend_.reset();
+    unsupportedRuntime_ = false;
+    auto attempt = startupFactory_(seenPaths_);
+    activationBackend_ = std::move(attempt.backend);
+    Q_ASSERT(activationBackend_);
+    if (!attempt.authority) {
+      startupUnavailable(QStringLiteral("RuntimeUnavailable"),
+                         QStringLiteral("Hyprland did not return a usable version."));
+    } else if (!missing.isEmpty()) {
+      startupUnavailable(QStringLiteral("Unavailable"),
+                         QStringLiteral("Waiting for the missing path %1.").arg(missing));
+    } else {
+      QString error;
+      if (!initializeAuthority(std::move(attempt.authority), error))
+        startupUnavailable(QStringLiteral("Unavailable"), error);
+    }
+    if (available()) {
+      startupFactory_ = {};
+      return;
+    }
+    // Take the baseline after our own writes, including lease creation.
+    startupStamp_ = sample();
+    retryDeadline_ = QDeadlineTimer(startupDelayMs_);
+    startupDelayMs_ = std::min(30000, startupDelayMs_ * 2);
+  }
+  QTimer::singleShot(500, Qt::PreciseTimer, this, &CompositorService::retryStartup);
+}
+
 bool CompositorService::initializeAuthority(
     std::unique_ptr<ConfigurationAuthority> authority, QString &error) {
   if (authority_) {
@@ -183,10 +282,8 @@ bool CompositorService::initializeAuthority(
   authority_ = std::move(authority);
   const auto initialized = authority_->initialize();
   if (!initialized.success || !initialized.snapshot.available) {
-    error = initialized.errorMessage.isEmpty()
-                ? QStringLiteral("The compositor authority is unavailable")
-                : initialized.errorMessage;
-    return false;
+    startupUnavailable(initialized.errorCode, initialized.errorMessage);
+    return true;
   }
 
   BackendResult startup;
@@ -209,6 +306,13 @@ bool CompositorService::initializeAuthority(
           initialized.snapshot.generationDigest);
     }
   }
+  if (startup.success && startupFactory_
+      && initialized.snapshot.loadState != QStringLiteral("missing-generation")
+      && authorityBoundManagement(initialized.snapshot, startup.status).state == ManagementState::Conflict) {
+    startup.success = false;
+    startup.errorCode = QStringLiteral("EntrypointChanged");
+    startup.errorMessage = QStringLiteral("Check hyprland.lua and the current managed generation.");
+  }
   if (!startup.success) {
     auto unavailable = initialized.snapshot;
     unavailable.available = false;
@@ -219,10 +323,10 @@ bool CompositorService::initializeAuthority(
     conflict.state = ManagementState::Conflict;
     acceptState(unavailable, conflict, false,
                 boundedErrorCode(startup.errorCode, QStringLiteral("RecoveryFailed")),
-                (startup.errorMessage.isEmpty()
-                     ? QStringLiteral("Compositor startup could not be verified.")
-                     : startup.errorMessage)
-                    + QStringLiteral(" Check your Hyprland configuration. Startup will retry."));
+                withAdvice(startup.errorMessage.isEmpty()
+                               ? QStringLiteral("Compositor startup could not be verified.")
+                               : startup.errorMessage,
+                           QStringLiteral("Check your Hyprland configuration. Startup will retry.")));
   } else {
     const bool staged = initialized.snapshot.stagedRevision != 0
                         && startup.status.state == ManagementState::Managed;
@@ -233,6 +337,7 @@ bool CompositorService::initializeAuthority(
     if (staged) authority_->observeSessionConfiguration(observed);
     acceptState(authority_->snapshot(), startup.status);
   }
+  if (!available()) return true;
   configureManagementMonitoring();
   sharedVisualSource_->start();
   scheduleSharedVisualReconcile();
@@ -893,6 +998,7 @@ QByteArray CompositorService::GetConnectedInputDevices(
     return {};
   }
 
+  if (!activationBackend_) return {};
   const auto connected = activationBackend_->connectedInputDevices(
       inputDeviceInventoryEpoch_
   );
@@ -2937,8 +3043,12 @@ void CompositorService::acceptState(const AuthoritySnapshot &next,
                                     const ManagementStatus &nextManagement,
                                     const bool includeDisplayProperties,
                                     QString reasonCode, QString reason) {
+  // Authority startup errors, such as a missing version reply or a busy
+  // lease, do not imply an entrypoint conflict.
   const auto boundManagement =
-      authorityBoundManagement(
+      !next.available && nextManagement.state == ManagementState::Unmanaged
+          && !reasonCode.isEmpty() && reasonCode != QStringLiteral("RecoveryRequired")
+      ? nextManagement : authorityBoundManagement(
           next, nextManagement,
           displayConfirmation_
               ? QStringView(displayConfirmation_->generation) : QStringView()
@@ -2963,7 +3073,7 @@ void CompositorService::acceptState(const AuthoritySnapshot &next,
     reason = QStringLiteral("Check hyprland.lua and the current managed generation before continuing.");
   }
   if (!nextAvailable && reasonCode == QStringLiteral("RecoveryRequired"))
-    reason += QStringLiteral(" Restart Compositor settings under Desktop services.");
+    reason = withAdvice(reason, QStringLiteral("Restart Compositor settings under Desktop services."));
   static const QRegularExpression controls(QStringLiteral("[\\p{Cc}\\p{Zl}\\p{Zp}]"));
   reason = reason.left(4608).replace(controls, QStringLiteral(" "));
   if (reasonCode_ != reasonCode || reason_ != reason) {

@@ -1229,6 +1229,10 @@ struct ConfigurationTransaction::Impl final {
             "Activation metadata exists without either desired snapshot");
         return false;
       }
+      if (paths.previouslyPresent.contains(paths.desiredPath())) {
+        error = QStringLiteral("Waiting for %1").arg(paths.desiredPath());
+        return false;
+      }
       desired = initialState();
       desiredBytes = Hyprland::serializeDesiredState(desired);
       const auto written = store.write(StoreFile::Desired, desiredBytes);

@@ -67,6 +67,51 @@ QString firstError(const HyprShelld::Hyprland::ValidationErrors &errors)
         .arg(errors.first().path, errors.first().message, errors.first().code);
 }
 
+struct Contracts {
+    HyprShelld::Hyprland::Catalog catalog;
+    HyprShelld::Hyprland::ActionCatalog actions;
+};
+
+std::optional<Contracts> loadContracts(bool release057)
+{
+    QString error;
+    const auto catalogBytes = readBounded(
+        release057 ? QStringLiteral(HYPRSHELLD_HYPRLAND_CATALOG_FILE_057) : QStringLiteral(HYPRSHELLD_HYPRLAND_CATALOG_FILE),
+        HyprShelld::Hyprland::maximumCatalogBytes,
+        error
+    );
+    const auto actionCatalogBytes = readBounded(
+        release057 ? QStringLiteral(HYPRSHELLD_HYPRLAND_ACTION_CATALOG_FILE_057) : QStringLiteral(HYPRSHELLD_HYPRLAND_ACTION_CATALOG_FILE),
+        HyprShelld::Hyprland::maximumActionCatalogBytes,
+        error
+    );
+    const auto configSchemaBytes = readBounded(
+        release057 ? QStringLiteral(HYPRSHELLD_HYPRLAND_CONFIG_SCHEMA_FILE_057) : QStringLiteral(HYPRSHELLD_HYPRLAND_CONFIG_SCHEMA_FILE),
+        HyprShelld::Hyprland::maximumActionSchemaBytes,
+        error
+    );
+    if (!catalogBytes || !actionCatalogBytes || !configSchemaBytes) {
+        qCritical().noquote() << error;
+        return std::nullopt;
+    }
+
+    auto catalog = HyprShelld::Hyprland::parseCatalog(*catalogBytes);
+    if (!catalog) {
+        qCritical().noquote() << firstError(catalog.errors);
+        return std::nullopt;
+    }
+    auto actionCatalog = HyprShelld::Hyprland::parseActionCatalog(
+        *actionCatalogBytes,
+        *configSchemaBytes
+    );
+    if (!actionCatalog) {
+        qCritical().noquote() << firstError(actionCatalog.errors);
+        return std::nullopt;
+    }
+
+    return Contracts{std::move(*catalog.value), std::move(*actionCatalog.value)};
+}
+
 } // namespace
 
 int main(int argc, char *argv[])
@@ -83,35 +128,11 @@ int main(int argc, char *argv[])
         return EXIT_FAILURE;
     }
 
-    const auto paths = HyprShelld::Compositor::StorePaths::standard();
-    auto publisher = std::make_unique<
-        HyprShelld::Compositor::AtomicEntrypointPublisher
-    >(
-        paths.stateRoot,
-        paths.configRoot,
-        paths.managedConfigRoot,
-        paths.stableEntrypointPath(),
-        QDir(paths.managedConfigRoot).filePath(
-            QStringLiteral("entrypoint-ownership.json")
-        )
-    );
-    auto runtime = std::make_unique<
-        HyprShelld::Compositor::HyprlandIpcRuntime
-    >(
-        qEnvironmentVariable("XDG_RUNTIME_DIR"),
-        qEnvironmentVariable("HYPRLAND_INSTANCE_SIGNATURE"),
-        paths.stableEntrypointPath()
-    );
-    auto *session = runtime.get();
-    auto activationBackend = std::make_unique<
-        HyprShelld::Compositor::LiveActivationBackend
-    >(std::move(publisher), std::move(runtime));
-    auto *liveActivationBackend = activationBackend.get();
     auto sharedVisualSource = std::make_unique<
         HyprShelld::Compositor::DbusSharedVisualSource
     >(connection);
     HyprShelld::Compositor::CompositorService service(
-        std::move(activationBackend),
+        nullptr,
         connection,
         nullptr,
         {},
@@ -140,64 +161,55 @@ int main(int argc, char *argv[])
     // Everything below this point is intentionally ordered after acquiring the
     // unique public name. The transaction constructor itself is side-effect
     // free; initializeAuthority() takes the lease and performs recovery.
-    QString error;
-    session->setVersionPolicy({.major = 0, .minor = 56, .minimumPatch = 0, .maximumPatch = std::nullopt});
-    const bool release057 = session->isQualifiedRelease057(1000);
-    const auto catalogBytes = readBounded(
-        release057 ? QStringLiteral(HYPRSHELLD_HYPRLAND_CATALOG_FILE_057) : QStringLiteral(HYPRSHELLD_HYPRLAND_CATALOG_FILE),
-        HyprShelld::Hyprland::maximumCatalogBytes,
-        error
-    );
-    const auto actionCatalogBytes = readBounded(
-        release057 ? QStringLiteral(HYPRSHELLD_HYPRLAND_ACTION_CATALOG_FILE_057) : QStringLiteral(HYPRSHELLD_HYPRLAND_ACTION_CATALOG_FILE),
-        HyprShelld::Hyprland::maximumActionCatalogBytes,
-        error
-    );
-    const auto configSchemaBytes = readBounded(
-        release057 ? QStringLiteral(HYPRSHELLD_HYPRLAND_CONFIG_SCHEMA_FILE_057) : QStringLiteral(HYPRSHELLD_HYPRLAND_CONFIG_SCHEMA_FILE),
-        HyprShelld::Hyprland::maximumActionSchemaBytes,
-        error
-    );
-    if (!catalogBytes || !actionCatalogBytes || !configSchemaBytes) {
-        qCritical().noquote() << error;
-        return EXIT_FAILURE;
-    }
+    const auto legacy = loadContracts(false);
+    const auto current = loadContracts(true);
+    if (!legacy || !current) return EXIT_FAILURE;
 
-    auto catalog = HyprShelld::Hyprland::parseCatalog(*catalogBytes);
-    if (!catalog) {
-        qCritical().noquote() << firstError(catalog.errors);
-        return EXIT_FAILURE;
-    }
-    auto actionCatalog = HyprShelld::Hyprland::parseActionCatalog(
-        *actionCatalogBytes,
-        *configSchemaBytes
-    );
-    if (!actionCatalog) {
-        qCritical().noquote() << firstError(actionCatalog.errors);
-        return EXIT_FAILURE;
-    }
+    using namespace HyprShelld::Compositor;
+    const auto paths = StorePaths::standard();
+    service.startWithRecovery([&](const QSet<QString> &seen) {
+        auto publisher = std::make_unique<AtomicEntrypointPublisher>(
+            paths.stateRoot, paths.configRoot, paths.managedConfigRoot,
+            paths.stableEntrypointPath(),
+            QDir(paths.managedConfigRoot).filePath(QStringLiteral("entrypoint-ownership.json"))
+        );
+        auto runtime = std::make_unique<HyprlandIpcRuntime>(
+            qEnvironmentVariable("XDG_RUNTIME_DIR"),
+            qEnvironmentVariable("HYPRLAND_INSTANCE_SIGNATURE"),
+            paths.stableEntrypointPath()
+        );
+        runtime->setVersionPolicy({.major = 0, .minor = 56, .minimumPatch = 0,
+                                   .maximumPatch = std::nullopt});
+        const auto release057 = runtime->catalogRelease057(1000);
+        auto backend = std::make_unique<LiveActivationBackend>(
+            std::move(publisher), std::move(runtime));
+        if (!release057) {
+            // Read-only inventory has its own authenticated probe. It must
+            // still work if Hyprland returns before the next startup attempt.
+            backend->setVersionPolicy({.major = 0, .minor = 56, .minimumPatch = 0,
+                                       .maximumPatch = std::nullopt});
+            return CompositorService::StartupAttempt{std::move(backend), {}};
+        }
 
-    liveActivationBackend->setVersionPolicy({
-        .major = catalog.value->hyprland.major,
-        .minor = catalog.value->hyprland.minor,
-        .minimumPatch = catalog.value->hyprland.minimumPatch,
-        .maximumPatch = catalog.value->hyprland.maximumPatch,
-        .allowRelease057Probe = false,
-    });
-
-    auto authority = std::make_unique<
-        HyprShelld::Compositor::ConfigurationTransaction
-    >(
-        paths,
-        std::move(*catalog.value),
-        std::move(*actionCatalog.value)
-    );
-    if (!service.initializeAuthority(std::move(authority), error)) {
-        qCritical().noquote()
-            << QStringLiteral("Cannot initialize compositor authority: %1")
-                   .arg(error);
-        return EXIT_FAILURE;
-    }
-
+        const auto &contracts = *release057 ? *current : *legacy;
+        const auto &version = contracts.catalog.hyprland;
+        backend->setVersionPolicy({
+            .major = version.major,
+            .minor = version.minor,
+            .minimumPatch = version.minimumPatch,
+            .maximumPatch = version.maximumPatch,
+            .allowRelease057Probe = false,
+        });
+        auto guarded = paths;
+        guarded.previouslyPresent = seen;
+        return CompositorService::StartupAttempt{
+            std::move(backend),
+            std::make_unique<ConfigurationTransaction>(guarded, contracts.catalog, contracts.actions)
+        };
+    }, {paths.configRoot, paths.managedConfigRoot, paths.stateRoot,
+        paths.userCustomPath(), paths.desiredPath()},
+       {paths.stableEntrypointPath(), paths.lastGoodPath(), paths.activationPath(),
+        paths.pendingPath(), paths.generationsPath(),
+        QDir(paths.managedConfigRoot).filePath(QStringLiteral("entrypoint-ownership.json"))});
     return application.exec();
 }
