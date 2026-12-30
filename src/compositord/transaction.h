@@ -16,10 +16,16 @@ namespace HyprShelld::Compositor {
 // is valid only after compositord owns its public D-Bus name.
 class ConfigurationTransaction final : public ConfigurationAuthority {
 public:
+    struct ReleaseDiagnostic {
+        QString runningVersion;
+        Hyprland::Catalog catalog;
+        Hyprland::ActionCatalog actions;
+    };
     ConfigurationTransaction(
         StorePaths paths,
         Hyprland::Catalog catalog,
-        Hyprland::ActionCatalog actionCatalog
+        Hyprland::ActionCatalog actionCatalog,
+        std::optional<ReleaseDiagnostic> diagnostic = std::nullopt
     );
     ~ConfigurationTransaction() override;
 

@@ -918,7 +918,7 @@ struct SignatureLookup final {
     const QByteArrayView reply,
     const HyprlandVersionPolicy &policy,
     QString &error,
-    bool *versionReceived = nullptr
+    QString *version = nullptr
 )
 {
     const auto parsed = Hyprland::JsonSupport::parseStrictObject(
@@ -935,7 +935,7 @@ struct SignatureLookup final {
     }
     const auto versionString = versionValue.toString();
     if (versionString == QStringLiteral("0.57.2")) {
-        if (versionReceived) *versionReceived = true;
+        if (version) *version = versionString;
         const bool compatible = policy.major == 0
             && ((policy.minor == 56 && policy.allowRelease057Probe
                  && policy.minimumPatch == 0 && !policy.maximumPatch)
@@ -957,7 +957,7 @@ struct SignatureLookup final {
     const auto major = parseVersionPart(parts.at(0));
     const auto minor = parseVersionPart(parts.at(1));
     const auto patch = parseVersionPart(parts.at(2));
-    if (versionReceived) *versionReceived = major && minor && patch;
+    if (version && major && minor && patch) *version = versionString;
     if (!major || !minor || !patch
         || *major != policy.major || *minor != policy.minor
         || *patch < policy.minimumPatch
@@ -1075,7 +1075,8 @@ struct HyprlandIpcRuntime::Impl final {
         bool success = false;
         QString errorCode;
         QString errorMessage;
-        bool versionReceived = false;
+        QString version;
+        RuntimeContextIssue contextIssue = RuntimeContextIssue::None;
         QString runtimeIdentity;
         QByteArray reply;
         QString instanceSignature;
@@ -1196,7 +1197,8 @@ struct HyprlandIpcRuntime::Impl final {
     [[nodiscard]] bool readAndValidateProcessContext(
         Session &session,
         const bool remember,
-        QString &error
+        QString &error,
+        RuntimeContextIssue *issue = nullptr
     ) const
     {
         QByteArray commandLine;
@@ -1218,23 +1220,6 @@ struct HyprlandIpcRuntime::Impl final {
             || !parseNulList(environmentBytes, environmentEntries, error)) {
             return false;
         }
-        if (!matchesConfigArguments(arguments, stableEntrypoint)) {
-            // A session started with the system fallback can still inspect
-            // hardware. Reloading it cannot select the user's new file.
-            const bool fallback = matchesConfigArguments(
-                arguments, QStringLiteral("/usr/share/hyprshelld/login/desktop.lua"));
-            if (!fallback || !session.inventoryOnly) {
-                error = fallback
-                    ? QStringLiteral("This session uses the fallback configuration. Take control after signing in with your personal Hyprland configuration.")
-                    : QStringLiteral("Hyprland's config argument does not identify the default Lua file unambiguously.");
-                return false;
-            }
-        }
-        if (hasSafeModeArgument(arguments)) {
-            error = QStringLiteral("Hyprland safe mode cannot activate managed Lua.");
-            return false;
-        }
-
         std::map<QByteArray, QByteArray> environment;
         if (!parseEnvironment(environmentEntries, environment, error)) {
             return false;
@@ -1254,9 +1239,29 @@ struct HyprlandIpcRuntime::Impl final {
             return false;
         }
 
+        if (!matchesConfigArguments(arguments, stableEntrypoint)) {
+            // A session started with the system fallback can still inspect
+            // hardware. Reloading it cannot select the user's new file.
+            const bool fallback = matchesConfigArguments(
+                arguments, QStringLiteral("/usr/share/hyprshelld/login/desktop.lua"));
+            if (!fallback || !session.inventoryOnly) {
+                if (!fallback && issue) *issue = RuntimeContextIssue::Configuration;
+                error = fallback
+                    ? QStringLiteral("This session uses the fallback configuration. Take control after signing in with your personal Hyprland configuration.")
+                    : QStringLiteral("Hyprland's config argument does not identify the default Lua file unambiguously.");
+                return false;
+            }
+        }
+        if (hasSafeModeArgument(arguments)) {
+            if (issue) *issue = RuntimeContextIssue::SafeMode;
+            error = QStringLiteral("Hyprland safe mode cannot activate managed Lua.");
+            return false;
+        }
+
         QString resolvedEntrypoint;
         if (!resolveDefaultEntrypoint(environment, resolvedEntrypoint, error)
             || resolvedEntrypoint != stableEntrypoint) {
+            if (issue) *issue = RuntimeContextIssue::Configuration;
             error = QStringLiteral("The compositor default entrypoint does not match HyprShelld's managed entrypoint.");
             return false;
         }
@@ -1299,7 +1304,7 @@ struct HyprlandIpcRuntime::Impl final {
         return true;
     }
 
-    [[nodiscard]] bool verifyIdentity(Session &session, QString &error) const
+    [[nodiscard]] bool verifyPeer(Session &session, QString &error) const
     {
         if (session.cancelled.load(std::memory_order_acquire)) {
             error = QStringLiteral("The Hyprland activation session was cancelled.");
@@ -1378,8 +1383,24 @@ struct HyprlandIpcRuntime::Impl final {
             error = QStringLiteral("The compositor process start identity changed.");
             return false;
         }
-        return verifyLock(session, false, error)
-            && readAndValidateProcessContext(session, false, error);
+        return verifyLock(session, false, error);
+    }
+
+    [[nodiscard]] bool verifyIdentity(Session &session, QString &error) const
+    {
+        return verifyPeer(session, error) && readAndValidateProcessContext(session, false, error);
+    }
+
+    [[nodiscard]] bool identifyContext(Session &session, QString &error, RuntimeContextIssue &issue) const
+    {
+        if (!openProcess(session, error)) return false;
+        RuntimeContextIssue detected = RuntimeContextIssue::None;
+        if (readAndValidateProcessContext(session, true, error, &detected))
+            return verifyLock(session, false, error);
+        if (detected != RuntimeContextIssue::None && verifyPeer(session, error)
+            && !session.deadline.hasExpired())
+            issue = detected;
+        return false;
     }
 
     [[nodiscard]] std::optional<SocketConnection> openControl(
@@ -1683,9 +1704,7 @@ struct HyprlandIpcRuntime::Impl final {
             return result;
         }
         session->lockContents = initialLock;
-        if (!openProcess(*session, error)
-            || !readAndValidateProcessContext(*session, true, error)
-            || !verifyLock(*session, false, error)) {
+        if (!identifyContext(*session, error, result.contextIssue)) {
             result.errorCode = QStringLiteral("VerificationFailed");
             result.errorMessage = std::move(error);
             return result;
@@ -1700,7 +1719,7 @@ struct HyprlandIpcRuntime::Impl final {
             return result;
         }
         if (!parseAndCheckVersion(
-                reply, configuredVersionPolicy, error, &result.versionReceived
+                reply, configuredVersionPolicy, error, &result.version
             )) {
             result.errorCode = QStringLiteral("UnsupportedVersion");
             result.errorMessage = std::move(error);
@@ -1890,16 +1909,17 @@ HyprlandIpcRuntime::HyprlandIpcRuntime(
 
 HyprlandIpcRuntime::~HyprlandIpcRuntime() = default;
 
-std::optional<bool> HyprlandIpcRuntime::catalogRelease057(const int timeoutMilliseconds)
+std::optional<bool> HyprlandIpcRuntime::catalogRelease057(const int timeoutMilliseconds, CatalogProbe *probe)
 {
     // Use the same verified connection and identity checks as a real reload.
     const auto query = impl_->authenticatedQuery(QByteArrayLiteral("j/version"),
         timeoutMilliseconds, QStringView(u"catalog selection"));
     QString error;
+    if (probe) *probe = {query.contextIssue, query.version};
     // Keep the read-only fallback for a real but unsupported release.
     // A missing or malformed answer cannot select either catalog.
     if (!query.success) {
-        if (query.versionReceived && query.errorCode == QStringLiteral("UnsupportedVersion"))
+        if (!query.version.isEmpty() && query.errorCode == QStringLiteral("UnsupportedVersion"))
             return false;
         return std::nullopt;
     }
@@ -2195,9 +2215,7 @@ RuntimeSessionResult HyprlandIpcRuntime::prepare(
     }
     pending->lockContents = initialLock;
 
-    if (!impl_->openProcess(*pending, error)
-        || !impl_->readAndValidateProcessContext(*pending, true, error)
-        || !impl_->verifyLock(*pending, false, error)) {
+    if (!impl_->identifyContext(*pending, error, result.contextIssue)) {
         result.errorCode = QStringLiteral("VerificationFailed");
         result.errorMessage = std::move(error);
         return result;

@@ -4888,6 +4888,36 @@ private slots:
         QVERIFY(!service.available());
     }
 
+    void contextDiagnosisClearsWhenThePeerIsReplaced()
+    {
+        for (auto issue : {RuntimeContextIssue::SafeMode, RuntimeContextIssue::Configuration}) {
+            CompositorService service(nullptr, QDBusConnection("startup-context"));
+            service.startWithRecovery([&](const QSet<QString> &) {
+                auto backend = std::make_unique<FakeActivationBackend>();
+                std::unique_ptr<FakeAuthority> authority;
+                if (issue == RuntimeContextIssue::None) {
+                    authority = std::make_unique<FakeAuthority>();
+                    authority->initializeResult = {.success = true, .snapshot = dirtySnapshot()};
+                }
+                return CompositorService::StartupAttempt{std::move(backend), std::move(authority), issue};
+            }, {}, {});
+            QVERIFY(!service.available());
+            const auto reason = service.unavailableReason();
+            QVERIFY(!reason.contains("usable version"));
+            QVERIFY(!reason.contains("Waiting for Hyprland"));
+            if (issue == RuntimeContextIssue::SafeMode) {
+                QVERIFY(reason.contains("safe mode"));
+                QVERIFY(reason.contains("sign out", Qt::CaseInsensitive));
+            } else {
+                QVERIFY(reason.contains("configuration"));
+                QVERIFY(reason.contains("without"));
+            }
+            issue = RuntimeContextIssue::None;
+            QTRY_VERIFY_WITH_TIMEOUT(service.available(), 4500);
+            QVERIFY(service.unavailableReason().isEmpty());
+        }
+    }
+
     void retriesFreshStartupAfterVersionFailureAndRepair()
     {
         QTemporaryDir temp;

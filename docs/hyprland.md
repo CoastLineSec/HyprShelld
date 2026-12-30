@@ -47,6 +47,12 @@ requires all pending changes to be active first.
 
 HyprShelld supports discovery and managed Lua reloads on Hyprland **0.56**
 and the unmodified **0.57.2** release. Each uses its own option catalog.
+
+If Settings identifies safe mode, sign out and back in when ready. If a
+configuration option or folder prevents verification, start Hyprland without
+that override. When the running build cannot open settings verified for
+0.57.2, use the unmodified release. The service retries automatically.
+
 [Check the session and review an upgrade](hyprland/options.md#check-the-session)
 
 ## When editing is unavailable

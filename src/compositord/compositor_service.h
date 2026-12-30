@@ -77,8 +77,9 @@ public:
     // authority.
     struct StartupAttempt final {
         std::unique_ptr<ActivationBackend> backend;
-        // A missing authority means Hyprland did not answer the version probe.
+        // A missing authority means the probe could not select a catalog.
         std::unique_ptr<ConfigurationAuthority> authority;
+        RuntimeContextIssue contextIssue = RuntimeContextIssue::None;
     };
     using StartupFactory = std::function<StartupAttempt(const QSet<QString> &)>;
     void startWithRecovery(StartupFactory factory, QStringList requiredIfSeen,

@@ -700,6 +700,47 @@ private slots:
         }
     }
 
+    void catalogSelectionReportsOnlyVerifiedReasons_data()
+    {
+        QTest::addColumn<QString>("scenario");
+        QTest::addColumn<RuntimeContextIssue>("issue");
+        for (const auto *name : {"config", "environment", "directory", "equals"})
+            QTest::newRow(name) << QString(name) << RuntimeContextIssue::Configuration;
+        QTest::newRow("safe") << QString("safe") << RuntimeContextIssue::SafeMode;
+        for (const auto *name : {"malformed", "timeout", "wrong-peer", "unreviewed"})
+            QTest::newRow(name) << QString(name) << RuntimeContextIssue::None;
+    }
+
+    void catalogSelectionReportsOnlyVerifiedReasons()
+    {
+        QFETCH(QString, scenario);
+        QFETCH(RuntimeContextIssue, issue);
+        FakePeer peer;
+        FakeOptions options;
+        options.explicitEnvironmentConfig = scenario == "environment";
+        options.safeMode = scenario == "safe" || scenario == "wrong-peer";
+        if (scenario == "wrong-peer") options.lock = "wrong-pid";
+        if (scenario == "config") options.arguments = {"-c", "example.lua"};
+        if (scenario == "equals") options.arguments = {"--config=" + peer.stableEntrypoint};
+        if (scenario == "malformed") options.version = R"({"version":"0.57.2-text"})";
+        if (scenario == "timeout") options.delayMilliseconds = 250;
+        if (scenario == "unreviewed") options.version = R"({"version":"0.58.0","tag":"ignored"})";
+        QVERIFY(peer.start(options));
+        auto runtime = peer.runtime(1000, scenario == "directory" ? peer.stableEntrypoint + ".other" : QString());
+        configureInputDiscoveryPolicy(*runtime);
+        CatalogProbe probe;
+        const auto release = runtime->catalogRelease057(scenario == "timeout" ? 40 : 1000, &probe);
+        QCOMPARE(probe.contextIssue, issue);
+        QCOMPARE(probe.version, scenario == "unreviewed" ? QStringLiteral("0.58.0") : QString());
+        QCOMPARE(release.has_value(), scenario == "unreviewed");
+        if (release) QVERIFY(!*release);
+        if (options.safeMode) {
+            const auto prepared = runtime->prepare(ActivationRequirement::Reload, RuntimeActivationMode::ManagedRollback);
+            QVERIFY(!prepared.success);
+            QCOMPARE(prepared.contextIssue, issue);
+        }
+    }
+
     void sessionSelectionRequiresAuthenticatedPeerAndSafeExactMarker()
     {
         FakePeer peer;

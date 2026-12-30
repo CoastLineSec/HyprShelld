@@ -649,6 +649,7 @@ struct ConfigurationTransaction::Impl final {
   StorePaths paths;
   Hyprland::Catalog catalog;
   Hyprland::ActionCatalog actions;
+  std::optional<ReleaseDiagnostic> diagnostic;
   PersistentStore store;
   GenerationStore generations;
   bool initialized = false;
@@ -847,6 +848,13 @@ struct ConfigurationTransaction::Impl final {
 
   [[nodiscard]] bool crossCheckGeneration(const PendingRecord &record,
                                           QString &error) const {
+    return verifyGeneration(record, catalog, actions, error);
+  }
+
+  [[nodiscard]] bool verifyGeneration(const PendingRecord &record,
+                                      const Hyprland::Catalog &catalog,
+                                      const Hyprland::ActionCatalog &actions,
+                                      QString &error) const {
     const auto verified = generations.verify(record.after.nonce);
     if (!verified.success || !verified.generation) {
       error = verified.errorMessage;
@@ -1207,6 +1215,53 @@ struct ConfigurationTransaction::Impl final {
     return true;
   }
 
+  // Diagnose a release mismatch without opening a second authority or
+  // migrating anything. A damaged snapshot or generation keeps its error.
+  void checkSavedRelease(const StoreReadResult &wanted, const StoreReadResult &good,
+                         const StoreReadResult &active, QString &error) const {
+    if (!diagnostic || good.present() != active.present()) return;
+    const auto &[version, other, commands] = *diagnostic;
+    const auto target = parseCompatibleDesiredState(wanted.bytes, other, commands);
+    if (!target || target->state.readOnly) return;
+    bool matches = target->state.catalogDigest == other.digest;
+    const auto staged = store.read(StoreFile::NextLogin);
+    if (!good.present()) {
+      if (staged.status != StoreReadStatus::Missing) return;
+    } else {
+      const auto last = parseCompatibleDesiredState(good.bytes, other, commands);
+      const auto record = parseAppliedBytes(active.bytes);
+      QString detail;
+      if (!last || last->state.readOnly || !record || record->revision != last->state.revision
+          || record->snapshotDigest != hashBytes(good.bytes)
+          || !verifyGeneration({.candidate = last->state, .candidateBytes = good.bytes,
+                                .snapshotDigest = record->snapshotDigest, .after = *record},
+                               other, commands, detail)) return;
+      matches |= last->state.catalogDigest == other.digest;
+      if (staged.status != StoreReadStatus::Missing) {
+        if (!staged.present()) return;
+        const auto object = Hyprland::JsonSupport::parseStrictObject(
+            staged.bytes, Hyprland::maximumDesiredStateBytes + 64 * 1024, 64);
+        const auto next = object
+            ? parseNextLoginObject(*object.value, other, commands) : std::nullopt;
+        if (!next || nextLoginBytes(*next) != staged.bytes
+            || next->routingGeneration != record->generation
+            || !verifyGeneration({.candidate = next->state, .candidateBytes = next->stateBytes,
+                                  .snapshotDigest = next->generation.snapshotDigest,
+                                  .after = next->generation}, other, commands, detail)) return;
+      }
+    }
+    if (!matches) return;
+    if (version == QStringLiteral("0.57.2"))
+      error = QStringLiteral("This Hyprland 0.57.2 build is not the reviewed release. "
+                             "Saved settings are unchanged.");
+    else if (version.startsWith(QStringLiteral("0.56.")))
+      error = QStringLiteral("Hyprland %1 is running. Settings were saved for a newer Hyprland "
+                             "(0.57.2) and are unchanged.").arg(version);
+    else
+      error = QStringLiteral("Hyprland %1 is running. Settings saved for Hyprland 0.57.2 "
+                             "are unchanged.").arg(version);
+  }
+
   [[nodiscard]] bool loadSnapshots(QString &error) {
     desiredSemanticallyMatchesApplied = false;
     auto desiredRead = store.read(StoreFile::Desired);
@@ -1264,6 +1319,7 @@ struct ConfigurationTransaction::Impl final {
       error = QStringLiteral(
           "The desired snapshot is invalid or outside compatible authority"
       );
+      checkSavedRelease(desiredRead, lastGoodRead, activationRead, error);
       return false;
     }
     const auto currentDesired = currentAuthorityState(
@@ -1273,6 +1329,7 @@ struct ConfigurationTransaction::Impl final {
       error = QStringLiteral(
           "The desired snapshot cannot be migrated to current authority"
       );
+      checkSavedRelease(desiredRead, lastGoodRead, activationRead, error);
       return false;
     }
     desired = *currentDesired;
@@ -1321,6 +1378,7 @@ struct ConfigurationTransaction::Impl final {
         parsedActivation->revision != parsedLast->state.revision ||
         parsedActivation->snapshotDigest != hashBytes(lastGoodRead.bytes)) {
       error = QStringLiteral("Last-good and activation metadata disagree");
+      checkSavedRelease(desiredRead, lastGoodRead, activationRead, error);
       return false;
     }
     PendingRecord proof{
@@ -1631,9 +1689,11 @@ struct ConfigurationTransaction::Impl final {
 
 ConfigurationTransaction::ConfigurationTransaction(
     StorePaths paths, Hyprland::Catalog catalog,
-    Hyprland::ActionCatalog actionCatalog)
+    Hyprland::ActionCatalog actionCatalog, std::optional<ReleaseDiagnostic> diagnostic)
     : impl_(std::make_unique<Impl>(std::move(paths), std::move(catalog),
-                                   std::move(actionCatalog))) {}
+                                   std::move(actionCatalog))) {
+  impl_->diagnostic = std::move(diagnostic);
+}
 
 ConfigurationTransaction::~ConfigurationTransaction() = default;
 

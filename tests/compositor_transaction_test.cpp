@@ -928,6 +928,63 @@ private slots:
         QVERIFY(!QFileInfo::exists(marker));
     }
 
+    void versionAdviceRequiresAnIntactSavedRelease_data()
+    {
+        QTest::addColumn<QString>("version");
+        QTest::addColumn<QString>("detail");
+        QTest::newRow("older") << QString("0.56.1") << QString("newer Hyprland");
+        QTest::newRow("unreviewed") << QString("0.57.2") << QString("reviewed release");
+        QTest::newRow("unsupported") << QString("0.58.0") << QString("0.57.2");
+    }
+
+    void versionAdviceRequiresAnIntactSavedRelease()
+    {
+        QFETCH(QString, version);
+        QFETCH(QString, detail);
+        const auto next = parseCatalog(readBytes(QFINDTESTDATA("../data/hyprland/config-catalog-057.json")));
+        const auto actions = parseActionCatalog(
+            readBytes(QFINDTESTDATA("../data/hyprland/action-catalog-057.json")),
+            readBytes(QFINDTESTDATA("../interfaces/hyprland/057/config.schema.json")));
+        QVERIFY(next && actions);
+        StoreFixture fixture;
+        const auto &paths = fixture.paths;
+        {
+            ConfigurationTransaction applied(paths, *next.value, *actions.value);
+            QVERIFY(initializeAppliedDefault(applied));
+        }
+        const auto saved = readBytes(paths.desiredPath());
+        const auto good = readBytes(paths.lastGoodPath());
+        const auto activation = readBytes(paths.activationPath());
+        const auto probe = [&] {
+            ConfigurationTransaction incompatible(paths, catalog, actionCatalog,
+                ConfigurationTransaction::ReleaseDiagnostic{version, *next.value, *actions.value});
+            return incompatible.initialize();
+        };
+        const auto failed = probe();
+        QVERIFY(!failed.success);
+        QVERIFY(failed.errorMessage.contains(version));
+        QVERIFY(failed.errorMessage.contains(detail));
+        QVERIFY(failed.errorMessage.contains("unchanged"));
+        QCOMPARE(readBytes(paths.desiredPath()), saved);
+        QCOMPARE(readBytes(paths.activationPath()), activation);
+        QCOMPARE(readBytes(paths.lastGoodPath()), good);
+        {
+            ConfigurationTransaction restored(paths, *next.value, *actions.value);
+            QVERIFY(restored.initialize().success);
+        }
+        QFile corrupt(paths.lastGoodPath());
+        QVERIFY(corrupt.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(corrupt.write("{}"), 2);
+        corrupt.close();
+        const auto damage = probe();
+        QVERIFY(!damage.success);
+        QVERIFY(!damage.errorMessage.contains(version));
+        ConfigurationTransaction matching(paths, *next.value, *actions.value);
+        const auto broken = matching.initialize();
+        QVERIFY(!broken.success);
+        QVERIFY(broken.errorMessage.contains("disagree"));
+    }
+
     void upgradeTo057PreservesEarlierGenerationAndReopens()
     {
         const auto next = parseCatalog(readBytes(QFINDTESTDATA("../data/hyprland/config-catalog-057.json")));

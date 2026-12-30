@@ -119,11 +119,19 @@ enum class RuntimeActivationMode {
     LegacyRollback,
 };
 
+enum class RuntimeContextIssue { None, Configuration, SafeMode };
+
+struct CatalogProbe {
+    RuntimeContextIssue contextIssue = RuntimeContextIssue::None;
+    QString version;
+};
+
 struct RuntimeSessionResult final {
     bool success = false;
     QString errorCode;
     QString errorMessage;
     std::optional<RuntimeSession> session;
+    RuntimeContextIssue contextIssue = RuntimeContextIssue::None;
 };
 
 struct RuntimeProofResult final {
@@ -483,7 +491,8 @@ public:
         InstanceSignatureProvider instanceSignatureProvider = {}
     );
     ~HyprlandIpcRuntime() override;
-    [[nodiscard]] std::optional<bool> catalogRelease057(int timeoutMilliseconds);
+    [[nodiscard]] std::optional<bool> catalogRelease057(int timeoutMilliseconds,
+                                                        CatalogProbe *probe = nullptr);
 
     void setVersionPolicy(HyprlandVersionPolicy policy) override;
     [[nodiscard]] SessionConfigurationObservation sessionConfiguration(

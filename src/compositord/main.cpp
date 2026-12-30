@@ -180,7 +180,8 @@ int main(int argc, char *argv[])
         );
         runtime->setVersionPolicy({.major = 0, .minor = 56, .minimumPatch = 0,
                                    .maximumPatch = std::nullopt});
-        const auto release057 = runtime->catalogRelease057(1000);
+        CatalogProbe probe;
+        const auto release057 = runtime->catalogRelease057(1000, &probe);
         auto backend = std::make_unique<LiveActivationBackend>(
             std::move(publisher), std::move(runtime));
         if (!release057) {
@@ -188,7 +189,7 @@ int main(int argc, char *argv[])
             // still work if Hyprland returns before the next startup attempt.
             backend->setVersionPolicy({.major = 0, .minor = 56, .minimumPatch = 0,
                                        .maximumPatch = std::nullopt});
-            return CompositorService::StartupAttempt{std::move(backend), {}};
+            return CompositorService::StartupAttempt{std::move(backend), {}, probe.contextIssue};
         }
 
         const auto &contracts = *release057 ? *current : *legacy;
@@ -200,11 +201,15 @@ int main(int argc, char *argv[])
             .maximumPatch = version.maximumPatch,
             .allowRelease057Probe = false,
         });
+        std::optional<ConfigurationTransaction::ReleaseDiagnostic> diagnostic;
+        if (!*release057)
+            diagnostic.emplace(probe.version, current->catalog, current->actions);
         auto guarded = paths;
         guarded.previouslyPresent = seen;
         return CompositorService::StartupAttempt{
             std::move(backend),
-            std::make_unique<ConfigurationTransaction>(guarded, contracts.catalog, contracts.actions)
+            std::make_unique<ConfigurationTransaction>(
+                guarded, contracts.catalog, contracts.actions, std::move(diagnostic))
         };
     }, {paths.configRoot, paths.managedConfigRoot, paths.stateRoot,
         paths.userCustomPath(), paths.desiredPath()},

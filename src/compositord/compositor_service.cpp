@@ -253,8 +253,16 @@ void CompositorService::retryStartup() {
     activationBackend_ = std::move(attempt.backend);
     Q_ASSERT(activationBackend_);
     if (!attempt.authority) {
-      startupUnavailable(QStringLiteral("RuntimeUnavailable"),
-                         QStringLiteral("Hyprland did not return a usable version."));
+      if (attempt.contextIssue == RuntimeContextIssue::SafeMode)
+        startupUnavailable(QStringLiteral("Unavailable"),
+                           QStringLiteral("Hyprland is in safe mode. Sign out and sign in again."));
+      else if (attempt.contextIssue == RuntimeContextIssue::Configuration)
+        startupUnavailable(QStringLiteral("Unavailable"),
+                           QStringLiteral("Cannot match Hyprland's configuration option or folder "
+                                          "to the default hyprland.lua. Start Hyprland without that override."));
+      else
+        startupUnavailable(QStringLiteral("RuntimeUnavailable"),
+                           QStringLiteral("Hyprland did not return a usable version."));
     } else if (!missing.isEmpty()) {
       startupUnavailable(QStringLiteral("Unavailable"),
                          QStringLiteral("Waiting for the missing path %1.").arg(missing));
