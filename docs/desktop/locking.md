@@ -74,6 +74,21 @@ attempt. A missing Hyprlock executable or service is reported as an error.
 
 **Check that the lock screen appears before leaving.** Settings can report that Hyprlock started without knowing whether the session is locked. Configure [automatic locking and sleep protection](automatic-locking.md) separately.
 
+## Lock status for other applications
+
+When Hyprland confirms a HyprShelld lock, the `hyprshelld-lock-hint.service`
+user unit reports `LockedHint=yes` to systemd-logind for the compositor’s
+login session. This covers manual, idle and before-sleep locks with either
+the native or stock Hyprlock backend. A rejected request leaves the hint
+unchanged. If the locker exits while the desktop stays locked, the observer
+keeps waiting for Hyprland to confirm an unlock, including by a replacement
+locker. The observer does not restart or replace a locker.
+
+This hint is advisory. If logind is unavailable or cannot associate the
+compositor with a login session, the observer logs a warning. Locking and
+authentication proceed independently. The reported hint may then be stale.
+The sleep check still uses Hyprland’s own confirmation.
+
 ## Notification privacy with Hyprlock
 
 Open **Settings → Privacy & security → Lock & Login** or select **Privacy**

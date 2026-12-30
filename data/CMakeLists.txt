@@ -58,6 +58,7 @@ set(
     hyprshelld-surfaced.service.in
     hyprshelld-hyprpaper.service.in
     hyprshelld-lock.service.in
+    hyprshelld-lock-hint.service.in
     hyprshelld-hypridle.service.in
 )
 

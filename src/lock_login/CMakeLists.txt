@@ -46,6 +46,11 @@ target_compile_definitions(hyprshelld-lock PRIVATE
     HYPRSHELLD_LOCK_PREPARE_EXECUTABLE="${CMAKE_INSTALL_FULL_LIBEXECDIR}/hyprshelld/hyprshelld-lock-prepare"
     HYPRSHELLD_LOCK_FALLBACK_CONFIG="${CMAKE_INSTALL_FULL_DATADIR}/hyprshelld/lock-login/hyprlock-fallback.conf")
 install(TARGETS hyprshelld-lock RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+
+add_executable(hyprshelld-lock-hint lock_hint.cpp)
+target_link_libraries(hyprshelld-lock-hint PRIVATE hyprshelld-lock-notify-protocol PkgConfig::Systemd)
+install(TARGETS hyprshelld-lock-hint RUNTIME DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/hyprshelld")
+
 set(HYPRSHELLD_NATIVE_HYPRLOCK "" CACHE FILEPATH "Qualified HyprShelld Hyprlock derivative to include in the installation")
 if(HYPRSHELLD_NATIVE_HYPRLOCK)
     if(NOT EXISTS "${HYPRSHELLD_NATIVE_HYPRLOCK}")

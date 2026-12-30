@@ -25,6 +25,7 @@ foreach(required IN ITEMS
     WALLPAPER_IMAGE_EXECUTABLE
     HYPRPAPER_EXECUTABLE
     LOCK_EXECUTABLE
+    LOCK_HINT_EXECUTABLE
     IDLE_EXECUTABLE
     QUICKSHELL_EXECUTABLE
     BARD_DIRECTORY
@@ -74,6 +75,7 @@ set(units
     hyprshelld-surfaced.service
     hyprshelld-hyprpaper.service
     hyprshelld-lock.service
+    hyprshelld-lock-hint.service
     hyprshelld-hypridle.service
 )
 
@@ -121,6 +123,7 @@ quoted_systemd_argument(clockd "${CLOCKD_EXECUTABLE}")
 quoted_systemd_argument(wallpaper_image "${WALLPAPER_IMAGE_EXECUTABLE}")
 quoted_systemd_argument(hyprpaper "${HYPRPAPER_EXECUTABLE}")
 quoted_systemd_argument(lock "${LOCK_EXECUTABLE}")
+quoted_systemd_argument(lock_hint "${LOCK_HINT_EXECUTABLE}")
 quoted_systemd_argument(idle "${IDLE_EXECUTABLE}")
 quoted_systemd_argument(quickshell "${QUICKSHELL_EXECUTABLE}")
 quoted_systemd_argument(bard "${BARD_DIRECTORY}")
@@ -159,6 +162,7 @@ foreach(service IN ITEMS
     hyprshelld-surfaced
     hyprshelld-hyprpaper
     hyprshelld-lock
+    hyprshelld-lock-hint
     hyprshelld-hypridle
 )
     file(MAKE_DIRECTORY "${VERIFY_DIRECTORY}/${service}.service.d")
@@ -251,6 +255,8 @@ foreach(name IN ITEMS hyprshelld-network-usage hyprshelld-network-usage-expire)
 endforeach()
 
 set(unit_paths)
+file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-lock-hint.service.d/verify.conf"
+    "[Service]\nExecStart=\nExecStart=${lock_hint}\n")
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-lock.service.d/verify.conf"
     "[Service]\nExecStart=\nExecStart=${lock} --run\n")
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-hypridle.service.d/verify.conf"

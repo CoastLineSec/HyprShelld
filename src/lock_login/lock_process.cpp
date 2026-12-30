@@ -1,4 +1,5 @@
 #include "lock_process.h"
+#include "lock_admission.h"
 
 #include <QDir>
 #include <QCryptographicHash>
@@ -56,7 +57,7 @@ bool privateFile(int fd, off_t maximum)
 
 enum class LockObservation { Unknown, NotLocked, ExistingLock };
 
-LockObservation observeExistingLock(const QString &runtime, const QString &signature)
+LockObservation observeExistingLock(const QString &runtime, const QString &signature, pid_t *compositor = nullptr)
 {
     static const QRegularExpression signaturePattern(QStringLiteral("^[A-Za-z0-9_-]{1,128}$"));
     if (!signaturePattern.match(signature).hasMatch())
@@ -88,6 +89,8 @@ LockObservation observeExistingLock(const QString &runtime, const QString &signa
     if (::getsockopt(static_cast<int>(wayland.socketDescriptor()), SOL_SOCKET, SO_PEERCRED, &displayPeer, &length) != 0
         || length != sizeof(displayPeer) || displayPeer.uid != peer.uid || displayPeer.pid != peer.pid)
         return LockObservation::Unknown;
+    if (compositor)
+        *compositor = peer.pid;
     wayland.abort();
     // This snapshot is a competing-lock admission guard, not a lock receipt.
     // Hyprland sets it before delivering ext_session_lock_v1.locked.
@@ -326,7 +329,8 @@ int runLockProcess(const LockProcessPaths &paths)
         config = lastGood;
     if (config.isEmpty())
         config = paths.fallback;
-    const auto finalObservation = observeExistingLock(runtime, qEnvironmentVariable("HYPRLAND_INSTANCE_SIGNATURE"));
+    pid_t compositor = 0;
+    const auto finalObservation = observeExistingLock(runtime, qEnvironmentVariable("HYPRLAND_INSTANCE_SIGNATURE"), &compositor);
     if (finalObservation == LockObservation::ExistingLock)
         return refuse("Hyprland reports an existing lock. HyprShelld will not replace it.");
     if (finalObservation == LockObservation::Unknown)
@@ -338,6 +342,10 @@ int runLockProcess(const LockProcessPaths &paths)
     const auto executable = QFile::encodeName(nativeControls ? paths.controls : paths.hyprlock);
     const auto configuration = QFile::encodeName(config);
     const char *arguments[] = {executable.constData(), "--grace", "0", "--immediate-render", "--config", configuration.constData(), nullptr};
+    // A parallel observer may see a replay of an unrelated lock even
+    // when we refused the request. Only arm it here, after both guards.
+    if (!markLockAdmission(lease.get(), compositor))
+        QTextStream(stderr) << "Cannot mark this lock attempt for LockedHint reporting.\n";
     ::execv(executable.constData(), const_cast<char *const *>(arguments));
     if (nativeControls) {
         // A package replacement can invalidate the derivative after its probe.

@@ -2,6 +2,8 @@
 Description=HyprShelld lock screen (Hyprlock)
 Documentation=https://wiki.hypr.land/Hypr-Ecosystem/hyprlock/
 PartOf=graphical-session.target
+# Observe in parallel. Never wait for logind or require it for a lock.
+Upholds=hyprshelld-lock-hint.service
 After=graphical-session.target
 StartLimitIntervalSec=30s
 StartLimitBurst=3

@@ -1,4 +1,5 @@
 #include "lock_login/lock_process.h"
+#include "lock_login/lock_admission.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -351,6 +352,10 @@ private slots:
         QProcess first;
         start(first);
         QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(root_ + QStringLiteral("/result")), 2000);
+        QFile lease(root_ + QStringLiteral("/hyprshelld-lock/run.lock"));
+        QVERIFY(lease.open(QIODevice::ReadOnly));
+        QVERIFY(HyprShelld::hasLockAdmission(lease.handle(), getpid()));
+        QVERIFY(!HyprShelld::hasLockAdmission(lease.handle(), first.processId()));
         QProcess second;
         start(second);
         QTRY_COMPARE_WITH_TIMEOUT(second.state(), QProcess::NotRunning, 1000);
@@ -359,6 +364,7 @@ private slots:
         QCOMPARE(first.state(), QProcess::Running);
         QTRY_COMPARE_WITH_TIMEOUT(first.state(), QProcess::NotRunning, 4000);
         QCOMPARE(first.exitCode(), 0);
+        QVERIFY(!HyprShelld::hasLockAdmission(lease.handle(), getpid()));
     }
 private:
     void start(QProcess &process)

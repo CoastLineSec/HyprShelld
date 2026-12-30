@@ -563,6 +563,17 @@ private slots:
         QVERIFY(lock.words("Unit", "Requisite").isEmpty());
         QVERIFY(lock.words("Unit", "Requires").isEmpty());
         QVERIFY(lock.words("Unit", "BindsTo").isEmpty());
+        const QString observer = QStringLiteral("hyprshelld-lock-hint.service");
+        QVERIFY(lock.words("Unit", "Upholds").contains(observer));
+        QVERIFY(!lock.words("Unit", "After").contains(observer));
+        IniFile hint(QStringLiteral(HYPRSHELLD_SYSTEMD_UNIT_DIR) + "/" + observer);
+        QVERIFY2(hint.error().isEmpty(), qPrintable(hint.error()));
+        QCOMPARE(hint.words("Unit", "PartOf"), QStringList{"graphical-session.target"});
+        QVERIFY(hint.words("Unit", "BindsTo").isEmpty());
+        QVERIFY(hint.words("Unit", "Requires").isEmpty());
+        QVERIFY(!hint.words("Unit", "Before").contains("hyprshelld-lock.service"));
+        QVERIFY(hint.words("Service", "ExecStart").value(0).endsWith("/hyprshelld-lock-hint"));
+        QVERIFY(!hint.hasSection("Install"));
         QVERIFY(!lock.hasSection("Install"));
         QVERIFY(!target_->words("Unit", "Wants").contains("hyprshelld-lock.service"));
         QCOMPARE(lock.values("Service", "Restart"), QStringList{"no"});

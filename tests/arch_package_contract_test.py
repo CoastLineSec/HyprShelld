@@ -175,6 +175,10 @@ class ArchPackageContract(unittest.TestCase):
                     "src/bard/ConnectedFrame.qml",
                     "src/qml/HyprShelld/Client/protocols/hyprland-lock-notify-v1.xml",
                     "src/lock_login/notification_main.cpp",
+                    "data/systemd/hyprshelld-lock-hint.service.in",
+                    "src/lock_login/lock_hint.cpp",
+                    "src/lock_login/lock_admission.h",
+                    "tests/lock_hint_test.cpp",
                     "src/bard/BarPopoutFocus.qml",
                     "src/bard/BarPopoutSurface.qml",
                     "src/bard/FrameDockOutputs.qml",
@@ -343,6 +347,7 @@ class ArchPackageContract(unittest.TestCase):
                       "hyprland-ipc-runtime", "keyboard-shortcut-reference"):
             self.assertIn(f"|{check}|", recipe)
         self.assertIn("|session-lock-state|", recipe)
+        self.assertIn("|lock-hint|", recipe)
         for check in ("session-auth-agent", "authentication-readiness", "qml-authentication-basic", "hyprtoolkit-sync", "qml-hyprtoolkit-card-basic"):
             self.assertIn(f"|{check}|", recipe)
         self.assertIn("|screen-portal|", recipe)
