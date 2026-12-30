@@ -51,9 +51,14 @@ delivery or edit the message, choose **Cancel schedule…** and confirm.
 The message and its attachments return to **Local drafts**. Scheduled sends
 skip the Undo Send countdown. Once submission starts you cannot recall it.
 
-Emaild restores future schedules after restart. If it misses a delivery
-time, it holds the message for review. A change to account access or the
-verified sender can also stop delivery. Check **Outbox** for **Needs review**.
+If the computer is awake but offline at the scheduled time, Emaild waits
+up to one minute for the connection to return. You can still reschedule
+or cancel during that minute. If the minute runs out before sending begins,
+Emaild holds the message for review.
+
+Emaild restores future schedules after restart. It holds messages missed
+while asleep or signed out. A change to account access or the verified
+sender can also stop delivery. Check **Outbox** for **Needs review**.
 Reschedule or cancel the schedule and review the draft. If a submission
 was interrupted, use **Check status** when available before sending another
 copy. Emaild never automatically repeats an uncertain submission.

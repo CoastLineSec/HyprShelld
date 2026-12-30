@@ -928,7 +928,12 @@ void EmailEngineService::armDeliveries() {
     if (job && job->scheduleId == it->scheduleId)
       continue;
     auto delay = std::max<qint64>(0, it->scheduledUtcMs - now);
-    if (!delay && (attemptedDeliveries_.value(it.key()) == it->scheduleId || deliveryBusy(it.key())))
+    const bool attempted = attemptedDeliveries_.value(it.key()) == it->scheduleId;
+    // A network transition re-arms this timer. While offline the only
+    // deadline is the end of the original approval, even on a busy account.
+    if (!delay && !conditions_.online && !attempted && it->scheduledUtcMs > deliveryCutoff_)
+      delay = std::max<qint64>(0, it->scheduledUtcMs + 60000 - now);
+    else if (!delay && (attempted || deliveryBusy(it.key())))
       delay = 1000;
     if (!wake || delay < *wake)
       wake = delay;
@@ -955,7 +960,9 @@ void EmailEngineService::runScheduledSends() {
     const auto binding = schedules_.value(it.key()).binding;
     const auto &id = it.key();
     const bool missed = it->scheduledUtcMs <= deliveryCutoff_ || now - it->scheduledUtcMs >= 60000;
-    if (!missed && conditions_.online && attemptedDeliveries_.value(id) != it->scheduleId) {
+    if (!missed && attemptedDeliveries_.value(id) != it->scheduleId) {
+      if (!conditions_.online)
+        continue;
       if (auto check = pendingTargets_.value(id).check)
         check->yieldRequested = true;
       if (deliveryBusy(id))

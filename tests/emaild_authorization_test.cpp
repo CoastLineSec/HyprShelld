@@ -15,6 +15,7 @@
 #include <QTest>
 #include <QUuid>
 
+#include <algorithm>
 #include <limits>
 
 using namespace HyprShelld::Emaild;
@@ -783,7 +784,10 @@ void EmaildAuthorizationTest::draftsRequireCurrentVerifiedApplication() {
 
 void EmaildAuthorizationTest::scheduledDelivery_data() {
   QTest::addColumn<QString>("scenario");
-  for (const auto *name : {"due", "same-minute", "reads-busy", "restart-late", "offline", "sleep", "worker-rejected",
+  for (const auto *name : {"due", "same-minute", "reads-busy", "restart-late", "sleep", "worker-rejected",
+                           "offline-expired", "offline-late", "offline-reconnect", "offline-two-accounts",
+                           "offline-cancel", "offline-reschedule", "offline-sleep", "offline-revoked",
+                           "offline-same-minute", "offline-next-expired",
                            "lease-failed", "cancel-race", "reschedule-race", "authority-lost"})
     QTest::newRow(name) << QString::fromLatin1(name);
 }
@@ -794,7 +798,11 @@ void EmaildAuthorizationTest::scheduledDelivery() {
   QVERIFY(temporary.isValid());
   qint64 now = 1900000020000LL;
   const auto due = now + 120000;
-  EmailStorage storage(temporary.filePath("emaild"), {}, [&] { return now; });
+  int clockReads = 0;
+  EmailStorage storage(temporary.filePath("emaild"), {}, [&] {
+    ++clockReads;
+    return now;
+  });
   QVERIFY(storage.open().ok());
   const EmailProfileBinding binding{
       .profileId = uuid(), .accountId = uuid(), .serviceConnectionId = uuid(),
@@ -873,8 +881,24 @@ void EmaildAuthorizationTest::scheduledDelivery() {
   }
 
   QSet<QString> remaining{key};
-  if (scenario == u"same-minute") {
-    for (int i = 0; i < 4; ++i) {
+  ProfileScope second;
+  QString secondKey;
+  if (scenario == u"offline-two-accounts") {
+    auto other = binding;
+    other.profileId = uuid();
+    other.accountId = uuid();
+    other.serviceConnectionId = uuid();
+    other.bindingReceipt = uuid();
+    second = {other.profileId, other.bindingReceipt, 1};
+    QVERIFY(storage.reconcileProfile(other).ok());
+    QVERIFY(storage.replaceIdentities(second, {*sender}, true).ok());
+    QVERIFY(storage.saveDraft(second, draft).ok());
+    secondKey = storage.queueDraft(second, {draft.draftId, 1}).entry.outboxId;
+    QVERIFY(storage.scheduleOutbox(second, secondKey, {}, due, QStringLiteral("UTC")).ok());
+  }
+  if (scenario.endsWith(u"same-minute") || scenario == u"offline-next-expired") {
+    const int extra = scenario == u"offline-next-expired" ? 1 : 4;
+    for (int i = 0; i < extra; ++i) {
       auto another = draft;
       another.draftId = uuid();
       QVERIFY(storage.saveDraft(scope, another).ok());
@@ -887,7 +911,8 @@ void EmaildAuthorizationTest::scheduledDelivery() {
   QVERIFY(storage.open().ok());
   now = scenario == u"restart-late" ? due + 1 : due - 10000;
   EmailEngineService service(storage, nullptr, app);
-  service.setSyncConditions({.online = scenario != u"offline", .sleeping = scenario == u"sleep"});
+  const bool offline = scenario.startsWith(u"offline-");
+  service.setSyncConditions({.online = !offline, .sleeping = scenario == u"sleep"});
   service.setSyncRuntime(worker, {});
   QSignalSpy notifications(&service, &EmailEngineService::OutboxChanged);
   QVERIFY(engine.registerObject(path, &service, QDBusConnection::ExportAllSlots));
@@ -929,7 +954,74 @@ void EmaildAuthorizationTest::scheduledDelivery() {
   // Reconcile twice, as on simultaneous account and configuration changes.
   emit service.SnapshotChanged(storage.snapshot().revision);
   emit service.SnapshotChanged(storage.snapshot().revision);
-  if (scenario == u"restart-late" || scenario == u"offline" || scenario == u"sleep" ||
+  if (offline) {
+    clockReads = 0;
+    QTest::qWait(60);
+    QVERIFY(clockReads < 10); // A due approval must not rearm a zero-delay timer.
+    QVERIFY(jobs.isEmpty() && notifications.isEmpty());
+    QCOMPARE(storage.listOutbox(scope, 0).entries.size(), remaining.size());
+    QVERIFY(storage.nextScheduledSend(scope).next);
+    if (remaining.size() == 1)
+      QCOMPARE(storage.nextScheduledSend(scope).next->scheduleId, approval);
+    now = due + 5000;
+    if (scenario == u"offline-reschedule" || scenario == u"offline-cancel") {
+      if (scenario == u"offline-reschedule")
+        QCOMPARE(schedule(review(), due + 60000).type(), QDBusMessage::ReplyMessage);
+      else
+        QCOMPARE(invoke(editor, "CancelScheduledOutbox", item + QVariantList{approval}).type(),
+                 QDBusMessage::ReplyMessage);
+      service.setSyncConditions({.online = true});
+      QTest::qWait(50);
+      QVERIFY(jobs.isEmpty());
+      const auto next = storage.nextScheduledSend(scope).next;
+      if (scenario == u"offline-reschedule")
+        QVERIFY(next && next->scheduleId != approval && next->scheduledUtcMs == due + 60000);
+      else
+        QVERIFY(!next && storage.listDrafts(scope, 0, 50).drafts.size() == 1);
+      return;
+    }
+    if (scenario == u"offline-expired") {
+      now = due + 59900;
+      emit service.SnapshotChanged(storage.snapshot().revision);
+      now = due + 60000;
+      QTRY_VERIFY_WITH_TIMEOUT(!notifications.isEmpty(), 1000);
+    } else {
+      if (scenario == u"offline-sleep")
+        service.setSyncConditions({.sleeping = true});
+      if (scenario == u"offline-revoked") {
+        service.setAuthorityAvailable(false);
+        service.setAuthorityAvailable(true);
+      }
+      if (scenario == u"offline-late")
+        now = due + 61000;
+      service.setSyncConditions({.online = true});
+    }
+    if (scenario == u"offline-two-accounts") {
+      QTRY_COMPARE(jobs.size(), 2);
+      QSet<QString> expected{key, secondKey};
+      for (const auto &job : std::as_const(jobs)) {
+        const auto op = job.submission;
+        QVERIFY(op && expected.remove(op->outboxId));
+        QVERIFY(storage.beginSubmission(op->outboxId == key ? scope : second, op->outboxId,
+                                        true, op->scheduleId).ok());
+      }
+      return;
+    }
+    if (scenario == u"offline-next-expired") {
+      QTRY_COMPARE(jobs.size(), 1);
+      const auto op = jobs.first().submission;
+      QVERIFY(op && storage.beginSubmission(scope, op->outboxId, true, op->scheduleId).ok());
+      now = due + 60000;
+      finish({.state = QStringLiteral("metadata-ready"), .submissionState = QStringLiteral("unknown")});
+      QTRY_VERIFY(!storage.nextScheduledSend(scope).next);
+      QCOMPARE(jobs.size(), 1);
+      const auto entries = storage.listOutbox(scope, 0).entries;
+      QVERIFY(std::any_of(entries.begin(), entries.end(), [](const auto &entry) { return entry.scheduleHeld; }));
+      return;
+    }
+  }
+  if (scenario == u"restart-late" || scenario == u"offline-expired" || scenario == u"offline-late" ||
+      scenario == u"offline-sleep" || scenario == u"offline-revoked" || scenario == u"sleep" ||
       scenario == u"authority-lost" || scenario == u"worker-rejected") {
     QTRY_VERIFY(!notifications.isEmpty());
     QCOMPARE(jobs.size(), scenario == u"worker-rejected" ? 1 : 0);
@@ -938,7 +1030,7 @@ void EmaildAuthorizationTest::scheduledDelivery() {
     QVERIFY(!QFileInfo::exists(hint));
     return;
   }
-  if (scenario == u"same-minute") {
+  if (scenario.endsWith(u"same-minute")) {
     for (int count = 1; count <= 5; ++count) {
       QTRY_COMPARE(jobs.size(), count);
       const auto op = jobs.last().submission;
@@ -962,6 +1054,12 @@ void EmaildAuthorizationTest::scheduledDelivery() {
       complete({QStringLiteral("cancelled"), {}});
   }
   QTRY_COMPARE(jobs.size(), 1);
+  if (scenario == u"offline-reconnect") {
+    service.setSyncConditions({.online = false});
+    service.setSyncConditions({.online = true});
+    QTest::qWait(50);
+    QCOMPARE(jobs.size(), 1);
+  }
   const auto op = jobs.first().submission;
   QVERIFY(op && op->action == OutboxOperation::Action::Send);
   QCOMPARE(op->scheduleId, approval);
@@ -976,7 +1074,7 @@ void EmaildAuthorizationTest::scheduledDelivery() {
   }
   if (scenario != u"lease-failed") {
     QCOMPARE(storage.beginSubmission(scope, key, true, approval).ok(),
-             scenario == u"due" || scenario == u"reads-busy");
+             scenario == u"due" || scenario == u"reads-busy" || scenario == u"offline-reconnect");
     QVERIFY(!storage.beginSubmission(scope, key, true, approval).ok());
   }
   notifications.clear();
@@ -993,7 +1091,7 @@ void EmaildAuthorizationTest::scheduledDelivery() {
     QVERIFY(!QFileInfo::exists(hint));
     if (scenario == u"lease-failed")
       QVERIFY(storage.listOutbox(scope, 0).entries.first().scheduleHeld);
-    if (scenario == u"due" || scenario == u"reads-busy")
+    if (scenario == u"due" || scenario == u"reads-busy" || scenario == u"offline-reconnect")
       QCOMPARE(storage.listOutbox(scope, 0).entries.first().state, QStringLiteral("unknown"));
   }
 }
