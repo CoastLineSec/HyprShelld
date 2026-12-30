@@ -1028,6 +1028,9 @@ EmailSyncOutcome ImapSyncCoordinator::runSmtpSubmission(
   };
   EmailSyncOutcome result{QStringLiteral("metadata-ready"), {}};
   if (operation.action == OutboxOperation::Action::Send) {
+    *operation.uploading = true;
+    if (cancelled(cancel))
+      return cancellationOutcome();
     attempt = storage_.beginSubmission(scope, id, true, operation.scheduleId);
     if (!attempt.ok())
       return storageFailure(attempt, cancel);
@@ -1048,7 +1051,9 @@ EmailSyncOutcome ImapSyncCoordinator::runSmtpSubmission(
       }
     }
     // Keep the server decision even when cancellation races the final reply.
-    const auto saved = storage_.finishSubmission(scope, id, attempt.attemptId, outcome);
+    const auto saved = storage_.recordSubmission(
+        scope, id, attempt.attemptId, outcome, false, {}, binding.adapterKind);
+    *operation.uploading = false;
     if (!saved.ok())
       return storageFailure(saved, cancel);
     if (outcome != SubmissionOutcome::Accepted) {
@@ -1130,6 +1135,9 @@ EmailSyncOutcome ImapSyncCoordinator::runSubmission(
   // the submission. The last response may have been lost after acceptance.
   const bool sending = operation.action == OutboxOperation::Action::Send;
   if (sending) {
+    *operation.uploading = true;
+    if (cancelled(cancel))
+      return cancellationOutcome();
     attempt = storage_.beginSubmission(scope, id, true, operation.scheduleId);
     if (!attempt.ok())
       return storageFailure(attempt, cancel);
@@ -1193,9 +1201,11 @@ EmailSyncOutcome ImapSyncCoordinator::runSubmission(
   // an already submitted message.
   const bool accepted = outcome == SubmissionOutcome::Accepted;
   if (sending || (accepted && (!attempt.accepted || failed != attempt.deliveryFailed))) {
-    const auto saved = storage_.finishSubmission(
+    const auto saved = storage_.recordSubmission(
         scope, id, attempt.attemptId, outcome, failed,
-        gmail && accepted ? QStringView(attempt.emailId) : QStringView{});
+        gmail && accepted ? QStringView(attempt.emailId) : QStringView{},
+        sending ? QStringView(binding.adapterKind) : QStringView{});
+    *operation.uploading = false;
     if (!saved.ok())
       return storageFailure(saved, cancel);
   }

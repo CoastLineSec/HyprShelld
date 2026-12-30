@@ -722,7 +722,7 @@ void EmailEngineService::notificationAction(ProfileScope scope, MailNotification
     }
     return;
   }
-  if (!syncRequester_ || !foregroundAvailable(id) ||
+  if (!syncRequester_ || pausing_.contains(id) || !foregroundAvailable(id) ||
       messages.size() > Organization::selectionLimit) {
     notifications_->reportFailure(scope);
     return;
@@ -916,7 +916,8 @@ void EmailEngineService::reconcileSnoozes(const EmailStorageSnapshot &snapshot) 
 
 bool EmailEngineService::deliveryBusy(const QString &profileId) const {
   // Reads and mailbox operations occupy the same four coordinator slots.
-  return pendingSyncProfiles_.contains(profileId) || activeReads_.contains(profileId) ||
+  return pausing_.contains(profileId) || pendingSyncProfiles_.contains(profileId) ||
+         activeReads_.contains(profileId) ||
          pendingSyncProfiles_.size() + activeReads_.size() >= 4 ||
          std::ranges::any_of(pendingTargets_, [&](const auto &target) {
            return target.check && target.check->deferredProfile == profileId;
@@ -996,7 +997,8 @@ void EmailEngineService::runScheduledSends() {
 }
 
 bool EmailEngineService::canStartCheck(const QString &id) const {
-  if (hasCheck(id) || pendingSyncProfiles_.contains(id) || !activeReads_.isEmpty() || !queuedReads_.isEmpty() ||
+  if (pausing_.contains(id) || hasCheck(id) || pendingSyncProfiles_.contains(id) ||
+      !activeReads_.isEmpty() || !queuedReads_.isEmpty() ||
       pendingSyncProfiles_.size() >= 4)
     return false;
   // An automatic check can join the rotation after the active first
@@ -2360,6 +2362,8 @@ void EmailEngineService::dispatchCheck() {
 bool EmailEngineService::startSync(const EmailProfileBinding &binding,
                                    const MailboxTarget &selection, const QString &owner) {
   const auto &profileId = binding.profileId;
+  if (pausing_.contains(profileId))
+    return false;
   syncErrors_.remove(profileId);
   if (!selection.submission || !hasCheck(profileId))
     emit MailboxChanged(profileId, QStringLiteral("synchronizing"), {});
@@ -3101,6 +3105,10 @@ QVariantMap EmailEngineService::PrepareProfilePause(
          QStringLiteral("The profile pause request is invalid."));
     return {};
   }
+  if (pausing_.contains(profileId)) {
+    fail(emailError(u"ProfileUnavailable"), QStringLiteral("This account is being paused."));
+    return {};
+  }
   if (sendReview_ && sendReview_->scope.profileId == profileId)
     sendReview_.reset();
   undoGroups_.removeIf([&](const auto &group) { return group.scope.profileId == profileId; });
@@ -3109,13 +3117,56 @@ QVariantMap EmailEngineService::PrepareProfilePause(
   discardChecks(profileId);
   if (syncCanceller_)
     syncCanceller_(profileId);
+  const auto job = pendingTargets_.value(profileId).submission;
+  const auto failure = QStringLiteral("The profile could not be safely paused.");
+  if (calledFromDBus() && job && job->uploading->load()) {
+    // Give cancellation time to persist an authoritative result. A stuck
+    // worker cannot hold Accounts1 past its deadline or block the engine.
+    pausing_.insert(profileId);
+    setDelayedReply(true);
+    auto *timer = new QTimer(this);
+    connect(timer, &QTimer::timeout, this,
+            [=, this, deadline = QDeadlineTimer(3400), bus = connection(), call = message()] {
+      if (!deadline.hasExpired() && job->uploading->load() &&
+          pendingTargets_.value(profileId).submission == job)
+        return;
+      timer->stop();
+      timer->deleteLater();
+      const auto owner = bus.interface() ? bus.interface()->serviceOwner(
+          QStringLiteral("org.hyprshelld.Accounts1")).value() : QString{};
+      pausing_.remove(profileId);
+      QString error;
+      QVariantMap reply;
+      if (!authorityAvailable_ || owner != call.service())
+        error = emailError(u"AuthorityUnavailable");
+      else
+        reply = finishPause(requestId, profileId, bindingReceipt, pauseGeneration, error);
+      bus.send(error.isEmpty() ? call.createReply(QVariant::fromValue(reply))
+                               : call.createErrorReply(error, failure));
+      if (!error.isEmpty()) {
+        scheduleNext();
+        armDeliveries();
+      }
+    });
+    timer->start(25);
+    return {};
+  }
+  QString error;
+  const auto reply = finishPause(requestId, profileId, bindingReceipt, pauseGeneration, error);
+  if (!error.isEmpty())
+    fail(error, failure);
+  return reply;
+}
+
+QVariantMap EmailEngineService::finishPause(
+    const QString &requestId, const QString &profileId,
+    const QString &bindingReceipt, const qulonglong pauseGeneration, QString &error) {
   const auto result = storage_.prepareProfilePause(
       profileId, bindingReceipt, pauseGeneration);
   if (!result.ok()) {
-    const auto name = result.detail == QStringLiteral("binding-receipt-mismatch")
-                          ? emailError(u"ReceiptMismatch")
-                          : errorName(result.error);
-    fail(name, QStringLiteral("The profile could not be safely paused."));
+    error = result.detail == QStringLiteral("binding-receipt-mismatch")
+                ? emailError(u"ReceiptMismatch")
+                : errorName(result.error);
     return {};
   }
   syncErrors_.remove(profileId);
@@ -3265,6 +3316,8 @@ void EmailEngineService::fail(const QString &name, const QString &message) {
 std::optional<EmailProfileBinding>
 EmailEngineService::profileBinding(const QStringView profileId,
                                    const bool requireActive) const {
+  if (requireActive && pausing_.contains(profileId.toString()))
+    return std::nullopt;
   const auto snapshot = storage_.snapshot();
   const auto profile = std::find_if(
       snapshot.profiles.cbegin(), snapshot.profiles.cend(),

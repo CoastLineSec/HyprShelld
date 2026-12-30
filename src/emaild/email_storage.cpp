@@ -4734,6 +4734,13 @@ SubmissionResult EmailStorage::recoverSubmission(const ProfileScope &scope, QStr
 StorageResult EmailStorage::finishSubmission(
     const ProfileScope &scope, QStringView outboxId, QStringView attemptId,
     SubmissionOutcome outcome, bool deliveryFailed, QStringView emailId) {
+  return recordSubmission(scope, outboxId, attemptId, outcome, deliveryFailed, emailId, {});
+}
+
+StorageResult EmailStorage::recordSubmission(
+    const ProfileScope &scope, QStringView outboxId, QStringView attemptId,
+    SubmissionOutcome outcome, bool deliveryFailed, QStringView emailId,
+    QStringView sendingAdapter) {
   QMutexLocker lock(&impl_->mutex);
   if (!validUuid(outboxId) || !validUuid(attemptId) || !validSingleLine(emailId, 1024) ||
       ((deliveryFailed || !emailId.isEmpty()) && outcome != SubmissionOutcome::Accepted))
@@ -4761,14 +4768,26 @@ StorageResult EmailStorage::finishSubmission(
   Database database;
   QString adapter;
   const auto opened = impl_->openBoundProfile(scope, database, &adapter);
-  if (!opened.ok())
-    return opened;
+  if (!opened.ok()) {
+    // Revocation stops new work immediately. This last write belongs to
+    // the old attempt, whose receipt and generation currentAttempt checks
+    // against the entry itself rather than against the new sign-in.
+    if (sendingAdapter.isEmpty() || opened.error != StorageError::Conflict ||
+        opened.detail == u"engine-quiesced")
+      return opened;
+    QString error;
+    if (impl_->openProfile(scope.profileId, database, false, error) != ProfileStorageHealth::Ready)
+      return opened;
+    adapter = sendingAdapter.toString();
+  }
   auto *db = database.get();
   const StorageResult failed{StorageError::StorageFailure, QStringLiteral("submission-finish-failed")};
   if (!begin(db))
     return failed;
   const auto attempt = currentAttempt(db, scope, outboxId, adapter);
   if (!attempt || attempt->id != attemptId || (attempt->accepted && !deliveryFailed) ||
+      (!sendingAdapter.isEmpty() &&
+       (!attempt->providerSubmission() || attempt->accepted || attempt->uncertain)) ||
       (!attempt->providerSubmission() && (deliveryFailed || !emailId.isEmpty())) ||
       (attempt->uncertain && outcome != SubmissionOutcome::Accepted))
     return {StorageError::Conflict, QStringLiteral("submission-not-current")};

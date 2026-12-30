@@ -12,6 +12,7 @@
 #include <QHash>
 #include <QMap>
 #include <QObject>
+#include <QSet>
 #include <QThreadPool>
 #include <QTimer>
 #include <QVariantMap>
@@ -53,6 +54,8 @@ struct OutboxOperation final {
   QString outboxId;
   Action action;
   QString scheduleId;
+  // Shared only by copies of this job. Filing is not part of the upload.
+  std::shared_ptr<std::atomic_bool> uploading = std::make_shared<std::atomic_bool>(false);
   friend bool operator==(const OutboxOperation &, const OutboxOperation &) = default;
 };
 
@@ -304,6 +307,10 @@ signals:
                       const QString &errorCode);
 
 private:
+  QSet<QString> pausing_;
+  QVariantMap finishPause(const QString &requestId, const QString &profileId,
+                          const QString &bindingReceipt, qulonglong pauseGeneration,
+                          QString &error);
   [[nodiscard]] bool validRequestId(QStringView requestId) const;
   [[nodiscard]] bool admitMutation();
   [[nodiscard]] bool admitApplicationAccess();

@@ -4,6 +4,8 @@
 #include "smtp_test_adaptor.h"
 
 #include <QDBusConnection>
+#include <QDBusPendingReply>
+#include <QElapsedTimer>
 #include <QDateTime>
 #include <QFile>
 #include <QProcess>
@@ -86,6 +88,140 @@ EmailProfileBinding mailbox(bool bridge) {
 class SmtpSendTest final : public QObject {
   Q_OBJECT
 private slots:
+  void pauseDuringSubmission_data() {
+    QTest::addColumn<QString>("phase");
+    for (const auto *phase : {"before-upload", "upload", "marker", "awaiting", "filing",
+                              "late", "new-receipt"})
+      QTest::newRow(phase) << QString::fromLatin1(phase);
+  }
+
+  void pauseDuringSubmission() {
+    QFETCH(QString, phase);
+    QTemporaryDir temp;
+    qint64 now = 1'800'000'000'000LL;
+    EmailStorage storage(temp.filePath(u"mail"_s), {}, [&] { return now; });
+    QVERIFY(storage.open().ok());
+    auto profile = mailbox(false);
+    profile.backgroundEnabled = true;
+    const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+    QVERIFY(storage.reconcileProfile(profile).ok());
+    const auto identity = HyprShelld::EmailIdentity::make(u"smtp", login).value();
+    QVERIFY(storage.replaceIdentities(scope, {identity}, true).ok());
+    const LocalDraft draft{.draftId = uuid(), .to = u"recipient@example.test"_s,
+        .plainBody = u"x"_s, .identityId = identity.id, .identitySpecified = true};
+    QVERIFY(storage.saveDraft(scope, draft).ok());
+    const auto key = storage.queueDraft(scope, {draft.draftId, 1}).entry.outboxId;
+    QVERIFY(storage.scheduleOutbox(scope, key, {}, now + 60000, "UTC").ok());
+    auto engine = QDBusConnection::connectToBus(QDBusConnection::SessionBus, uuid());
+    auto app = QDBusConnection::connectToBus(QDBusConnection::SessionBus, uuid());
+    const auto cleanup = qScopeGuard([&] {
+      app.unregisterService(u"org.hyprshelld.Accounts1"_s);
+      engine.unregisterService(QString::fromLatin1(emailBusName));
+      QDBusConnection::disconnectFromBus(engine.name());
+      QDBusConnection::disconnectFromBus(app.name());
+    });
+    QVERIFY(app.registerService(u"org.hyprshelld.Accounts1"_s));
+    QVERIFY(engine.registerService(QString::fromLatin1(emailBusName)));
+
+    QSemaphore release;
+    std::atomic_bool reached = false;
+    const auto hold = [&] {
+      reached = true;
+      release.tryAcquire(1, 8000);
+    };
+    const bool uncertain = phase == u"marker" || phase == u"awaiting";
+    ImapSyncCoordinator worker(storage, {
+        .acquireLease = [&](const Lease::Request &request, int) {
+          auto grant = grantFor(request);
+          const bool smtp = request.role == u"outgoing";
+          if (smtp && phase == u"before-upload")
+            hold();
+          grant.endpoint = {smtp ? u"smtp"_s : u"imap"_s, u"example.test"_s, 465, u"tls"_s, {}};
+          grant.audience = Lease::canonicalEndpointAuthority(grant.endpoint, request.role);
+          return grant;
+        },
+        .sync = [&](const auto &, auto, const ImapPageRequest &page, auto *) {
+          if (page.sent)
+            hold();
+          return ImapSyncResult{};
+        },
+        .smtpSubmit = [&](const auto &, const auto &, const auto &, const auto &checkpoint, auto *) {
+          if (!checkpoint())
+            return SubmissionOutcome::Rejected;
+          if (phase == u"filing")
+            return SubmissionOutcome::Accepted;
+          hold();
+          return uncertain ? SubmissionOutcome::Unknown : SubmissionOutcome::TemporaryFailure;
+        }}, {});
+    const auto unblock = qScopeGuard([&] { release.release(); });
+    EmailEngineService service(storage);
+    int starts = 0;
+    QString result;
+    bool cancelled = false;
+    service.setSyncRuntime([&](auto binding, auto target, auto done) {
+      ++starts;
+      return worker.request(binding, [&, done](auto response) {
+        result = response.submissionState;
+        done(response);
+      }, target);
+    }, [&](auto id) {
+      worker.cancel(id);
+      cancelled = true;
+    });
+    service.setSyncConditions({.online = true});
+    QVERIFY(engine.registerObject(emailObjectPath, &service, QDBusConnection::ExportAllSlots));
+    now += 60000;
+    emit service.SnapshotChanged(storage.snapshot().revision);
+    QTRY_VERIFY(reached.load());
+    auto call = QDBusMessage::createMethodCall(emailBusName, emailObjectPath, emailBusName,
+                                               u"PrepareProfilePause"_s);
+    call.setArguments({uuid(), scope.profileId, scope.bindingReceipt, 7ULL});
+    QElapsedTimer elapsed;
+    elapsed.start();
+    QDBusPendingReply<QVariantMap> pause = app.asyncCall(call, 5000);
+    QTRY_VERIFY(cancelled);
+    const bool late = phase == u"late";
+    const bool replaced = phase == u"new-receipt";
+    if (phase != u"filing") {
+      QVERIFY(!pause.isFinished());
+      emit service.SnapshotChanged(storage.snapshot().revision);
+      QTest::qWait(50);
+      QCOMPARE(starts, 1);
+      if (replaced) {
+        profile.bindingReceipt = uuid();
+        ++profile.bindingGeneration;
+        QVERIFY(storage.reconcileProfile(profile).ok());
+      }
+      if (!late)
+        release.release();
+    }
+    QTRY_VERIFY(pause.isFinished());
+    QVERIFY(elapsed.elapsed() < (phase == u"filing" ? 1000 : 4000));
+    QCOMPARE(pause.isError(), replaced);
+    if (!replaced)
+      QCOMPARE(pause.value()["safeToPause"].toBool(), !uncertain && !late);
+    if (late) {
+      profile.activationState = u"pause-unconfirmed"_s;
+      profile.backgroundEnabled = false;
+      QVERIFY(storage.reconcileProfile(profile).ok());
+    }
+    release.release();
+    QTRY_VERIFY(!result.isEmpty());
+    QCOMPARE(result, uncertain ? u"unknown"_s : phase == u"filing" ? u"accepted"_s : u"retryable"_s);
+    if (uncertain || phase == u"filing")
+      return;
+    if (late)
+      QVERIFY(storage.prepareProfilePause(scope.profileId, scope.bindingReceipt, 7).safeToStop);
+    if (!replaced) {
+      profile.activationState = u"active"_s;
+      profile.bindingReceipt = uuid();
+      ++profile.bindingGeneration;
+      QVERIFY(storage.reconcileProfile(profile).ok());
+    }
+    const ProfileScope resumed{profile.profileId, profile.bindingReceipt, profile.bindingGeneration};
+    QVERIFY(storage.cancelOutbox(resumed, key).ok());
+  }
+
   void blockedUploadLeavesOtherAccountsAvailable() {
     QTemporaryDir temp;
     qint64 now = 1'800'000'000'000LL;

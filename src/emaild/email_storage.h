@@ -749,6 +749,13 @@ public:
                                              quint64 generation);
 
 private:
+  friend class ImapSyncCoordinator;
+  // Only the worker that actually submitted the message may settle its
+  // original attempt after the account changes. Checks use the active binding.
+  [[nodiscard]] StorageResult recordSubmission(
+      const ProfileScope &scope, QStringView outboxId, QStringView attemptId,
+      SubmissionOutcome outcome, bool deliveryFailed, QStringView emailId,
+      QStringView sendingAdapter);
   [[nodiscard]] StorageResult changeAppendClaim(
       const ProfileScope &scope, QStringView outboxId, QStringView attemptId, bool claim);
   class Impl;

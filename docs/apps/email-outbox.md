@@ -25,6 +25,12 @@ message, **Retry available** lets you review it and confirm a new attempt.
 Once Emaild sends that ending, a missing reply means **Status unknown**.
 Check status before composing another copy. Emaild never retries by itself.
 
+Pausing or turning off an account interrupts an upload. Emaild waits briefly
+for its result. If the account pauses safely, resume it and return any
+unfinished message to drafts to review it. If the pause is unconfirmed,
+check the Outbox and Sent before trying again. A late result can clear
+the interruption, but an uncertain delivery still prevents a safe pause.
+
 If the window loses confirmation of a move, choose **View Outbox**. The
 editor protects the last saved version from further changes. If the message
 is absent, check **Local drafts** under the same account. After an unexpected
