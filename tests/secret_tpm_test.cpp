@@ -2,19 +2,29 @@
 #error "The Secret Folder TPM tests require the isolated swtpm transport"
 #endif
 
+// A failed helper must abort the calling case before it can use swtpm again.
+#define QTEST_THROW_ON_FAIL
+
 #include "files/secret_tpm.h"
 #include "files/secret_volume.h"
 
 #include <libcryptsetup.h>
 #include <QScopeGuard>
 
+#include <QDeadlineTimer>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <algorithm>
+#include <chrono>
+#include <future>
+
 using namespace HyprShelld;
+using namespace std::chrono_literals;
 
 class SecretTpmTest final : public QObject {
     Q_OBJECT
@@ -22,29 +32,92 @@ class SecretTpmTest final : public QObject {
     QProcess simulator;
     const QString previous = QDir::currentPath();
 
+    QDeadlineTimer budget;
+    bool failed = false;
+
+    void stop(bool force = false)
+    {
+        if (simulator.state() != QProcess::NotRunning && !force) {
+            simulator.terminate();
+            simulator.waitForFinished(3000);
+        }
+        if (simulator.state() != QProcess::NotRunning) {
+            simulator.kill();
+            if (!simulator.waitForFinished(3000))
+                qFatal("Could not stop swtpm");
+        }
+        for (const auto *path : {"tpm.sock", "tpm.sock.ctrl"})
+            QVERIFY2(!QFileInfo::exists(path) || QFile::remove(path), "Could not remove swtpm socket");
+    }
+
+    // The TCTI can block before the TPM operation's deadline starts.
+    // Only the owning thread touches QProcess, including killing and
+    // reaping the simulator before another attempt can reuse its sockets.
+    bool answered(auto &job, std::chrono::milliseconds limit)
+    {
+        const auto remaining = std::chrono::milliseconds(budget.remainingTime());
+        if (job.wait_for(std::min(limit, remaining)) == std::future_status::ready)
+            return true;
+        stop(true);
+        if (job.wait_for(3s) != std::future_status::ready)
+            qFatal("TPM call still blocked after stopping swtpm");
+        return false;
+    }
+
+    auto checked(std::chrono::milliseconds limit, auto operation, const auto &...args)
+    {
+        QVERIFY2(!budget.hasExpired(), "swtpm test deadline reached");
+        auto job = std::async(std::launch::async, [&] { return operation(args...); });
+        QVERIFY2(answered(job, limit), "swtpm stopped responding during a TPM operation");
+        return job.get();
+    }
+
     void start(const QString &state)
     {
         QVERIFY(QDir().mkpath(state));
-        simulator.start("swtpm", {"socket", "--tpm2", "--tpmstate", "dir=" + state,
-                                    "--ctrl", "type=unixio,path=tpm.sock.ctrl",
-                                    "--server", "type=unixio,path=tpm.sock",
-                                    "--flags", "not-need-init,startup-clear"});
-        QVERIFY(simulator.waitForStarted(3000));
-        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists("tpm.sock") && QFileInfo::exists("tpm.sock.ctrl"), 3000);
-        QVERIFY(SecretTpm::available());
-    }
-
-    void stop()
-    {
-        simulator.terminate();
-        QVERIFY(simulator.waitForFinished(3000));
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            QVERIFY2(!budget.hasExpired(), "swtpm test deadline reached");
+            simulator.start("swtpm", {"socket", "--tpm2", "--tpmstate", "dir=" + state,
+                                      "--ctrl", "type=unixio,path=tpm.sock.ctrl",
+                                      "--server", "type=unixio,path=tpm.sock",
+                                      "--flags", "not-need-init,startup-clear"});
+            QVERIFY2(simulator.waitForStarted(3000), "Could not start swtpm");
+            const bool listening = QTest::qWaitFor([this] {
+                return simulator.state() == QProcess::NotRunning
+                    || (QFileInfo::exists("tpm.sock") && QFileInfo::exists("tpm.sock.ctrl"));
+            }, 3000);
+            QVERIFY2(simulator.state() == QProcess::Running, "swtpm exited during startup");
+            if (!listening) {
+                stop(true);
+                continue;
+            }
+            auto probe = std::async(std::launch::async, SecretTpm::available);
+            if (!answered(probe, 12s))
+                continue;
+            QVERIFY2(probe.get(), "swtpm availability check failed");
+            return;
+        }
+        QFAIL("swtpm did not answer after three starts");
     }
 
 private slots:
     void initTestCase()
     {
+        // Reserve time for teardown within CTest's 180-second limit.
+        budget.setRemainingTime(160000);
         QVERIFY(home.isValid() && QDir::setCurrent(home.path()));
         start("first");
+    }
+
+    void init()
+    {
+        if (failed)
+            QSKIP("Earlier swtpm test failed");
+    }
+
+    void cleanup()
+    {
+        failed = failed || QTest::currentTestFailed();
     }
 
     void bindingAndRestart()
@@ -52,35 +125,36 @@ private slots:
         QByteArray factor(32, '\0');
         factor[0] = 'a';
         factor[31] = 'b';
-        const auto wrapped = SecretTpm::seal(factor);
+        const auto wrapped = checked(12s, SecretTpm::seal, factor);
         QVERIFY(!wrapped.isEmpty() && !wrapped.contains(factor));
         for (int i = 0; i < 6; ++i)
-            QVERIFY(SecretTpm::unseal(wrapped) == factor);
+            QVERIFY(checked(12s, SecretTpm::unseal, wrapped) == factor);
 
         stop();
-        QVERIFY(!SecretTpm::available());
-        QVERIFY(SecretTpm::unseal(wrapped).isEmpty());
+        QVERIFY(!checked(12s, SecretTpm::available));
+        QVERIFY(checked(12s, SecretTpm::unseal, wrapped).isEmpty());
         start("other");
-        QVERIFY(SecretTpm::unseal(wrapped).isEmpty());
+        QVERIFY(checked(12s, SecretTpm::unseal, wrapped).isEmpty());
         stop();
         start("first");
-        QVERIFY(SecretTpm::unseal(wrapped) == factor);
+        QVERIFY(checked(12s, SecretTpm::unseal, wrapped) == factor);
     }
 
     void invalidData()
     {
-        QVERIFY(SecretTpm::seal(QByteArray(31, 'x')).isEmpty());
-        QVERIFY(SecretTpm::seal(QByteArray(33, 'x')).isEmpty());
-        QVERIFY(SecretTpm::unseal({}).isEmpty());
-        QVERIFY(SecretTpm::unseal(QByteArray(2049, 'x')).isEmpty());
+        QVERIFY(checked(12s, SecretTpm::seal, QByteArray(31, 'x')).isEmpty());
+        QVERIFY(checked(12s, SecretTpm::seal, QByteArray(33, 'x')).isEmpty());
+        QVERIFY(checked(12s, SecretTpm::unseal, QByteArray{}).isEmpty());
+        QVERIFY(checked(12s, SecretTpm::unseal, QByteArray(2049, 'x')).isEmpty());
         const QByteArray factor(32, 'x');
-        auto wrapped = SecretTpm::seal(factor);
+        auto wrapped = checked(12s, SecretTpm::seal, factor);
         QVERIFY(!wrapped.isEmpty());
-        QVERIFY(SecretTpm::unseal(wrapped.chopped(1)).isEmpty());
-        QVERIFY(SecretTpm::unseal(wrapped + 'x').isEmpty());
+        QVERIFY(checked(12s, SecretTpm::unseal, wrapped.chopped(1)).isEmpty());
+        QVERIFY(checked(12s, SecretTpm::unseal, wrapped + 'x').isEmpty());
         wrapped[wrapped.size() - 1] ^= 1;
-        QVERIFY(SecretTpm::unseal(wrapped).isEmpty());
-        QVERIFY(SecretTpm::unseal(SecretTpm::seal(factor)) == factor);
+        QVERIFY(checked(12s, SecretTpm::unseal, wrapped).isEmpty());
+        wrapped = checked(12s, SecretTpm::seal, factor);
+        QVERIFY(checked(12s, SecretTpm::unseal, wrapped) == factor);
     }
 
     void volumeBinding()
@@ -88,11 +162,11 @@ private slots:
         const auto image = home.filePath("folder.luks");
         const auto password = SecretVolume::recoveryKey().toUtf8();
         const auto recovery = SecretVolume::recoveryKey().toUtf8();
-        const auto created = SecretVolume::create(image, password, recovery, true);
+        const auto created = checked(60s, SecretVolume::create, image, password, recovery, true);
         QVERIFY2(created.ok(), qPrintable(created.error));
-        QVERIFY(created.hardware && SecretVolume::inspect(image).hardware);
-        QVERIFY(SecretVolume::unlock(image, password, false).ok());
-        QVERIFY(!SecretVolume::unlock(image, recovery, false).ok());
+        QVERIFY(created.hardware && checked(60s, SecretVolume::inspect, image).hardware);
+        QVERIFY(checked(60s, SecretVolume::unlock, image, password, false).ok());
+        QVERIFY(!checked(60s, SecretVolume::unlock, image, recovery, false).ok());
         {
             crypt_device *device = nullptr;
             QVERIFY(crypt_init(&device, QFile::encodeName(image).constData()) == 0);
@@ -105,16 +179,16 @@ private slots:
 
         stop();
         start("other");
-        QVERIFY(!SecretVolume::unlock(image, password, false).ok());
-        QVERIFY(SecretVolume::unlock(image, recovery, true).ok());
+        QVERIFY(!checked(60s, SecretVolume::unlock, image, password, false).ok());
+        QVERIFY(checked(60s, SecretVolume::unlock, image, recovery, true).ok());
         stop();
         start("first");
-        QVERIFY(SecretVolume::unlock(image, password, false).ok());
+        QVERIFY(checked(60s, SecretVolume::unlock, image, password, false).ok());
     }
 
     void cleanupTestCase()
     {
-        if (simulator.state() != QProcess::NotRunning)
+        if (home.isValid() && QDir::currentPath() == home.path())
             stop();
         QVERIFY(QDir::setCurrent(previous));
     }
