@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Window
 import HyprShelld.UI
 
 ShellSectionBackground {
@@ -21,7 +22,69 @@ ShellSectionBackground {
     property var submission: null
     readonly property bool waiting: submission?.operation === "sendOutbox" && mail.sendCountdown > 0
     readonly property bool busy: !!pending || waiting
-    signal submissionFeedback(string text, bool warning)
+    signal submissionFeedback(string text)
+    required property int feedbackDuration
+    property string shownWarning: ""
+    property bool loaded: false
+    readonly property bool canShowWarning: active && loaded && !pending && !confirming && !refreshQueued
+        && Window.window?.visible === true && Window.window.visibility !== Window.Minimized
+    readonly property string unseen: {
+        const lines = [];
+        for (let i = 0; i < warnings.count; ++i)
+            lines.push(warnings.get(i).message);
+        return lines.join("\n");
+    }
+
+    // A reconnect may change draft scope. Keep each result with the profile
+    // that requested it, including while the engine has no profile list.
+    ListModel { id: warnings }
+    Instantiator {
+        model: warnings
+        delegate: Timer {
+            required property int index
+            required property string profileId
+            interval: root.feedbackDuration
+            running: root.mail.available && !root.mail.profiles.some(p => p.profileId === profileId)
+            onTriggered: warnings.remove(index)
+        }
+    }
+
+    function beginSubmission(operation, id) {
+        submission = {operation, id, scope, provider, profileId: profile.profileId,
+            accountName: profile.accountName || provider};
+    }
+
+    function remember(job, text) {
+        const message = qsTr("%1 — %2").arg(job.accountName).arg(text);
+        for (let i = 0; i < warnings.count; ++i) {
+            const previous = warnings.get(i);
+            if (previous.profileId === job.profileId && previous.message === message)
+                return;
+        }
+        warnings.append({profileId: job.profileId, message});
+    }
+
+    onCanShowWarningChanged: if (canShowWarning) Qt.callLater(showWarnings)
+    function showWarnings() {
+        if (!canShowWarning)
+            return;
+        const lines = [];
+        for (let i = warnings.count - 1; i >= 0; --i) {
+            const entry = warnings.get(i);
+            if (entry.profileId === profile.profileId) {
+                lines.unshift(entry.message);
+                warnings.remove(i);
+            }
+        }
+        if (lines.length)
+            shownWarning = lines.join("\n");
+    }
+
+    Timer {
+        id: successTimer
+        interval: root.feedbackDuration
+        onTriggered: root.notice = ""
+    }
     property string pending: ""
     property string pendingId: ""
     property string notice: ""
@@ -38,6 +101,7 @@ ShellSectionBackground {
     function reload(start = offset, status = "", warning = "") {
         if (!active || busy || confirming)
             return;
+        loaded = false;
         refreshQueued = false;
         offset = start;
         notice = status;
@@ -90,9 +154,11 @@ ShellSectionBackground {
             return;
         }
         error = "";
+        successTimer.stop();
         notice = "";
+        shownWarning = "";
         if (operation === "checkSubmission")
-            submission = {operation, scope, provider, id: entry.outboxId};
+            beginSubmission(operation, entry.outboxId);
         else {
             pendingId = entry.outboxId;
             pending = operation;
@@ -132,7 +198,7 @@ ShellSectionBackground {
             if (!opened || root.busy || root.submission || scheduling || draft.scheduleId || !root.currentReview(draft))
                 return;
             const request = {outboxId: draft.outboxId, confirmation: draft.confirmation};
-            root.submission = {operation: "sendOutbox", scope: root.scope, provider: root.provider, id: request.outboxId};
+            root.beginSubmission("sendOutbox", request.outboxId);
             close();
             root.mail.requestDraft("sendOutbox", root.scope, request);
         }
@@ -155,6 +221,7 @@ ShellSectionBackground {
         id: cancelDialog
         objectName: "emailCancelSchedule"
         property var entry: null
+        property bool returnAfterClose: false
         parent: Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(440, parent ? parent.width - 28 : 440)
@@ -163,7 +230,13 @@ ShellSectionBackground {
         focus: true
         closePolicy: Popup.CloseOnEscape
         onOpened: keep.forceActiveFocus(Qt.TabFocusReason)
-        onClosed: entry = null
+        onClosed: {
+            entry = null;
+            if (returnAfterClose) {
+                returnAfterClose = false;
+                root.returned();
+            }
+        }
         contentItem: ColumnLayout {
             spacing: 12
             Detail {
@@ -213,8 +286,13 @@ ShellSectionBackground {
 
     function reset() {
         refreshQueued = false;
-        if (waiting && mail.stopPendingSend())
+        loaded = false;
+        shownWarning = "";
+        successTimer.stop();
+        if (waiting && mail.stopPendingSend()) {
+            remember(submission, qsTr("Send stopped. Review the message in the Outbox again."));
             submission = null;
+        }
         if (confirming) {
             confirmation.close();
             cancelDialog.close();
@@ -246,7 +324,7 @@ ShellSectionBackground {
             if (root.submission?.operation === operation && root.submission.scope === scope) {
                 const job = root.submission;
                 root.submission = null;
-                const confirmed = !error && job.id === result.outboxId;
+                const confirmed = !error && job.id === result?.outboxId;
                 const state = confirmed ? result.state : "";
                 const notice = state === "complete" ? qsTr("%1 accepted the message. A copy is in Sent.").arg(job.provider)
                     : state === "accepted" ? qsTr("%1 accepted the message. Check status to sync Sent.").arg(job.provider) : "";
@@ -255,10 +333,19 @@ ShellSectionBackground {
                     : state === "delivery-failed" ? qsTr("Some recipients may not have received the message. Check %1.").arg(job.provider)
                     : state === "retryable" ? qsTr("The message was not sent. Retry checks it again without sending.")
                     : state === "user-action" ? qsTr("%1 rejected the message. Return it to drafts for review.").arg(job.provider) : "";
-                if (root.active && scope === root.scope && !root.pending)
-                    root.reload(root.offset, notice, warning);
-                else
-                    root.submissionFeedback(warning || notice, !!warning);
+                if (!notice)
+                    root.remember(job, warning || qsTr("Check the Outbox and Sent before sending again."));
+                if (root.active && job.profileId === root.profile.profileId && !root.pending && !root.confirming) {
+                    root.reload(root.offset, notice);
+                    if (notice)
+                        successTimer.restart();
+                } else {
+                    if (root.active && job.profileId === root.profile.profileId
+                            && (root.confirming || root.pending === "cancelSchedule"))
+                        root.refreshQueued = true;
+                    if (notice)
+                        root.submissionFeedback(notice);
+                }
                 return;
             }
             if (!root.pending || root.pending !== operation)
@@ -281,10 +368,17 @@ ShellSectionBackground {
                 else
                     root.reload(root.offset, qsTr("Delivery scheduled on this device."));
             } else if (operation === "cancelSchedule") {
-                if (error)
-                    root.reload(root.offset, "", error);
-                else
-                    root.returned();
+                if (error) {
+                    root.error = error;
+                    root.refreshQueued = true;
+                    root.refreshIfNeeded();
+                } else {
+                    root.refreshQueued = false;
+                    if (cancelDialog.visible)
+                        cancelDialog.returnAfterClose = true;
+                    else
+                        root.returned();
+                }
             } else if (error) {
                 root.notice = "";
                 root.error = error;
@@ -301,6 +395,7 @@ ShellSectionBackground {
             } else {
                 root.rows = result.items;
                 root.more = result.hasMore;
+                root.loaded = true;
                 list.positionViewAtBeginning();
             }
         }
@@ -374,12 +469,25 @@ ShellSectionBackground {
             wrapMode: Text.Wrap
         }
         Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: ShellTheme.outline }
-        Detail {
-            objectName: "emailOutboxError"
-            visible: !!text
-            text: root.error
-            color: ShellTheme.error
-            wrapMode: Text.Wrap
+        ShellScrollView {
+            id: errorScroll
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            Layout.preferredHeight: Math.min(errorText.implicitHeight, root.height / 4)
+            visible: !!errorText.text
+            stableGutter: true
+            clip: true
+            contentWidth: availableWidth
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            Label {
+                id: errorText
+                objectName: "emailOutboxError"
+                width: errorScroll.availableWidth
+                text: [root.error, root.shownWarning].filter(Boolean).join("\n")
+                textFormat: Text.PlainText
+                color: ShellTheme.error
+                wrapMode: Text.Wrap
+            }
         }
         ListView {
             id: list

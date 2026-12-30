@@ -134,6 +134,13 @@ private slots:
     }
     void mailtoThroughWindow();
     void templatesThroughWindow();
+    void scheduledThroughWindow_data()
+    {
+        QTest::addColumn<QString>("disconnect");
+        QTest::newRow("schedule") << QString{};
+        QTest::newRow("engine-lost") << u"engine"_s;
+        QTest::newRow("access-lost") << u"access"_s;
+    }
     void scheduledThroughWindow();
     void outboxAcrossWindows();
     void recoverAcrossWindows();
@@ -746,14 +753,21 @@ void EmailDraftsTest::scheduledThroughWindow()
     QVERIFY(storage.saveDraft(scope, draft).ok());
     const auto queued = storage.queueDraft(scope, {draft.draftId, 1});
     QVERIFY(queued.ok() && !queued.entry.outboxId.isEmpty());
+    QFETCH(QString, disconnect);
+    if (!disconnect.isEmpty()) {
+        auto settings = storage.snapshot();
+        settings.preferences.undoSendSeconds = 0;
+        QVERIFY(storage.setPreferences(settings.revision, settings.preferences).ok());
+    }
     int submissions = 0;
     auto backend = QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"scheduled-engine"_s);
     auto frontend = QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"scheduled-window"_s);
     EmailEngineService service(storage, nullptr, [&](const QString &peer) { return peer == frontend.baseService(); });
     service.setSyncRuntime([&](const EmailProfileBinding &, const MailboxTarget &target, auto) {
-        if (target.submission)
-            ++submissions;
-        return false;
+        if (!target.submission)
+            return false;
+        ++submissions;
+        return !disconnect.isEmpty();  // Hold the send while access changes.
     }, {});
     QVERIFY(backend.registerObject(QString::fromLatin1(emailObjectPath), &service,
         QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals));
@@ -792,6 +806,34 @@ void EmailDraftsTest::scheduledThroughWindow()
     QVERIFY(click(u"emailLocalOutbox"));
     QTRY_VERIFY(active(u"emailOutboxReview-0"));
     QVERIFY(click(u"emailOutboxReview-0"));
+    if (!disconnect.isEmpty()) {
+        QTRY_VERIFY(active(u"emailSendNow"));
+        QVERIFY(click(u"emailSendNow"));
+        QTRY_COMPARE(submissions, 1);
+        QVERIFY(mail.submitting());
+        if (disconnect == u"engine")
+            QVERIFY(backend.unregisterService(QString::fromLatin1(emailBusName)));
+        else
+            service.setAuthorityAvailable(false);
+        QTRY_VERIFY(!mail.available() && !mail.submitting());
+        const auto warned = [&] {
+            for (const auto label : {u"emailSubmissionNotice", u"emailOutboxError"}) {
+                auto *item = control(label);
+                if (item && item->isVisible() && item->property("text").toString().contains(u"Outbox and Sent"))
+                    return true;
+            }
+            return false;
+        };
+        QTRY_VERIFY(warned());
+        if (disconnect == u"engine")
+            QVERIFY(backend.registerService(QString::fromLatin1(emailBusName)));
+        else
+            service.setAuthorityAvailable(true);
+        QTRY_VERIFY(mail.available() && !mail.busy());
+        QTRY_VERIFY(warned());
+        QCOMPARE(submissions, 1);
+        return;
+    }
     QTRY_VERIFY(active(u"emailSendLater"));
     QVERIFY(click(u"emailSendLater"));
     QTRY_VERIFY(active(u"emailScheduleDate") && active(u"emailScheduleTime") && active(u"emailScheduleZone"));

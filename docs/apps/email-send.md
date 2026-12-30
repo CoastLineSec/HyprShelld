@@ -32,6 +32,11 @@ same account waits for the send. Use another account for sync and mailbox
 changes in the meantime. Leave Emaild open until the send or status check
 finishes. Its result appears even if you switch folders.
 
+If a send is stopped, rejected or unconfirmed, a warning names the account.
+It stays in the window until that account's Outbox loads and shows the
+warning there. You can finish reviewing a scheduled cancellation first.
+Check the Outbox and Sent before sending another copy if delivery is uncertain.
+
 ## Send later
 
 Emaild schedules delivery on **this computer**. The window can be closed.

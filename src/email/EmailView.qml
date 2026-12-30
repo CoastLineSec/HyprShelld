@@ -500,6 +500,7 @@ Item {
     property bool submissionWarning: false
     Timer {
         id: feedbackTimer
+        objectName: "emailFeedbackTimer"
         interval: 12000
         onTriggered: root.submissionNotice = ""
     }
@@ -675,15 +676,43 @@ Item {
         }
 
         Rectangle {
+            id: feedback
+            Layout.fillWidth: true
+            readonly property bool warning: !!outbox.unseen || root.submissionWarning
+            implicitHeight: Math.min(sendText.implicitHeight + 20, root.height / 4)
+            visible: !!sendText.text
+            radius: ControlMetrics.fieldRadius
+            color: warning ? ShellTheme.errorContainer : ShellTheme.infoContainer
+            border.color: warning ? ShellTheme.errorOutline : ShellTheme.infoOutline
+            ShellScrollView {
+                id: sendScroll
+                anchors.fill: parent
+                anchors.margins: 10
+                stableGutter: true
+                clip: true
+                contentWidth: availableWidth
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                Label {
+                    id: sendText
+                    objectName: "emailSubmissionNotice"
+                    width: sendScroll.availableWidth
+                    text: [outbox.unseen, root.submissionNotice].filter(Boolean).join("\n")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: feedback.warning ? ShellTheme.errorContainerForeground : ShellTheme.infoContainerForeground
+                }
+            }
+        }
+
+        Rectangle {
             Layout.fillWidth: true
             id: banner
-            readonly property bool feedback: !!root.submissionNotice
             readonly property bool retry: !!root.failedFlags && (!root.failedFlags.reader || !(reader.visible || readingDialog.visible))
-            readonly property bool warning: feedback ? root.submissionWarning : retry || root.originalMailUnavailable || !!organization.failed || !!root.mail.errorMessage || !!root.mail.searchError
+            readonly property bool warning: retry || root.originalMailUnavailable || !!organization.failed || !!root.mail.errorMessage || !!root.mail.searchError
             readonly property bool undo: organization.canUndo && !organization.pending
             implicitHeight: Math.min(Math.max(statusText.implicitHeight, retry || undo || organization.canRetry ? 36 : 0)
                 + 20, root.height / 4)
-            visible: feedback || (!root.showDrafts && !root.showOutbox && !root.showStatus && statusText.text.length > 0)
+            visible: !root.showDrafts && !root.showOutbox && !root.showStatus && statusText.text.length > 0
             radius: ControlMetrics.fieldRadius
             color: warning ? ShellTheme.errorContainer : ShellTheme.infoContainer
             border.color: warning ? ShellTheme.errorOutline : ShellTheme.infoOutline
@@ -705,11 +734,11 @@ Item {
                         width: statusScroll.availableWidth
                         height: Math.max(implicitHeight, statusScroll.availableHeight)
                         verticalAlignment: Text.AlignVCenter
-                        text: root.submissionNotice || (banner.retry ? root.failedFlags?.error || ""
+                        text: banner.retry ? root.failedFlags?.error || ""
                             : root.originalMailUnavailable ? qsTr("Cannot open the original email. Check your account and mailbox access.")
                             : organization.failed?.error || root.mail.searchError || root.mail.errorMessage
                             || (organization.showingResult ? organization.notice : "") || root.mail.notice
-                            || (banner.undo ? organization.notice || qsTr("Last move saved.") : ""))
+                            || (banner.undo ? organization.notice || qsTr("Last move saved.") : "")
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
                         color: banner.warning ? ShellTheme.errorContainerForeground : ShellTheme.infoContainerForeground
@@ -800,7 +829,8 @@ Item {
                 mail: root.mail
                 profile: root.selectedProfile
                 lifecycleBlocked: root.lifecycleBlocked || !!drafts.pending
-                onSubmissionFeedback: (text, warning) => root.showSubmissionNotice(text, warning)
+                feedbackDuration: feedbackTimer.interval
+                onSubmissionFeedback: text => root.showSubmissionNotice(text, false)
                 onSubmissionChanged: if (!outbox.submission) root.submissionNotice = ""
                 onReturned: {
                     drafts.resetQuery();

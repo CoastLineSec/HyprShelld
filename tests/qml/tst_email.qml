@@ -1818,6 +1818,167 @@ TestCase {
         verify(window.view.requestClose());
     }
 
+    function test_sendBehindCancellation_data() {
+        const cases = [];
+        for (const choice of ["keep", "escape", "confirm", "fail", "pending", "pending-fail"]) {
+            for (const order of ["none", "early", "late"])
+                cases.push({tag: choice + "-" + order, choice, order});
+        }
+        return cases;
+    }
+
+    function test_sendBehindCancellation(data) {
+        const window = draftWindow({width: 480, height: 480});
+        const mail = window.mail;
+        const row = providerOutbox(window, "SMTP", "unknown");
+        const outbox = findChild(window, "emailOutbox");
+        const scheduled = Object.assign({}, row, scheduledRow(), {state: "queued", outboxId: "later", canCancel: true});
+        outbox.rows = [row, scheduled];
+        outbox.change("checkSubmission", row);
+        outbox.change("cancelSchedule", scheduled);
+        const question = findChild(window, "emailCancelSchedule");
+        tryCompare(question, "opened", true);
+        const confirm = findChild(question, "emailCancelScheduleConfirm");
+        const pending = data.choice.startsWith("pending");
+        if (pending)
+            confirm.click();
+        if (data.order === "early")
+            mail.outboxChanged();
+        mail.draftFinished("checkSubmission", "local", {state: "unknown", outboxId: "first"}, "");
+        if (data.order === "late")
+            mail.outboxChanged();
+        waitForRendering(window.contentItem);
+        compare(mail.writes.filter(r => r.operation === "outbox").length, 1);
+        const banner = findChild(window, "emailSubmissionNotice");
+        verify(banner?.visible && banner.text.includes("unconfirmed"));
+        if (!pending) {
+            verify(question.opened);
+            compare(question.entry.scheduleId, scheduled.scheduleId);
+        }
+        if (data.choice === "keep")
+            findChild(question, "emailCancelScheduleKeep").click();
+        else if (data.choice === "escape")
+            keyClick(Qt.Key_Escape);
+        else {
+            if (!pending)
+                confirm.click();
+            const cancellations = mail.writes.filter(r => r.operation === "cancelSchedule");
+            compare(cancellations.length, 1);
+            compare(cancellations[0].values, {outboxId: "later", scheduleId: "original"});
+            const failed = data.choice.endsWith("fail");
+            mail.draftFinished("cancelSchedule", "local", {}, failed ? "Schedule unchanged" : "");
+            if (!failed) {
+                tryCompare(window.view, "showDrafts", true);
+                verify(banner.visible && banner.text.includes("unconfirmed"));
+                return;
+            }
+        }
+        tryCompare(question, "visible", false);
+        tryCompare(outbox, "pending", "outbox");
+        verify(banner.visible);
+        mail.draftFinished("outbox", "local", {items: [row, scheduled], hasMore: false}, "");
+        const label = findChild(window, "emailOutboxError");
+        tryVerify(() => label.visible && label.text.includes("unconfirmed"));
+        compare(label.text.includes("Schedule unchanged"), data.choice.endsWith("fail"));
+        verify(!banner.visible);
+    }
+
+    function test_pendingOutboxWarning_data() {
+        return [
+            {tag: "retryable", state: "retryable", text: "not sent"},
+            {tag: "review", state: "user-action", text: "rejected"},
+            {tag: "failed", state: "delivery-failed", text: "recipients"},
+            {tag: "unknown", state: "unknown", text: "unconfirmed"},
+            {tag: "lost", state: "", text: "Outbox and Sent"}
+        ];
+    }
+
+    function test_pendingOutboxWarning(data) {
+        const window = draftWindow({});
+        const mail = window.mail;
+        const row = providerOutbox(window, "SMTP", "unknown");
+        const outbox = findChild(window, "emailOutbox");
+        outbox.change("checkSubmission", row);
+        window.view.selectLocalDrafts();
+        window.view.selectLocalOutbox();
+        tryCompare(outbox, "pending", "outbox");
+        const timer = findChild(window, "emailFeedbackTimer");
+        timer.interval = 50;
+        mail.draftFinished("checkSubmission", "local", {outboxId: "first", state: data.state},
+            data.state ? "" : "Check the Outbox and Sent.");
+        const banner = findChild(window, "emailSubmissionNotice");
+        wait(100);
+        verify(banner.visible && banner.text.includes(data.text));
+        compare(banner.text.includes("not sent"), data.state === "retryable");
+        mail.draftFinished("outbox", "local", {items: [row], hasMore: false}, "");
+        const label = findChild(window, "emailOutboxError");
+        tryVerify(() => label.visible && label.text.includes(data.text));
+        mail.outboxChanged();
+        tryCompare(outbox, "pending", "outbox");
+        mail.draftFinished("outbox", "local", {items: [row], hasMore: false}, "");
+        verify(!banner.visible && label.text.includes(data.text));
+    }
+
+    function test_unseenSendWarnings() {
+        const window = draftWindow({width: 480, height: 480});
+        const mail = window.mail;
+        const row = providerOutbox(window, "SMTP", "unknown");
+        const outbox = findChild(window, "emailOutbox");
+        const first = mail.profiles[0];
+        const other = Object.assign({}, first, {profileId: "two", accountName: "Travel", draftScope: "second"});
+        const feedback = findChild(window, "emailFeedbackTimer");
+        compare(feedback?.interval, 12000);
+        feedback.interval = 100;
+        outbox.change("checkSubmission", row);
+        window.view.selectLocalDrafts();
+        mail.available = false;
+        mail.profiles = [];
+        mail.draftFinished("checkSubmission", "local", {}, "Check the Outbox and Sent.");
+        const banner = findChild(window, "emailSubmissionNotice");
+        verify(banner.visible && banner.text.includes("Personal") && !banner.text.includes("not sent"));
+        wait(150);
+        mail.profiles = [first, other];
+        mail.folders = [Object.assign(sampleFolders()[0], {profileId: "one"})];
+        mail.available = true;
+        window.view.selectProfile("two");
+        window.view.selectLocalOutbox();
+        tryCompare(outbox, "pending", "outbox");
+        mail.draftFinished("outbox", "second", {items: [row], hasMore: false}, "");
+        outbox.change("checkSubmission", row);
+        verify(!window.view.requestClose());
+        verify(banner.text.includes("Closing") && banner.text.includes("Personal"));
+        window.view.selectProfile("one");
+        mail.draftFinished("checkSubmission", "second", {outboxId: "first", state: "delivery-failed"}, "");
+        mail.notice = "Mailbox status";
+        const status = findChild(window, "emailMailboxNotice");
+        tryVerify(() => status.visible && status.text === mail.notice);
+        window.view.showSubmissionNotice("Accepted", false);
+        verify(banner.text.includes("Accepted"));
+        wait(150);
+        verify(!banner.text.includes("Accepted") && banner.text.includes("recipients"));
+        verify(banner.text.includes("Personal") && banner.text.includes("Travel"));
+        verify(window.view.requestClose());
+        mail.profiles = [Object.assign({}, first, {draftScope: "new"}), other];
+        window.view.selectLocalOutbox();
+        tryCompare(outbox, "pending", "outbox");
+        verify(banner.text.includes("Personal"));
+        mail.draftFinished("outbox", "new", {}, "Cannot list");
+        verify(banner.text.includes("Personal"));
+        outbox.reload();
+        mail.draftFinished("outbox", "new", {items: [], hasMore: false}, "");
+        const label = findChild(window, "emailOutboxError");
+        tryVerify(() => label.visible && label.text.includes("Personal"));
+        verify(!banner.text.includes("Personal") && banner.text.includes("Travel"));
+        window.view.selectLocalDrafts();
+        mail.available = false;
+        mail.profiles = [];
+        wait(150);
+        verify(banner.text.includes("Travel"));
+        mail.profiles = [first];
+        mail.available = true;
+        tryVerify(() => !banner.visible);
+    }
+
     function submissionProviders() {
         return [{tag: "fastmail", provider: "Fastmail"}, {tag: "gmail", provider: "Gmail"},
                 {tag: "graph", provider: "Microsoft"}, {tag: "smtp", provider: "SMTP"},
@@ -1939,7 +2100,9 @@ TestCase {
         compare(mail.writes[2], {scope: "local", operation: "sendOutbox", values: {outboxId: "first", confirmation: "nonce"}});
         mail.draftFinished("sendOutbox", "local", {outboxId: "first", state: "unknown"}, "");
         compare(mail.writes[3].operation, "outbox");
-        verify(findChild(window, "emailOutboxError").text.includes("unconfirmed"));
+        verify(findChild(window, "emailSubmissionNotice").text.includes("unconfirmed"));
+        mail.draftFinished("outbox", "local", {items: [], hasMore: false}, "");
+        tryVerify(() => findChild(window, "emailOutboxError").text.includes("unconfirmed"));
         verify(!undo.visible);
     }
 
@@ -1975,7 +2138,7 @@ TestCase {
         compose(window);
         draftControl(window, "Body").text = "Edit";
         verify(!window.view.requestClose());
-        const notice = findChild(window, "emailMailboxNotice");
+        const notice = findChild(window, "emailSubmissionNotice");
         tryVerify(() => notice.visible && notice.text.includes("Closing"));
         compare(draftControl(window, "Body").text, "Edit");
         mail.draftFinished(data.operation, "local", {outboxId: "first", state: "complete"}, "");
@@ -2020,6 +2183,7 @@ TestCase {
                 ? {draftScope: "other"} : {sendingProvider: "Microsoft"})];
         tryCompare(mail, "sendCountdown", 0);
         verify(!undo.visible);
+        verify(findChild(window, "emailSubmissionNotice").text.includes("Send stopped"));
         mail.available = true;
         window.view.lifecycleBlocked = false;
         mail.expirePendingSend();
@@ -2113,11 +2277,11 @@ TestCase {
             compare(mail.writes[mail.writes.length - 1], {scope: "local", operation: "checkSubmission", values: {outboxId: "first"}});
             mail.draftFinished("checkSubmission", "local", {state, outboxId: "first"}, "");
             compare(mail.writes[mail.writes.length - 1].operation, "outbox");
-            if (state === "delivery-failed")
-                verify(findChild(window, "emailOutboxError").text.includes("recipients"));
             const entry = Object.assign({}, row, {state: state === "unknown" ? "unknown" : "accepted",
                 deliveryFailed: state === "delivery-failed"});
             mail.draftFinished("outbox", "local", {items: state === "complete" ? [] : [entry], hasMore: false}, "");
+            if (state === "delivery-failed")
+                tryVerify(() => findChild(window, "emailOutboxError").text.includes("recipients"));
         }
         compare(list.count, 0);
         verify(!mail.writes.some(change => change.operation === "sendOutbox"));
@@ -3597,12 +3761,17 @@ TestCase {
         compare(mail.moveRequests[0].ids, ["message-1", "message-2"]);
         compare(mail.moveRequests[0].action, "trash");
         verify(!findChild(panel, "emailSelectMessages").enabled);
+        const outbox = findChild(window, "emailOutbox");
+        outbox.remember(mail.profiles[1], "Check the Outbox and Sent.");
         mail.finishMove(["message-2"], "Check mailbox permissions.", true);
         tryCompare(panel, "selecting", true);
         compare(panel.selection, ["message-2"]);
         const retry = findChild(window, "emailRetryOrganization");
         tryVerify(() => retry.visible && retry.enabled);
         verify(findChild(window, "emailMailboxNotice").text.includes("permissions"));
+        const banner = findChild(window, "emailSubmissionNotice");
+        verify(banner.visible && banner.text.includes("Outbox"));
+        tryVerify(() => banner.mapToItem(retry, 0, banner.height).y < 0);
         retry.click();
         compare(mail.moveRequests[1].action, "trash");
         compare(mail.moveRequests[1].ids, ["message-2"]);
@@ -3611,6 +3780,7 @@ TestCase {
         compare(mail.messages.length, 0);
         const undo = findChild(window, "emailUndoOrganization");
         tryVerify(() => undo.visible && undo.enabled);
+        tryVerify(() => banner.visible && banner.mapToItem(undo, 0, banner.height).y < 0);
         undo.click();
         mail.finishMove(["message-2"], "Check access.", true);
         verify(undo.visible && undo.enabled);
