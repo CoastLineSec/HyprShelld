@@ -5,7 +5,7 @@ Only the bounded grammar exercised by the adapter is implemented. Accepted
 commands are recorded by safe command class, never by credential or mailbox
 argument. Metadata access requires a narrow allowlist of header fields.
 Only the reader modes permit bounded PEEK of known MIME parts.
-Only Sent modes permit one APPEND, after an empty Message-ID SEARCH.
+Only Sent modes permit APPEND, after an empty Message-ID SEARCH.
 Flag modes allow one explicit, bounded UID STORE followed by verification.
 Move modes allow only UID MOVE between existing fixture folders.
 All other mutations, full message requests and command floods are rejected.
@@ -525,12 +525,31 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
                     send_line(stream, "+ send literal")
                     size = int(match.group(1))
                     data = bytearray()
+                    first = audit.counts["APPEND"] == 1
                     while len(data) < size:
                         chunk = stream.read(min(size - len(data), 65536))
                         if not chunk:
                             return
                         data.extend(chunk)
-                    if read_line(stream) != "" or not sent.save(bytes(data), missing_id):
+                        if first and mode == "sent-drop-body":
+                            return
+                        if mode == "sent-slow":
+                            time.sleep(len(chunk) / (3 * 1024 * 1024))
+                    if read_line(stream) != "":
+                        audit.unsupported("SENT-END")
+                        return
+                    if first and mode in ("sent-no", "sent-bad"):
+                        send_line(stream, f"{tag} {mode[5:].upper()} APPEND refused")
+                        continue
+                    # The whole copy was received. Delay indexing until a
+                    # later connection, forcing an empty recovery search.
+                    if mode in ("sent-drop-end", "sent-no-answer", "sent-bye"):
+                        if mode == "sent-no-answer":
+                            stream.read(1)
+                        elif mode == "sent-bye":
+                            send_line(stream, "* BYE Closing")
+                        return
+                    if not sent.save(bytes(data), missing_id):
                         audit.unsupported("SENT-CONTENT")
                         return
                     if mode == "sent-lost":
@@ -930,6 +949,8 @@ def main() -> None:
                  "body-files-limit", "body-files-oversized", "body-files-renamed",
                  "body-files-bad-escape", "sent-append", "sent-append-starttls",
                  "sent-ambiguous", "sent-no-role", "sent-wrong-sender",
+                 "sent-slow", "sent-drop-body", "sent-no", "sent-bad",
+                 "sent-no-answer", "sent-bye", "sent-drop-end",
                  "sent-multiple", "sent-missing-response", "sent-lost",
                  "sent-wrong-id", "sent-empty-headers", "sent-draft",
                  "flags", "flags-starttls", "flags-limited", "flags-readonly",
@@ -951,6 +972,8 @@ def main() -> None:
         COMMAND_LIMITS.update(CONNECT=16, TLS=16, STARTTLS=16, AUTH=8, CAPABILITY=32,
                               LIST=24, STATUS=128, SELECT=16, UID_FETCH=8, SEARCH=12,
                               APPEND=1, NAMESPACE=8, LSUB=16, NOOP=16, LOGOUT=16)
+        if arguments.mode in ("sent-drop-body", "sent-no", "sent-bad"):
+            COMMAND_LIMITS["APPEND"] = 2
 
     if arguments.mode.startswith("move"):
         COMMAND_LIMITS.update(CONNECT=8, TLS=8, STARTTLS=8, AUTH=4, CAPABILITY=16,

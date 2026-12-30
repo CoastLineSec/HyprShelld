@@ -4802,8 +4802,22 @@ StorageResult EmailStorage::finishSubmission(
   return {};
 }
 
-StorageResult EmailStorage::claimSentAppend(const ProfileScope &scope, QStringView outboxId,
-                                            QStringView attemptId) {
+StorageResult EmailStorage::claimSentAppend(
+    const ProfileScope &scope, QStringView outboxId, QStringView attemptId,
+    std::function<void()> *releaseIncomplete) {
+  const auto result = changeAppendClaim(scope, outboxId, attemptId, true);
+  // Only issue a release callback to the winner of this durable claim.
+  // A previous launch or a resolved unknown submission cannot get one.
+  if (result.ok() && releaseIncomplete)
+    *releaseIncomplete = [this, scope, id = outboxId.toString(), attempt = attemptId.toString()] {
+      // A failed commit conservatively leaves the copy search-only.
+      (void)changeAppendClaim(scope, id, attempt, false);
+    };
+  return result;
+}
+
+StorageResult EmailStorage::changeAppendClaim(
+    const ProfileScope &scope, QStringView outboxId, QStringView attemptId, bool claim) {
   QMutexLocker lock(&impl_->mutex);
   Database database;
   QString adapter;
@@ -4817,12 +4831,15 @@ StorageResult EmailStorage::claimSentAppend(const ProfileScope &scope, QStringVi
   const auto attempt = currentAttempt(db, scope, outboxId, adapter);
   // Proton Mail Bridge owns Sent filing for its account.
   if (adapter != u"imap-smtp" || !attempt || !attempt->providerSubmission() ||
-      attempt->id != attemptId || !attempt->accepted || attempt->deliveryFailed || attempt->appendClaimed)
+      attempt->id != attemptId || !attempt->accepted || attempt->deliveryFailed ||
+      attempt->appendClaimed == claim)
     return {StorageError::Conflict, QStringLiteral("submission-not-current")};
   // Commit before writing APPEND. A crash may leave the copy missing, but
   // retrying a command that succeeded without a reply would duplicate it.
-  if (!updateOne(db, "UPDATE provider_submissions SET append_claimed=1 "
-                     "WHERE outbox_id=? AND append_claimed=0", outboxId) ||
+  const auto *sql = claim
+      ? "UPDATE provider_submissions SET append_claimed=1 WHERE outbox_id=? AND append_claimed=0"
+      : "UPDATE provider_submissions SET append_claimed=0 WHERE outbox_id=? AND append_claimed=1";
+  if (!updateOne(db, sql, outboxId) ||
       impl_->injectFailure(u"sent-append-before-commit") || !commit(db))
     return failed;
   return {};

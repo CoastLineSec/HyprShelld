@@ -235,7 +235,9 @@ The [IMAP adapter](../../src/emaild/camel_imap_adapter.cpp) requires one
 selectable folder explicitly marked `\Sent`. It searches by Message-ID
 and verifies the sender and flags. After confirmed SMTP acceptance, an
 empty search can authorize one APPEND marked `\Seen` on a standard IMAP
-account. The claim commits before APPEND and survives a lost reply.
+account. The claim commits before APPEND and survives a lost reply. Only
+a tagged NO or BAD or a failed write before the last byte allows another
+attempt, and only after a fresh search finds no copy.
 Bridge and uncertain submissions use lookup only. If a match resolves an
 uncertain send, acceptance and the consumed claim commit together.
 Run `emaild-smtp` and `emaild-smtp-send` for local encrypted transport and
@@ -424,7 +426,7 @@ three browser-based providers also require a configured OAuth client.
 | Verified From | Outgoing login address | Bridge login address | Primary and accepted send-as aliases | Primary mailbox only | Concrete Identity/get addresses |
 | Submit after confirmation | SMTP after all recipients accepted | All recipients required | messages.send | Send verified server draft | Email/import and EmailSubmission/set |
 | Blind recipients | Envelope only | Envelope only | Private upload header | Private draft recipients | Submission envelope only |
-| Reconcile Sent | Sender and Message-ID, one guarded APPEND after acceptance | Lookup only, Proton files Sent | Exact ID or unique verified Sent match | Immutable ID and non-draft Sent copy | Exact email and submission evidence |
+| Reconcile Sent | Sender and Message-ID, guarded APPEND after acceptance | Lookup only, Proton files Sent | Exact ID or unique verified Sent match | Immutable ID and non-draft Sent copy | Exact email and submission evidence |
 | Unified Inbox, Sent, Trash and Junk | Local | Local | Local | Local | Local |
 | Account colors, folder aliases, included folders and mutes | Local | Local | Local | Local | Local |
 | Read cached text, clear copies or set retention | Local | Local | Local | Local | Local |

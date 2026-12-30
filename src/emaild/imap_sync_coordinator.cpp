@@ -999,10 +999,17 @@ EmailSyncOutcome ImapSyncCoordinator::runSmtpSubmission(
   page.maximumMessages = 1;
   const auto &message = attempt.message;
   page.sent = SentRequest{message.messageId, message.sender, {}, {}};
+  page.sent->expiresAtUnixMs = lease.expiresAtUnixMs;
+  std::function<void()> releaseIncomplete;
   if (attempt.accepted && !attempt.appendClaimed && binding.adapterKind == u"imap-smtp") {
     page.sent->mime = message.mime;
     page.sent->claimAppend = [&] {
-      return usable(lease) && storage_.claimSentAppend(scope, id, attempt.attemptId).ok();
+      return usable(lease) && storage_.claimSentAppend(
+          scope, id, attempt.attemptId, &releaseIncomplete).ok();
+    };
+    page.sent->releaseIncomplete = [&] {
+      if (auto release = std::exchange(releaseIncomplete, {}))
+        release();
     };
   }
   const auto sent = runtime_.sync(incoming, lease.secret.bytes(), page, cancel);

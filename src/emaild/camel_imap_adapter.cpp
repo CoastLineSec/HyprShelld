@@ -8,6 +8,7 @@
 #include "reply_headers.h"
 
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QHash>
@@ -19,6 +20,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstring>
 #include <limits>
@@ -1221,12 +1223,93 @@ bool validSentRequest(const ImapPageRequest &page) {
                                               sent.sender);
 }
 
+// A regular sync has a single deadline. Only actual progress on the
+// APPEND literal earns another idle interval, bounded by size and lease.
+class ImapDeadline final {
+public:
+  using Clock = std::chrono::steady_clock;
+  ImapDeadline(int timeoutMs, const std::optional<SentRequest> &sent)
+      : idle_(timeoutMs) {
+    const auto start = Clock::now();
+    qint64 budget = timeoutMs;
+    if (sent && sent->claimAppend)
+      budget = qMin<qint64>(240000, budget + sent->mime.size() / (32 * 1024) * 1000);
+    if (sent && sent->expiresAtUnixMs)
+      budget = qMin(budget, sent->expiresAtUnixMs - QDateTime::currentMSecsSinceEpoch());
+    limit_ = start + std::chrono::milliseconds(qMax<qint64>(0, budget));
+    end_ = std::min(start + idle_, limit_);
+  }
+
+  void progressed() {
+    const auto now = Clock::now();
+    if (now < end_.load())
+      end_ = std::min(now + idle_, limit_);
+  }
+
+  Clock::time_point end() const { return end_.load(); }
+
+private:
+  std::chrono::milliseconds idle_;
+  Clock::time_point limit_;
+  std::atomic<Clock::time_point> end_;
+};
+
+// Camel calculates size before submitting the command. Track only the
+// actual literal writer, keeping the last byte separate from every earlier
+// write so an interrupted prefix cannot have completed the server copy.
+struct SentLiteral {
+  CamelDataWrapper parent;
+  ImapDeadline *deadline;
+  bool writing;
+  bool handedLast;
+};
+
+struct SentLiteralClass {
+  CamelDataWrapperClass parent;
+};
+
+G_DEFINE_TYPE(SentLiteral, sent_literal, CAMEL_TYPE_DATA_WRAPPER)
+
+gssize writeSentLiteral(CamelDataWrapper *wrapper, GOutputStream *stream,
+                        GCancellable *cancel, GError **error) {
+  auto *literal = reinterpret_cast<SentLiteral *>(wrapper);
+  if (!literal->deadline)
+    return CAMEL_DATA_WRAPPER_CLASS(sent_literal_parent_class)
+        ->write_to_output_stream_sync(wrapper, stream, cancel, error);
+  const auto *bytes = camel_data_wrapper_get_byte_array(wrapper);
+  literal->writing = true;
+  for (gsize offset = 0; offset < bytes->len;) {
+    if (g_cancellable_set_error_if_cancelled(cancel, error))
+      return -1;
+    const gsize remaining = bytes->len - offset;
+    if (remaining == 1)
+      literal->handedLast = true;
+    const auto chunk = remaining == 1 ? 1 : std::min<gsize>(65536, remaining - 1);
+    if (!g_output_stream_write_all(stream, bytes->data + offset, chunk,
+                                   nullptr, cancel, error))
+      return -1;
+    literal->deadline->progressed();
+    offset += chunk;
+  }
+  return bytes->len;
+}
+
+void sent_literal_class_init(SentLiteralClass *klass) {
+  klass->parent.write_to_output_stream_sync = writeSentLiteral;
+}
+
+void sent_literal_init(SentLiteral *literal) {
+  literal->deadline = nullptr;
+  literal->writing = literal->handedLast = false;
+}
+
 bool appendSent(ImapxApi &api, CamelIMAPXServer *server,
                 CamelIMAPXMailbox *mailbox, const SentRequest &sent,
-                GCancellable *cancel, GError **error) {
-  // A generic data wrapper writes the canonical bytes verbatim. Parsing and
-  // reserializing a CamelMimeMessage could rewrite headers or MIME boundaries.
-  GObjectPointer<CamelDataWrapper> wrapper(camel_data_wrapper_new());
+                ImapDeadline &deadline, GCancellable *cancel, GError **error) {
+  // Keep the canonical MIME bytes. Reserializing a CamelMimeMessage
+  // could rewrite headers or MIME boundaries.
+  auto *literal = static_cast<SentLiteral *>(g_object_new(sent_literal_get_type(), nullptr));
+  GObjectPointer<CamelDataWrapper> wrapper(&literal->parent);
   if (!camel_data_wrapper_construct_from_data_sync(
           wrapper.get(), sent.mime.constData(), sent.mime.size(), cancel,
           error))
@@ -1237,9 +1320,19 @@ bool appendSent(ImapxApi &api, CamelIMAPXServer *server,
       static_cast<const CamelNamedFlags *>(nullptr), wrapper.get());
   if (!command)
     return false;
-  const bool ok = !g_cancellable_is_cancelled(cancel) && sent.claimAppend() &&
-                  api.serverProcessCommand(server, command,
-                                           "Sent filing failed", cancel, error);
+  const bool claimed = !g_cancellable_is_cancelled(cancel) && sent.claimAppend();
+  literal->deadline = &deadline;
+  const bool ok = claimed && api.serverProcessCommand(
+      server, command, "Sent filing failed", cancel, error);
+  literal->deadline = nullptr;
+  // Only the tagged response to this command can prove refusal. BYE,
+  // disconnects and timeouts after the last write remain search-only.
+  const auto status = command->status ? command->status->result : 0;
+  const bool refused = status && api.tokenise &&
+      (status == api.tokenise("NO", 2) || status == api.tokenise("BAD", 3));
+  if (claimed && !ok && sent.releaseIncomplete &&
+      (refused || (literal->writing && !literal->handedLast)))
+    sent.releaseIncomplete();
   api.commandUnref(command);
   return ok;
 }
@@ -2076,12 +2169,12 @@ bool requestedFolderMatches(const QString &requested, const QString &identity,
 ImapSyncResult runSync(const MailEndpoint &endpoint, QByteArrayView password,
                        const ImapPageRequest &request,
                        const CamelImapAdapter::Options &options,
-                       GCancellable *cancellable) {
+                       ImapDeadline &deadline, GCancellable *cancellable) {
   auto &runtime = camelRuntime();
   if (!runtime.ready)
     return result(ImapSyncStatus::DependencyUnavailable);
 
-  std::lock_guard operationLock(runtime.operationMutex);
+  std::unique_lock operationLock(runtime.operationMutex);
   if (cancellable && g_cancellable_is_cancelled(cancellable))
     return result(ImapSyncStatus::Cancelled);
 
@@ -2550,10 +2643,14 @@ ImapSyncResult runSync(const MailEndpoint &endpoint, QByteArrayView password,
     if (const auto status = search(); status != ImapSyncStatus::Ready)
       return result(status);
     if (!sentUid && sent.claimAppend) {
+      // From here through verification only direct commands on the
+      // selected, authenticated server remain. No new connection or
+      // certificate decision can occur, so let other accounts connect.
+      operationLock.unlock();
       rawError = nullptr;
       const bool appended =
           appendSent(api, capture.server, selectedMailbox.get(), sent,
-                     cancellable, &rawError);
+                     deadline, cancellable, &rawError);
       error.reset(rawError);
       if (!appended)
         return result(
@@ -2828,20 +2925,22 @@ ImapSyncResult CamelImapAdapter::sync(const MailEndpoint &endpoint,
   std::condition_variable timerChanged;
   bool done = false;
   std::atomic_bool timedOut = false;
+  ImapDeadline deadline(timeout, request.sent);
   auto *timerCancel = G_CANCELLABLE(g_object_ref(child.get()));
   std::thread timer([&, timerCancel] {
     std::unique_lock lock(timerMutex);
-    if (!timerChanged.wait_for(
-            lock, std::chrono::milliseconds(timeout),
-            [&] { return done; })) {
-      timedOut.store(true, std::memory_order_release);
-      g_cancellable_cancel(timerCancel);
+    while (!timerChanged.wait_until(lock, deadline.end(), [&] { return done; })) {
+      if (ImapDeadline::Clock::now() >= deadline.end()) {
+        timedOut.store(true, std::memory_order_release);
+        g_cancellable_cancel(timerCancel);
+        break;
+      }
     }
     g_object_unref(timerCancel);
   });
 
   auto output = runSync(endpoint, QByteArrayView(password), request, options_,
-                        child.get());
+                        deadline, child.get());
   {
     std::lock_guard lock(timerMutex);
     done = true;

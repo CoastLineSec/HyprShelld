@@ -134,6 +134,9 @@ struct SentRequest final {
   QString sender;
   QByteArray mime;
   std::function<bool()> claimAppend;
+  // Only the operation that acquired the claim can return it.
+  std::function<void()> releaseIncomplete = {};
+  qint64 expiresAtUnixMs = 0;
 };
 
 struct FlagTarget final {

@@ -639,7 +639,8 @@ public:
   [[nodiscard]] SubmissionResult recoverSubmission(const ProfileScope &scope,
                                                     QStringView outboxId);
   [[nodiscard]] StorageResult claimSentAppend(
-      const ProfileScope &scope, QStringView outboxId, QStringView attemptId);
+      const ProfileScope &scope, QStringView outboxId, QStringView attemptId,
+      std::function<void()> *releaseIncomplete = nullptr);
   [[nodiscard]] StorageResult completeSubmission(
       const ProfileScope &scope, QStringView outboxId, QStringView attemptId);
   [[nodiscard]] StorageResult finishSubmission(
@@ -748,6 +749,8 @@ public:
                                              quint64 generation);
 
 private:
+  [[nodiscard]] StorageResult changeAppendClaim(
+      const ProfileScope &scope, QStringView outboxId, QStringView attemptId, bool claim);
   class Impl;
   std::unique_ptr<Impl> impl_;
 };

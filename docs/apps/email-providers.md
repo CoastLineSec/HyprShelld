@@ -71,10 +71,16 @@ the SMTP server confirms acceptance, Emaild saves one copy marked as read
 if the server has not filed one. With Bridge, Proton files the copy.
 
 If the Outbox still shows **Accepted** or **Status unknown**, choose
-**Check status**. This never resends the message. After a lost SMTP reply
-or an interrupted Sent upload, Emaild only looks for an existing copy.
-If it cannot identify the Sent folder or find the copy, the entry stays in
-the Outbox. Check your account before composing another copy.
+**Check status**. This never resends the message. It always looks for
+the copy first. For an accepted message, Emaild can try filing again
+after an empty search if the server expressly refused the copy or the
+upload stopped before the final byte reached the connection. Large
+copies get extra time while the upload progresses, up to four minutes.
+
+If the SMTP reply was lost or the copy might already have arrived,
+Emaild only searches. If it cannot identify the Sent folder or verify
+the copy, the entry stays in the Outbox. Check your account before
+composing another copy.
 
 ## After sending
 

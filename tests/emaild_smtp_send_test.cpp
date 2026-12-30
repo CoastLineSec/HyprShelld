@@ -254,6 +254,10 @@ private slots:
     QTest::newRow("bridge-delay") << u"delay"_s << u"accepted"_s;
     QTest::newRow("lost-final") << u"drop-final"_s << u"unknown"_s;
     QTest::newRow("lost-append") << u"sent-lost"_s << u"accepted"_s;
+    QTest::newRow("sent-slow") << u"sent-slow"_s << u"complete"_s;
+    for (const auto *mode : {"sent-drop-body", "sent-no", "sent-bad",
+                             "sent-drop-end", "sent-no-answer", "sent-bye"})
+      QTest::newRow(mode) << QString::fromLatin1(mode) << u"accepted"_s;
     QTest::newRow("incoming-offline") << u"offline"_s << u"accepted"_s;
     QTest::newRow("partial-refusal") << u"partial"_s << u"user-action"_s;
     QTest::newRow("temporary") << u"final-temp"_s << u"retryable"_s;
@@ -274,9 +278,15 @@ private slots:
     const auto mode = scripted ? fault : bridge ? u"starttls"_s : u"mixed"_s;
     Server smtp, imap;
     QVERIFY(smtp.start(QStringLiteral(HYPRSHELLD_EMAILD_SMTP_FIXTURE), mode, record));
+    const bool deferred = fault == u"delay" || fault == u"drop-final" ||
+                          fault == u"sent-drop-end" || fault == u"sent-no-answer" ||
+                          fault == u"sent-bye";
+    const bool retryAppend = fault == u"sent-drop-body" || fault == u"sent-no" ||
+                             fault == u"sent-bad";
+    const bool large = fault == u"sent-slow" || fault == u"sent-drop-body";
     QVERIFY(imap.start(QStringLiteral(HYPRSHELLD_EMAILD_IMAP_FIXTURE),
-        fault == u"sent-lost" ? fault : u"sent-append"_s,
-        (fault == u"delay" || fault == u"drop-final") ? filed : automatic ? record : QString{}));
+        fault.startsWith(u"sent-") ? fault : u"sent-append"_s,
+        deferred ? filed : automatic ? record : QString{}));
     const bool scheduled = fault == u"scheduled";
     auto profile = mailbox(bridge);
     profile.backgroundEnabled = scheduled;
@@ -313,7 +323,10 @@ private slots:
         .acquireLease = lease,
         .sync = [&](MailEndpoint ep, QByteArray secret, const auto &page, auto *cancel) {
           if (!bridge) ep.certificateSha256 = imap.pin;
-          return CamelImapAdapter().sync(ep, std::move(secret), page, cancel);
+          CamelImapAdapter::Options options;
+          if (page.sent && (fault == u"sent-slow" || fault == u"sent-no-answer"))
+            options.timeoutMs = 1500;
+          return CamelImapAdapter(options).sync(ep, std::move(secret), page, cancel);
         },
         .smtpVerify = [&](MailEndpoint ep, const auto &secret, auto *cancel) {
           if (!bridge) ep.certificateSha256 = smtp.pin;
@@ -344,7 +357,8 @@ private slots:
       draft.to.clear();
     draft.inReplyTo = u"<parent@example.test>"_s;
     draft.references = draft.inReplyTo;
-    draft.attachments = QVector<DraftAttachment>{{uuid(), u"proof.txt"_s, "test"_ba}};
+    draft.attachments = QVector<DraftAttachment>{{
+        uuid(), u"proof.txt"_s, large ? QByteArray(6 * 1024 * 1024, 'x') : "test"_ba}};
     draft.identitySpecified = true;
     draft.identityId = sender.id;
     draft.identityAddress = sender.address;
@@ -388,7 +402,7 @@ private slots:
       const auto call = [&](const QString &op, const QVariantMap &values, bool success = true) {
         QTRY_VERIFY(!client.busy());
         client.requestDraft(op, handle, values);
-        QTRY_COMPARE(replies.size(), 1);
+        QTRY_COMPARE_WITH_TIMEOUT(replies.size(), 1, 15000);
         const auto reply = replies.takeFirst();
         const auto error = reply.at(3).toString();
         QVERIFY2(error.isEmpty() == success, qPrintable(op + u" " + error));
@@ -405,7 +419,7 @@ private slots:
       if (recovery) {
         call("reviewOutbox", action, false);
         call("retryOutbox", action, false);
-        if (fault == u"drop-final" || fault == u"delay") {
+        if (deferred) {
           call("checkSubmission", action);
           QCOMPARE(result["state"].toString(), state);
           QVERIFY(!storage.retryOutbox(scope, key).ok());
@@ -461,7 +475,8 @@ private slots:
     const bool submitted = state != u"user-action" && state != u"retryable";
     QCOMPARE(delivery.count("AUDIT smtp ACCEPT"), submitted ? 1 : 0);
     QCOMPARE(delivery.count("AUDIT smtp DATA"), submitted || fault == u"final-temp" ? 1 : 0);
-    QCOMPARE(filing.count("AUDIT imap APPEND"), submitted && !automatic ? 1 : 0);
+    const int expectedAppends = retryAppend ? 2 : submitted && !automatic ? 1 : 0;
+    QCOMPARE(filing.count("AUDIT imap APPEND"), expectedAppends);
     if (!submitted) {
       const auto pending = storage.listOutbox(scope, 0);
       QCOMPARE(pending.entries.size(), 1);
